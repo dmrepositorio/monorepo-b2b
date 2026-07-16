@@ -1,0 +1,70 @@
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { Logger, NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { AppModule } from './app.module';
+import { ResponseWrapInterceptor } from './common/interceptors/response-wrap.interceptor';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const logger = new Logger('Bootstrap');
+
+  app.setGlobalPrefix('api');
+
+  app.enableCors({
+    origin: true,
+    credentials: true,
+  });
+
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+      exceptionFactory: (validationErrors) => {
+        // Compat com o Flutter: erro deve ser um objeto { campo: [mensagens] }.
+        // Assim o app consegue dar join com quebras de linha.
+        const formatted: Record<string, string[]> = {};
+
+        for (const err of validationErrors) {
+          const constraints = err.constraints ? Object.values(err.constraints) : [];
+          if (constraints.length > 0) {
+            formatted[err.property] = constraints;
+          } else if (!(err.property in formatted)) {
+            formatted[err.property] = ['Parâmetro inválido.'];
+          }
+        }
+
+        return new BadRequestException(formatted);
+      },
+    }),
+  );
+
+  app.useGlobalInterceptors(new ResponseWrapInterceptor());
+  app.useGlobalFilters(new HttpExceptionFilter());
+
+  if (process.env.NODE_ENV !== 'production') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Força de Vendas - API B2B (padrão NestJS)')
+      .setDescription('API padrão para o app Flutter (wrapper/status/trace_id).')
+      .setVersion('1.0')
+      .build();
+
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, document);
+    logger.log('Swagger: /api/docs');
+  }
+
+  const port = Number(process.env.PORT ?? process.env.FV_API_PORT ?? 8000);
+  const host = process.env.HOST ?? '0.0.0.0';
+
+  await app.listen(port, host);
+  logger.log(`API B2B rodando em http://${host}:${port}/api`);
+}
+
+bootstrap().catch((err) => {
+  // eslint-disable-next-line no-console
+  console.error('Failed to bootstrap application:', err);
+  process.exit(1);
+});
+
