@@ -1,0 +1,74 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  Post,
+  Put,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { UserService } from './user.service';
+import { ChangePasswordDto, RegisterUserDto, VerifyCodeDto } from './dto/user.dto';
+
+@ApiTags('user')
+@Controller('user')
+export class UserController {
+  constructor(private readonly userService: UserService) {}
+
+  @Get('exists/:cpfCnpj')
+  @ApiOperation({ summary: 'Verifica se a empresa já tem conta.' })
+  async exists(@Param('cpfCnpj') cpfCnpj: string) {
+    if (await this.userService.exists(cpfCnpj)) {
+      return { detalhes: 'Usuário já cadastrado. Faça login para acessar o APP' };
+    }
+    throw new NotFoundException('Usuário não encontrado');
+  }
+
+  // 200, não o 201 padrão do Nest: é o que a API antiga devolvia.
+  @Post()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cadastra a conta B2B da empresa (CNPJ).' })
+  async register(@Body() dto: RegisterUserDto) {
+    return { detalhes: await this.userService.register(dto.cgc_cpf, dto.password) };
+  }
+
+  // A API antiga não tinha throttle aqui: o código tem só 10^6 combinações
+  // e /verify permitia força bruta ilimitada.
+  @Put('verify')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Confirma o e-mail com o código de 6 dígitos.' })
+  async verify(@Body() dto: VerifyCodeDto) {
+    await this.userService.verifyCode(dto.cgc_cpf, dto.code);
+    return { detalhes: 'Usuário verificado com sucesso' };
+  }
+
+  @Put('regenerate/:cpfCnpj')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Reenvia o código de verificação.' })
+  async regenerate(@Param('cpfCnpj') cpfCnpj: string) {
+    await this.userService.regenerateCode(cpfCnpj);
+    return { detalhes: 'Código de verificação gerado com sucesso' };
+  }
+
+  // O segmento se chama `id` por compatibilidade com o app, mas o valor é o
+  // CNPJ — é a resposta daqui que devolve o id usado no /password/change/:id.
+  @Post('password/redefine/:id')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Solicita a redefinição de senha (envia código).' })
+  async redefinePassword(@Param('id') cpfCnpj: string) {
+    return this.userService.redefinePassword(cpfCnpj);
+  }
+
+  @Put('password/change/:id')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Conclui a troca de senha com o código.' })
+  async changePassword(@Param('id') id: string, @Body() dto: ChangePasswordDto) {
+    await this.userService.changePassword(id, dto.code, dto.password);
+    return { detalhes: 'Senha redefinida com sucesso' };
+  }
+}

@@ -1,0 +1,14 @@
+# Desde o pnpm 11 as configurações não são mais lidas do campo `pnpm` do
+# package.json — ficam aqui.
+#
+# `allowBuilds` libera o postinstall só de quem precisa compilar ou gerar
+# código. Sem isso a API sobe quebrada: o bcrypt fica sem binding nativo
+# (todo login estoura) e o Prisma Client não é gerado.
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true
+  bcrypt: true
+  unrs-resolver: true
+  # Só telemetria de instalação — não produz nada que o projeto use.
+  '@scarf/scarf': false

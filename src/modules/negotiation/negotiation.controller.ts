@@ -1,0 +1,32 @@
+import { Controller, Get, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { NegotiationService } from './negotiation.service';
+
+class ListNegotiationsDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Vendedor inválido' })
+  @Min(1, { message: 'Vendedor inválido' })
+  seller_id?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+@ApiTags('negotiations')
+@Controller('negotiations')
+export class NegotiationController {
+  constructor(private readonly negotiationService: NegotiationService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Formas de pagamento mais usadas (TGFTPV).' })
+  async list(@Query() query: ListNegotiationsDto) {
+    return this.negotiationService.list(query.seller_id, query.limit);
+  }
+}

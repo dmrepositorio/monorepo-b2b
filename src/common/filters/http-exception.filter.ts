@@ -34,14 +34,29 @@ function extractError(exception: unknown): {
     const message = resp?.message;
     const errorField = resp?.error;
 
-    const error =
-      message ?? errorField ?? (typeof exception.message === 'string' ? exception.message : 'Erro desconhecido');
+    // Quando lançamos BadRequestException com um mapa { campo: [msgs] }, o
+    // Nest devolve o próprio objeto — sem `message` nem `error`. Ler só esses
+    // dois campos descartava o mapa e mandava "Bad Request Exception" pro app.
+    const isFieldMap =
+      resp &&
+      typeof resp === 'object' &&
+      !Array.isArray(resp) &&
+      message === undefined &&
+      errorField === undefined &&
+      Object.keys(resp).length > 0;
 
+    const error = isFieldMap
+      ? resp
+      : (message ??
+        errorField ??
+        (typeof exception.message === 'string'
+          ? exception.message
+          : 'Erro desconhecido'));
+
+    // A API antiga devolvia erro de validação como 412 precondition_failed.
     const isValidationLike =
       statusCode === HttpStatus.BAD_REQUEST &&
-      (Array.isArray(message) ||
-        typeof message === 'string' ||
-        (typeof message === 'object' && message !== null));
+      (isFieldMap || Array.isArray(message) || (typeof message === 'object' && message !== null));
 
     return { statusCode, error, isValidationLike };
   }
@@ -69,6 +84,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const { statusCode, error, isValidationLike } = extractError(exception);
 
     let payload: ApiErrorResponse;
+    // Erro de validação sai como 412, igual ao ResponseFactory::preconditionFailed.
+    const httpStatus = isValidationLike
+      ? HttpStatus.PRECONDITION_FAILED
+      : statusCode;
 
     if (statusCode === HttpStatus.UNAUTHORIZED) {
       payload = {
@@ -107,7 +126,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
     }
 
-    res.status(statusCode).json(payload);
+    res.status(httpStatus).json(payload);
   }
 }
 

@@ -1,9 +1,15 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common';
-import { Logger, NestFactory } from '@nestjs/core';
+import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ResponseWrapInterceptor } from './common/interceptors/response-wrap.interceptor';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+
+// Os ids do Postgres são bigint e o JSON.stringify não sabe serializá-los.
+// Sem isso, qualquer resposta que carregue um id estoura em runtime.
+(BigInt.prototype as any).toJSON = function () {
+  return Number(this);
+};
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });

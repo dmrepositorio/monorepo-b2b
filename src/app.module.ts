@@ -1,17 +1,55 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ConfigModule } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ApiKeyGuard } from './common/guards/api-key.guard';
 import { HealthModule } from './modules/health/health.module';
 import { DemoModule } from './modules/demo/demo.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { SankhyaModule } from './modules/sankhya/sankhya.module';
+import { MailModule } from './modules/mail/mail.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UserModule } from './modules/user/user.module';
+import { CustomerModule } from './modules/customer/customer.module';
+import { PriceTableModule } from './modules/price-table/price-table.module';
+import { VisitModule } from './modules/visit/visit.module';
+import { OrderModule } from './modules/order/order.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
+import { PlateModule } from './modules/plate/plate.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { NegotiationModule } from './modules/negotiation/negotiation.module';
 
 @Module({
-  imports: [HealthModule, DemoModule],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    // Teto global folgado, como o `throttle:api` da antiga (12000/min).
+    // As rotas sensíveis apertam isso com @Throttle.
+    ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
+    PrismaModule,
+    SankhyaModule,
+    MailModule,
+    HealthModule,
+    DemoModule,
+    AuthModule,
+    UserModule,
+    CustomerModule,
+    PriceTableModule,
+    VisitModule,
+    OrderModule,
+    CatalogModule,
+    PlateModule,
+    DashboardModule,
+    NegotiationModule,
+  ],
   providers: [
     {
       provide: APP_GUARD,
       useClass: ApiKeyGuard,
     },
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
   ],
 })
 export class AppModule {}
-

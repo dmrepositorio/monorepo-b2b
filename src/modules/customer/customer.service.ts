@@ -1,0 +1,258 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { SankhyaService } from '../sankhya/sankhya.service';
+import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
+import { UserPayloadBuilder } from '../auth/user-payload.builder';
+import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
+import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
+
+@Injectable()
+export class CustomerService {
+  constructor(
+    private readonly sankhya: SankhyaService,
+    private readonly repo: SankhyaRepository,
+    private readonly payload: UserPayloadBuilder,
+  ) {}
+
+  /** Busca por código, CNPJ/CPF ou razão social. */
+  async search(term: string) {
+    const parceiros = await this.repo.searchParceiros(term);
+
+    if (parceiros.length === 0) {
+      throw new NotFoundException('Cliente não encontrado');
+    }
+
+    return parceiros.map((p) => this.format(p));
+  }
+
+  /** Carteira do vendedor. */
+  async findBySeller(codvend: number) {
+    const parceiros = await this.repo.findParceirosBySeller(codvend);
+    return parceiros.map((p) => this.format(p));
+  }
+
+  /** Um cliente pelo código. */
+  async findByCode(codparc: number) {
+    const parceiro = await this.repo.findParceiroByCodparc(codparc);
+
+    if (!parceiro) {
+      throw new NotFoundException('Cliente não encontrado');
+    }
+
+    return this.withAddressNames(parceiro);
+  }
+
+  /**
+   * O format() devolve o endereço só por chave, que é o que o login precisa.
+   * Na tela de detalhe isso não serve — aqui os nomes vão junto.
+   */
+  private async withAddressNames(parceiro: Parceiro) {
+    const base = this.format(parceiro);
+
+    if (!parceiro.codend || !parceiro.codbai || !parceiro.codcid) {
+      return base;
+    }
+
+    const nomes = await this.repo.findAddressByKeys(
+      parceiro.codend,
+      parceiro.codbai,
+      parceiro.codcid,
+    );
+
+    return nomes
+      ? { ...base, endereco: { ...base.endereco, ...nomes } }
+      : base;
+  }
+
+  /**
+   * Altera o cliente no ERP. Mesmo canal da inclusão (saveRecord), com `key`
+   * — o que muda é só a presença do CODPARC.
+   *
+   * CGC_CPF e TIPPESSOA não entram: são identidade fiscal do parceiro.
+   */
+  async update(codparc: number, dto: UpdateCustomerDto) {
+    const parceiro = await this.repo.findParceiroByCodparc(codparc);
+
+    if (!parceiro) {
+      throw new NotFoundException('Cliente não encontrado');
+    }
+
+    const fields: Record<string, string | number | null> = {};
+
+    if (dto.name !== undefined) fields.NOMEPARC = dto.name;
+    if (dto.corporate_name !== undefined) {
+      fields.RAZAOSOCIAL = dto.corporate_name;
+    }
+    if (dto.email !== undefined) fields.EMAIL = dto.email;
+    if (dto.phone !== undefined) fields.TELEFONE = onlyDigits(dto.phone);
+    if (dto.address_number !== undefined) fields.NUMEND = dto.address_number;
+    if (dto.complement !== undefined) fields.COMPLEMENTO = dto.complement;
+
+    // O endereço é por chave no ERP: trocar o CEP obriga a remapear as três.
+    if (dto.postal_code !== undefined) {
+      const endereco = await this.findAddress(dto.postal_code);
+      fields.CEP = endereco.cep;
+      fields.CODEND = endereco.codend;
+      fields.CODBAI = endereco.codbai;
+      fields.CODCID = endereco.codcid;
+    }
+
+    if (Object.keys(fields).length === 0) {
+      throw new BadRequestException('Nenhum campo para alterar');
+    }
+
+    await this.sankhya.saveRecord('Parceiro', fields, { CODPARC: codparc });
+
+    const atualizado = await this.repo.findParceiroByCodparc(codparc);
+    return this.withAddressNames(atualizado ?? parceiro);
+  }
+
+  /**
+   * Resolve o CEP nas chaves de endereço do ERP.
+   *
+   * Duas fontes, nesta ordem:
+   *
+   *  1. os clientes que já moram nesse CEP — dá o logradouro real em uso;
+   *  2. o PesquisaCepSP, base de CEP do próprio Sankhya.
+   *
+   * Nenhuma cobre tudo: a primeira só enxerga CEP com cliente cadastrado, e a
+   * segunda devolve "SEM ENDERECO" em CEP de cidade inteira. Daí as duas.
+   */
+  async findAddress(cep: string) {
+    const digits = onlyDigits(cep);
+
+    if (digits.length !== 8) {
+      throw new BadRequestException('CEP deve ter 8 dígitos');
+    }
+
+    const address = await this.repo.findAddressByCep(digits);
+    if (address) return address;
+
+    const encontrados = await this.sankhya.lookupCep(digits);
+
+    if (encontrados.length === 0) {
+      throw new NotFoundException(
+        'CEP não localizado na base. Cadastre o endereço pelo Sankhya.',
+      );
+    }
+
+    // Com mais de um logradouro no mesmo CEP, o que tem endereço vale mais.
+    const escolhido =
+      encontrados.find((e) => e.codend > 0) ?? encontrados[0];
+
+    // Os nomes vêm das tabelas, não do texto do serviço: assim a tela mostra
+    // exatamente o que vai ser gravado.
+    const nomes = await this.repo.findAddressByKeys(
+      escolhido.codend,
+      escolhido.codbai,
+      escolhido.codcid,
+    );
+
+    return {
+      cep: digits,
+      codend: escolhido.codend,
+      codbai: escolhido.codbai,
+      codcid: escolhido.codcid,
+      logradouro: nomes?.logradouro ?? escolhido.logradouro,
+      bairro: nomes?.bairro ?? escolhido.bairro,
+      cidade: nomes?.cidade ?? escolhido.cidade,
+      uf: nomes?.uf ?? null,
+    };
+  }
+
+  /**
+   * Cria o parceiro no ERP.
+   *
+   * Escreve pelo saveRecord porque o TGFPAR tem 23 triggers e o CODPARC não
+   * tem sequence — a numeração é do Sankhya.
+   *
+   * As colunas AD_ que a API antiga preenchia (AD_PRODUDORRURAL, AD_GARANTIA,
+   * AD_ORIGEMAPP) não existem nesta base e por isso não são enviadas.
+   */
+  async create(dto: CreateCustomerDto) {
+    const documento = onlyDigits(dto.document);
+
+    if (dto.person_type === 'J' && !isCnpj(documento)) {
+      throw new BadRequestException({ document: ['CNPJ inválido'] });
+    }
+
+    if (documento.length !== (dto.person_type === 'J' ? 14 : 11)) {
+      throw new BadRequestException({
+        document: [
+          dto.person_type === 'J'
+            ? 'CNPJ deve ter 14 dígitos'
+            : 'CPF deve ter 11 dígitos',
+        ],
+      });
+    }
+
+    const existente = await this.repo.findParceiroByDocumento(documento);
+
+    if (existente) {
+      throw new BadRequestException(
+        `Cliente já cadastrado (código ${existente.codparc})`,
+      );
+    }
+
+    const endereco = await this.findAddress(dto.postal_code);
+    const { inscricao, classificms } = this.inscricaoEstadual(
+      dto.state_registration,
+    );
+
+    const saved = await this.sankhya.saveRecord('Parceiro', {
+      NOMEPARC: dto.name,
+      RAZAOSOCIAL: dto.corporate_name ?? dto.name,
+      CGC_CPF: documento,
+      TIPPESSOA: dto.person_type,
+      EMAIL: dto.email ?? null,
+      TELEFONE: dto.phone ? onlyDigits(dto.phone) : null,
+      CLIENTE: 'S',
+      FORNECEDOR: 'N',
+      ATIVO: 'S',
+      IDENTINSCESTAD: inscricao,
+      CLASSIFICMS: classificms,
+      CEP: endereco.cep,
+      CODEND: endereco.codend,
+      CODBAI: endereco.codbai,
+      CODCID: endereco.codcid,
+      NUMEND: dto.address_number ?? null,
+      COMPLEMENTO: dto.complement ?? null,
+      CODVEND: dto.seller_id ?? null,
+    });
+
+    const codparc = Number(saved.codparc ?? 0);
+
+    if (!codparc) {
+      throw new BadRequestException(
+        'O Sankhya não retornou o código do parceiro criado',
+      );
+    }
+
+    const criado = await this.repo.findParceiroByCodparc(codparc);
+    return criado ? this.format(criado) : { codparc };
+  }
+
+  /**
+   * Inscrição estadual e a classificação de ICMS que anda com ela.
+   *
+   * Sem IE o gravador do Sankhya recusa ("Insc. Estadual, deve ser
+   * informada"); quem não tem entra como ISENTO, que é texto literal no ERP.
+   *
+   * O CLASSIFICMS acompanha porque é assim que a base está: ISENTO anda com
+   * 'C' (7612 clientes) e IE numérica com 'R' (15776). O par 'C' + número
+   * aparece em 47 de 31839 — não é o caminho normal.
+   */
+  private inscricaoEstadual(valor?: string) {
+    const limpo = (valor ?? '').trim().toUpperCase();
+
+    if (!limpo || limpo === 'ISENTO') {
+      return { inscricao: 'ISENTO', classificms: 'C' };
+    }
+
+    return { inscricao: limpo, classificms: 'R' };
+  }
+
+  /** Mesmo shape que o app já consome no login (CustomerModel). */
+  private format(parceiro: Parceiro) {
+    return this.payload.formatCustomer(parceiro);
+  }
+}

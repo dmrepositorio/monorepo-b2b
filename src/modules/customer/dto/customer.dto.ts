@@ -1,0 +1,140 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsEmail,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
+
+export class SearchCustomersDto {
+  @ApiProperty({ description: 'Código, CNPJ/CPF ou parte da razão social.' })
+  @IsString()
+  @IsNotEmpty({ message: 'Informe um termo de busca' })
+  search!: string;
+}
+
+export class CreateCustomerDto {
+  @ApiProperty({ maxLength: 100 })
+  @IsString()
+  @IsNotEmpty({ message: 'O nome é obrigatório' })
+  @MaxLength(100)
+  name!: string;
+
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  corporate_name?: string;
+
+  @ApiProperty({ description: 'CNPJ ou CPF, com ou sem máscara.' })
+  @IsString()
+  @IsNotEmpty({ message: 'O CNPJ/CPF é obrigatório' })
+  document!: string;
+
+  @ApiProperty({ enum: ['F', 'J'], description: 'F = física, J = jurídica' })
+  @IsIn(['F', 'J'], { message: 'Tipo de pessoa deve ser F ou J' })
+  person_type!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail({}, { message: 'E-mail inválido' })
+  @MaxLength(80)
+  email?: string;
+
+  @ApiPropertyOptional({ maxLength: 13 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(13, { message: 'Telefone deve ter no máximo 13 dígitos' })
+  phone?: string;
+
+  @ApiProperty({ description: 'CEP com 8 dígitos.' })
+  @IsString()
+  @IsNotEmpty({ message: 'O CEP é obrigatório' })
+  postal_code!: string;
+
+  @ApiPropertyOptional({ maxLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(6)
+  address_number?: string;
+
+  @ApiPropertyOptional({ maxLength: 70 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(70)
+  complement?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 16,
+    description:
+      'Inscrição estadual. Vazio vira ISENTO, que é como o ERP registra ' +
+      'quem não tem — o gravador do Sankhya recusa o campo em branco.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16, {
+    message: 'Inscrição estadual deve ter no máximo 16 caracteres',
+  })
+  state_registration?: string;
+
+  @ApiPropertyOptional({ description: 'CODVEND. Sem isso, entra sem vendedor.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  seller_id?: number;
+}
+
+/**
+ * Alteração de cliente. Sem document/person_type de propósito: mexer em
+ * CGC_CPF ou TIPPESSOA de parceiro com nota emitida dá problema fiscal.
+ * Só os campos enviados são gravados.
+ */
+export class UpdateCustomerDto {
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'O nome não pode ficar vazio' })
+  @MaxLength(100)
+  name?: string;
+
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  corporate_name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail({}, { message: 'E-mail inválido' })
+  @MaxLength(80)
+  email?: string;
+
+  @ApiPropertyOptional({ maxLength: 13 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(13, { message: 'Telefone deve ter no máximo 13 dígitos' })
+  phone?: string;
+
+  @ApiPropertyOptional({ description: 'CEP com 8 dígitos.' })
+  @IsOptional()
+  @IsString()
+  postal_code?: string;
+
+  @ApiPropertyOptional({ maxLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(6)
+  address_number?: string;
+
+  @ApiPropertyOptional({ maxLength: 70 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(70)
+  complement?: string;
+}
