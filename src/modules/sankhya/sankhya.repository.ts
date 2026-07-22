@@ -78,6 +78,15 @@ export type TabelaPreco = {
   percentual: number | null;
 };
 
+export type ResumoCliente = {
+  comprado_mes: number | null;
+  pedidos_mes: number | null;
+  pedidos_abertos: number | null;
+  valor_aberto: number | null;
+  limite_credito: number | null;
+  ultima_compra: string | null;
+};
+
 export type MetaVendedor = {
   codvend: number;
   apelido: string | null;
@@ -312,6 +321,55 @@ export class SankhyaRepository {
         where c.CODVEND = ${sqlInt(codvend)} and c.TIPMOV = 'P'
         order by c.DTNEG desc, c.NUNOTA desc
         fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /** Pedidos da empresa, para o B2B — o mesmo formato da lista do vendedor. */
+  async findPedidosByCustomer(
+    codparc: number,
+    limit = 50,
+  ): Promise<Pedido[]> {
+    return this.sankhya.query<Pedido>(
+      `select c.NUNOTA as nunota, c.NUMNOTA as numnota,
+              to_char(c.DTNEG, 'YYYY-MM-DD') as dtneg,
+              c.CODPARC as codparc, p.NOMEPARC as nomeparc,
+              c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
+              c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
+              c.CODEMP as codemp, c.CODVEND as codvend
+         from TGFCAB c
+         left join TGFPAR p on p.CODPARC = c.CODPARC
+        where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
+        order by c.DTNEG desc, c.NUNOTA desc
+        fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /**
+   * Números do painel da empresa.
+   *
+   * Uma consulta só: são quatro cards que saem do mesmo recorte de TGFCAB, e
+   * quatro viagens ao ERP para montar uma tela é desperdício.
+   */
+  async findResumoCliente(codparc: number): Promise<ResumoCliente | null> {
+    return this.sankhya.queryFirst<ResumoCliente>(
+      `select
+          (select nvl(sum(c.VLRNOTA), 0) from TGFCAB c
+            where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
+              and c.DTNEG >= trunc(SYSDATE, 'MM')) as comprado_mes,
+          (select count(*) from TGFCAB c
+            where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
+              and c.DTNEG >= trunc(SYSDATE, 'MM')) as pedidos_mes,
+          (select count(*) from TGFCAB c
+            where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
+              and c.STATUSNOTA = 'A') as pedidos_abertos,
+          (select nvl(sum(c.VLRNOTA), 0) from TGFCAB c
+            where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
+              and c.STATUSNOTA = 'A') as valor_aberto,
+          (select nvl(max(p.LIMCRED), 0) from TGFPAR p
+            where p.CODPARC = ${sqlInt(codparc)}) as limite_credito,
+          (select to_char(max(c.DTNEG), 'YYYY-MM-DD') from TGFCAB c
+            where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P') as ultima_compra
+       from dual`,
     );
   }
 

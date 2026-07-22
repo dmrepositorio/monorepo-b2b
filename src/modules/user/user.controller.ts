@@ -33,7 +33,13 @@ export class UserController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cadastra a conta B2B da empresa (CNPJ).' })
   async register(@Body() dto: RegisterUserDto) {
-    return { detalhes: await this.userService.register(dto.cgc_cpf, dto.password) };
+    return {
+      detalhes: await this.userService.register(
+        dto.cgc_cpf,
+        dto.password,
+        dto.cadastro,
+      ),
+    };
   }
 
   // A API antiga não tinha throttle aqui: o código tem só 10^6 combinações

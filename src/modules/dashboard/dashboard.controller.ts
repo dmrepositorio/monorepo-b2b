@@ -11,10 +11,23 @@ class MetaDto {
   seller_id!: number;
 }
 
+class CompanyDto {
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  customer_id!: number;
+}
+
 @ApiTags('dashboard')
 @Controller('dashboard')
 export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}
+
+  @Get('company')
+  @ApiOperation({ summary: 'Painel da empresa: compras, pedidos e crédito.' })
+  async company(@Query() query: CompanyDto) {
+    return this.dashboardService.resumoEmpresa(query.customer_id);
+  }
 
   @Get('goal')
   @ApiOperation({ summary: 'Meta e realizado do mês (AD_INFGERVENDIA).' })

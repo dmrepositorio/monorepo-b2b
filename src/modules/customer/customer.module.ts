@@ -8,5 +8,6 @@ import { AuthModule } from '../auth/auth.module';
   imports: [SankhyaModule, AuthModule],
   controllers: [CustomerController],
   providers: [CustomerService],
+  exports: [CustomerService],
 })
 export class CustomerModule {}

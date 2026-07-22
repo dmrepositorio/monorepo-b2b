@@ -5,6 +5,32 @@ import { MetaVendedor, SankhyaRepository } from '../sankhya/sankhya.repository';
 export class DashboardService {
   constructor(private readonly repo: SankhyaRepository) {}
 
+  /** Painel da empresa (B2B): o que ela comprou e o que está em aberto. */
+  async resumoEmpresa(codparc: number) {
+    const [resumo, ultimos] = await Promise.all([
+      this.repo.findResumoCliente(codparc),
+      this.repo.findPedidosByCustomer(codparc, 5),
+    ]);
+
+    return {
+      comprado_mes: round(Number(resumo?.comprado_mes ?? 0)),
+      pedidos_mes: Number(resumo?.pedidos_mes ?? 0),
+      pedidos_abertos: Number(resumo?.pedidos_abertos ?? 0),
+      valor_aberto: round(Number(resumo?.valor_aberto ?? 0)),
+      // Zero aqui quase sempre é "não avaliado", não "sem crédito" — só 11%
+      // dos cadastros novos têm limite. A tela precisa saber diferenciar.
+      limite_credito: round(Number(resumo?.limite_credito ?? 0)),
+      tem_limite: Number(resumo?.limite_credito ?? 0) > 0,
+      ultima_compra: resumo?.ultima_compra ?? null,
+      ultimos_pedidos: ultimos.map((p) => ({
+        nunota: Number(p.nunota),
+        dtneg: p.dtneg,
+        valor: Number(p.vlrnota ?? 0),
+        status: p.statusnota,
+      })),
+    };
+  }
+
   async metaDoMes(codvend: number) {
     const linha = await this.repo.findMetaVendedor(codvend);
 

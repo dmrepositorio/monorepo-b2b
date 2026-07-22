@@ -3,6 +3,8 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { MailService } from '../mail/mail.service';
+import { CustomerService } from '../customer/customer.service';
+import { CreateCustomerDto } from '../customer/dto/customer.dto';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
 import {
   generateVerificationCode,
@@ -19,6 +21,7 @@ export class UserService {
     private readonly prisma: PrismaService,
     private readonly sankhya: SankhyaRepository,
     private readonly mail: MailService,
+    private readonly customers: CustomerService,
   ) {}
 
   /** Conta de empresa já cadastrada e com senha definida? */
@@ -37,7 +40,11 @@ export class UserService {
    * A conta passa a ser gravada localmente; o Sankhya entra só para validar
    * que o CNPJ é um parceiro ativo e para trazer CODPARC, e-mail e vendedor.
    */
-  async register(cgcCpf: string, password: string): Promise<string> {
+  async register(
+    cgcCpf: string,
+    password: string,
+    cadastro?: CreateCustomerDto,
+  ): Promise<string> {
     if (!isCnpj(cgcCpf)) {
       throw new BadRequestException(
         'Apenas pessoas jurídicas podem criar uma conta B2B',
@@ -45,7 +52,13 @@ export class UserService {
     }
 
     const documento = onlyDigits(cgcCpf);
-    const parceiro = await this.sankhya.findParceiroByDocumento(documento);
+    let parceiro = await this.sankhya.findParceiroByDocumento(documento);
+
+    // Autocadastro: o CNPJ ainda não é parceiro, então o cadastro vem junto.
+    if (!parceiro && cadastro) {
+      await this.customers.create({ ...cadastro, document: documento });
+      parceiro = await this.sankhya.findParceiroByDocumento(documento);
+    }
 
     if (!parceiro) {
       throw new BadRequestException('Cliente não encontrado');

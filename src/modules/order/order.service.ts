@@ -166,6 +166,11 @@ export class OrderService {
     return pedidos.map((p) => this.format(p));
   }
 
+  async findByCustomer(codparc: number, limit?: number) {
+    const pedidos = await this.repo.findPedidosByCustomer(codparc, limit);
+    return pedidos.map((p) => this.format(p));
+  }
+
   async findByNunota(nunota: number) {
     const pedido = await this.repo.findPedidoByNunota(nunota);
 

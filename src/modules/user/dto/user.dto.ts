@@ -1,5 +1,14 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, Matches, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { CreateCustomerDto } from '../../customer/dto/customer.dto';
 
 export class RegisterUserDto {
   @ApiProperty({ description: 'CNPJ da empresa (com ou sem máscara).' })
@@ -11,6 +20,19 @@ export class RegisterUserDto {
   @IsString()
   @MinLength(8, { message: 'A senha deve ter no mínimo 8 caracteres' })
   password!: string;
+
+  /**
+   * Dados cadastrais, para o CNPJ que ainda não é parceiro no ERP.
+   *
+   * Sem isto o cadastro só serve a quem já é cliente — a resposta era
+   * "Cliente não encontrado", sem saída. Com isto, o parceiro é criado antes
+   * da conta, que é o autocadastro de fato.
+   */
+  @ApiPropertyOptional({ type: () => CreateCustomerDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateCustomerDto)
+  cadastro?: CreateCustomerDto;
 }
 
 export class VerifyCodeDto {
