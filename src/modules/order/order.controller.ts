@@ -4,6 +4,8 @@ import {
   BadRequestException,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseIntPipe,
   Patch,
@@ -76,6 +78,10 @@ export class OrderController {
   }
 
   @Post()
+  // 200 e não o 201 padrão do Nest: o RestClient do app trata qualquer outro
+  // código como erro. Com 201 o pedido entrava no ERP e a tela acusava falha,
+  // e o vendedor reenviava — duplicando o pedido.
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Sobe o rascunho para o ERP (CACSP, TOP 1000).' })
   async create(@Body() body: CreateOrderDto) {
     return this.orderService.create(body);
@@ -115,6 +121,7 @@ export class OrderController {
   }
 
   @Post(':nunota/confirmar')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Envia de verdade: confirma a nota no ERP.' })
   async confirmar(@Param('nunota', ParseIntPipe) nunota: number) {
     return this.orderService.confirmar(nunota);
