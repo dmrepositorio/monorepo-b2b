@@ -1,0 +1,92 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { CheckinService } from './checkin.service';
+import { CheckinFotoService } from './checkin-foto.service';
+import { CreateCheckinDto } from './dto/checkin.dto';
+
+class ListCheckinsDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  limit?: number;
+}
+
+/**
+ * Check-in de visita: o vendedor chega no cliente e registra com o GPS.
+ *
+ * Grava na `AD_CHECKINVIDYA` do ERP — a tabela já existe e é o que faz o
+ * histórico sobreviver a desinstalar o app.
+ */
+@ApiTags('checkins')
+@Controller('checkins')
+export class CheckinController {
+  constructor(
+    private readonly checkinService: CheckinService,
+    private readonly fotoService: CheckinFotoService,
+  ) {}
+
+  @Post()
+  // 200 e não o 201 padrão do Nest: o RestClient do app trata qualquer outro
+  // código como erro, e o check-in gravava mas aparecia como falha na tela.
+  @HttpCode(HttpStatus.OK)
+  // multipart porque a foto da fachada vem junto: sem ela não há visita, e
+  // separar em duas chamadas abriria a janela de check-in sem prova.
+  @UseInterceptors(FileInterceptor('foto'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary:
+      'Registra a visita com a foto da fachada. Recusa fora de 200 m sem ' +
+      'justificativa, e recusa sem foto.',
+  })
+  async registrar(
+    @Body() body: CreateCheckinDto,
+    @UploadedFile() foto: Express.Multer.File,
+  ) {
+    return this.checkinService.registrar(body, foto);
+  }
+
+  @Get('seller/:codvend/fotos')
+  @ApiOperation({
+    summary: 'Fotos de fachada do vendedor, com link e metadados.',
+  })
+  async fotos(
+    @Param('codvend', ParseIntPipe) codvend: number,
+    @Query() query: ListCheckinsDto,
+  ) {
+    return this.fotoService.doVendedor(codvend, query.limit);
+  }
+
+  @Get('seller/:codvend')
+  @ApiOperation({ summary: 'Histórico de check-ins do vendedor.' })
+  async doVendedor(
+    @Param('codvend', ParseIntPipe) codvend: number,
+    @Query() query: ListCheckinsDto,
+  ) {
+    return this.checkinService.doVendedor(codvend, query.limit);
+  }
+
+  @Get('seller/:codvend/ultimos')
+  @ApiOperation({
+    summary: 'Último check-in de cada cliente da carteira, para a lista.',
+  })
+  async ultimos(@Param('codvend', ParseIntPipe) codvend: number) {
+    return this.checkinService.ultimoPorCliente(codvend);
+  }
+}

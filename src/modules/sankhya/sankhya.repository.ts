@@ -117,6 +117,44 @@ export type TabelaPercentual = {
   percentual: number | null;
 };
 
+/**
+ * Endereço do cliente para virar coordenada.
+ *
+ * `latitude`/`longitude` vêm do próprio cadastro quando existem — é a fonte
+ * mais confiável e não custa consulta. Medido: preenchidas em 7.851 dos
+ * 30.834 clientes ativos, mas quase todas em contas-casa; em carteira de
+ * vendedor de verdade são ~0,5%. O resto precisa ser geocodificado.
+ *
+ * `latitude` é VARCHAR com vírgula decimal no ERP.
+ */
+export type ParceiroEndereco = {
+  codparc: number;
+  nomeparc: string | null;
+  latitude: string | null;
+  longitude: string | null;
+  logradouro: string | null;
+  numend: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+  cep: string | null;
+};
+
+/** Um check-in gravado na AD_CHECKINVIDYA. */
+export type Checkin = {
+  codchk: number;
+  dhchk: string | null;
+  codparc: number;
+  codvend: number;
+  numlat: string | null;
+  numlong: string | null;
+  numlatparc: string | null;
+  numlongparc: string | null;
+  distancia: number | null;
+  justif: string | null;
+  nomeparc?: string | null;
+};
+
 /** Uma faixa da tabela de frete: cidade + intervalo de valor da nota. */
 export type FreteFaixa = {
   codcid: number;
@@ -606,6 +644,89 @@ export class SankhyaRepository {
                             where t2.NUTAB = t.NUTAB)
         order by c.CODCID, c.VLRINI`,
     );
+  }
+
+  /**
+   * Endereço da carteira inteira, para o check-in ter contra o que comparar.
+   *
+   * Vai a carteira toda de uma vez porque a validação é offline: a coordenada
+   * precisa estar no aparelho antes de o vendedor chegar no cliente.
+   */
+  /** Endereço de um cliente, para o check-in resolver a coordenada na hora. */
+  async findEnderecoByCodparc(
+    codparc: number,
+  ): Promise<ParceiroEndereco | null> {
+    return this.sankhya.queryFirst<ParceiroEndereco>(
+      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
+              p.LATITUDE as latitude, p.LONGITUDE as longitude,
+              e.NOMEEND as logradouro, p.NUMEND as numend,
+              b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
+              p.CEP as cep
+         from TGFPAR p
+         left join TSIEND e on e.CODEND = p.CODEND
+         left join TSIBAI b on b.CODBAI = p.CODBAI
+         left join TSICID c on c.CODCID = p.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+        where p.CODPARC = ${sqlInt(codparc)}`,
+    );
+  }
+
+  async findEnderecosBySeller(
+    codvend: number,
+    limit = 5000,
+  ): Promise<ParceiroEndereco[]> {
+    return this.sankhya.query<ParceiroEndereco>(
+      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
+              p.LATITUDE as latitude, p.LONGITUDE as longitude,
+              e.NOMEEND as logradouro, p.NUMEND as numend,
+              b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
+              p.CEP as cep
+         from TGFPAR p
+         left join TSIEND e on e.CODEND = p.CODEND
+         left join TSIBAI b on b.CODBAI = p.CODBAI
+         left join TSICID c on c.CODCID = p.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+        where p.CODVEND = ${sqlInt(codvend)}
+          and p.CLIENTE = 'S' and p.ATIVO = 'S'
+        order by p.CODPARC fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /**
+   * Check-ins do vendedor, mais recente primeiro.
+   *
+   * `AD_CHECKINVIDYA` é a tabela que o ERP já tem — veio do app Vidya e
+   * guarda GPS do vendedor, coordenada do cliente e a distância entre os
+   * dois. Gravar nela é o que faz o histórico sobreviver à reinstalação do
+   * app e aparecer para o gestor junto com o que já existe.
+   */
+  async findCheckins(codvend: number, limit = 200): Promise<Checkin[]> {
+    return this.sankhya.query<Checkin>(
+      `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
+              c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
+              c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
+              c.DISTANCIA as distancia, c.JUSTIF as justif,
+              p.NOMEPARC as nomeparc
+         from AD_CHECKINVIDYA c
+         left join TGFPAR p on p.CODPARC = c.CODPARC
+        where c.CODVEND = ${sqlInt(codvend)}
+        order by c.DHCHK desc fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /**
+   * Próximo CODCHK.
+   *
+   * A tabela não tem sequence nem trigger — conferido em ALL_SEQUENCES e
+   * ALL_TRIGGERS. Duas gravações no mesmo instante pegariam o mesmo número,
+   * e é o serviço que trata isso repetindo com o número seguinte.
+   */
+  async proximoCodchk(): Promise<number> {
+    const r = await this.sankhya.queryFirst<{ proximo: number }>(
+      `select nvl(max(CODCHK), 0) + 1 as proximo from AD_CHECKINVIDYA`,
+    );
+
+    return Number(r?.proximo ?? 1);
   }
 
   /**

@@ -79,6 +79,73 @@ model order_submissions {
   updated_at DateTime @default(now()) @db.Timestamp(0)
 }
 
+/// Coordenada do endereço do cliente, para validar o check-in do vendedor.
+///
+/// Guardada porque a validação acontece offline: a coordenada precisa estar no
+/// aparelho antes de o vendedor chegar no cliente. E porque geocodificar custa
+/// — o endereço quase não muda, então vale uma vez e reusa.
+model customer_geo {
+  codparc   Int      @id
+  latitude  Decimal? @db.Decimal(10, 7)
+  longitude Decimal? @db.Decimal(10, 7)
+  /// cadastro = TGFPAR.LATITUDE/LONGITUDE | google = geocodificado | falhou
+  origem     String   @db.VarChar(20)
+  /// Texto que foi geocodificado. Mudou o endereço no ERP, refaz a linha.
+  endereco   String?  @db.VarChar(255)
+  erro       String?  @db.VarChar(255)
+  created_at DateTime @default(now()) @db.Timestamp(0)
+  updated_at DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([origem], map: "customer_geo_origem_index")
+}
+
+/// Foto da fachada tirada no check-in de visita.
+///
+/// O check-in mora no Oracle (AD_CHECKINVIDYA); aqui fica só o anexo, ligado
+/// pelo CODCHK. É o que prova que o vendedor esteve na porta do cliente, então
+/// tudo que dá para conferir depois é guardado: o hash do arquivo, o EXIF cru
+/// e o horário que o servidor recebeu.
+model checkin_foto {
+  codchk  Int    @id
+  codparc Int
+  codvend Int
+
+  /// Caminho do objeto no MinIO. O bucket vem do .env.
+  object_key String @db.VarChar(255)
+  mime       String @db.VarChar(60)
+  bytes      Int
+  /// SHA-256 do arquivo. Duas visitas com o mesmo hash = foto reaproveitada.
+  sha256     String @db.VarChar(64)
+
+  /// EXIF DateTimeOriginal: quando a câmera bateu a foto. Nulo se o aparelho
+  /// não gravou EXIF — nesse caso só resta o horário do servidor.
+  capturado_em DateTime? @db.Timestamp(0)
+  /// Quando a API recebeu. Esse não dá para forjar do aparelho.
+  recebido_em  DateTime  @default(now()) @db.Timestamp(0)
+  /// Diferença em segundos entre os dois. Grande = foto velha, de galeria.
+  atraso_segundos Int?
+
+  camera_marca  String? @db.VarChar(80)
+  camera_modelo String? @db.VarChar(80)
+
+  /// GPS que o app mandou junto do check-in.
+  gps_latitude  Decimal? @db.Decimal(10, 7)
+  gps_longitude Decimal? @db.Decimal(10, 7)
+  /// GPS gravado dentro da própria foto, quando existe. Serve de segunda
+  /// testemunha: bate com o do app ou não bate.
+  exif_latitude  Decimal? @db.Decimal(10, 7)
+  exif_longitude Decimal? @db.Decimal(10, 7)
+
+  /// EXIF inteiro, como veio. Guardado cru porque a pergunta que o gestor vai
+  /// fazer daqui a seis meses não dá para adivinhar hoje.
+  exif Json? @db.Json
+
+  created_at DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([codparc], map: "checkin_foto_codparc_index")
+  @@index([sha256], map: "checkin_foto_sha256_index")
+}
+
 /// Vínculo conta local <-> Sankhya.
 /// type='vendor'  -> erp_sync_id = CODUSU, seller_code = CODVEND, erp_username = NOMEUSU
 /// type='company' -> erp_sync_id = CODPARC, seller_code = CODVEND do vendedor atribuído

@@ -17,6 +17,7 @@ import { OrderModule } from './modules/order/order.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { ProductModule } from './modules/product/product.module';
 import { SyncModule } from './modules/sync/sync.module';
+import { CheckinModule } from './modules/checkin/checkin.module';
 import { PlateModule } from './modules/plate/plate.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { NegotiationModule } from './modules/negotiation/negotiation.module';
@@ -41,6 +42,7 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
     CatalogModule,
     ProductModule,
     SyncModule,
+    CheckinModule,
     PlateModule,
     DashboardModule,
     NegotiationModule,
