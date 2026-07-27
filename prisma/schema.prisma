@@ -59,6 +59,26 @@ model visits {
   @@index([codparc], map: "visits_codparc_index")
 }
 
+/// Trava de idempotência do envio de pedido.
+///
+/// O `uuid` nasce no aparelho junto com o rascunho e viaja em todo reenvio.
+/// Sem ele, um timeout na criação (que leva ~10s) faz o app reenviar e o ERP
+/// gravar dois pedidos.
+///
+/// `nunota` nulo = envio em andamento; preenchido = já gravou. A linha é
+/// reservada antes de chamar o ERP, senão duas tentativas simultâneas passariam
+/// as duas pela consulta.
+model order_submissions {
+  id     BigInt @id @default(autoincrement())
+  uuid   String @unique(map: "order_submissions_uuid_unique") @db.VarChar(64)
+  nunota Int?
+  /// Incrementada pelo app a cada edição do rascunho. Revisão <= a gravada é
+  /// reenvio de rede (devolve o que existe); maior é edição (refaz no ERP).
+  revisao    Int      @default(0)
+  created_at DateTime @default(now()) @db.Timestamp(0)
+  updated_at DateTime @default(now()) @db.Timestamp(0)
+}
+
 /// Vínculo conta local <-> Sankhya.
 /// type='vendor'  -> erp_sync_id = CODUSU, seller_code = CODVEND, erp_username = NOMEUSU
 /// type='company' -> erp_sync_id = CODPARC, seller_code = CODVEND do vendedor atribuído

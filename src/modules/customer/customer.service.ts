@@ -25,8 +25,8 @@ export class CustomerService {
   }
 
   /** Carteira do vendedor. */
-  async findBySeller(codvend: number) {
-    const parceiros = await this.repo.findParceirosBySeller(codvend);
+  async findBySeller(codvend: number, limit?: number) {
+    const parceiros = await this.repo.findParceirosBySeller(codvend, limit);
     return parceiros.map((p) => this.format(p));
   }
 

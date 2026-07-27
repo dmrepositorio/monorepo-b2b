@@ -1,0 +1,101 @@
+import {
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Query,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import { ProductService } from './product.service';
+
+class SearchProductsDto {
+  /** Código, referência, descrição ou marca. Ausente = vitrine completa. */
+  @IsOptional()
+  @IsString({ message: 'Busca inválida' })
+  @MinLength(2, { message: 'Busque por ao menos 2 caracteres' })
+  @MaxLength(60, { message: 'Busca muito longa' })
+  search?: string;
+
+  /** Cursor da rolagem infinita: último `codprod` que o app já tem. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cursor inválido' })
+  @Min(1, { message: 'Cursor inválido' })
+  depois_de?: number;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Empresa inválida' })
+  @Min(1, { message: 'Empresa inválida' })
+  codemp!: number;
+
+  /** Cliente, para o preço sair da tabela dele. Sem ele vale a tabela 0. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+class ProductDetailDto {
+  @Type(() => Number)
+  @IsInt({ message: 'Empresa inválida' })
+  @Min(1, { message: 'Empresa inválida' })
+  codemp!: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc?: number;
+}
+
+@ApiTags('products')
+@Controller('products')
+export class ProductController {
+  constructor(private readonly productService: ProductService) {}
+
+  @Get()
+  @ApiOperation({
+    summary:
+      'Vitrine paginada; com `search` filtra por código, referência, descrição ou marca.',
+  })
+  async search(@Query() query: SearchProductsDto) {
+    return this.productService.search({
+      termo: query.search,
+      codemp: query.codemp,
+      codparc: query.codparc,
+      depoisDe: query.depois_de,
+      limit: query.limit,
+    });
+  }
+
+  @Get(':codprod')
+  @ApiOperation({ summary: 'Detalhe do produto com saldo por local.' })
+  async findOne(
+    @Param('codprod', ParseIntPipe) codprod: number,
+    @Query() query: ProductDetailDto,
+  ) {
+    return this.productService.findOne({
+      codprod,
+      codemp: query.codemp,
+      codparc: query.codparc,
+    });
+  }
+}

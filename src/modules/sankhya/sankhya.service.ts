@@ -268,6 +268,58 @@ export class SankhyaService {
     return (envelope.responseBody ?? {}) as Record<string, any>;
   }
 
+  /**
+   * Mesma coisa do `invokeCom`, mas no endpoint `/mge/`.
+   *
+   * Nem todo serviço vive no mgecom: o `DatasetSP.removeRecord`, por exemplo,
+   * é do mge. A API antiga mantinha uma lista de quem vai para onde
+   * (`RequestService::isMgeCom`).
+   */
+  async invoke(
+    serviceName: string,
+    requestBody: Record<string, any>,
+  ): Promise<Record<string, any>> {
+    let token = await this.session_();
+
+    let envelope = await this.post(serviceName, requestBody, token);
+
+    if (this.isSessionError(envelope)) {
+      token = await this.session_(true);
+      envelope = await this.post(serviceName, requestBody, token);
+    }
+
+    if (envelope?.status !== '1') {
+      const message = envelope?.statusMessage
+        ? this.decode(envelope.statusMessage)
+        : `Falha ao executar ${serviceName}`;
+      this.logger.error(`${serviceName} falhou: ${message}`);
+      throw new BadRequestException(message);
+    }
+
+    return envelope.responseBody ?? {};
+  }
+
+  private async post(
+    serviceName: string,
+    requestBody: Record<string, any>,
+    token: string,
+  ) {
+    const { data } = await this.http.request<SankhyaEnvelope>({
+      method: 'POST',
+      url: this.url,
+      params: { serviceName, outputType: 'json', sessionId: token },
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        Cookie: `JSESSIONID=${token}`,
+        JSESSIONID: token,
+      },
+      data: { serviceName, requestBody },
+      validateStatus: () => true,
+    });
+
+    return data;
+  }
+
   private async postCom(
     serviceName: string,
     requestBody: Record<string, any>,

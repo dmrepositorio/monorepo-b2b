@@ -15,6 +15,8 @@ import { PriceTableModule } from './modules/price-table/price-table.module';
 import { VisitModule } from './modules/visit/visit.module';
 import { OrderModule } from './modules/order/order.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
+import { ProductModule } from './modules/product/product.module';
+import { SyncModule } from './modules/sync/sync.module';
 import { PlateModule } from './modules/plate/plate.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { NegotiationModule } from './modules/negotiation/negotiation.module';
@@ -37,6 +39,8 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
     VisitModule,
     OrderModule,
     CatalogModule,
+    ProductModule,
+    SyncModule,
     PlateModule,
     DashboardModule,
     NegotiationModule,

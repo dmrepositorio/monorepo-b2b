@@ -15,6 +15,7 @@ import { CustomerService } from './customer.service';
 import {
   CreateCustomerDto,
   SearchCustomersDto,
+  SellerCustomersDto,
   UpdateCustomerDto,
 } from './dto/customer.dto';
 
@@ -32,9 +33,15 @@ export class CustomerController {
   }
 
   @Get('seller/:codvend')
-  @ApiOperation({ summary: 'Clientes da carteira do vendedor.' })
-  async bySeller(@Param('codvend', ParseIntPipe) codvend: number) {
-    return this.customerService.findBySeller(codvend);
+  @ApiOperation({
+    summary:
+      'Clientes da carteira do vendedor. `limit` alto serve à carga offline.',
+  })
+  async bySeller(
+    @Param('codvend', ParseIntPipe) codvend: number,
+    @Query() query: SellerCustomersDto,
+  ) {
+    return this.customerService.findBySeller(codvend, query.limit);
   }
 
   @Get('cep/:cep')

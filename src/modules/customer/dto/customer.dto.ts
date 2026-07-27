@@ -18,6 +18,16 @@ export class SearchCustomersDto {
   search!: string;
 }
 
+export class SellerCustomersDto {
+  /** A carga do app pede a carteira inteira; a tela usa o padrão. */
+  @ApiPropertyOptional({ maximum: 5000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Limite inválido' })
+  @Min(1, { message: 'Limite inválido' })
+  limit?: number;
+}
+
 export class CreateCustomerDto {
   @ApiProperty({ maxLength: 100 })
   @IsString()

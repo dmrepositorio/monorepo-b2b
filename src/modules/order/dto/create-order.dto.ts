@@ -6,6 +6,8 @@ import {
   IsInt,
   IsNumber,
   IsOptional,
+  IsString,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -21,10 +23,16 @@ export class CreateOrderItemDto {
   @Min(0.01, { message: 'Quantidade deve ser maior que zero' })
   quantidade!: number;
 
+  /**
+   * Ignorado na gravação: quem define o preço é a tabela vigente do cliente no
+   * ERP (INFORMARPRECO 'False' — veja OrderService.create). Continua aceito no
+   * corpo para não quebrar o app, que manda o preço de referência da vitrine.
+   */
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({}, { message: 'Valor unitário inválido' })
   @Min(0, { message: 'Valor unitário inválido' })
-  valor_unitario!: number;
+  valor_unitario?: number;
 
   /**
    * Local de estoque de origem. Opcional: o app não tem como saber esse código
@@ -39,6 +47,42 @@ export class CreateOrderItemDto {
 }
 
 export class CreateOrderDto {
+  /**
+   * Identificador do rascunho, gerado no aparelho quando o pedido nasce.
+   *
+   * É a trava contra pedido duplicado: o app offline reenvia até ter resposta,
+   * e sem isso um timeout viraria dois pedidos no ERP. Opcional para não
+   * quebrar quem já chama sem ele, mas o app deve sempre mandar.
+   */
+  @IsOptional()
+  @IsString({ message: 'uuid inválido' })
+  @MaxLength(64, { message: 'uuid inválido' })
+  uuid?: string;
+
+  /**
+   * Versão do rascunho, incrementada pelo app a cada edição.
+   *
+   * É o que separa reenvio de rede (mesma revisão → devolve o pedido que já
+   * existe) de edição offline (revisão maior → refaz o pedido no ERP, que é a
+   * única via em que o ERP precifica).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Revisão inválida' })
+  @Min(0, { message: 'Revisão inválida' })
+  revisao?: number;
+
+  /**
+   * Quem montou o pedido. Vira `AD_ORIGEM` na TGFCAB:
+   * `'vendedor'` -> '1' (Ativa), `'empresa'` -> '2' (Passiva).
+   *
+   * Padrão 'vendedor' porque é o que os 799.700 pedidos da TOP 1000 usam — o
+   * B2B com a empresa comprando sozinha é que é o caso novo.
+   */
+  @IsOptional()
+  @IsIn(['vendedor', 'empresa'], { message: 'Origem inválida' })
+  origem?: 'vendedor' | 'empresa';
+
   @Type(() => Number)
   @IsInt({ message: 'Cliente inválido' })
   @Min(1, { message: 'Cliente inválido' })

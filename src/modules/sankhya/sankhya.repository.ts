@@ -50,6 +50,8 @@ export type Pedido = {
   codtipoper: number | null;
   codemp: number | null;
   codvend: number | null;
+  /// 'S' enquanto o pedido é rascunho vindo do app offline.
+  ad_offline: string | null;
 };
 
 export type PedidoItem = {
@@ -69,6 +71,70 @@ export type ProdutoEstoque = {
   referencia: string | null;
   codvol: string | null;
   disponivel: number;
+};
+
+export type ProdutoBusca = {
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  marca: string | null;
+  codvol: string | null;
+  agrupmin: number | null;
+  impoe_agrup: string | null;
+  disponivel: number | null;
+  preco: number | null;
+};
+
+export type ProdutoDetalhe = ProdutoBusca & {
+  compldesc: string | null;
+  ncm: string | null;
+  caracteristicas: string | null;
+  codgrupoprod: number | null;
+  descrgrupoprod: string | null;
+};
+
+/** Linha da carga de produtos. Preço é sempre o da tabela base (CODTAB 0). */
+export type ProdutoCarga = {
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  marca: string | null;
+  codvol: string | null;
+  agrupmin: number | null;
+  impoe_agrup: string | null;
+  preco_base: number | null;
+};
+
+export type EstoqueCarga = {
+  codprod: number;
+  codlocal: number;
+  estoque: number | null;
+  reservado: number | null;
+};
+
+export type TabelaPercentual = {
+  codtab: number;
+  percentual: number | null;
+};
+
+/** Uma faixa da tabela de frete: cidade + intervalo de valor da nota. */
+export type FreteFaixa = {
+  codcid: number;
+  vlrini: number | null;
+  vlrfin: number | null;
+  vlrfrete: number | null;
+  vlrminnf: number | null;
+};
+
+export type EstoqueLocal = {
+  codemp: number | null;
+  nomeempresa: string | null;
+  codlocal: number | null;
+  descrlocal: string | null;
+  estoque: number | null;
+  reservado: number | null;
+  disponivel: number | null;
+  dh_alteracao: string | null;
 };
 
 export type TabelaPreco = {
@@ -212,7 +278,12 @@ export class SankhyaRepository {
     );
   }
 
-  /** Clientes da carteira do vendedor. */
+  /**
+   * Clientes da carteira do vendedor.
+   *
+   * O limite padrão serve à tela; a carga do app pede a carteira inteira, que
+   * é o que faz o vendedor conseguir escolher cliente sem sinal.
+   */
   async findParceirosBySeller(codvend: number, limit = 50): Promise<Parceiro[]> {
     return this.sankhya.query<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
@@ -315,7 +386,8 @@ export class SankhyaRepository {
               c.CODPARC as codparc, p.NOMEPARC as nomeparc,
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
-              c.CODEMP as codemp, c.CODVEND as codvend
+              c.CODEMP as codemp, c.CODVEND as codvend,
+              c.AD_OFFLINE as ad_offline
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.CODVEND = ${sqlInt(codvend)} and c.TIPMOV = 'P'
@@ -335,7 +407,8 @@ export class SankhyaRepository {
               c.CODPARC as codparc, p.NOMEPARC as nomeparc,
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
-              c.CODEMP as codemp, c.CODVEND as codvend
+              c.CODEMP as codemp, c.CODVEND as codvend,
+              c.AD_OFFLINE as ad_offline
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
@@ -382,10 +455,370 @@ export class SankhyaRepository {
               c.CODPARC as codparc, p.NOMEPARC as nomeparc,
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
-              c.CODEMP as codemp, c.CODVEND as codvend
+              c.CODEMP as codemp, c.CODVEND as codvend,
+              c.AD_OFFLINE as ad_offline
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.NUNOTA = ${sqlInt(nunota)} and c.TIPMOV = 'P'`,
+    );
+  }
+
+  /**
+   * Uma página da carga de produtos.
+   *
+   * O `DbExplorerSP.executeQuery` devolve no máximo **5.000 linhas por
+   * chamada** — medido: pedindo 10.000 e 50.000 vieram 5.000 nas duas. Por
+   * isso a carga é paginada, e o cursor é o `CODPROD`, não `offset`: com
+   * offset o Oracle reordena e relê tudo a cada página, e o custo cresce.
+   *
+   * `desde` liga o modo delta: produto cujo cadastro mudou (`DTALTER`) **ou**
+   * cujo preço mudou (`TGFEXC.DHALTREG`). São os dois carimbos que existem —
+   * o preço vem do `SNK_PRECO`, mas quem muda é a linha do TGFEXC.
+   *
+   * `USOPROD = 'R'` (revenda) é o que o vendedor pode vender. O resto é
+   * consumo, brinde, imobilizado e afins. Medido em homologação, entre os
+   * ativos: R 166.962, C 4.614, I 213, S 210, B 186, e mais 53 em outros
+   * usos — o filtro tira 5.277 dos 172.239 ativos.
+   */
+  async syncProdutos(params: {
+    depoisDe?: number;
+    desde?: string;
+    limit?: number;
+  }): Promise<ProdutoCarga[]> {
+    const limit = Math.min(params.limit ?? 5000, 5000);
+
+    const filtros = [`p.ATIVO = 'S'`, `p.USOPROD = 'R'`];
+
+    if (params.depoisDe) {
+      filtros.push(`p.CODPROD > ${sqlInt(params.depoisDe)}`);
+    }
+
+    if (params.desde) {
+      const quando = sqlString(params.desde);
+      filtros.push(
+        `(p.DTALTER > to_date(${quando}, 'YYYY-MM-DD HH24:MI:SS')
+          or exists (select 1 from TGFEXC x
+                      where x.CODPROD = p.CODPROD
+                        and x.DHALTREG > to_date(${quando}, 'YYYY-MM-DD HH24:MI:SS')))`,
+      );
+    }
+
+    return this.sankhya.query<ProdutoCarga>(
+      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
+              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
+              SNK_PRECO(0, b.CODPROD) as preco_base
+         from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
+                      nvl(p.AGRUPMIN, 1) as AGRUPMIN,
+                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP
+                 from TGFPRO p
+                where ${filtros.join(' and ')}
+                order by p.CODPROD
+                fetch first ${sqlInt(limit)} rows only) b
+        order by b.CODPROD`,
+    );
+  }
+
+  /**
+   * Uma página do estoque.
+   *
+   * Sem filtro por data de propósito: o TGFEST não tem carimbo de alteração
+   * confiável (o `AD_DHALTEST` vem com data única no homologação). Como a
+   * varredura inteira custa ~9s — 186ms por página, medido —, sai mais barato
+   * rebuscar tudo do que manter um espelho só para saber o que mudou.
+   *
+   * Cursor composto porque a PK é (CODPROD, CODLOCAL): paginar só por CODPROD
+   * perderia locais quando um produto tem mais de um.
+   */
+  async syncEstoque(params: {
+    codemp: number;
+    depoisDeProd?: number;
+    depoisDeLocal?: number;
+    limit?: number;
+  }): Promise<EstoqueCarga[]> {
+    const limit = Math.min(params.limit ?? 5000, 5000);
+    const filtros = [`e.CODEMP = ${sqlInt(params.codemp)}`];
+
+    if (params.depoisDeProd) {
+      filtros.push(
+        `(e.CODPROD > ${sqlInt(params.depoisDeProd)}
+          or (e.CODPROD = ${sqlInt(params.depoisDeProd)}
+              and e.CODLOCAL > ${sqlInt(params.depoisDeLocal ?? 0)}))`,
+      );
+    }
+
+    return this.sankhya.query<EstoqueCarga>(
+      `select e.CODPROD as codprod, e.CODLOCAL as codlocal,
+              e.ESTOQUE as estoque, nvl(e.RESERVADO, 0) as reservado
+         from TGFEST e
+        where ${filtros.join(' and ')}
+        order by e.CODPROD, e.CODLOCAL
+        fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /**
+   * Percentual de cada tabela de preço vigente.
+   *
+   * É o que deixa a carga pequena. Medido: `SNK_PRECO(23, X) / SNK_PRECO(0, X)`
+   * dá 0,97 constante em todos os produtos testados, e a tabela 23 tem
+   * `PERCENTUAL = -3`. Ou seja, o preço do cliente é derivado:
+   *
+   *     preço = preço base (tabela 0) * (1 + PERCENTUAL/100)
+   *
+   * Assim a carga leva um preço por produto e ~50 percentuais, em vez de
+   * preço x produto x tabela.
+   *
+   * Tabela sem percentual não é derivável — vai com `percentual` nulo, e o app
+   * precisa tratar esses clientes buscando o preço online.
+   */
+  async syncTabelasPreco(): Promise<TabelaPercentual[]> {
+    return this.sankhya.query<TabelaPercentual>(
+      `select t.CODTAB as codtab, t.PERCENTUAL as percentual
+         from TGFTAB t
+        where t.DTVIGOR = (select max(t2.DTVIGOR) from TGFTAB t2
+                            where t2.CODTAB = t.CODTAB
+                              and t2.DTVIGOR <= sysdate)
+          and exists (select 1 from TGFPAR p
+                       where nvl(p.CODTAB, 0) = t.CODTAB
+                         and p.ATIVO = 'S' and p.CLIENTE = 'S')
+        order by t.CODTAB`,
+    );
+  }
+
+  /**
+   * Tabela de frete da frota própria, por cidade e faixa de valor do pedido.
+   *
+   * É o que o `FC_VLRFRETE_SOCIAL` consulta quando o transporte é da Social
+   * (`TIPTRANSP = 'S'`): a faixa vigente em que o valor da nota cai define o
+   * frete daquela cidade. Frete de transportadora terceira é outro caminho
+   * (`TGFRCF` por transportadora) e não entra aqui.
+   *
+   * Cabe inteira na carga: medido, 11 linhas em 5 cidades.
+   */
+  async syncFrete(): Promise<FreteFaixa[]> {
+    return this.sankhya.query<FreteFaixa>(
+      `select c.CODCID as codcid, c.VLRINI as vlrini, c.VLRFIN as vlrfin,
+              c.VLRFRETE as vlrfrete, t.VLRMINNF as vlrminnf
+         from AD_TABFRT t
+         join AD_TABFRTCID c on c.NUTAB = t.NUTAB
+        where t.DTVIGOR = (select max(t2.DTVIGOR) from AD_TABFRT t2
+                            where t2.NUTAB = t.NUTAB)
+        order by c.CODCID, c.VLRINI`,
+    );
+  }
+
+  /**
+   * `CODTAB` do cliente — entrada do `SNK_PRECO`.
+   *
+   * Sem cliente não há tabela; cai na 0 (genérica), que é o que 16.009 dos
+   * clientes ativos usam de qualquer forma.
+   */
+  async findCodtabDoCliente(codparc?: number): Promise<number> {
+    if (!codparc) return 0;
+
+    const linha = await this.sankhya.queryFirst<{ codtab: number | null }>(
+      `select nvl(CODTAB, 0) as codtab from TGFPAR
+        where CODPARC = ${sqlInt(codparc)}`,
+    );
+
+    return Number(linha?.codtab ?? 0);
+  }
+
+  /**
+   * Busca de produto para a aba de estoque.
+   *
+   * `SNK_PRECO` fica numa consulta EXTERNA, sobre o resultado já cortado: é
+   * function PL/SQL, e chamá-la dentro do filtro faria o Oracle avaliá-la
+   * produto a produto nos 172 mil ativos.
+   *
+   * O termo numérico tenta CODPROD primeiro — é como o vendedor procura quando
+   * sabe o código — e só cai na referência se não achar.
+   */
+  async searchProdutos(params: {
+    termo?: string;
+    codemp: number;
+    codtab: number;
+    depoisDe?: number;
+    limit?: number;
+  }): Promise<ProdutoBusca[]> {
+    const termo = params.termo?.trim() ?? '';
+    const limit = params.limit ?? 40;
+    const alvo = termo.toUpperCase();
+
+    // Sem termo é a vitrine: lista tudo, e a rolagem vai puxando pelo cursor.
+    if (termo.length === 0) {
+      return this.produtosPorFiltro('1 = 1', params, limit);
+    }
+
+    if (/^\d+$/.test(termo)) {
+      const porCodigo = await this.produtosPorFiltro(
+        `p.CODPROD = ${sqlInt(termo)}`,
+        params,
+        limit,
+      );
+      if (porCodigo.length > 0) return porCodigo;
+    }
+
+    // Referência exata antes do "contém": quem digita a referência inteira quer
+    // aquela peça, não as 300 que a contêm.
+    const exata = await this.produtosPorFiltro(
+      `trim(p.REFERENCIA) = ${sqlString(alvo)}`,
+      params,
+      limit,
+    );
+    if (exata.length > 0) return exata;
+
+    return this.produtosPorFiltro(
+      `(upper(p.DESCRPROD) like ${sqlString(`%${alvo}%`)}
+        or upper(trim(p.REFERENCIA)) like ${sqlString(`${alvo}%`)}
+        or upper(p.MARCA) like ${sqlString(`${alvo}%`)})`,
+      params,
+      limit,
+    );
+  }
+
+  /**
+   * Ordena e pagina por `CODPROD`, não por descrição: o cursor da rolagem
+   * infinita precisa de uma chave única e estável. Com `DESCRPROD` (que repete)
+   * a página seguinte pularia ou repetiria itens.
+   */
+  private async produtosPorFiltro(
+    condicao: string,
+    params: { codemp: number; codtab: number; depoisDe?: number },
+    limit: number,
+  ): Promise<ProdutoBusca[]> {
+    const cursor = params.depoisDe
+      ? `and p.CODPROD > ${sqlInt(params.depoisDe)}`
+      : '';
+
+    return this.sankhya.query<ProdutoBusca>(
+      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
+              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
+              b.DISPONIVEL as disponivel,
+              SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD) as preco
+         from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
+                      nvl(p.AGRUPMIN, 1) as AGRUPMIN,
+                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
+                      nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                             from TGFEST e
+                            where e.CODPROD = p.CODPROD
+                              and e.CODEMP = ${sqlInt(params.codemp)}), 0)
+                        as DISPONIVEL
+                 from TGFPRO p
+                where p.ATIVO = 'S' and p.USOPROD = 'R'
+                  and ${condicao} ${cursor}
+                order by p.CODPROD
+                fetch first ${sqlInt(limit)} rows only) b
+        order by b.CODPROD`,
+    );
+  }
+
+  /** Um produto, com o que a TGFPRO da Social realmente tem. */
+  async findProdutoDetalhe(
+    codprod: number,
+    codemp: number,
+    codtab: number,
+  ): Promise<ProdutoDetalhe | null> {
+    return this.sankhya.queryFirst<ProdutoDetalhe>(
+      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
+              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
+              b.DISPONIVEL as disponivel, b.COMPLDESC as compldesc,
+              b.NCM as ncm, b.CARACTERISTICAS as caracteristicas,
+              b.CODGRUPOPROD as codgrupoprod, b.DESCRGRUPOPROD as descrgrupoprod,
+              SNK_PRECO(${sqlInt(codtab)}, b.CODPROD) as preco
+         from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
+                      p.COMPLDESC, p.NCM, p.CARACTERISTICAS, p.CODGRUPOPROD,
+                      g.DESCRGRUPOPROD,
+                      nvl(p.AGRUPMIN, 1) as AGRUPMIN,
+                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
+                      nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                             from TGFEST e
+                            where e.CODPROD = p.CODPROD
+                              and e.CODEMP = ${sqlInt(codemp)}), 0) as DISPONIVEL
+                 from TGFPRO p
+                 left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
+                where p.CODPROD = ${sqlInt(codprod)}) b`,
+    );
+  }
+
+  /**
+   * Saldo por local e empresa.
+   *
+   * `AD_DHALTEST` é campo customizado da Social. No homologação está com a
+   * mesma data em todas as 214.924 linhas (marca da cópia da base), então não
+   * dá para afirmar que ele acompanha movimento de verdade — vai como
+   * informativo, não como base de sincronismo.
+   */
+  async findEstoquePorLocal(codprod: number): Promise<EstoqueLocal[]> {
+    return this.sankhya.query<EstoqueLocal>(
+      `select e.CODEMP as codemp, emp.NOMEFANTASIA as nomeempresa,
+              e.CODLOCAL as codlocal, l.DESCRLOCAL as descrlocal,
+              e.ESTOQUE as estoque, nvl(e.RESERVADO, 0) as reservado,
+              e.ESTOQUE - nvl(e.RESERVADO, 0) as disponivel,
+              to_char(e.AD_DHALTEST, 'DD/MM/YYYY HH24:MI:SS') as dh_alteracao
+         from TGFEST e
+         left join TSIEMP emp on emp.CODEMP = e.CODEMP
+         left join TGFLOC l on l.CODLOCAL = e.CODLOCAL
+        where e.CODPROD = ${sqlInt(codprod)}
+          and e.ESTOQUE - nvl(e.RESERVADO, 0) <> 0
+        order by e.ESTOQUE - nvl(e.RESERVADO, 0) desc`,
+    );
+  }
+
+  /**
+   * Item já gravado, com o preço que o ERP aplicou nele.
+   *
+   * Existe porque o `incluirAlterarItemNota` exige `VLRUNIT` e não aceita
+   * `INFORMARPRECO` — medido: sem preço ele recusa com "O campo 'Preço' deve
+   * ser informado.". Para mudar a quantidade, então, reaproveitamos o preço que
+   * o próprio ERP já definiu, em vez de recalcular por fora.
+   *
+   * Tentei deduzir a tabela vigente por `TGFEXC`/`TGFTAB` e cheguei a 130,4196
+   * onde o ERP tinha cobrado 126,507 — a regra de escolha de tabela é dele, e
+   * reproduzi-la por fora significaria vender por um preço que o ERP não
+   * reconhece.
+   */
+  async findItemNota(
+    nunota: number,
+    sequencia: number,
+  ): Promise<{ codprod: number; vlrunit: number | null } | null> {
+    return this.sankhya.queryFirst(
+      `select CODPROD as codprod, VLRUNIT as vlrunit
+         from TGFITE
+        where NUNOTA = ${sqlInt(nunota)}
+          and SEQUENCIA = ${sqlInt(sequencia)}`,
+    );
+  }
+
+  /**
+   * Rascunhos que já subiram para o ERP mas ainda não foram enviados.
+   *
+   * É o que devolve os pedidos do vendedor depois de ele reinstalar o app.
+   */
+  async findRascunhos(
+    filtro: { codvend?: number; codparc?: number },
+    limit?: number,
+  ): Promise<Pedido[]> {
+    const where = filtro.codparc
+      ? `c.CODPARC = ${sqlInt(filtro.codparc)}`
+      : `c.CODVEND = ${sqlInt(filtro.codvend ?? 0)}`;
+
+    return this.sankhya.query<Pedido>(
+      `select c.NUNOTA as nunota, c.NUMNOTA as numnota,
+              to_char(c.DTNEG, 'YYYY-MM-DD') as dtneg,
+              c.CODPARC as codparc, p.NOMEPARC as nomeparc,
+              c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
+              c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
+              c.CODEMP as codemp, c.CODVEND as codvend,
+              c.AD_OFFLINE as ad_offline
+         from TGFCAB c
+         left join TGFPAR p on p.CODPARC = c.CODPARC
+        where c.TIPMOV = 'P' and c.AD_OFFLINE = 'S' and ${where}
+        order by c.NUNOTA desc
+        fetch first ${sqlInt(limit ?? 50)} rows only`,
     );
   }
 
@@ -435,7 +868,7 @@ export class SankhyaRepository {
                     where e.CODPROD = p.CODPROD
                       and e.CODEMP = ${sqlInt(codemp)}), 0) as disponivel
          from TGFPRO p
-        where p.ATIVO = 'S' and (${condicoes})`,
+        where p.ATIVO = 'S' and p.USOPROD = 'R' and (${condicoes})`,
     );
   }
 
@@ -494,7 +927,7 @@ export class SankhyaRepository {
                     where e.CODPROD = p.CODPROD
                       and e.CODEMP = ${sqlInt(codemp)}), 0) as disponivel
          from TGFPRO p
-        where p.ATIVO = 'S' and (${qualquer})`,
+        where p.ATIVO = 'S' and p.USOPROD = 'R' and (${qualquer})`,
     );
   }
 
