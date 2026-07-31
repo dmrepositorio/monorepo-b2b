@@ -1,7 +1,11 @@
 node_modules/
 dist/
+apps/api/dist/
 .env
+apps/api/.env
 coverage/
 *.log
 .DS_Store
-CLAUDE.md
+.nx/cache
+.nx/workspace-data
+package-lock.json

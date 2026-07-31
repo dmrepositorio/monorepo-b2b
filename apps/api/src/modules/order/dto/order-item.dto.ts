@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsNumber, IsOptional, Min } from 'class-validator';
+import { IsInt, IsNumber, Min } from 'class-validator';
 
 /**
  * Nova quantidade de um item que já está no rascunho.

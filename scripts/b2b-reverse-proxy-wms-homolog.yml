@@ -1,0 +1,31 @@
+# Traefik file provider — b2b.socialdistribuidora.com.br
+# Cloudflare → wms-homolog (178.105.147.61) :443 (LE) → ubuntu-4gb-hel1-1 (95.216.159.146) :443
+# Copiar: /etc/dokploy/traefik/dynamic/b2b-api-social-distribuidora.yml
+http:
+  serversTransports:
+    b2b-api-hel1-transport:
+      insecureSkipVerify: true
+
+  routers:
+    b2b-api-social-router-https:
+      rule: Host(`b2b.socialdistribuidora.com.br`)
+      service: b2b-api-social-service
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: letsencrypt
+    b2b-api-social-router-http:
+      rule: Host(`b2b.socialdistribuidora.com.br`)
+      service: b2b-api-social-service
+      middlewares:
+        - redirect-to-https
+      entryPoints:
+        - web
+
+  services:
+    b2b-api-social-service:
+      loadBalancer:
+        serversTransport: b2b-api-hel1-transport
+        passHostHeader: true
+        servers:
+          - url: https://95.216.159.146:443

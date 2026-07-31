@@ -1,0 +1,44 @@
+name: b2b
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forca_vendas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forca_vendas}
+      POSTGRES_DB: ${POSTGRES_DB:-forca_vendas}
+    ports:
+      - "${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forca_vendas"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: apps/api/.env
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-forca_vendas}:${POSTGRES_PASSWORD:-forca_vendas}@postgres:5432/${POSTGRES_DB:-forca_vendas}"
+      NODE_ENV: production
+      PORT: 8000
+      RUN_MIGRATIONS_ON_BOOT: "false"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

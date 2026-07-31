@@ -1,6 +1,42 @@
-# api-b2b — NestJS (padrão WMS / Força de Vendas)
+# b2b-monorepo — API NestJS (padrão `wms-monorepo`)
 
-Template para uma API que conversa com o Flutter em `app-forca-vendas`.
+Monorepo **Nx + pnpm** da API B2B / Força de Vendas. O app Flutter continua em
+`forca-vendas/app-forca-vendas` (repo irmão).
+
+## Estrutura
+
+```
+apps/api/          # NestJS (porta 8000, prefixo /api)
+packages/          # libs compartilhadas (futuro)
+scripts/           # túnel Sankhya, proxy reverso, criar-admin
+docker/            # entrypoint produção
+docker-compose.yml # local: postgres + api
+docker-compose.dokploy.yml
+```
+
+## Rodando local
+
+```bash
+cd api-b2b   # repo GitHub: Social-Distribuidora/api-b2b
+cp apps/api/.env.example apps/api/.env
+pnpm install
+pnpm dev
+```
+
+Docker:
+
+```bash
+cp apps/api/.env.example apps/api/.env
+pnpm docker:up
+```
+
+## Deploy
+
+- **Dokploy:** compose `docker-compose.dokploy.yml` (porta **8000**)
+- **HTTPS público:** proxy reverso na `wms-homolog` → `./scripts/b2b-reverse-proxy-install.sh`
+- **Sankhya:** `./scripts/b2b-sankhya-mac-tunnel.sh -d` (VPN + Mac)
+
+---
 
 ## Como autentica
 
@@ -48,8 +84,8 @@ A conta é sempre local (`users`); o `user_integrations` faz a ponte com o ERP.
 do fluxo de conta. Aplique uma vez:
 
 ```bash
-psql "$DATABASE_URL" -f prisma/migrations/manual/001_add_b2b_account_columns.sql
-npx prisma generate
+psql "$DATABASE_URL" -f apps/api/prisma/migrations/manual/001_add_b2b_account_columns.sql
+pnpm nx run api:prisma-generate
 ```
 
 > As views `vw_js_app_*` da API antiga **não existem** no Sankhya da Social
@@ -76,13 +112,13 @@ Erro:
 }
 ```
 
-## Rodando local
+## Rodando local (legado npm — use pnpm acima)
 
 ```bash
-cd api-b2b
+cd apps/api
 cp .env.example .env
-npm install
-npm run start:dev
+pnpm install   # na raiz do monorepo
+pnpm dev
 ```
 
 Depois:
