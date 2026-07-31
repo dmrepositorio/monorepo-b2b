@@ -2,14 +2,20 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LoginBodyDto, LoginQueryDto, LoginType } from './dto/login.dto';
+import {
+  Autenticado,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
 
 @ApiTags('auth')
 @Controller('gateway')
@@ -37,5 +43,20 @@ export class AuthController {
       throw new BadRequestException({ cgc_cpf: ['O CNPJ é obrigatório'] });
     }
     return this.authService.loginCompany(body.cgc_cpf.trim(), body.password);
+  }
+
+  /**
+   * O que a sessão atual pode.
+   *
+   * O login já devolve a mesma lista; esta rota existe para o app reconferir
+   * sem pedir a senha de novo — permissão muda no painel a qualquer momento,
+   * e o token dura 30 dias.
+   */
+  @Get('me')
+  @Autenticado()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Sessão atual e as permissões dela.' })
+  me(@UsuarioLogado() usuario: Sessao) {
+    return usuario;
   }
 }

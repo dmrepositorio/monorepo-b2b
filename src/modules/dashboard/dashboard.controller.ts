@@ -3,6 +3,8 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, Min } from 'class-validator';
 import { DashboardService } from './dashboard.service';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 class MetaDto {
   @Type(() => Number)
@@ -19,6 +21,7 @@ class CompanyDto {
 }
 
 @ApiTags('dashboard')
+@RequirePermission(PERMISSOES.DASHBOARD_VER)
 @Controller('dashboard')
 export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}

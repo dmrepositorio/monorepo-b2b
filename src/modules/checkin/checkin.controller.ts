@@ -18,6 +18,8 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator';
 import { CheckinService } from './checkin.service';
 import { CheckinFotoService } from './checkin-foto.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 class ListCheckinsDto {
   @IsOptional()
@@ -43,6 +45,7 @@ export class CheckinController {
   ) {}
 
   @Post()
+  @RequirePermission(PERMISSOES.CHECKIN_REGISTRAR)
   // 200 e não o 201 padrão do Nest: o RestClient do app trata qualquer outro
   // código como erro, e o check-in gravava mas aparecia como falha na tela.
   @HttpCode(HttpStatus.OK)
@@ -63,6 +66,7 @@ export class CheckinController {
   }
 
   @Get('seller/:codvend/fotos')
+  @RequirePermission(PERMISSOES.CHECKIN_VER)
   @ApiOperation({
     summary: 'Fotos de fachada do vendedor, com link e metadados.',
   })
@@ -74,6 +78,7 @@ export class CheckinController {
   }
 
   @Get('seller/:codvend')
+  @RequirePermission(PERMISSOES.CHECKIN_VER)
   @ApiOperation({ summary: 'Histórico de check-ins do vendedor.' })
   async doVendedor(
     @Param('codvend', ParseIntPipe) codvend: number,
@@ -83,6 +88,7 @@ export class CheckinController {
   }
 
   @Get('seller/:codvend/ultimos')
+  @RequirePermission(PERMISSOES.CHECKIN_VER)
   @ApiOperation({
     summary: 'Último check-in de cada cliente da carteira, para a lista.',
   })

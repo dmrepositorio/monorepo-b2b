@@ -10,6 +10,8 @@ import {
   Min,
 } from 'class-validator';
 import { CatalogService } from './catalog.service';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 class PartsByVehicleDto {
   @IsString()
@@ -39,6 +41,7 @@ class PartsByVehicleDto {
 }
 
 @ApiTags('catalog')
+@RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('catalog')
 export class CatalogController {
   constructor(private readonly catalogService: CatalogService) {}

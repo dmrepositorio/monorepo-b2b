@@ -18,12 +18,15 @@ import {
   SellerCustomersDto,
   UpdateCustomerDto,
 } from './dto/customer.dto';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 @ApiTags('customers')
 @Controller('customers')
 export class CustomerController {
   constructor(private readonly customerService: CustomerService) {}
 
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get()
   @ApiOperation({
     summary: 'Busca clientes por código, CNPJ/CPF ou razão social.',
@@ -32,6 +35,7 @@ export class CustomerController {
     return this.customerService.search(query.search);
   }
 
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get('seller/:codvend')
   @ApiOperation({
     summary:
@@ -44,6 +48,7 @@ export class CustomerController {
     return this.customerService.findBySeller(codvend, query.limit);
   }
 
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get('cep/:cep')
   @ApiOperation({
     summary: 'Resolve o CEP nas chaves de endereço do ERP.',
@@ -55,6 +60,7 @@ export class CustomerController {
   }
 
   // Depois de cep/ e seller/, que são rotas de dois segmentos.
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get(':codparc')
   @ApiOperation({ summary: 'Um cliente pelo código.' })
   async findByCode(@Param('codparc', ParseIntPipe) codparc: number) {
@@ -62,6 +68,7 @@ export class CustomerController {
   }
 
   // 200 em vez do 201 padrão do Nest: o app trata != 200 como erro.
+  @RequirePermission(PERMISSOES.CLIENTES_EDITAR)
   @Post()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cadastra um cliente no ERP.' })
@@ -69,6 +76,7 @@ export class CustomerController {
     return this.customerService.create(dto);
   }
 
+  @RequirePermission(PERMISSOES.CLIENTES_EDITAR)
   @Put(':codparc')
   @ApiOperation({
     summary: 'Altera contato e endereço do cliente.',

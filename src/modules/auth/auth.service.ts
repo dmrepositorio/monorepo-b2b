@@ -5,10 +5,12 @@ import { SankhyaService } from '../sankhya/sankhya.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from './user-payload.builder';
 import { onlyDigits } from '../../common/utils/documento.util';
+import { TokenService } from '../../common/auth/token.service';
+import type { Perfil } from '../admin/permissions.catalog';
 
 type LoginResult =
   | { autorizado: false; motivo: string }
-  | { autorizado: true; usuario: Record<string, any> };
+  | { autorizado: true; token: string; usuario: Record<string, any> };
 
 @Injectable()
 export class AuthService {
@@ -17,7 +19,30 @@ export class AuthService {
     private readonly sankhya: SankhyaService,
     private readonly sankhyaRepo: SankhyaRepository,
     private readonly payload: UserPayloadBuilder,
+    private readonly tokens: TokenService,
   ) {}
+
+  /**
+   * Token da sessão e a lista do que a conta pode ver.
+   *
+   * As permissões vão junto na resposta para o app montar o menu sem uma
+   * segunda chamada; quem realmente bloqueia é o guard, que relê o banco a
+   * cada requisição.
+   */
+  private async abrirSessao(userId: bigint, codvend: number | null) {
+    const conta = await this.prisma.users.findUnique({
+      where: { id: userId },
+      select: { role: true, permissions: { select: { permission: true } } },
+    });
+
+    const perfil = (conta?.role ?? 'vendedor') as Perfil;
+
+    return {
+      token: this.tokens.assinar({ sub: Number(userId), perfil, codvend }),
+      perfil,
+      permissoes: conta?.permissions.map((p) => p.permission) ?? [],
+    };
+  }
 
   /**
    * Login do vendedor.
@@ -76,7 +101,20 @@ export class AuthService {
       emailFallback: integration.users?.email ?? null,
     });
 
-    return { autorizado: true, usuario };
+    const sessao = await this.abrirSessao(
+      integration.user_id,
+      integration.seller_code ?? null,
+    );
+
+    return {
+      autorizado: true,
+      token: sessao.token,
+      usuario: {
+        ...usuario,
+        perfil_acesso: sessao.perfil,
+        permissoes: sessao.permissoes,
+      },
+    };
   }
 
   /**
@@ -171,6 +209,16 @@ export class AuthService {
     usuario.email = parceiro?.email ?? user.email;
     usuario.customer = this.payload.formatCustomer(parceiro);
 
-    return { autorizado: true, usuario };
+    const sessao = await this.abrirSessao(integration.user_id, codvend);
+
+    return {
+      autorizado: true,
+      token: sessao.token,
+      usuario: {
+        ...usuario,
+        perfil_acesso: sessao.perfil,
+        permissoes: sessao.permissoes,
+      },
+    };
   }
 }

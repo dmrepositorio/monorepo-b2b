@@ -17,6 +17,8 @@ import {
   MinLength,
 } from 'class-validator';
 import { ProductService } from './product.service';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 class SearchProductsDto {
   /** Código, referência, descrição ou marca. Ausente = vitrine completa. */
@@ -67,6 +69,7 @@ class ProductDetailDto {
 }
 
 @ApiTags('products')
+@RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('products')
 export class ProductController {
   constructor(private readonly productService: ProductService) {}

@@ -31,7 +31,31 @@ model users {
   reset_password          Boolean   @default(false)
   released                Boolean   @default(true)
 
+  /// admin | gestor | vendedor | empresa. Dá o conjunto padrão de permissões
+  /// na criação e libera tudo para o admin; o resto vem de [user_permissions].
+  role String @default("vendedor") @db.VarChar(20)
+
   user_integrations user_integrations[]
+  permissions       user_permissions[]
+
+  @@index([role], map: "users_role_index")
+}
+
+/// O que a conta pode ver no app. Lista branca: sem linha, sem acesso.
+///
+/// `permission` é chave do catálogo em `admin/permissions.catalog.ts`, não FK —
+/// o catálogo acompanha as telas do app, então guardá-lo também no banco daria
+/// duas fontes de verdade.
+model user_permissions {
+  id         BigInt   @id @default(autoincrement())
+  user_id    BigInt
+  permission String   @db.VarChar(60)
+  created_at DateTime @default(now()) @db.Timestamp(0)
+
+  users users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, permission], map: "user_permissions_user_id_permission_unique")
+  @@index([user_id], map: "user_permissions_user_id_index")
 }
 
 /// Agenda de visitas do vendedor.
@@ -144,6 +168,59 @@ model checkin_foto {
 
   @@index([codparc], map: "checkin_foto_codparc_index")
   @@index([sha256], map: "checkin_foto_sha256_index")
+}
+
+/// Cadastro de cliente levantado em visita — o formulário que até agora era um
+/// Google Forms.
+///
+/// Fica só aqui, e não no ERP: é ficha de levantamento, não cadastro de
+/// parceiro. Boa parte nem vira cliente, e o Sankhya não tem tabela para isso.
+///
+/// `seller_code`/`seller_name` saem da sessão, não do formulário. O original
+/// perguntava "Promotor" e "Consultor direcionado" porque uma pessoa preenchia
+/// e direcionava para outra; aqui os dois são o vendedor logado.
+model visit_registrations {
+  id                     BigInt   @id @default(autoincrement())
+  seller_code            Int
+  seller_name            String   @db.VarChar(120)
+  codigo_cliente         String   @db.VarChar(30)
+  regiao                 String   @db.VarChar(40)
+  cidade                 String   @db.VarChar(80)
+  /// Só dígitos. A máscara é da tela.
+  cnpj                   String   @db.VarChar(14)
+  telefone_fixo          String   @db.VarChar(20)
+  celular                String   @db.VarChar(20)
+  email                  String   @db.VarChar(120)
+  responsavel_financeiro String   @db.VarChar(120)
+  /// novo | inativo | ativo
+  tipo_cadastro          String   @db.VarChar(10)
+  /// "Contrato Social/ Req. Empresarial".
+  contrato_social        Boolean
+  observacoes            String   @db.VarChar(1000)
+  created_at             DateTime @default(now()) @db.Timestamp(0)
+  updated_at             DateTime @default(now()) @db.Timestamp(0)
+
+  fotos visit_registration_fotos[]
+
+  @@index([seller_code, created_at], map: "visit_registrations_seller_code_created_at_index")
+  @@index([cnpj], map: "visit_registrations_cnpj_index")
+}
+
+/// Fotos da fachada/interior da ficha. Até 10 por cadastro.
+///
+/// Só o ponteiro para o MinIO. Sem os metadados de antifraude do
+/// [checkin_foto]: lá a foto é prova de presença, aqui é ilustração.
+model visit_registration_fotos {
+  id              BigInt   @id @default(autoincrement())
+  registration_id BigInt
+  object_key      String   @db.VarChar(255)
+  mime            String   @db.VarChar(60)
+  bytes           Int
+  created_at      DateTime @default(now()) @db.Timestamp(0)
+
+  registration visit_registrations @relation(fields: [registration_id], references: [id], onDelete: Cascade)
+
+  @@index([registration_id], map: "visit_registration_fotos_registration_id_index")
 }
 
 /// Vínculo conta local <-> Sankhya.

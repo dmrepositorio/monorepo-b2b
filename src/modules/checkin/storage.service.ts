@@ -1,9 +1,32 @@
 import {
+  Inject,
   Injectable,
   InternalServerErrorException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Client } from 'minio';
+
+/**
+ * Bucket e credencial que este StorageService usa. O que não for informado cai
+ * nos `MINIO_*` padrão.
+ *
+ * É por módulo: o módulo que quer bucket próprio declara o token junto do
+ * StorageService, e a instância dele nasce apontada para lá. Serve para não
+ * jogar tudo num bucket só — foto de check-in é prova de visita e foto de
+ * cadastro é material comercial, com retenção e acesso diferentes.
+ *
+ * A credencial vem junto do bucket porque no MinIO cada bucket tem a sua: a
+ * service account de um não enxerga o outro. Bucket sem a credencial dele
+ * autentica e leva "Access Denied" no primeiro upload.
+ */
+export const STORAGE_OPTIONS = 'STORAGE_OPTIONS';
+
+export type StorageOptions = {
+  bucket?: string;
+  accessKey?: string;
+  secretKey?: string;
+};
 
 /**
  * MinIO — guarda a foto da fachada do check-in.
@@ -22,9 +45,12 @@ export class StorageService {
   /** O bucket só é conferido uma vez por processo. */
   private bucketPronto: Promise<void> | null = null;
 
-  constructor() {
+  constructor(@Optional() @Inject(STORAGE_OPTIONS) options?: StorageOptions) {
     const endPoint = process.env.MINIO_ENDPOINT?.trim();
-    this.bucket = process.env.MINIO_BUCKET?.trim() || 'checkin-fachada';
+    this.bucket =
+      options?.bucket?.trim() ||
+      process.env.MINIO_BUCKET?.trim() ||
+      'checkin-fachada';
 
     if (!endPoint) {
       this.logger.warn(
@@ -38,8 +64,8 @@ export class StorageService {
       endPoint,
       port: Number(process.env.MINIO_PORT ?? 9000),
       useSSL: process.env.MINIO_USE_SSL === 'true',
-      accessKey: process.env.MINIO_ACCESS_KEY ?? '',
-      secretKey: process.env.MINIO_SECRET_KEY ?? '',
+      accessKey: options?.accessKey?.trim() || process.env.MINIO_ACCESS_KEY || '',
+      secretKey: options?.secretKey?.trim() || process.env.MINIO_SECRET_KEY || '',
     });
   }
 

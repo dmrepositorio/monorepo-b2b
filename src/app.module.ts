@@ -3,6 +3,8 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ApiKeyGuard } from './common/guards/api-key.guard';
+import { SessionGuard } from './common/auth/session.guard';
+import { SessionModule } from './common/auth/session.module';
 import { HealthModule } from './modules/health/health.module';
 import { DemoModule } from './modules/demo/demo.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -21,6 +23,8 @@ import { CheckinModule } from './modules/checkin/checkin.module';
 import { PlateModule } from './modules/plate/plate.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { NegotiationModule } from './modules/negotiation/negotiation.module';
+import { VisitRegistrationModule } from './modules/visit-registration/visit-registration.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
@@ -29,6 +33,7 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
     // As rotas sensíveis apertam isso com @Throttle.
     ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
     PrismaModule,
+    SessionModule,
     SankhyaModule,
     MailModule,
     HealthModule,
@@ -38,6 +43,7 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
     CustomerModule,
     PriceTableModule,
     VisitModule,
+    VisitRegistrationModule,
     OrderModule,
     CatalogModule,
     ProductModule,
@@ -46,6 +52,7 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
     PlateModule,
     DashboardModule,
     NegotiationModule,
+    AdminModule,
   ],
   providers: [
     {
@@ -55,6 +62,12 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    // Depois da API key: primeiro "este cliente pode falar com a API", só
+    // então "esta pessoa pode ver esta tela".
+    {
+      provide: APP_GUARD,
+      useClass: SessionGuard,
     },
   ],
 })

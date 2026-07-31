@@ -1,8 +1,11 @@
 import { Controller, Get, Param } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PlateService } from './plate.service';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 @ApiTags('plate')
+@RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('plate')
 export class PlateController {
   constructor(private readonly plateService: PlateService) {}

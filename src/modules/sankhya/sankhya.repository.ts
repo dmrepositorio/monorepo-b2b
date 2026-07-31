@@ -715,6 +715,59 @@ export class SankhyaRepository {
   }
 
   /**
+   * Check-ins para o painel de admin: de todos os vendedores, com filtro.
+   *
+   * Separada da `findCheckins` porque ali o CODVEND é obrigatório — é a tela
+   * do vendedor olhando o próprio histórico. Aqui ele é opcional, e sem ele a
+   * consulta varre a tabela inteira; por isso o período e o teto existem.
+   *
+   * Traz o nome do vendedor junto: no painel a coluna é "quem visitou", e
+   * resolver 200 códigos em outra consulta seria ida e volta à toa.
+   */
+  async findCheckinsAdmin(params: {
+    codvend?: number;
+    de?: string;
+    ate?: string;
+    limit?: number;
+  }): Promise<(Checkin & { nomevend?: string | null })[]> {
+    const limit = Math.min(params.limit ?? 200, 1000);
+    const filtros: string[] = [];
+
+    if (params.codvend) {
+      filtros.push(`c.CODVEND = ${sqlInt(params.codvend)}`);
+    }
+
+    // DHCHK é DATE no Oracle; o painel manda AAAA-MM-DD. O `ate` vai com a
+    // hora cheia senão o próprio dia escolhido ficaria de fora.
+    if (params.de) {
+      filtros.push(
+        `c.DHCHK >= to_date(${sqlString(params.de)}, 'YYYY-MM-DD')`,
+      );
+    }
+
+    if (params.ate) {
+      filtros.push(
+        `c.DHCHK < to_date(${sqlString(params.ate)}, 'YYYY-MM-DD') + 1`,
+      );
+    }
+
+    const onde = filtros.length ? `where ${filtros.join(' and ')}` : '';
+
+    return this.sankhya.query<Checkin & { nomevend?: string | null }>(
+      `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
+              c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
+              c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
+              c.DISTANCIA as distancia, c.JUSTIF as justif,
+              p.NOMEPARC as nomeparc, v.APELIDO as nomevend
+         from AD_CHECKINVIDYA c
+         left join TGFPAR p on p.CODPARC = c.CODPARC
+         left join TGFVEN v on v.CODVEND = c.CODVEND
+        ${onde}
+        order by c.DHCHK desc fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /**
    * Próximo CODCHK.
    *
    * A tabela não tem sequence nem trigger — conferido em ALL_SEQUENCES e

@@ -18,6 +18,8 @@ import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { OrderService } from './order.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 class ListOrdersDto {
   /** Um dos dois: pedidos do vendedor ou pedidos da empresa (B2B). */
@@ -52,6 +54,7 @@ class ListOrdersDto {
 export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
+  @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get()
   @ApiOperation({ summary: 'Pedidos do vendedor (TGFCAB, TIPMOV=P).' })
   async list(@Query() query: ListOrdersDto) {
@@ -77,6 +80,7 @@ export class OrderController {
     return this.orderService.findBySeller(query.seller_id!, query.limit);
   }
 
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Post()
   // 200 e não o 201 padrão do Nest: o RestClient do app trata qualquer outro
   // código como erro. Com 201 o pedido entrava no ERP e a tela acusava falha,
@@ -87,12 +91,14 @@ export class OrderController {
     return this.orderService.create(body);
   }
 
+  @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get(':nunota')
   @ApiOperation({ summary: 'Um pedido com seus itens.' })
   async findOne(@Param('nunota', ParseIntPipe) nunota: number) {
     return this.orderService.findByNunota(nunota);
   }
 
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Patch(':nunota/itens')
   @ApiOperation({
     summary:
@@ -105,6 +111,7 @@ export class OrderController {
     return this.orderService.alterarQuantidade(nunota, body);
   }
 
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Delete(':nunota/itens/:sequencia')
   @ApiOperation({ summary: 'Remove item do rascunho.' })
   async removerItem(
@@ -114,12 +121,14 @@ export class OrderController {
     return this.orderService.removerItem(nunota, sequencia);
   }
 
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Delete(':nunota')
   @ApiOperation({ summary: 'Descarta o rascunho. Recusa pedido já enviado.' })
   async descartar(@Param('nunota', ParseIntPipe) nunota: number) {
     return this.orderService.descartar(nunota);
   }
 
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Post(':nunota/confirmar')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Envia de verdade: confirma a nota no ERP.' })

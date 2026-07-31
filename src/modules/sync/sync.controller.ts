@@ -3,6 +3,8 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { SyncService } from './sync.service';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 class SyncProdutosDto {
   /** Último `codprod` recebido. Ausente começa do início. */
@@ -64,6 +66,7 @@ class SyncEstoqueDto {
  * `proximo` da resposta anterior até vir nulo.
  */
 @ApiTags('sync')
+@RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('sync')
 export class SyncController {
   constructor(private readonly syncService: SyncService) {}

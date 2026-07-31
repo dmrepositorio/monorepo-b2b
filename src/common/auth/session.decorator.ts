@@ -1,0 +1,34 @@
+import { SetMetadata, createParamDecorator, ExecutionContext } from '@nestjs/common';
+import type { Request } from 'express';
+import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog';
+
+export const PERMISSOES_KEY = 'permissoesExigidas';
+export const AUTENTICADO_KEY = 'exigeSessao';
+
+/**
+ * A rota só responde para quem tem a permissão.
+ *
+ * Exige sessão junto: sem saber quem está chamando não há o que conferir. Mais
+ * de uma chave = precisa de todas.
+ */
+export const RequirePermission = (...permissoes: Permissao[]) =>
+  SetMetadata(PERMISSOES_KEY, permissoes);
+
+/** Exige sessão válida, sem cobrar permissão específica. */
+export const Autenticado = () => SetMetadata(AUTENTICADO_KEY, true);
+
+/** Quem está logado, já com as permissões carregadas do banco. */
+export type Sessao = {
+  id: number;
+  nome: string;
+  email: string;
+  perfil: Perfil;
+  /** CODVEND do vínculo de vendedor; nulo para empresa e admin sem vínculo. */
+  codvend: number | null;
+  permissoes: Permissao[];
+};
+
+export const UsuarioLogado = createParamDecorator(
+  (_dados: unknown, ctx: ExecutionContext): Sessao =>
+    (ctx.switchToHttp().getRequest<Request>() as any).usuario,
+);

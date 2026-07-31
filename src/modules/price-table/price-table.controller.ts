@@ -1,8 +1,11 @@
 import { Controller, Get, Param, ParseIntPipe } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PriceTableService } from './price-table.service';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 @ApiTags('tables')
+@RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('tables/price')
 export class PriceTableController {
   constructor(private readonly priceTableService: PriceTableService) {}
