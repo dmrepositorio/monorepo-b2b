@@ -111,18 +111,28 @@ export class HttpExceptionFilter implements ExceptionFilter {
         error: typeof error === 'string' ? error : 'Recurso não encontrado',
       };
     } else {
+      // Só sai para o cliente a mensagem que nós mesmos escrevemos, via
+      // HttpException. Erro que vem de fora (Prisma, TypeError) vira "Erro
+      // interno": o dump do Prisma leva junto a query, o caminho do arquivo no
+      // servidor e a mensagem crua do Postgres. O detalhe fica no log, achável
+      // pelo mesmo trace_id que o app recebe.
+      const mensagemNossa =
+        exception instanceof HttpException && typeof error === 'string';
+
       payload = {
         status: 'exception',
         trace_id: traceId,
         show: false,
-        error: typeof error === 'string' ? error : 'Erro interno',
+        error: mensagemNossa ? error : 'Erro interno',
       };
     }
 
     if (statusCode >= 500) {
+      // `exception`, não `error`: este último já é só a mensagem extraída, e
+      // string nunca tem `.stack` — o log ficava sem nenhum detalhe do erro.
       this.logger.error(
         `${req.method} ${req.originalUrl} -> ${statusCode} trace=${traceId}`,
-        error instanceof Error ? error.stack : undefined,
+        exception instanceof Error ? exception.stack : String(exception),
       );
     }
 
