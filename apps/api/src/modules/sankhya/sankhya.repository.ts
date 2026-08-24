@@ -1249,4 +1249,34 @@ export class SankhyaRepository {
         group by v.CODVEND, v.DATAMOV`,
     );
   }
+
+  /**
+   * Clientes da carteira sem check-in recente — alimenta "Checkups pendentes".
+   */
+  async findCheckupsPendentes(
+    codvend: number,
+    dias = 30,
+    limit = 10,
+  ): Promise<
+    {
+      codparc: number;
+      nomeparc: string | null;
+      ultimo_checkin: string | null;
+    }[]
+  > {
+    return this.sankhya.query(
+      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
+              max(c.DHCHK) as ultimo_checkin
+         from TGFPAR p
+         left join AD_CHECKINVIDYA c
+           on c.CODPARC = p.CODPARC and c.CODVEND = p.CODVEND
+        where p.CODVEND = ${sqlInt(codvend)}
+          and p.CLIENTE = 'S' and p.ATIVO = 'S'
+        group by p.CODPARC, p.NOMEPARC
+       having max(c.DHCHK) is null
+           or max(c.DHCHK) < trunc(sysdate) - ${sqlInt(dias)}
+        order by max(c.DHCHK) nulls first
+        fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
 }

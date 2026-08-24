@@ -48,9 +48,32 @@ services:
       CATALOG_API_KEY: ${CATALOG_API_KEY:-}
       APIBRASIL_URL: ${APIBRASIL_URL:-}
       APIBRASIL_TOKEN: ${APIBRASIL_TOKEN:-}
-      RUN_MIGRATIONS_ON_BOOT: ${RUN_MIGRATIONS_ON_BOOT:-true}
+      RUN_MIGRATIONS_ON_BOOT: ${RUN_MIGRATIONS_ON_BOOT:-false}
     ports:
       - "8000:8000"
+    networks:
+      - dokploy-network
+    labels:
+      - traefik.enable=false
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        VITE_API_KEY: ${API_KEY:?Defina API_KEY}
+        VITE_API_URL: ${VITE_API_URL:-https://api-b2b.socialdistribuidora.com.br/api}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8081:80"
     networks:
       - dokploy-network
     labels:

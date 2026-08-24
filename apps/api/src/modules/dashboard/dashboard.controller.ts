@@ -37,4 +37,13 @@ export class DashboardController {
   async goal(@Query() query: MetaDto) {
     return this.dashboardService.metaDoMes(query.seller_id);
   }
+
+  @Get('seller')
+  @ApiOperation({
+    summary:
+      'Home do vendedor: meta, visitas agendadas, checkups e follow-ups.',
+  })
+  async seller(@Query() query: MetaDto) {
+    return this.dashboardService.resumoVendedor(query.seller_id);
+  }
 }

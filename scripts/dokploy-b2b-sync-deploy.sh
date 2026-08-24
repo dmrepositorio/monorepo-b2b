@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# Deploy monorepo B2B (Nx: NestJS api + Vite web) → Dokploy hel1
+#
+# Padrão wms-monorepo/scripts/dokploy-wms-sync-deploy.sh — rsync + compose no host.
+#
+# Uso:
+#   ./scripts/dokploy-b2b-sync-deploy.sh
+#
+# Pré-requisitos:
+#   - SSH ubuntu-4gb-hel1-1 (~/.ssh/dokploy_social_hel1)
+#   - Túnel infra-tunnel-wms ativo (Postgres 15432, Redis, MinIO)
+#   - Túnel Sankhya Mac (opcional): ./scripts/b2b-sankhya-mac-tunnel.sh -d
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SSH_KEY="${DOKPLOY_B2B_SSH_KEY:-$HOME/.ssh/dokploy_social_hel1}"
+SSH_OPTS=()
+RSYNC_SSH=(ssh)
+if [[ -f "${SSH_KEY}" ]]; then
+  SSH_OPTS=(-i "${SSH_KEY}")
+  RSYNC_SSH=(ssh -i "${SSH_KEY}")
+fi
+HOST="${DOKPLOY_B2B_SSH_HOST:-ubuntu-4gb-hel1-1}"
+REMOTE_CODE="${DOKPLOY_B2B_COMPOSE_DIR:-/etc/dokploy/compose/b2b-api-ic0ha1/code}"
+COMPOSE_PROJECT="${DOKPLOY_B2B_COMPOSE_PROJECT:-b2b-api-ic0ha1}"
+STAMP="$(date +%Y%m%d%H%M%S)"
+
+echo "==> Snapshot remoto (compose + .env)"
+ssh "${SSH_OPTS[@]}" "${HOST}" "
+  mkdir -p '${REMOTE_CODE}'
+  for f in docker-compose.yml .env; do
+    test -f '${REMOTE_CODE}/'\$f && cp -a '${REMOTE_CODE}/'\$f '${REMOTE_CODE}/'\$f.bak-${STAMP} || true
+  done
+  docker ps -a --format '{{.Names}} {{.Image}}' | grep -i b2b || true
+"
+
+echo "==> Rsync monorepo → ${HOST}:${REMOTE_CODE}"
+rsync -az --delete -e "${RSYNC_SSH[*]}" \
+  --exclude node_modules \
+  --exclude dist \
+  --exclude .nx \
+  --exclude coverage \
+  --exclude .git \
+  --exclude '*.log' \
+  --exclude apps/api/.env \
+  "${ROOT}/" "${HOST}:${REMOTE_CODE}/"
+
+echo "==> Lendo env remoto (.env atual; container só como fallback)"
+REMOTE_ENV="$(ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "cat '${REMOTE_CODE}/.env' 2>/dev/null || true")"
+CONTAINER_ENV="$(ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "docker inspect b2b-api-ic0ha1-api-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null || true")"
+# Container por último: após um deploy ruim ele pode ter SANKHYA_* vazio e
+# não pode sobrescrever o .env remoto que ainda tem as credenciais certas.
+MERGED_ENV="$(printf '%s\n%s' "${REMOTE_ENV}" "${CONTAINER_ENV}")"
+
+get_env() {
+  local key="$1"
+  printf '%s\n' "${MERGED_ENV}" | awk -F= -v k="${key}" '$1==k {print substr($0,index($0,"=")+1); exit}'
+}
+
+parse_db_pass() {
+  local url="$1"
+  printf '%s' "${url}" | sed -n 's|^postgresql://[^:]*:\([^@]*\)@.*|\1|p'
+}
+
+API_KEY="${B2B_API_KEY:-$(get_env API_KEY)}"
+DATABASE_URL="${B2B_DATABASE_URL:-$(get_env DATABASE_URL)}"
+DB_PASS="${B2B_DB_PASSWORD:-$(get_env DB_PASSWORD)}"
+DB_USER="${B2B_DB_USER:-$(get_env DB_USERNAME)}"
+DB_NAME="${B2B_DB_NAME:-$(get_env DB_DATABASE)}"
+SANKHYA_URL="${B2B_SANKHYA_URL:-$(get_env API_SANKHYA_URL)}"
+SANKHYA_USER="${B2B_SANKHYA_USER:-$(get_env SANKHYA_USERNAME)}"
+SANKHYA_PASS="${B2B_SANKHYA_PASSWORD:-$(get_env SANKHYA_PASSWORD)}"
+MINIO_HOST="${B2B_MINIO_ENDPOINT:-$(get_env MINIO_ENDPOINT)}"
+[[ -z "${MINIO_HOST}" ]] && MINIO_HOST="$(get_env AWS_ENDPOINT)"
+MINIO_KEY="${B2B_MINIO_ACCESS_KEY:-$(get_env MINIO_ACCESS_KEY)}"
+[[ -z "${MINIO_KEY}" ]] && MINIO_KEY="$(get_env AWS_ACCESS_KEY_ID)"
+MINIO_SECRET="${B2B_MINIO_SECRET_KEY:-$(get_env MINIO_SECRET_KEY)}"
+[[ -z "${MINIO_SECRET}" ]] && MINIO_SECRET="$(get_env AWS_SECRET_ACCESS_KEY)"
+MINIO_BUCKET="${B2B_MINIO_BUCKET:-$(get_env MINIO_BUCKET)}"
+[[ -z "${MINIO_BUCKET}" ]] && MINIO_BUCKET="$(get_env AWS_BUCKET)"
+
+if [[ -z "${DB_PASS}" && -n "${DATABASE_URL}" ]]; then
+  DB_PASS="$(parse_db_pass "${DATABASE_URL}")"
+  DB_USER="${DB_USER:-$(printf '%s' "${DATABASE_URL}" | sed -n 's|^postgresql://\([^:]*\):.*|\1|p')}"
+  DB_NAME="${DB_NAME:-$(printf '%s' "${DATABASE_URL}" | sed -n 's|.*/\([^/?]*\).*|\1|p')}"
+fi
+
+: "${API_KEY:?Defina B2B_API_KEY ou mantenha .env remoto com API_KEY}"
+: "${DB_PASS:?DB_PASSWORD/DATABASE_URL não encontrado}"
+: "${SANKHYA_USER:?SANKHYA_USERNAME vazio — configure no .env remoto ou exporte B2B_SANKHYA_USER}"
+: "${SANKHYA_PASS:?SANKHYA_PASSWORD vazio — configure no .env remoto ou exporte B2B_SANKHYA_PASSWORD}"
+DB_USER="${DB_USER:-forca_vendas}"
+DB_NAME="${DB_NAME:-forca_vendas}"
+
+# JWT: preserva se já existir no .env remoto
+JWT_SECRET="$(ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "grep -E '^JWT_SECRET=' '${REMOTE_CODE}/.env' 2>/dev/null | cut -d= -f2- || true")"
+if [[ -z "${JWT_SECRET}" ]]; then
+  JWT_SECRET="$(openssl rand -base64 48)"
+fi
+
+APIBRASIL_URL="${B2B_APIBRASIL_URL:-$(get_env APIBRASIL_URL)}"
+APIBRASIL_TOKEN="${B2B_APIBRASIL_TOKEN:-$(get_env APIBRASIL_TOKEN)}"
+CATALOG_API_URL="${B2B_CATALOG_API_URL:-$(get_env CATALOG_API_URL)}"
+CATALOG_API_KEY="${B2B_CATALOG_API_KEY:-$(get_env CATALOG_API_KEY)}"
+
+MINIO_HOST="${MINIO_HOST#http://}"
+MINIO_HOST="${MINIO_HOST#https://}"
+MINIO_HOST="${MINIO_HOST%%:*}"
+
+echo "==> Escrevendo .env NestJS (sem expor no chat)"
+ssh "${SSH_OPTS[@]}" "${HOST}" "cat > '${REMOTE_CODE}/.env'" <<EOF
+NODE_ENV=production
+COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT}
+DATABASE_URL=postgresql://${DB_USER}:${DB_PASS}@host.docker.internal:15432/${DB_NAME}
+API_KEY=${API_KEY}
+JWT_SECRET=${JWT_SECRET}
+JWT_EXPIRES_IN=30d
+PORT=8000
+HOST=0.0.0.0
+API_SANKHYA_URL=${SANKHYA_URL:-http://host.docker.internal:18380/mge/service.sbr}
+SANKHYA_USERNAME=${SANKHYA_USER}
+SANKHYA_PASSWORD=${SANKHYA_PASS}
+MINIO_ENDPOINT=${MINIO_HOST:-host.docker.internal}
+MINIO_PORT=19000
+MINIO_USE_SSL=false
+MINIO_ACCESS_KEY=${MINIO_KEY}
+MINIO_SECRET_KEY=${MINIO_SECRET}
+MINIO_BUCKET=${MINIO_BUCKET:-checkin-fachada}
+MINIO_BUCKET_CADASTRO_VISITA=cadastro-visita
+APIBRASIL_URL=${APIBRASIL_URL:-https://gateway.apibrasil.io}
+APIBRASIL_TOKEN=${APIBRASIL_TOKEN}
+CATALOG_API_URL=${CATALOG_API_URL}
+CATALOG_API_KEY=${CATALOG_API_KEY}
+VITE_API_URL=https://api-b2b.socialdistribuidora.com.br/api
+RUN_MIGRATIONS_ON_BOOT=false
+EOF
+
+echo "==> Compose Dokploy (api NestJS + web)"
+ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "cp -f '${REMOTE_CODE}/docker-compose.dokploy.yml' '${REMOTE_CODE}/docker-compose.yml'"
+
+echo "==> Traefik hel1 — api-b2b + b2b (desativa b2b-api.yml legado)"
+ssh "${SSH_OPTS[@]}" "${HOST}" "
+  sudo cp -a /etc/dokploy/traefik/dynamic/b2b-api.yml /etc/dokploy/traefik/dynamic/b2b-api.yml.bak-${STAMP} 2>/dev/null || true
+  sudo mv /etc/dokploy/traefik/dynamic/b2b-api.yml /etc/dokploy/traefik/dynamic/b2b-api.yml.disabled-${STAMP} 2>/dev/null || true
+"
+scp "${SSH_OPTS[@]}" "${ROOT}/../scripts/b2b-hel1-traefik-dynamic.yml" "${HOST}:/tmp/b2b-services.yml"
+ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "sudo cp -a /etc/dokploy/traefik/dynamic/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml.bak-${STAMP} 2>/dev/null || true; \
+   sudo mv /tmp/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml"
+
+echo "==> Build e up (api + web) — pode levar vários minutos"
+ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "cd '${REMOTE_CODE}' && docker compose -p '${COMPOSE_PROJECT}' -f docker-compose.yml build api web"
+ssh "${SSH_OPTS[@]}" "${HOST}" \
+  "cd '${REMOTE_CODE}' && docker compose -p '${COMPOSE_PROJECT}' -f docker-compose.yml up -d --remove-orphans"
+
+ssh "${SSH_OPTS[@]}" "${HOST}" "sudo docker restart dokploy-traefik && sleep 10"
+
+echo "==> Smoke hel1"
+ssh "${SSH_OPTS[@]}" "${HOST}" "
+  curl -sk -m 20 -o /dev/null -w 'api-health:%{http_code}\n' -H 'Host: api-b2b.socialdistribuidora.com.br' https://127.0.0.1/api/health
+  curl -sk -m 20 -o /dev/null -w 'web-root:%{http_code}\n' -H 'Host: b2b.socialdistribuidora.com.br' https://127.0.0.1/
+"
+
+echo ""
+echo "=== Deploy B2B NestJS monorepo ==="
+echo "  API:   https://api-b2b.socialdistribuidora.com.br/api/health"
+echo "  Painel: https://b2b.socialdistribuidora.com.br"
+echo "  Backup: ${REMOTE_CODE}/*.bak-${STAMP}"
+echo "  Rollback: restaurar docker-compose.yml.bak + .env.bak e docker compose up"

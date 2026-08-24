@@ -1,31 +1,50 @@
-# Traefik file provider — b2b.socialdistribuidora.com.br
-# Cloudflare → wms-homolog (178.105.147.61) :443 (LE) → ubuntu-4gb-hel1-1 (95.216.159.146) :443
-# Copiar: /etc/dokploy/traefik/dynamic/b2b-api-social-distribuidora.yml
+# Traefik (wms-homolog) — B2B API + painel web
+# Cloudflare → 178.105.147.61 :443 (LE) → ubuntu-4gb-hel1-1 :443 (passHostHeader)
+#
+# DNS (proxy laranja):
+#   api-b2b.socialdistribuidora.com.br → 178.105.147.61  (API NestJS)
+#   b2b.socialdistribuidora.com.br      → 178.105.147.61  (painel web)
+#
+# Copiar: /etc/dokploy/traefik/dynamic/b2b-social-distribuidora.yml
 http:
   serversTransports:
-    b2b-api-hel1-transport:
+    b2b-hel1-transport:
       insecureSkipVerify: true
 
   routers:
-    b2b-api-social-router-https:
-      rule: Host(`b2b.socialdistribuidora.com.br`)
-      service: b2b-api-social-service
+    b2b-api-public-https:
+      rule: Host(`api-b2b.socialdistribuidora.com.br`)
+      service: b2b-hel1-upstream
       entryPoints:
         - websecure
       tls:
         certResolver: letsencrypt
-    b2b-api-social-router-http:
+    b2b-web-public-https:
       rule: Host(`b2b.socialdistribuidora.com.br`)
-      service: b2b-api-social-service
+      service: b2b-hel1-upstream
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: letsencrypt
+    b2b-api-public-http:
+      rule: Host(`api-b2b.socialdistribuidora.com.br`)
+      service: b2b-hel1-upstream
+      middlewares:
+        - redirect-to-https
+      entryPoints:
+        - web
+    b2b-web-public-http:
+      rule: Host(`b2b.socialdistribuidora.com.br`)
+      service: b2b-hel1-upstream
       middlewares:
         - redirect-to-https
       entryPoints:
         - web
 
   services:
-    b2b-api-social-service:
+    b2b-hel1-upstream:
       loadBalancer:
-        serversTransport: b2b-api-hel1-transport
+        serversTransport: b2b-hel1-transport
         passHostHeader: true
         servers:
           - url: https://95.216.159.146:443

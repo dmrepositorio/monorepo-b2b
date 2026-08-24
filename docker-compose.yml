@@ -28,7 +28,7 @@ services:
       PORT: 8000
       RUN_MIGRATIONS_ON_BOOT: "false"
     ports:
-      - "8000:8000"
+      - "${B2B_API_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -38,6 +38,19 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        VITE_API_KEY: ${API_KEY:-dev-local-key}
+    ports:
+      - "${B2B_WEB_PORT:-8081}:80"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
