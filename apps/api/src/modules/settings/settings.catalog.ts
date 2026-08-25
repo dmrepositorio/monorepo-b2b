@@ -1,0 +1,89 @@
+/**
+ * O que a vitrine deixa configurar pelo painel.
+ *
+ * Fica no código, como o catálogo de permissões e os slots de banner: uma
+ * chave só significa alguma coisa se houver tela lendo ela. Chave inventada no
+ * painel viraria linha órfã que ninguém confere.
+ */
+
+/* ── Arquivos ─────────────────────────────────────────────────────────── */
+
+export const ARQUIVOS = [
+  {
+    slug: 'logo',
+    chave: 'logo',
+    nome: 'Logo do cabeçalho',
+    fundo: 'claro',
+  },
+  {
+    /**
+     * Separado do de cima porque o rodapé é `#15181D`: logo escuro some ali, e
+     * quem tem versão clara da marca precisa poder subir as duas. Vazio, o
+     * rodapé cai no logo do cabeçalho.
+     */
+    slug: 'logo-rodape',
+    chave: 'logo_rodape',
+    nome: 'Logo do rodapé',
+    fundo: 'escuro',
+  },
+] as const;
+
+export type SlugDeArquivo = (typeof ARQUIVOS)[number]['slug'];
+export const SLUGS: SlugDeArquivo[] = ARQUIVOS.map((a) => a.slug);
+
+export function chaveDoSlug(slug: string): string | null {
+  return ARQUIVOS.find((a) => a.slug === slug)?.chave ?? null;
+}
+
+/* ── Contato ──────────────────────────────────────────────────────────── */
+
+/**
+ * Dados que aparecem no rodapé e no botão de ajuda.
+ *
+ * `tipo` é só para o painel escolher o `<input type>` e a máscara; a validação
+ * de verdade é o `maxLength` — telefone de cliente vem em formato imprevisível
+ * e recusar por regex daria mais suporte do que resolve.
+ */
+export const CONTATO = [
+  { chave: 'telefone', nome: 'Telefone', tipo: 'tel', max: 40 },
+  {
+    chave: 'whatsapp',
+    nome: 'WhatsApp',
+    tipo: 'tel',
+    max: 40,
+    ajuda: 'Só números com DDI e DDD (ex.: 5562999998888). Alimenta o botão flutuante.',
+  },
+  { chave: 'email', nome: 'E-mail', tipo: 'email', max: 120 },
+  { chave: 'cnpj', nome: 'CNPJ', tipo: 'text', max: 20 },
+  { chave: 'endereco', nome: 'Endereço', tipo: 'text', max: 200 },
+] as const;
+
+export type ChaveDeContato = (typeof CONTATO)[number]['chave'];
+
+/* ── Redes sociais ────────────────────────────────────────────────────── */
+
+/**
+ * Cada rede tem sua chave. Só as preenchidas aparecem no rodapé — rede sem
+ * link viraria ícone que não leva a lugar nenhum.
+ */
+export const SOCIAIS = [
+  { chave: 'social_instagram', id: 'instagram', nome: 'Instagram' },
+  { chave: 'social_facebook', id: 'facebook', nome: 'Facebook' },
+  { chave: 'social_linkedin', id: 'linkedin', nome: 'LinkedIn' },
+  { chave: 'social_youtube', id: 'youtube', nome: 'YouTube' },
+  { chave: 'social_tiktok', id: 'tiktok', nome: 'TikTok' },
+  { chave: 'social_x', id: 'x', nome: 'X / Twitter' },
+] as const;
+
+export type ChaveSocial = (typeof SOCIAIS)[number]['chave'];
+
+/* ── Tudo que é texto ─────────────────────────────────────────────────── */
+
+export const CHAVES_DE_TEXTO: string[] = [
+  ...CONTATO.map((c) => c.chave),
+  ...SOCIAIS.map((s) => s.chave),
+];
+
+export function textoExiste(chave: string): boolean {
+  return CHAVES_DE_TEXTO.includes(chave);
+}

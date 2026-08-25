@@ -21,7 +21,7 @@ export class PublicCatalogService {
   private readonly codempPadrao: number;
 
   constructor(private readonly productService: ProductService) {
-    this.codempPadrao = Number(process.env.CATALOGO_PUBLICO_CODEMP ?? 1);
+    this.codempPadrao = Number(process.env.EMPRESA_PADRAO_CODEMP ?? 1);
   }
 
   async search(params: {

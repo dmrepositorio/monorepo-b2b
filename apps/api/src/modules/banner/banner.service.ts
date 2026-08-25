@@ -1,0 +1,229 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../checkin/storage.service';
+import { BANNER_SLOTS, BannerSlot } from './banner.slots';
+
+/** O que o MinIO aceita como arte de banner. */
+const MIMES = new Map([
+  ['image/jpeg', 'jpg'],
+  ['image/png', 'png'],
+  ['image/webp', 'webp'],
+]);
+
+const TAMANHO_MAXIMO = 8 * 1024 * 1024;
+
+/**
+ * Banners da vitrine.
+ *
+ * A arte vai para o MinIO e o Postgres guarda só o ponteiro — mesma divisão da
+ * foto de check-in e da ficha de visita.
+ *
+ * Usa o bucket padrão (`MINIO_BUCKET`, hoje `app-b2b`) com prefixo `banners/`,
+ * em vez de bucket próprio: no MinIO cada bucket tem service account own, e a
+ * credencial desta API só enxerga o `app-b2b`. Bucket novo exigiria policy no
+ * console antes, e sem ela o upload responde 500.
+ */
+@Injectable()
+export class BannerService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
+
+  /** Os espaços que o layout tem, para o painel montar o select. */
+  slots() {
+    return { slots: BANNER_SLOTS };
+  }
+
+  /**
+   * O que a vitrine consome. Só peça ligada, na ordem da rotação.
+   *
+   * A URL é assinada na leitura (o bucket é privado), então a lista não pode
+   * ser cacheada por muito tempo — o TTL da URL é de uma hora.
+   */
+  async publicos(slot: BannerSlot) {
+    const linhas = await this.prisma.banners.findMany({
+      where: { slot, ativo: true },
+      orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
+    });
+
+    return { slot, banners: await this.comUrl(linhas) };
+  }
+
+  /** A listagem do painel: mostra também o que está desligado. */
+  async listar(slot?: BannerSlot) {
+    const linhas = await this.prisma.banners.findMany({
+      where: slot ? { slot } : undefined,
+      orderBy: [{ slot: 'asc' }, { ordem: 'asc' }, { id: 'asc' }],
+    });
+
+    return { banners: await this.comUrl(linhas) };
+  }
+
+  async criar(params: {
+    slot: BannerSlot;
+    titulo?: string;
+    link?: string;
+    arquivo: Express.Multer.File;
+  }) {
+    const ext = this.conferirArquivo(params.arquivo);
+
+    // Uma peça nova entra no fim da fila do slot, não no meio da rotação.
+    const ultimo = await this.prisma.banners.findFirst({
+      where: { slot: params.slot },
+      orderBy: { ordem: 'desc' },
+      select: { ordem: true },
+    });
+
+    const chave = `banners/${params.slot}/${randomUUID()}.${ext}`;
+    await this.storage.enviar(
+      chave,
+      params.arquivo.buffer,
+      params.arquivo.mimetype,
+    );
+
+    try {
+      const criado = await this.prisma.banners.create({
+        data: {
+          slot: params.slot,
+          object_key: chave,
+          mime: params.arquivo.mimetype,
+          bytes: params.arquivo.size,
+          titulo: params.titulo?.trim() || null,
+          link: params.link?.trim() || null,
+          ordem: (ultimo?.ordem ?? -1) + 1,
+        },
+      });
+
+      return (await this.comUrl([criado]))[0];
+    } catch (erro) {
+      // O INSERT falhou depois do upload: sem isto o objeto fica órfão no
+      // bucket, ocupando espaço sem nenhuma linha que o referencie.
+      await this.storage.remover(chave).catch(() => undefined);
+      throw erro;
+    }
+  }
+
+  async atualizar(
+    id: bigint,
+    dados: { titulo?: string; link?: string; ordem?: number; ativo?: boolean },
+  ) {
+    await this.exigir(id);
+
+    const atualizado = await this.prisma.banners.update({
+      where: { id },
+      data: {
+        ...(dados.titulo !== undefined
+          ? { titulo: dados.titulo.trim() || null }
+          : {}),
+        ...(dados.link !== undefined
+          ? { link: dados.link.trim() || null }
+          : {}),
+        ...(dados.ordem !== undefined ? { ordem: dados.ordem } : {}),
+        ...(dados.ativo !== undefined ? { ativo: dados.ativo } : {}),
+        updated_at: new Date(),
+      },
+    });
+
+    return (await this.comUrl([atualizado]))[0];
+  }
+
+  /**
+   * Reordena um slot inteiro de uma vez.
+   *
+   * Em lote, e não um PATCH por peça, porque arrastar um card no painel mexe na
+   * posição de todos os outros — mandar item a item deixaria a rotação
+   * embaralhada no meio do caminho.
+   */
+  async reordenar(slot: BannerSlot, ids: bigint[]) {
+    const doSlot = await this.prisma.banners.findMany({
+      where: { slot },
+      select: { id: true },
+    });
+
+    const conhecidos = new Set(doSlot.map((b) => b.id.toString()));
+    const desconhecido = ids.find((id) => !conhecidos.has(id.toString()));
+    if (desconhecido !== undefined) {
+      throw new BadRequestException(
+        `O banner ${desconhecido} não é deste espaço.`,
+      );
+    }
+
+    await this.prisma.$transaction(
+      ids.map((id, i) =>
+        this.prisma.banners.update({
+          where: { id },
+          data: { ordem: i, updated_at: new Date() },
+        }),
+      ),
+    );
+
+    return this.listar(slot);
+  }
+
+  async remover(id: bigint) {
+    const banner = await this.exigir(id);
+
+    await this.prisma.banners.delete({ where: { id } });
+    // O objeto some junto: banner apagado não volta, e arte órfã no bucket
+    // ninguém encontra depois para limpar.
+    await this.storage.remover(banner.object_key).catch(() => undefined);
+
+    return { id: Number(id), removido: true };
+  }
+
+  private async exigir(id: bigint) {
+    const banner = await this.prisma.banners.findUnique({ where: { id } });
+    if (!banner) throw new NotFoundException('Banner não encontrado');
+    return banner;
+  }
+
+  private conferirArquivo(arquivo?: Express.Multer.File): string {
+    if (!arquivo) throw new BadRequestException('Envie a imagem do banner.');
+
+    const ext = MIMES.get(arquivo.mimetype);
+    if (!ext) {
+      throw new BadRequestException('A imagem precisa ser JPEG, PNG ou WebP.');
+    }
+    if (arquivo.size > TAMANHO_MAXIMO) {
+      throw new BadRequestException('A imagem passa de 8 MB.');
+    }
+
+    return ext;
+  }
+
+  private async comUrl(
+    linhas: {
+      id: bigint;
+      slot: string;
+      object_key: string;
+      mime: string;
+      bytes: number;
+      titulo: string | null;
+      link: string | null;
+      ordem: number;
+      ativo: boolean;
+      created_at: Date;
+    }[],
+  ) {
+    return Promise.all(
+      linhas.map(async (b) => ({
+        id: Number(b.id),
+        slot: b.slot,
+        url: await this.storage.url(b.object_key),
+        mime: b.mime,
+        bytes: b.bytes,
+        titulo: b.titulo,
+        link: b.link,
+        ordem: b.ordem,
+        ativo: b.ativo,
+        created_at: b.created_at,
+      })),
+    );
+  }
+}

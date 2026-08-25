@@ -288,3 +288,66 @@ model product_favorites {
   @@unique([user_id, codprod], map: "product_favorites_user_id_codprod_unique")
   @@index([user_id], map: "product_favorites_user_id_index")
 }
+
+/// Banner da vitrine, cadastrado pelo painel.
+///
+/// Existe em tabela porque quem troca banner é o comercial, não quem faz
+/// deploy: campanha entra e sai em dias. E o mesmo espaço recebe várias artes
+/// que se alternam, então precisa de ordem e de liga/desliga por peça.
+model banners {
+  id BigInt @id @default(autoincrement())
+  /// Onde aparece. Os valores válidos vivem no código (BANNER_SLOTS): o
+  /// conjunto de espaços é do layout, não do banco.
+  slot       String   @db.VarChar(40)
+  /// Chave no MinIO — a imagem não vem para o Postgres.
+  object_key String   @db.VarChar(255)
+  mime       String   @db.VarChar(60)
+  bytes      Int
+  /// Texto alternativo da imagem.
+  titulo     String?  @db.VarChar(120)
+  /// Opcional: banner institucional não leva a lugar nenhum.
+  link       String?  @db.VarChar(500)
+  /// Sequência da rotação dentro do slot.
+  ordem      Int      @default(0) @db.SmallInt
+  /// Desliga a peça sem apagá-la — campanha que volta é reaproveitada.
+  ativo      Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamp(0)
+  updated_at DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([slot, ordem], map: "banners_slot_ordem_index")
+}
+
+/// Configurações da vitrine, editáveis pelo painel.
+///
+/// Chave/valor porque o que a loja quer configurar muda com o tempo, e cada
+/// ajuste novo não pode virar uma migration. As chaves válidas vivem no código
+/// (SETTINGS) — chave inventada pelo painel não seria lida por ninguém.
+model settings {
+  chave String @id @db.VarChar(60)
+  /// Ajuste de texto. Nulo quando a configuração é um arquivo.
+  valor      String?
+  /// Chave no MinIO, para as configurações que são arquivo (o logo).
+  object_key String?  @db.VarChar(255)
+  mime       String?  @db.VarChar(60)
+  bytes      Int?
+  updated_at DateTime @default(now()) @db.Timestamp(0)
+}
+
+/// Quem se cadastrou na newsletter da vitrine.
+///
+/// O formulário do rodapé da home já convidava o visitante a deixar o e-mail,
+/// mas o dado não ia para lugar nenhum.
+model newsletter {
+  id    BigInt  @id @default(autoincrement())
+  nome  String? @db.VarChar(120)
+  /// Guardado em minúsculas e único: cadastro repetido não pode virar duas
+  /// linhas, senão o disparo manda o mesmo e-mail duas vezes.
+  email  String @unique @db.VarChar(180)
+  /// De onde veio. Hoje só o rodapé da home; campanha e landing entram depois.
+  origem String @default("home") @db.VarChar(40)
+  /// Em vez de apagar: a lei exige poder provar que a pessoa pediu para sair.
+  descadastrado_em DateTime? @db.Timestamp(0)
+  created_at       DateTime  @default(now()) @db.Timestamp(0)
+
+  @@index([created_at], map: "newsletter_created_at_index")
+}

@@ -120,6 +120,23 @@ export class ProductService {
       complemento: produto.compldesc?.trim() || null,
       ncm: produto.ncm?.trim() || null,
       caracteristicas: produto.caracteristicas?.trim() || null,
+      /**
+       * Medidas e pesos do cadastro do ERP.
+       *
+       * As chaves vão sempre, mesmo vazias, porque a tela mostra os rótulos em
+       * todo produto — o cliente precisa ver que o campo existe e está sem
+       * preenchimento, não achar que a peça não tem peso.
+       *
+       * Cobertura medida sobre os 166.962 ativos de revenda: altura, largura e
+       * espessura em 1,6%; peso bruto em 46%; peso líquido em 40%.
+       */
+      dimensoes: {
+        altura_mm: medida(produto.altura),
+        largura_mm: medida(produto.largura),
+        espessura_mm: medida(produto.espessura),
+        peso_bruto_kg: peso(produto.pesobruto),
+        peso_liquido_kg: peso(produto.pesoliq),
+      },
       grupo: produto.codgrupoprod
         ? {
             codigo: Number(produto.codgrupoprod),
@@ -168,4 +185,21 @@ export class ProductService {
       atualizado_em: l.dh_alteracao ?? null,
     };
   }
+}
+
+/** Medida em mm. Zero no ERP significa "não informado", não "mede zero". */
+function medida(valor: number | null | undefined): number | null {
+  const n = Number(valor ?? 0);
+  return n > 0 ? n : null;
+}
+
+/**
+ * Peso em kg.
+ *
+ * Descarta valores abaixo de 1 grama: o cadastro usa `0,00001` como marcador
+ * de "não pesado", e mostrar isso na tela seria pior do que deixar em branco.
+ */
+function peso(valor: number | null | undefined): number | null {
+  const n = Number(valor ?? 0);
+  return n >= 0.001 ? n : null;
 }

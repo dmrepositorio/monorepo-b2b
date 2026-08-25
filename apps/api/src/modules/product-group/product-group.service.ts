@@ -21,12 +21,17 @@ import { GrupoProduto, SankhyaRepository } from '../sankhya/sankhya.repository';
 export class ProductGroupService {
   constructor(private readonly repo: SankhyaRepository) {}
 
-  async list(params: { grau?: number; codgrupai?: number }) {
+  async list(params: {
+    grau?: number;
+    codgrupai?: number;
+    somenteCatalogo?: boolean;
+  }) {
     const grau = params.grau ?? 2;
 
     const grupos = await this.repo.listarGruposProduto({
       grau,
       codgrupai: params.codgrupai,
+      somenteCatalogo: params.somenteCatalogo,
     });
 
     return { grau, categorias: this.agrupar(grupos) };

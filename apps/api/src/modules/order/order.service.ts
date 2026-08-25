@@ -543,6 +543,11 @@ export class OrderService {
       // O app usa isso para saber se ainda dá para editar e para separar a
       // lista de "rascunhos" da de "enviados".
       rascunho: pedido.ad_offline === 'S',
+      // Nulo no detalhe, onde `itens` já vem inteiro; preenchido na listagem.
+      qtd_itens:
+        pedido.qtd_itens === undefined || pedido.qtd_itens === null
+          ? null
+          : Number(pedido.qtd_itens),
     };
   }
 

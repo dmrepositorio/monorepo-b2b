@@ -48,7 +48,12 @@ export class CustomerController {
     return this.customerService.findBySeller(codvend, query.limit);
   }
 
-  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  // Sem permissão de propósito: quem usa isto é o formulário de cadastro PJ,
+  // preenchido por visitante que ainda não tem conta. Exigir `clientes.ver`
+  // deixava os campos de endereço eternamente vazios e travados.
+  //
+  // Não vaza nada: a resposta é dado postal (logradouro, bairro, cidade, UF)
+  // mais as chaves de endereço do ERP — nenhum dado de cliente.
   @Get('cep/:cep')
   @ApiOperation({
     summary: 'Resolve o CEP nas chaves de endereço do ERP.',

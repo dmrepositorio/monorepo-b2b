@@ -1,7 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { ProductGroupService } from './product-group.service';
 
 class ListGroupsDto {
@@ -19,6 +19,15 @@ class ListGroupsDto {
   @IsInt({ message: 'Categoria inválida' })
   @Min(1, { message: 'Categoria inválida' })
   codgrupai?: number;
+
+  /**
+   * `false` devolve a árvore contábil crua do ERP, com serviço e despesa junto.
+   * Serve para conferência; a loja nunca quer isso.
+   */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => value !== 'false' && value !== false)
+  @IsBoolean({ message: 'Filtro inválido' })
+  somente_catalogo?: boolean;
 }
 
 /**
@@ -39,6 +48,7 @@ export class ProductGroupController {
     return this.productGroupService.list({
       grau: query.grau,
       codgrupai: query.codgrupai,
+      somenteCatalogo: query.somente_catalogo,
     });
   }
 }

@@ -52,6 +52,8 @@ export type Pedido = {
   codvend: number | null;
   /// 'S' enquanto o pedido é rascunho vindo do app offline.
   ad_offline: string | null;
+  /// Quantas linhas o pedido tem. A listagem mostra isso sem abrir o pedido.
+  qtd_itens?: number | null;
 };
 
 export type PedidoItem = {
@@ -86,6 +88,11 @@ export type ProdutoBusca = {
 };
 
 export type ProdutoDetalhe = ProdutoBusca & {
+  altura: number | null;
+  largura: number | null;
+  espessura: number | null;
+  pesobruto: number | null;
+  pesoliq: number | null;
   compldesc: string | null;
   ncm: string | null;
   caracteristicas: string | null;
@@ -448,7 +455,9 @@ export class SankhyaRepository {
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
-              c.AD_OFFLINE as ad_offline
+              c.AD_OFFLINE as ad_offline,
+              (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
+                as qtd_itens
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.CODVEND = ${sqlInt(codvend)} and c.TIPMOV = 'P'
@@ -469,7 +478,9 @@ export class SankhyaRepository {
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
-              c.AD_OFFLINE as ad_offline
+              c.AD_OFFLINE as ad_offline,
+              (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
+                as qtd_itens
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
@@ -517,7 +528,9 @@ export class SankhyaRepository {
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
-              c.AD_OFFLINE as ad_offline
+              c.AD_OFFLINE as ad_offline,
+              (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
+                as qtd_itens
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.NUNOTA = ${sqlInt(nunota)} and c.TIPMOV = 'P'`,
@@ -956,9 +969,14 @@ export class SankhyaRepository {
               b.DISPONIVEL as disponivel, b.COMPLDESC as compldesc,
               b.NCM as ncm, b.CARACTERISTICAS as caracteristicas,
               b.CODGRUPOPROD as codgrupoprod, b.DESCRGRUPOPROD as descrgrupoprod,
+              b.ALTURA as altura, b.LARGURA as largura,
+              b.ESPESSURA as espessura, b.PESOBRUTO as pesobruto,
+              b.PESOLIQ as pesoliq,
               ${preco} as preco
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
                       p.COMPLDESC, p.NCM, p.CARACTERISTICAS, p.CODGRUPOPROD,
+                      p.ALTURA, p.LARGURA, p.ESPESSURA,
+                      p.PESOBRUTO, p.PESOLIQ,
                       g.DESCRGRUPOPROD,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
@@ -1005,6 +1023,10 @@ export class SankhyaRepository {
   async listarGruposProduto(params: {
     grau?: number;
     codgrupai?: number;
+    /**
+     * Só o que é catálogo de peças. Ligado por padrão — ver o porquê abaixo.
+     */
+    somenteCatalogo?: boolean;
   }): Promise<GrupoProduto[]> {
     const filtros = [`nvl(g.ATIVO, 'S') = 'S'`];
 
@@ -1015,13 +1037,40 @@ export class SankhyaRepository {
       filtros.push(`g.CODGRUPAI = ${sqlInt(params.codgrupai)}`);
     }
 
+    // O TGFGRU é a árvore CONTÁBIL do ERP, não uma taxonomia de loja: ela
+    // classifica tudo que a empresa movimenta. Sem filtro, o GRAU 2 devolve 79
+    // "categorias" com ADVOCACIA, SOFTWARES, SUPORTE TECNICO, AUDITORIA e
+    // PROTETOR AURICULAR no meio das peças.
+    //
+    // Filtrar por "tem produto ativo de revenda" não resolve — serviço também
+    // é cadastrado como produto, e sobram 75. O corte que funciona está no
+    // GRAU 1: catálogo é o que pende de uma raiz `LINHA %` (LINHA LEVE, LINHA
+    // PESADA, LINHA MOTO, LINHA AGRICOLA…), fora as raízes de despesa e
+    // serviço (USO E CONSUMO, SERVIÇOS DE TOMADORES, IMOBILIZADOS, BRINDES…).
+    //
+    // Com os dois cortes juntos sobram 11 categorias, e são as de peça:
+    // ACESSÓRIOS, AR CONDICIONADO, CÂMBIO, DIESEL, ELÉTRICA, EMBREAGEM, FREIO,
+    // IGNIÇÃO, INJEÇÃO ELETRÔNICA, MOTOR e SUSPENSÃO.
+    const catalogo =
+      params.somenteCatalogo === false
+        ? ''
+        : `and exists (select 1 from TGFGRU raiz
+                        where raiz.GRAU = 1
+                          and raiz.DESCRGRUPOPROD like 'LINHA %'
+                          and g.CODGRUPOPROD between raiz.CODGRUPOPROD
+                              and raiz.CODGRUPOPROD + 10000000 - 1)
+           and exists (select 1 from TGFPRO p
+                        where p.ATIVO = 'S' and p.USOPROD = 'R'
+                          and p.CODGRUPOPROD between g.CODGRUPOPROD
+                              and g.CODGRUPOPROD + 100000 - 1)`;
+
     return this.sankhya.query<GrupoProduto>(
       `select g.CODGRUPOPROD as codgrupoprod,
               g.DESCRGRUPOPROD as descrgrupoprod,
               g.CODGRUPAI as codgrupai, g.GRAU as grau,
               g.ANALITICO as analitico
          from TGFGRU g
-        where ${filtros.join(' and ')}
+        where ${filtros.join(' and ')} ${catalogo}
         order by g.DESCRGRUPOPROD`,
     );
   }
@@ -1172,7 +1221,9 @@ export class SankhyaRepository {
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
-              c.AD_OFFLINE as ad_offline
+              c.AD_OFFLINE as ad_offline,
+              (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
+                as qtd_itens
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.TIPMOV = 'P' and c.AD_OFFLINE = 'S' and ${where}

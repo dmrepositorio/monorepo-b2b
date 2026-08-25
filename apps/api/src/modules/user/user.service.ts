@@ -10,6 +10,7 @@ import {
   generateVerificationCode,
   maskEmail,
 } from '../../common/utils/verification-code.util';
+import { PERMISSOES_DO_PERFIL } from '../admin/permissions.catalog';
 
 const BCRYPT_ROUNDS = 10;
 const VERIFICATION_TTL_MIN = 60;
@@ -92,6 +93,9 @@ export class UserService {
       verification_expires_at: this.minutesFromNow(VERIFICATION_TTL_MIN),
       reset_password: false,
       released: true,
+      // 'empresa', e não o default 'vendedor' do schema: é conta de cliente
+      // PJ. O perfil é o que decide o conjunto de permissões abaixo.
+      role: 'empresa',
       updated_at: now,
     };
 
@@ -114,6 +118,21 @@ export class UserService {
         seller_code: codvend,
         updated_at: now,
       },
+    });
+
+    // Sem isto a conta entra e não vê nada: `/api/products`, `/api/orders` e o
+    // dashboard exigem permissão, o guard lê `user_permissions` a cada request,
+    // e uma conta recém-criada não tinha nenhuma linha lá. A home logada ficava
+    // vazia com "o catálogo não respondeu".
+    //
+    // `createMany` com `skipDuplicates` porque o cadastro pode ser refeito por
+    // quem existia sem senha, e aí as linhas já estão gravadas.
+    await this.prisma.user_permissions.createMany({
+      data: PERMISSOES_DO_PERFIL.empresa.map((permission) => ({
+        user_id: user.id,
+        permission,
+      })),
+      skipDuplicates: true,
     });
 
     await this.mail.sendVerificationCode(parceiro.email, code, '1 hora');

@@ -1,0 +1,169 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { BannerService } from './banner.service';
+import { BannerSlot, IDS_DE_SLOT } from './banner.slots';
+import { RequirePermission } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
+
+class ListarBannersDto {
+  @IsOptional()
+  @IsIn(IDS_DE_SLOT, { message: 'Espaço inválido' })
+  slot?: BannerSlot;
+}
+
+class CriarBannerDto {
+  @IsIn(IDS_DE_SLOT, { message: 'Escolha onde o banner aparece' })
+  slot!: BannerSlot;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120, { message: 'Título deve ter no máximo 120 caracteres' })
+  titulo?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500, { message: 'Link deve ter no máximo 500 caracteres' })
+  link?: string;
+}
+
+class AtualizarBannerDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120, { message: 'Título deve ter no máximo 120 caracteres' })
+  titulo?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500, { message: 'Link deve ter no máximo 500 caracteres' })
+  link?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Ordem inválida' })
+  @Min(0, { message: 'Ordem inválida' })
+  @Max(999, { message: 'Ordem inválida' })
+  ordem?: number;
+
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => value === true || value === 'true')
+  @IsBoolean({ message: 'Ativo inválido' })
+  ativo?: boolean;
+}
+
+class ReordenarDto {
+  @IsIn(IDS_DE_SLOT, { message: 'Espaço inválido' })
+  slot!: BannerSlot;
+
+  /** A nova sequência inteira do slot, do primeiro ao último. */
+  @IsArray({ message: 'Informe a nova ordem' })
+  @Type(() => Number)
+  @IsInt({ each: true, message: 'Ordem inválida' })
+  ids!: number[];
+}
+
+/**
+ * Cadastro dos banners da vitrine.
+ *
+ * `GET /api/banners/slots` e `GET /api/banners` (com `slot`) são **públicos** —
+ * é o que a home consome antes de qualquer login, como `/companies` e
+ * `/product-groups`. O resto exige `admin.banners.gerenciar`.
+ */
+@ApiTags('banners')
+@Controller('banners')
+export class BannerController {
+  constructor(private readonly bannerService: BannerService) {}
+
+  @Get('slots')
+  @ApiOperation({ summary: 'Espaços onde um banner pode aparecer.' })
+  async slots() {
+    return this.bannerService.slots();
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Banners ativos de um espaço, na ordem da rotação.' })
+  async publicos(@Query() query: ListarBannersDto) {
+    if (!query.slot) return this.bannerService.listar();
+    return this.bannerService.publicos(query.slot);
+  }
+
+  @Get('admin')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
+  @ApiOperation({ summary: 'Todos os banners, inclusive os desligados.' })
+  async listar(@Query() query: ListarBannersDto) {
+    return this.bannerService.listar(query.slot);
+  }
+
+  @Post()
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
+  // 200 e não 201: o cliente trata qualquer outro código como erro.
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('imagem'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Cadastra um banner num espaço.' })
+  async criar(
+    @Body() body: CriarBannerDto,
+    @UploadedFile() imagem: Express.Multer.File,
+  ) {
+    return this.bannerService.criar({ ...body, arquivo: imagem });
+  }
+
+  @Put('ordem')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
+  @ApiOperation({ summary: 'Reordena a rotação de um espaço inteiro.' })
+  async reordenar(@Body() body: ReordenarDto) {
+    return this.bannerService.reordenar(
+      body.slot,
+      body.ids.map((id) => BigInt(id)),
+    );
+  }
+
+  @Patch(':id')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
+  @ApiOperation({ summary: 'Muda título, link, ordem ou liga/desliga.' })
+  async atualizar(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: AtualizarBannerDto,
+  ) {
+    return this.bannerService.atualizar(BigInt(id), body);
+  }
+
+  @Delete(':id')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
+  @ApiOperation({ summary: 'Apaga o banner e a arte no bucket.' })
+  async remover(@Param('id', ParseIntPipe) id: number) {
+    return this.bannerService.remover(BigInt(id));
+  }
+}

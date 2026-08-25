@@ -28,6 +28,9 @@ export const PERMISSOES = {
   ADMIN_CHECKINS_VER: 'admin.checkins.ver',
   ADMIN_FICHAS_VER: 'admin.fichas.ver',
   ADMIN_CATALOGO_GERENCIAR: 'admin.catalogo.gerenciar',
+  ADMIN_BANNERS_GERENCIAR: 'admin.banners.gerenciar',
+  ADMIN_CONFIG_GERENCIAR: 'admin.config.gerenciar',
+  ADMIN_MAILING_VER: 'admin.mailing.ver',
 } as const;
 
 export type Permissao = (typeof PERMISSOES)[keyof typeof PERMISSOES];
@@ -119,6 +122,18 @@ export const CATALOGO_PERMISSOES: {
         chave: PERMISSOES.ADMIN_CATALOGO_GERENCIAR,
         descricao: 'Sincronizar o índice de fotos do catálogo',
       },
+      {
+        chave: PERMISSOES.ADMIN_BANNERS_GERENCIAR,
+        descricao: 'Cadastrar e ordenar os banners da vitrine',
+      },
+      {
+        chave: PERMISSOES.ADMIN_CONFIG_GERENCIAR,
+        descricao: 'Alterar as configurações da vitrine (logo, contato, redes)',
+      },
+      {
+        chave: PERMISSOES.ADMIN_MAILING_VER,
+        descricao: 'Ver quem se cadastrou na newsletter',
+      },
     ],
   },
 ];
@@ -152,6 +167,9 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.ADMIN_CHECKINS_VER,
     PERMISSOES.ADMIN_FICHAS_VER,
     PERMISSOES.ADMIN_CATALOGO_GERENCIAR,
+    PERMISSOES.ADMIN_BANNERS_GERENCIAR,
+    PERMISSOES.ADMIN_CONFIG_GERENCIAR,
+    PERMISSOES.ADMIN_MAILING_VER,
   ],
   vendedor: [
     PERMISSOES.CATALOGO_VER,

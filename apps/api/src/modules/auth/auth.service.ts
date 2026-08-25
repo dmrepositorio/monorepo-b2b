@@ -194,7 +194,13 @@ export class AuthService {
     const usuario = this.payload.build({
       perfil: 'company',
       erp,
-      codemp: Number(vendorMeta.codemp ?? 0),
+      // Cai na empresa padrão quando o vínculo não diz qual é.
+      //
+      // No B2B o CODEMP vem do `meta` do vendedor atribuído ao cliente, e esse
+      // meta só existe para quem foi semeado à mão — quase toda conta PJ
+      // recebia 0. O front repassa esse valor para `/api/products`, que exige
+      // `@Min(1)`: o catálogo respondia 412 e a home logada aparecia vazia.
+      codemp: Number(vendorMeta.codemp ?? 0) || empresaPadrao(),
       codtabcalc: Number(vendorMeta.codtabcalc ?? 0),
       codusuFallback: Number(vendorIntegration?.erp_sync_id ?? 0),
       codvend,
@@ -221,4 +227,9 @@ export class AuthService {
       },
     };
   }
+}
+
+/** Empresa usada quando o vínculo não define uma. Mesma do catálogo público. */
+function empresaPadrao(): number {
+  return Number(process.env.EMPRESA_PADRAO_CODEMP ?? 1);
 }
