@@ -6,6 +6,9 @@ const links = [
   { to: '/usuarios', label: 'Usuários' },
   { to: '/checkins', label: 'Check-ins' },
   { to: '/fichas', label: 'Fichas de visita' },
+  { to: '/banners', label: 'Banners' },
+  { to: '/mailing', label: 'Mailing' },
+  { to: '/configuracoes', label: 'Configurações' },
 ];
 
 export function MainLayout() {

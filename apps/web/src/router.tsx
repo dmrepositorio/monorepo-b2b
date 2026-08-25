@@ -9,6 +9,9 @@ import UserNewPage from './pages/users/UserNewPage';
 import UserDetailPage from './pages/users/UserDetailPage';
 import CheckinsPage from './pages/checkins/CheckinsPage';
 import FichasPage from './pages/fichas/FichasPage';
+import BannersPage from './pages/banners/BannersPage';
+import MailingPage from './pages/mailing/MailingPage';
+import SettingsPage from './pages/settings/SettingsPage';
 
 export const router = createBrowserRouter([
   {
@@ -30,6 +33,9 @@ export const router = createBrowserRouter([
           { path: 'usuarios/:id', element: <UserDetailPage /> },
           { path: 'checkins', element: <CheckinsPage /> },
           { path: 'fichas', element: <FichasPage /> },
+          { path: 'banners', element: <BannersPage /> },
+          { path: 'mailing', element: <MailingPage /> },
+          { path: 'configuracoes', element: <SettingsPage /> },
         ],
       },
     ],

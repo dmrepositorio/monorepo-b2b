@@ -427,3 +427,92 @@ select {
   background: white;
   border: 1px solid var(--border);
 }
+
+/* ── Banners da vitrine ───────────────────────────────────────────────
+   A ordem visual da lista é a ordem da rotação, então cada card mostra a
+   posição e traz as setas para mover. O preview é largo e baixo porque é a
+   proporção real do espaço (1240 × 330); miniatura quadrada enganaria sobre
+   como a arte vai aparecer. */
+
+.banner-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.banner-card {
+  display: grid;
+  grid-template-columns: 220px 1fr auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.banner-preview {
+  width: 220px;
+  height: 62px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f2f1ed;
+  border: 1px solid #e7e4dd;
+}
+
+.banner-info p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.banner-acoes {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .banner-card {
+    grid-template-columns: 1fr;
+  }
+  .banner-preview {
+    width: 100%;
+  }
+}
+
+/* ── Configurações ────────────────────────────────────────────────────
+   Dois quadros de preview porque o mesmo logo vai no cabeçalho (fundo claro)
+   e no rodapé (fundo escuro): um PNG com borda branca some no claro, e um
+   logo escuro some no rodapé. Ver os dois evita subir arte que quebra num. */
+
+.logo-preview-linha {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.logo-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 220px;
+  height: 76px;
+  border-radius: 10px;
+  border: 1px solid #e7e4dd;
+  padding: 10px;
+}
+
+.logo-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.logo-preview-claro {
+  background: #ffffff;
+}
+
+.logo-preview-escuro {
+  background: #15181d;
+  border-color: rgba(255, 255, 255, 0.14);
+}

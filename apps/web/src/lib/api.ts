@@ -191,3 +191,180 @@ export async function getPermissionsCatalog() {
   const res = await http.get<ApiSuccess<PermissionsCatalog>>('/admin/permissions');
   return unwrap(res);
 }
+
+/* ── Banners da vitrine ──────────────────────────────────────────────── */
+
+export type BannerSlot = {
+  id: string;
+  nome: string;
+  descricao: string;
+  /** Espaço que alterna entre várias artes (o carrossel com os pontinhos). */
+  rotativo: boolean;
+  proporcao: string;
+};
+
+export type Banner = {
+  id: number;
+  slot: string;
+  /** URL assinada, com validade de 1h — não guardar em cache longo. */
+  url: string;
+  mime: string;
+  bytes: number;
+  titulo: string | null;
+  link: string | null;
+  ordem: number;
+  ativo: boolean;
+  created_at: string;
+};
+
+export async function listBannerSlots() {
+  const res = await http.get<ApiSuccess<{ slots: BannerSlot[] }>>('/banners/slots');
+  return unwrap(res).slots;
+}
+
+/** Lista do painel: traz também o que está desligado. */
+export async function listBanners(slot?: string) {
+  const res = await http.get<ApiSuccess<{ banners: Banner[] }>>('/banners/admin', {
+    params: slot ? { slot } : undefined,
+  });
+  return unwrap(res).banners;
+}
+
+export async function createBanner(payload: {
+  slot: string;
+  imagem: File;
+  titulo?: string;
+  link?: string;
+}) {
+  const form = new FormData();
+  form.append('slot', payload.slot);
+  form.append('imagem', payload.imagem);
+  if (payload.titulo) form.append('titulo', payload.titulo);
+  if (payload.link) form.append('link', payload.link);
+
+  const res = await http.post<ApiSuccess<Banner>>('/banners', form);
+  return unwrap(res);
+}
+
+export async function updateBanner(
+  id: number,
+  payload: { titulo?: string; link?: string; ordem?: number; ativo?: boolean },
+) {
+  const res = await http.patch<ApiSuccess<Banner>>(`/banners/${id}`, payload);
+  return unwrap(res);
+}
+
+/**
+ * Manda a sequência inteira do espaço, não uma posição por vez: mover um card
+ * muda a posição de todos, e item a item deixaria a rotação embaralhada no
+ * meio do caminho.
+ */
+export async function reorderBanners(slot: string, ids: number[]) {
+  const res = await http.put<ApiSuccess<{ banners: Banner[] }>>('/banners/ordem', {
+    slot,
+    ids,
+  });
+  return unwrap(res).banners;
+}
+
+export async function deleteBanner(id: number) {
+  const res = await http.delete<ApiSuccess<{ id: number; removido: boolean }>>(
+    `/banners/${id}`,
+  );
+  return unwrap(res);
+}
+
+/* ── Configurações da vitrine ────────────────────────────────────────── */
+
+export type ArquivoConfig = {
+  /** Endereço estável na própria API; a URL do bucket expira em 1h. */
+  url: string;
+  mime: string | null;
+  /** Muda a cada upload — serve de cache-buster no browser. */
+  versao: number;
+} | null;
+
+export type Settings = {
+  /** Marca do cabeçalho (fundo claro). */
+  logo: ArquivoConfig;
+  /** Marca do rodapé (fundo escuro). Vazia = herda a do cabeçalho. */
+  logo_rodape: ArquivoConfig;
+  /** O que o rodapé usa de fato, com o fallback já resolvido pela API. */
+  logo_rodape_efetivo: ArquivoConfig;
+};
+
+/** Slug de cada arquivo configurável — bate com `settings.catalog.ts` na API. */
+export type SettingSlug = 'logo' | 'logo-rodape';
+
+export async function getSettings() {
+  const res = await http.get<ApiSuccess<Settings>>('/settings');
+  return unwrap(res);
+}
+
+export async function uploadSettingFile(slug: SettingSlug, arquivo: File) {
+  const form = new FormData();
+  form.append('arquivo', arquivo);
+  const res = await http.put<ApiSuccess<Settings>>(`/settings/${slug}`, form);
+  return unwrap(res);
+}
+
+export async function removeSettingFile(slug: SettingSlug) {
+  const res = await http.delete<ApiSuccess<Settings>>(`/settings/${slug}`);
+  return unwrap(res);
+}
+
+/** Um campo de texto configurável, com o valor atual. */
+export type SettingTexto = {
+  chave: string;
+  nome: string;
+  valor: string;
+  /** Só nos campos de contato: define o `<input type>` e o limite. */
+  tipo?: string;
+  max?: number;
+  ajuda?: string;
+  /** Só nas redes: o identificador usado no rodapé do front. */
+  id?: string;
+};
+
+export type SettingsTextos = {
+  contato: SettingTexto[];
+  sociais: SettingTexto[];
+};
+
+export async function getSettingsTexts() {
+  const res = await http.get<ApiSuccess<SettingsTextos>>('/settings/textos');
+  return unwrap(res);
+}
+
+/**
+ * Grava o formulário inteiro de uma vez — a API aceita um mapa
+ * `chave -> valor`. Valor vazio apaga o ajuste em vez de gravar string vazia,
+ * que é o que faz o campo sumir do rodapé.
+ */
+export async function saveSettingsTexts(valores: Record<string, string>) {
+  const res = await http.patch<ApiSuccess<Settings>>('/settings', { valores });
+  return unwrap(res);
+}
+
+/* ── Newsletter (mailing) ────────────────────────────────────────────── */
+
+export type Inscrito = {
+  id: number;
+  nome: string | null;
+  email: string;
+  origem: string;
+  /** Falso quando a pessoa pediu para sair. A linha não é apagada. */
+  ativo: boolean;
+  created_at: string;
+};
+
+export type Mailing = {
+  total: number;
+  ativos: number;
+  inscritos: Inscrito[];
+};
+
+export async function listMailing(params?: { busca?: string; limit?: number }) {
+  const res = await http.get<ApiSuccess<Mailing>>('/newsletter', { params });
+  return unwrap(res);
+}
