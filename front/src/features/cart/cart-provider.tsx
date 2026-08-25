@@ -1,0 +1,200 @@
+'use client';
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import { minimo, normalizar } from '@/lib/api/qty';
+import type { Produto } from '@/lib/api/types';
+
+const LS_CARRINHO = 'b2b-carrinho';
+
+export type CartItem = {
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  marca: string | null;
+  unidade: string | null;
+  imagem: string | null;
+  preco: number | null;
+  agrupamento_minimo: number | null;
+  quantidade: number;
+};
+
+export type CartSnapshot = {
+  uuid: string;
+  revisao: number;
+  itens: CartItem[];
+};
+
+export type CartContextValue = CartSnapshot & {
+  hydrated: boolean;
+  add: (produto: Produto, quantidade?: number) => void;
+  remove: (codprod: number) => void;
+  setQty: (codprod: number, quantidade: number) => void;
+  clear: () => void;
+  subtotal: number;
+  /** Quantidade de linhas (badge do header). */
+  count: number;
+};
+
+const CartContext = createContext<CartContextValue | null>(null);
+
+function vazio(): CartSnapshot {
+  return { uuid: uuidv4(), revisao: 1, itens: [] };
+}
+
+function lerStorage(): CartSnapshot {
+  try {
+    const raw = localStorage.getItem(LS_CARRINHO);
+    if (!raw) return vazio();
+    const parsed = JSON.parse(raw) as Partial<CartSnapshot>;
+    if (!parsed.uuid || !Array.isArray(parsed.itens)) return vazio();
+    return {
+      uuid: parsed.uuid,
+      revisao: Number(parsed.revisao) || 1,
+      itens: parsed.itens,
+    };
+  } catch {
+    return vazio();
+  }
+}
+
+function gravar(snapshot: CartSnapshot) {
+  try {
+    localStorage.setItem(LS_CARRINHO, JSON.stringify(snapshot));
+  } catch {
+    // quota — o carrinho continua na memória desta aba.
+  }
+}
+
+export function CartProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<CartSnapshot>(vazio);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setState(lerStorage());
+    setHydrated(true);
+  }, []);
+
+  const commit = useCallback((updater: (prev: CartSnapshot) => CartSnapshot) => {
+    setState((prev) => {
+      const next = updater(prev);
+      gravar(next);
+      return next;
+    });
+  }, []);
+
+  const add = useCallback(
+    (produto: Produto, quantidade?: number) => {
+      commit((prev) => {
+        const agrup = produto.agrupamento_minimo;
+        const qtdNova = normalizar(
+          quantidade ?? minimo(agrup),
+          agrup,
+        );
+        const i = prev.itens.findIndex((it) => it.codprod === produto.codprod);
+        const itens =
+          i >= 0
+            ? prev.itens.map((it, idx) =>
+                idx === i
+                  ? {
+                      ...it,
+                      quantidade: normalizar(it.quantidade + qtdNova, agrup),
+                      preco: produto.preco ?? it.preco,
+                    }
+                  : it,
+              )
+            : [
+                ...prev.itens,
+                {
+                  codprod: produto.codprod,
+                  descrprod: produto.descrprod,
+                  referencia: produto.referencia,
+                  marca: produto.marca,
+                  unidade: produto.unidade,
+                  imagem: produto.imagem,
+                  preco: produto.preco ?? null,
+                  agrupamento_minimo: agrup,
+                  quantidade: qtdNova,
+                },
+              ];
+        return { ...prev, revisao: prev.revisao + 1, itens };
+      });
+    },
+    [commit],
+  );
+
+  const remove = useCallback(
+    (codprod: number) => {
+      commit((prev) => ({
+        ...prev,
+        revisao: prev.revisao + 1,
+        itens: prev.itens.filter((it) => it.codprod !== codprod),
+      }));
+    },
+    [commit],
+  );
+
+  const setQty = useCallback(
+    (codprod: number, quantidade: number) => {
+      commit((prev) => {
+        const itens = prev.itens.map((it) =>
+          it.codprod === codprod
+            ? {
+                ...it,
+                quantidade: normalizar(quantidade, it.agrupamento_minimo),
+              }
+            : it,
+        );
+        return { ...prev, revisao: prev.revisao + 1, itens };
+      });
+    },
+    [commit],
+  );
+
+  const clear = useCallback(() => {
+    const next = vazio();
+    gravar(next);
+    setState(next);
+  }, []);
+
+  const subtotal = useMemo(
+    () =>
+      state.itens.reduce(
+        (acc, it) => acc + (it.preco ?? 0) * it.quantidade,
+        0,
+      ),
+    [state.itens],
+  );
+
+  const value = useMemo<CartContextValue>(
+    () => ({
+      ...state,
+      hydrated,
+      add,
+      remove,
+      setQty,
+      clear,
+      subtotal,
+      count: state.itens.length,
+    }),
+    [state, hydrated, add, remove, setQty, clear, subtotal],
+  );
+
+  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
+}
+
+export function useCart(): CartContextValue {
+  const ctx = useContext(CartContext);
+  if (!ctx) {
+    throw new Error('useCart deve ser usado dentro de CartProvider');
+  }
+  return ctx;
+}

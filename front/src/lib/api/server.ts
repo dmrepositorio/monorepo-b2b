@@ -1,0 +1,75 @@
+import 'server-only';
+
+import { cookies } from 'next/headers';
+import { parseSessionCookie, COOKIE_SESSAO } from './session-cookie';
+import { normalizeError, unwrap } from './unwrap';
+
+function baseUrl() {
+  const url = process.env.API_URL?.replace(/\/$/, '');
+  if (!url) {
+    throw new Error('API_URL não configurada. Copie front/.env.local.example para .env.local.');
+  }
+  return url;
+}
+
+function apiKey() {
+  const key = process.env.API_KEY;
+  if (!key) {
+    throw new Error('API_KEY não configurada. Ela nunca pode ir para o browser.');
+  }
+  return key;
+}
+
+async function bearerFromCookie(): Promise<string | null> {
+  const raw = (await cookies()).get(COOKIE_SESSAO)?.value;
+  return parseSessionCookie(raw)?.token ?? null;
+}
+
+type ServerFetchInit = Omit<RequestInit, 'body'> & {
+  body?: unknown;
+  /** Quando já temos o token (ex.: logo após o login, antes do cookie). */
+  token?: string | null;
+};
+
+/**
+ * Fetch server-side contra a Nest. Injeta `X-API-KEY` e o Bearer do cookie.
+ *
+ * `cache: 'no-store'` de propósito: preço e estoque mudam por cliente
+ * (`codtab`/`codparc`). Cachear GET misturaria tabela de um parceiro no
+ * HTML de outro.
+ */
+export async function apiServer<T>(path: string, init: ServerFetchInit = {}): Promise<T> {
+  const url = `${baseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
+  const token = init.token === undefined ? await bearerFromCookie() : init.token;
+
+  const headers = new Headers(init.headers);
+  headers.set('X-API-KEY', apiKey());
+  headers.set('Accept', 'application/json');
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+
+  let body: BodyInit | undefined;
+  if (init.body !== undefined && init.body !== null) {
+    if (typeof init.body === 'string' || init.body instanceof FormData) {
+      body = init.body;
+    } else {
+      headers.set('Content-Type', 'application/json');
+      body = JSON.stringify(init.body);
+    }
+  }
+
+  const res = await fetch(url, {
+    method: init.method ?? (body ? 'POST' : 'GET'),
+    headers,
+    body,
+    cache: 'no-store',
+    signal: init.signal,
+  });
+
+  const json: unknown = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    throw normalizeError(res.status, json);
+  }
+
+  return unwrap<T>(json);
+}

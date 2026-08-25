@@ -1,0 +1,6 @@
+# Workspace próprio — o front B2B não entra no monorepo Nx/pnpm da raiz.
+packages: []
+
+allowBuilds:
+  sharp: true
+  unrs-resolver: true
