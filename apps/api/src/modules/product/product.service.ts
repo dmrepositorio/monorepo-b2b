@@ -5,6 +5,7 @@ import {
   ProdutoDetalhe,
   SankhyaRepository,
 } from '../sankhya/sankhya.repository';
+import { ProductImageService } from '../product-image/product-image.service';
 
 /**
  * Consulta de produto e estoque — a aba de estoque do app.
@@ -15,14 +16,21 @@ import {
  * preço por fora — a tentativa anterior, deduzindo a tabela vigente por
  * TGFEXC/TGFTAB, errava (dava 130,4196 no primeiro caso).
  *
- * O contrato aqui é bem menor que o da API antiga de propósito: imagens,
- * part number, aplicações, categoria, promoção e garantia vinham de views
- * `vw_js_app_*` e da tabela `AD_APPPRODUTODETALHE`, que são da JS Peças e
- * **não existem** na base da Social (verificado em ALL_OBJECTS).
+ * O contrato aqui é bem menor que o da API antiga de propósito: part number,
+ * aplicações, categoria, promoção e garantia vinham de views `vw_js_app_*` e
+ * da tabela `AD_APPPRODUTODETALHE`, que são da JS Peças e **não existem** na
+ * base da Social (verificado em ALL_OBJECTS).
+ *
+ * Imagem é a exceção: ela existe, mas fora do ERP. `AD_IMGPRODUTOS` é fila de
+ * exportação e esvazia sozinha, então a foto vem do índice do bucket
+ * (ProductImageService), não do Oracle.
  */
 @Injectable()
 export class ProductService {
-  constructor(private readonly repo: SankhyaRepository) {}
+  constructor(
+    private readonly repo: SankhyaRepository,
+    private readonly imagens: ProductImageService,
+  ) {}
 
   /**
    * Sem `termo` devolve a vitrine inteira, paginada — é o que alimenta a
@@ -33,19 +41,35 @@ export class ProductService {
     termo?: string;
     codemp: number;
     codparc?: number;
+    codgrupoprod?: number;
     depoisDe?: number;
     limit?: number;
+    /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
+    semPreco?: boolean;
   }) {
-    const codtab = await this.repo.findCodtabDoCliente(params.codparc);
+    const codtab = params.semPreco
+      ? null
+      : await this.repo.findCodtabDoCliente(params.codparc);
     const limit = params.limit ?? 40;
+
+    const faixa = params.codgrupoprod
+      ? await this.repo.faixaDoGrupo(params.codgrupoprod)
+      : null;
 
     const produtos = await this.repo.searchProdutos({
       termo: params.termo,
       codemp: params.codemp,
       codtab,
+      grupoDe: faixa?.de,
+      grupoAte: faixa?.ate,
       depoisDe: params.depoisDe,
       limit,
     });
+
+    const formatados = produtos.map((p) => this.format(p));
+
+    // Uma consulta só para a página inteira, em vez de uma por produto.
+    const capas = await this.imagens.capas(formatados.map((p) => p.codprod));
 
     return {
       codtab,
@@ -55,7 +79,12 @@ export class ProductService {
         produtos.length === limit
           ? Number(produtos[produtos.length - 1].codprod)
           : null,
-      produtos: produtos.map((p) => this.format(p)),
+      produtos: formatados.map((p) => ({
+        ...p,
+        // Só ~34% dos produtos têm foto. Nulo é o caso comum, não o erro — a
+        // tela precisa ter placeholder de verdade.
+        imagem: capas.get(p.codprod) ?? null,
+      })),
     };
   }
 
@@ -63,8 +92,12 @@ export class ProductService {
     codprod: number;
     codemp: number;
     codparc?: number;
+    /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
+    semPreco?: boolean;
   }) {
-    const codtab = await this.repo.findCodtabDoCliente(params.codparc);
+    const codtab = params.semPreco
+      ? null
+      : await this.repo.findCodtabDoCliente(params.codparc);
 
     const produto = await this.repo.findProdutoDetalhe(
       params.codprod,
@@ -74,11 +107,16 @@ export class ProductService {
 
     if (!produto) throw new NotFoundException('Produto não encontrado');
 
-    const locais = await this.repo.findEstoquePorLocal(params.codprod);
+    const [locais, galeria] = await Promise.all([
+      this.repo.findEstoquePorLocal(params.codprod),
+      this.imagens.galeria(params.codprod),
+    ]);
 
     return {
       ...this.format(produto),
       codtab,
+      imagem: galeria[0] ?? null,
+      imagens: galeria,
       complemento: produto.compldesc?.trim() || null,
       ncm: produto.ncm?.trim() || null,
       caracteristicas: produto.caracteristicas?.trim() || null,

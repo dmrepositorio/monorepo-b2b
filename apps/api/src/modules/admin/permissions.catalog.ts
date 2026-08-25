@@ -27,6 +27,7 @@ export const PERMISSOES = {
   ADMIN_USUARIOS_GERENCIAR: 'admin.usuarios.gerenciar',
   ADMIN_CHECKINS_VER: 'admin.checkins.ver',
   ADMIN_FICHAS_VER: 'admin.fichas.ver',
+  ADMIN_CATALOGO_GERENCIAR: 'admin.catalogo.gerenciar',
 } as const;
 
 export type Permissao = (typeof PERMISSOES)[keyof typeof PERMISSOES];
@@ -114,6 +115,10 @@ export const CATALOGO_PERMISSOES: {
         chave: PERMISSOES.ADMIN_FICHAS_VER,
         descricao: 'Ver as fichas de visita de todos os vendedores',
       },
+      {
+        chave: PERMISSOES.ADMIN_CATALOGO_GERENCIAR,
+        descricao: 'Sincronizar o índice de fotos do catálogo',
+      },
     ],
   },
 ];
@@ -146,6 +151,7 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.ADMIN_USUARIOS_VER,
     PERMISSOES.ADMIN_CHECKINS_VER,
     PERMISSOES.ADMIN_FICHAS_VER,
+    PERMISSOES.ADMIN_CATALOGO_GERENCIAR,
   ],
   vendedor: [
     PERMISSOES.CATALOGO_VER,

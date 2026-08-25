@@ -242,3 +242,26 @@ model user_integrations {
   @@index([type, erp_sync_id], map: "user_integrations_type_erp_sync_id_index")
   @@index([type, seller_code], map: "user_integrations_type_seller_code_index")
 }
+
+/// Índice das fotos de produto que vivem no bucket público do MinIO.
+///
+/// Existe porque AD_IMGPRODUTOS no Oracle é fila de exportação, não catálogo:
+/// a linha some depois que a imagem sobe. A fonte de verdade é o bucket, e
+/// esta tabela é o espelho dele, refeito pelo sync.
+///
+/// `object_key` é guardado em vez de derivado de codprod+indice porque 93 das
+/// 64.740 chaves fogem do padrão `{codprod}_{indice}.png`.
+model product_images {
+  codprod    Int
+  indice     Int    @db.SmallInt
+  object_key String @db.VarChar(255)
+  bytes      Int?
+  etag       String? @db.VarChar(64)
+  modificado_em DateTime? @db.Timestamp(0)
+  /// Carimbo da última varredura que viu a chave. Quem fica para trás numa
+  /// rodada completa foi removido do bucket e é apagado.
+  sincronizado_em DateTime @default(now()) @db.Timestamp(0)
+
+  @@id([codprod, indice])
+  @@index([sincronizado_em], map: "product_images_sincronizado_em_index")
+}

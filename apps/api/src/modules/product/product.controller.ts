@@ -47,6 +47,13 @@ class SearchProductsDto {
   @Min(1, { message: 'Cliente inválido' })
   codparc?: number;
 
+  /** Categoria do TGFGRU. Vale qualquer nível: filtra a subárvore inteira. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Categoria inválida' })
+  @Min(1, { message: 'Categoria inválida' })
+  codgrupoprod?: number;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -84,6 +91,7 @@ export class ProductController {
       termo: query.search,
       codemp: query.codemp,
       codparc: query.codparc,
+      codgrupoprod: query.codgrupoprod,
       depoisDe: query.depois_de,
       limit: query.limit,
     });

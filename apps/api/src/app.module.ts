@@ -18,6 +18,10 @@ import { VisitModule } from './modules/visit/visit.module';
 import { OrderModule } from './modules/order/order.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { ProductModule } from './modules/product/product.module';
+import { ProductImageModule } from './modules/product-image/product-image.module';
+import { ProductGroupModule } from './modules/product-group/product-group.module';
+import { PublicCatalogModule } from './modules/public-catalog/public-catalog.module';
+import { CompanyModule } from './modules/company/company.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CheckinModule } from './modules/checkin/checkin.module';
 import { PlateModule } from './modules/plate/plate.module';
@@ -47,6 +51,10 @@ import { AdminModule } from './modules/admin/admin.module';
     OrderModule,
     CatalogModule,
     ProductModule,
+    ProductImageModule,
+    ProductGroupModule,
+    PublicCatalogModule,
+    CompanyModule,
     SyncModule,
     CheckinModule,
     PlateModule,

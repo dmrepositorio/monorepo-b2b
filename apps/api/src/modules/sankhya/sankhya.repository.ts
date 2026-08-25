@@ -93,6 +93,23 @@ export type ProdutoDetalhe = ProdutoBusca & {
   descrgrupoprod: string | null;
 };
 
+/** Empresa/filial do grupo (TSIEMP). */
+export type Empresa = {
+  codemp: number;
+  nomefantasia: string | null;
+  razaosocial: string | null;
+  cgc: string | null;
+};
+
+/** Nó da árvore de grupos de produto (TGFGRU). */
+export type GrupoProduto = {
+  codgrupoprod: number;
+  descrgrupoprod: string | null;
+  codgrupai: number | null;
+  grau: number | null;
+  analitico: string | null;
+};
+
 /** Linha da carga de produtos. Preço é sempre o da tabela base (CODTAB 0). */
 export type ProdutoCarga = {
   codprod: number;
@@ -812,7 +829,11 @@ export class SankhyaRepository {
   async searchProdutos(params: {
     termo?: string;
     codemp: number;
-    codtab: number;
+    /** Nulo = catálogo público: a query nem chama o SNK_PRECO. */
+    codtab: number | null;
+    /** Faixa da subárvore da categoria; ver produtosPorFiltro. */
+    grupoDe?: number;
+    grupoAte?: number;
     depoisDe?: number;
     limit?: number;
   }): Promise<ProdutoBusca[]> {
@@ -859,19 +880,42 @@ export class SankhyaRepository {
    */
   private async produtosPorFiltro(
     condicao: string,
-    params: { codemp: number; codtab: number; depoisDe?: number },
+    params: {
+      codemp: number;
+      codtab: number | null;
+      grupoDe?: number;
+      grupoAte?: number;
+      depoisDe?: number;
+    },
     limit: number,
   ): Promise<ProdutoBusca[]> {
     const cursor = params.depoisDe
       ? `and p.CODPROD > ${sqlInt(params.depoisDe)}`
       : '';
 
+    // A subárvore de uma categoria é faixa contínua de códigos — ver
+    // faixaDoGrupo, que explica o porquê e traz a conferência. Filtrar por
+    // categoria é então um BETWEEN em coluna numérica, sem recursão.
+    const grupo =
+      params.grupoDe && params.grupoAte
+        ? `and p.CODGRUPOPROD between ${sqlInt(params.grupoDe)} and ${sqlInt(params.grupoAte)}`
+        : '';
+
+    // Catálogo público não tem cliente, logo não tem tabela de preço. Aqui o
+    // SNK_PRECO sai da query inteira em vez de o campo sair da resposta:
+    // com CODTAB 0 ele devolveria o preço base, que é justamente o que não
+    // pode vazar para quem não fez login.
+    const preco =
+      params.codtab === null
+        ? 'null'
+        : `SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD)`;
+
     return this.sankhya.query<ProdutoBusca>(
       `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
               b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
               b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
               b.DISPONIVEL as disponivel,
-              SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD) as preco
+              ${preco} as preco
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
@@ -882,7 +926,7 @@ export class SankhyaRepository {
                         as DISPONIVEL
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
-                  and ${condicao} ${cursor}
+                  and ${condicao} ${grupo} ${cursor}
                 order by p.CODPROD
                 fetch first ${sqlInt(limit)} rows only) b
         order by b.CODPROD`,
@@ -893,8 +937,12 @@ export class SankhyaRepository {
   async findProdutoDetalhe(
     codprod: number,
     codemp: number,
-    codtab: number,
+    codtab: number | null,
   ): Promise<ProdutoDetalhe | null> {
+    // Ver produtosPorFiltro: nulo tira o SNK_PRECO da query, não da resposta.
+    const preco =
+      codtab === null ? 'null' : `SNK_PRECO(${sqlInt(codtab)}, b.CODPROD)`;
+
     return this.sankhya.queryFirst<ProdutoDetalhe>(
       `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
               b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
@@ -902,7 +950,7 @@ export class SankhyaRepository {
               b.DISPONIVEL as disponivel, b.COMPLDESC as compldesc,
               b.NCM as ncm, b.CARACTERISTICAS as caracteristicas,
               b.CODGRUPOPROD as codgrupoprod, b.DESCRGRUPOPROD as descrgrupoprod,
-              SNK_PRECO(${sqlInt(codtab)}, b.CODPROD) as preco
+              ${preco} as preco
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
                       p.COMPLDESC, p.NCM, p.CARACTERISTICAS, p.CODGRUPOPROD,
                       g.DESCRGRUPOPROD,
@@ -916,6 +964,109 @@ export class SankhyaRepository {
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
                 where p.CODPROD = ${sqlInt(codprod)}) b`,
     );
+  }
+
+  /**
+   * Filiais do grupo.
+   *
+   * Existe porque `codemp` é obrigatório em quase toda rota de catálogo e
+   * pedido, e não havia de onde o front tirar a lista: o login devolve uma
+   * única empresa, a do vínculo, mas a tela precisa deixar escolher a filial
+   * de faturamento.
+   *
+   * As quatro colunas são as mesmas já usadas em findVendorErpData — provadas
+   * em produção. `TGFEMP` não serve: na base da Social ela não tem CEP nem
+   * AD_CODCENCUS (ORA-00904).
+   */
+  async listarEmpresas(): Promise<Empresa[]> {
+    return this.sankhya.query<Empresa>(
+      `select e.CODEMP as codemp, e.NOMEFANTASIA as nomefantasia,
+              e.RAZAOSOCIAL as razaosocial, e.CGC as cgc
+         from TSIEMP e
+        order by e.CODEMP`,
+    );
+  }
+
+  /**
+   * Grupos de produto, por nível da árvore.
+   *
+   * O `GRAU` importa para escolher o que a tela mostra: 1 são as linhas de
+   * veículo (LINHA LEVE, LINHA PESADA, LINHA MOTO — 15 nós), 2 são as
+   * categorias de peça que o catálogo exibe (INJEÇÃO ELETRÔNICA, FREIOS,
+   * ACESSÓRIOS — 80 nomes distintos), e 4 são os 8.851 analíticos onde o
+   * produto de fato pendura. Pedir tudo devolveria 9.342 linhas.
+   */
+  async listarGruposProduto(params: {
+    grau?: number;
+    codgrupai?: number;
+  }): Promise<GrupoProduto[]> {
+    const filtros = [`nvl(g.ATIVO, 'S') = 'S'`];
+
+    if (params.grau !== undefined) {
+      filtros.push(`g.GRAU = ${sqlInt(params.grau)}`);
+    }
+    if (params.codgrupai !== undefined) {
+      filtros.push(`g.CODGRUPAI = ${sqlInt(params.codgrupai)}`);
+    }
+
+    return this.sankhya.query<GrupoProduto>(
+      `select g.CODGRUPOPROD as codgrupoprod,
+              g.DESCRGRUPOPROD as descrgrupoprod,
+              g.CODGRUPAI as codgrupai, g.GRAU as grau,
+              g.ANALITICO as analitico
+         from TGFGRU g
+        where ${filtros.join(' and ')}
+        order by g.DESCRGRUPOPROD`,
+    );
+  }
+
+  /** Um grupo, para descobrir o GRAU e montar a faixa da subárvore. */
+  async findGrupoProduto(codgrupoprod: number): Promise<GrupoProduto | null> {
+    return this.sankhya.queryFirst<GrupoProduto>(
+      `select g.CODGRUPOPROD as codgrupoprod,
+              g.DESCRGRUPOPROD as descrgrupoprod,
+              g.CODGRUPAI as codgrupai, g.GRAU as grau,
+              g.ANALITICO as analitico
+         from TGFGRU g
+        where g.CODGRUPOPROD = ${sqlInt(codgrupoprod)}`,
+    );
+  }
+
+  /**
+   * Faixa de códigos que cobre a subárvore de um grupo.
+   *
+   * O código do TGFGRU é posicional e **alinhado à direita**: os 3 últimos
+   * dígitos são o analítico (GRAU 4), os 2 anteriores o GRAU 3, os 2 anteriores
+   * o GRAU 2, e o que sobra à esquerda é o GRAU 1 — que tem largura variável
+   * (1 dígito em 10000000 LINHA LEVE, 2 em 970000000). Por isso a largura total
+   * varia entre 8 e 9 dígitos e não dá para contar da esquerda.
+   *
+   *   1 | 05 | 01 | 012   ->  10501012  PLUG ELETRÔNICO (GRAU 4)
+   *   97 | 23 | 00 | 000  ->  972300000 ADVOCACIA       (GRAU 2)
+   *
+   * Como o filho sempre repete o prefixo do pai, a subárvore é faixa contínua:
+   * [código, código + salto - 1], com salto de 1, 10^3, 10^5 e 10^7 para os
+   * graus 4, 3, 2 e 1.
+   *
+   * Conferido contra a hierarquia real (CONNECT BY sobre os 9.342 nós): dos
+   * 27.834 pares raiz-descendente, **nenhum** cai fora da faixa, e a faixa dos
+   * nós de GRAU 2 captura exatamente os mesmos 9.326 nós que o CONNECT BY —
+   * sem falso positivo nem falso negativo.
+   *
+   * Existe para o filtro por categoria: o produto pendura no analítico (GRAU
+   * 4), mas a tela filtra pela categoria (GRAU 2).
+   */
+  async faixaDoGrupo(
+    codgrupoprod: number,
+  ): Promise<{ de: number; ate: number } | null> {
+    const grupo = await this.findGrupoProduto(codgrupoprod);
+    if (!grupo) return null;
+
+    const grau = Number(grupo.grau ?? 4);
+    const de = Number(grupo.codgrupoprod);
+    const salto = grau >= 4 ? 1 : Math.pow(10, 3 + 2 * (3 - grau));
+
+    return { de, ate: de + salto - 1 };
   }
 
   /**
