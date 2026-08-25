@@ -22,6 +22,8 @@ import { ProductImageModule } from './modules/product-image/product-image.module
 import { ProductGroupModule } from './modules/product-group/product-group.module';
 import { PublicCatalogModule } from './modules/public-catalog/public-catalog.module';
 import { CompanyModule } from './modules/company/company.module';
+import { BrandModule } from './modules/brand/brand.module';
+import { FavoriteModule } from './modules/favorite/favorite.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CheckinModule } from './modules/checkin/checkin.module';
 import { PlateModule } from './modules/plate/plate.module';
@@ -55,6 +57,8 @@ import { AdminModule } from './modules/admin/admin.module';
     ProductGroupModule,
     PublicCatalogModule,
     CompanyModule,
+    BrandModule,
+    FavoriteModule,
     SyncModule,
     CheckinModule,
     PlateModule,

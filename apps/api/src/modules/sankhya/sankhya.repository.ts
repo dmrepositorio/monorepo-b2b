@@ -110,6 +110,12 @@ export type GrupoProduto = {
   analitico: string | null;
 };
 
+/** Marca livre da TGFPRO com a contagem de produtos ativos de revenda. */
+export type MarcaContagem = {
+  nome: string;
+  produtos: number;
+};
+
 /** Linha da carga de produtos. Preço é sempre o da tabela base (CODTAB 0). */
 export type ProdutoCarga = {
   codprod: number;
@@ -1017,6 +1023,34 @@ export class SankhyaRepository {
          from TGFGRU g
         where ${filtros.join(' and ')}
         order by g.DESCRGRUPOPROD`,
+    );
+  }
+
+  /**
+   * Facet de marcas: cada `MARCA` distinta com a contagem de produtos.
+   *
+   * `MARCA` é VARCHAR livre na TGFPRO, não FK — a TGFMAR deste ERP não é
+   * usada. Sem tabela de domínio, a lista só sai de um `group by` sobre os
+   * mesmos produtos ativos de revenda da vitrine (`ATIVO='S'` e `USOPROD='R'`).
+   *
+   * Medido em 2026-08-25: **372ms, 443 nomes** (topo: SKF 4.968). O temor
+   * dos 32s vinha do `regexp_like` de findProdutosPorGrupos, não desta
+   * agregação. Mesmo assim quem chama (BrandService) cacheia: a tela de
+   * Pesquisa dispara a facet junto com a busca, e 372ms em todo keystroke
+   * não cabe. `search`/`limit` ficam em memória em cima do cache — filtrar
+   * no Oracle a cada tecla reabre a varredura.
+   *
+   * `count(p.CODPROD)` e não `count(*)`: o DbExplorerSP come o `*` e o
+   * Oracle responde ORA-00936.
+   */
+  async listarMarcas(): Promise<MarcaContagem[]> {
+    return this.sankhya.query<MarcaContagem>(
+      `select trim(p.MARCA) as nome, count(p.CODPROD) as produtos
+         from TGFPRO p
+        where p.ATIVO = 'S' and p.USOPROD = 'R'
+          and trim(p.MARCA) is not null
+        group by trim(p.MARCA)
+        order by count(p.CODPROD) desc, trim(p.MARCA)`,
     );
   }
 

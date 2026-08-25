@@ -37,6 +37,7 @@ model users {
 
   user_integrations user_integrations[]
   permissions       user_permissions[]
+  product_favorites product_favorites[]
 
   @@index([role], map: "users_role_index")
 }
@@ -264,4 +265,26 @@ model product_images {
 
   @@id([codprod, indice])
   @@index([sincronizado_em], map: "product_images_sincronizado_em_index")
+}
+
+/// Favorito de produto do usuário logado — o coração na Pesquisa e na PDP.
+///
+/// Fica local porque o Sankhya não tem onde guardar isso. É preferência da
+/// conta, não dado de negócio do ERP: some se desmarcar, e não entra em
+/// pedido. O FK é `user_id` (a sessão), não vendedor nem empresa — dois
+/// logins na mesma carteira não compartilham a lista.
+///
+/// Só o `codprod`. Sem FK para produto: ele vive no Oracle. Quem monta a
+/// tela já tem o produto e só precisa dos códigos marcados.
+model product_favorites {
+  id         BigInt   @id @default(autoincrement())
+  user_id    BigInt
+  /// TGFPRO.CODPROD. Sem FK: o produto não mora neste banco.
+  codprod    Int
+  created_at DateTime @default(now()) @db.Timestamp(0)
+
+  users users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, codprod], map: "product_favorites_user_id_codprod_unique")
+  @@index([user_id], map: "product_favorites_user_id_index")
 }
