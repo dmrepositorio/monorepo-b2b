@@ -4,10 +4,11 @@
   "private": true,
   "description": "Monorepo B2B — API NestJS + painel web (padrão wms-monorepo)",
   "scripts": {
-    "dev": "nx run-many -t serve --projects=api,web --parallel=2",
+    "dev": "nx run-many -t serve --projects=api,web,front --parallel=3",
     "dev:api": "nx serve api",
     "dev:web": "nx serve web",
-    "build": "nx run-many -t build --projects=api,web",
+    "dev:front": "nx serve front",
+    "build": "nx run-many -t build --projects=api,web,front",
     "test": "nx run-many -t test",
     "lint": "nx run-many -t lint",
     "graph": "nx graph",
@@ -17,7 +18,7 @@
     "docker:logs": "docker compose logs -f",
     "db:migrate": "nx run api:prisma-migrate",
     "db:studio": "nx run api:prisma-studio",
-    "admin:criar": "DOTENV_CONFIG_PATH=apps/api/.env node -r dotenv/config scripts/criar-admin.js"
+    "admin:criar": "NODE_PATH=apps/api/node_modules node -r dotenv/config scripts/criar-admin.js"
   },
   "devDependencies": {
     "@nx/eslint": "22.7.1",
