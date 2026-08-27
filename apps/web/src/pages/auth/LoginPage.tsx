@@ -44,7 +44,7 @@ export default function LoginPage() {
       if (adminMode) {
         const email = String(fd.get('email') ?? '').trim();
         await login(email, password);
-        navigate('/');
+        navigate('/painel');
         return;
       }
 

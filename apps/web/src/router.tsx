@@ -27,7 +27,8 @@ export const router = createBrowserRouter([
       {
         element: <MainLayout />,
         children: [
-          { index: true, element: <DashboardPage /> },
+          { index: true, element: <Navigate to="/painel" replace /> },
+          { path: 'painel', element: <DashboardPage /> },
           { path: 'usuarios', element: <UsersPage /> },
           { path: 'usuarios/novo', element: <UserNewPage /> },
           { path: 'usuarios/:id', element: <UserDetailPage /> },
@@ -40,5 +41,5 @@ export const router = createBrowserRouter([
       },
     ],
   },
-  { path: '*', element: <Navigate to="/" replace /> },
+  { path: '*', element: <Navigate to="/login" replace /> },
 ]);

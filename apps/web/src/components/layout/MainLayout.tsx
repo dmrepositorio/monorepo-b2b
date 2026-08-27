@@ -2,7 +2,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/auth.store';
 
 const links = [
-  { to: '/', label: 'Início', end: true },
+  { to: '/painel', label: 'Início', end: true },
   { to: '/usuarios', label: 'Usuários' },
   { to: '/checkins', label: 'Check-ins' },
   { to: '/fichas', label: 'Fichas de visita' },

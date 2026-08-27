@@ -8,8 +8,29 @@ http:
       entryPoints:
         - websecure
       tls: {}
+    # Admin no mesmo host (legado b2b…/login). Prioridade acima da loja.
+    b2b-admin-paths-hel1:
+      rule: >-
+        Host(`b2b.socialdistribuidora.com.br`) && (
+          PathPrefix(`/login`) ||
+          PathPrefix(`/cadastro`) ||
+          PathPrefix(`/painel`) ||
+          PathPrefix(`/usuarios`) ||
+          PathPrefix(`/checkins`) ||
+          PathPrefix(`/fichas`) ||
+          PathPrefix(`/banners`) ||
+          PathPrefix(`/mailing`) ||
+          PathPrefix(`/configuracoes`) ||
+          PathPrefix(`/assets/`)
+        )
+      priority: 100
+      service: b2b-admin-hel1
+      entryPoints:
+        - websecure
+      tls: {}
     b2b-loja-hel1:
       rule: Host(`b2b.socialdistribuidora.com.br`)
+      priority: 1
       service: b2b-front-hel1
       entryPoints:
         - websecure
