@@ -1,6 +1,5 @@
 # Traefik dynamic (ubuntu-4gb-hel1-1) — roteia Host → container
 # Instalar: /etc/dokploy/traefik/dynamic/b2b-services.yml
-# Ajuste os nomes dos containers se o compose Dokploy mudar o prefixo.
 http:
   routers:
     b2b-api-hel1:
@@ -9,9 +8,15 @@ http:
       entryPoints:
         - websecure
       tls: {}
-    b2b-web-hel1:
+    b2b-loja-hel1:
       rule: Host(`b2b.socialdistribuidora.com.br`)
-      service: b2b-web-hel1
+      service: b2b-front-hel1
+      entryPoints:
+        - websecure
+      tls: {}
+    b2b-painel-hel1:
+      rule: Host(`painel-b2b.socialdistribuidora.com.br`)
+      service: b2b-admin-hel1
       entryPoints:
         - websecure
       tls: {}
@@ -21,7 +26,11 @@ http:
       loadBalancer:
         servers:
           - url: http://b2b-api-ic0ha1-api-1:8000
-    b2b-web-hel1:
+    b2b-front-hel1:
+      loadBalancer:
+        servers:
+          - url: http://b2b-api-ic0ha1-front-1:3000
+    b2b-admin-hel1:
       loadBalancer:
         servers:
           - url: http://b2b-api-ic0ha1-web-1:80

@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  output: 'standalone',
   // Build de produção e `next dev` NÃO podem dividir a mesma pasta: um
   // sobrescreve o `.next` do outro e o servidor de dev passa a responder 500
   // com "Cannot find module for page". Os targets de build/start do Nx setam
@@ -18,7 +19,7 @@ const nextConfig: NextConfig = {
   // node_modules da raiz. O tracing precisa alcançar o monorepo inteiro — se
   // apontar só para esta pasta, o build de produção sai sem os arquivos que
   // vivem lá em cima.
-  outputFileTracingRoot: path.join(__dirname),
+  outputFileTracingRoot: path.join(__dirname, '../..'),
   images: {
     remotePatterns: [
       {

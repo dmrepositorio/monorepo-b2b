@@ -1,9 +1,10 @@
-# Traefik (wms-homolog) — B2B API + painel web
+# Traefik (wms-homolog) — B2B API + loja Next + painel admin
 # Cloudflare → 178.105.147.61 :443 (LE) → ubuntu-4gb-hel1-1 :443 (passHostHeader)
 #
-# DNS (proxy laranja):
-#   api-b2b.socialdistribuidora.com.br → 178.105.147.61  (API NestJS)
-#   b2b.socialdistribuidora.com.br      → 178.105.147.61  (painel web)
+# DNS (proxy laranja → 178.105.147.61):
+#   api-b2b.socialdistribuidora.com.br    → API NestJS
+#   b2b.socialdistribuidora.com.br         → loja (apps/front)
+#   painel-b2b.socialdistribuidora.com.br → painel admin (apps/web)
 #
 # Copiar: /etc/dokploy/traefik/dynamic/b2b-social-distribuidora.yml
 http:
@@ -19,23 +20,37 @@ http:
         - websecure
       tls:
         certResolver: letsencrypt
-    b2b-web-public-https:
+    b2b-loja-public-https:
       rule: Host(`b2b.socialdistribuidora.com.br`)
       service: b2b-hel1-upstream
       entryPoints:
         - websecure
       tls:
         certResolver: letsencrypt
-    b2b-api-public-http:
-      rule: Host(`api-b2b.socialdistribuidora.com.br`)
+    b2b-painel-public-https:
+      rule: Host(`painel-b2b.socialdistribuidora.com.br`)
       service: b2b-hel1-upstream
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: letsencrypt
+    b2b-api-public-http:
+      rule: Host(`api-b2b.socialdistribuidora.com.br`) && !PathPrefix(`/.well-known/acme-challenge/`)
+      service: noop@internal
       middlewares:
         - redirect-to-https
       entryPoints:
         - web
-    b2b-web-public-http:
-      rule: Host(`b2b.socialdistribuidora.com.br`)
-      service: b2b-hel1-upstream
+    b2b-loja-public-http:
+      rule: Host(`b2b.socialdistribuidora.com.br`) && !PathPrefix(`/.well-known/acme-challenge/`)
+      service: noop@internal
+      middlewares:
+        - redirect-to-https
+      entryPoints:
+        - web
+    b2b-painel-public-http:
+      rule: Host(`painel-b2b.socialdistribuidora.com.br`) && !PathPrefix(`/.well-known/acme-challenge/`)
+      service: noop@internal
       middlewares:
         - redirect-to-https
       entryPoints:

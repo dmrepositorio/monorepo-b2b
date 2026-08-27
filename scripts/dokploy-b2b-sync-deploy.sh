@@ -159,10 +159,12 @@ APIBRASIL_TOKEN=${APIBRASIL_TOKEN}
 CATALOG_API_URL=${CATALOG_API_URL}
 CATALOG_API_KEY=${CATALOG_API_KEY}
 VITE_API_URL=https://api-b2b.socialdistribuidora.com.br/api
+FRONT_API_URL=http://api:8000/api
+NEXT_PUBLIC_SITE_URL=https://b2b.socialdistribuidora.com.br
 RUN_MIGRATIONS_ON_BOOT=false
 EOF
 
-echo "==> Compose Dokploy (api NestJS + web)"
+echo "==> Compose Dokploy (api + loja front + painel web)"
 ssh "${SSH_OPTS[@]}" "${HOST}" \
   "cp -f '${REMOTE_CODE}/docker-compose.dokploy.yml' '${REMOTE_CODE}/docker-compose.yml'"
 
@@ -192,9 +194,20 @@ ssh "${SSH_OPTS[@]}" "${HOST}" \
   "sudo cp -a /etc/dokploy/traefik/dynamic/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml.bak-${STAMP} 2>/dev/null || true; \
    sudo mv /tmp/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml"
 
-echo "==> Build e up (api + web) — pode levar vários minutos"
+echo "==> Proxy wms-homolog (LE Cloudflare → hel1)"
+WMS_PROXY_YML="${SCRIPT_DIR}/b2b-reverse-proxy-wms-homolog.yml"
+if [[ -f "${WMS_PROXY_YML}" && -f "${SSH_KEY}" ]]; then
+  scp "${SSH_OPTS[@]}" "${WMS_PROXY_YML}" root@178.105.147.61:/tmp/b2b-social-distribuidora.yml
+  ssh "${SSH_OPTS[@]}" root@178.105.147.61 "
+    cp -a /etc/dokploy/traefik/dynamic/b2b-social-distribuidora.yml /etc/dokploy/traefik/dynamic/b2b-social-distribuidora.yml.bak-${STAMP} 2>/dev/null || true
+    mv /tmp/b2b-social-distribuidora.yml /etc/dokploy/traefik/dynamic/b2b-social-distribuidora.yml
+    docker restart dokploy-traefik
+  " || echo "AVISO: proxy wms-homolog não atualizado"
+fi
+
+echo "==> Build e up (api + front + web) — pode levar vários minutos"
 ssh "${SSH_OPTS[@]}" "${HOST}" \
-  "cd '${REMOTE_CODE}' && docker compose -p '${COMPOSE_PROJECT}' -f docker-compose.yml build api web"
+  "cd '${REMOTE_CODE}' && docker compose -p '${COMPOSE_PROJECT}' -f docker-compose.yml build api front web"
 ssh "${SSH_OPTS[@]}" "${HOST}" \
   "cd '${REMOTE_CODE}' && docker compose -p '${COMPOSE_PROJECT}' -f docker-compose.yml up -d --remove-orphans"
 
@@ -203,12 +216,15 @@ ssh "${SSH_OPTS[@]}" "${HOST}" "sudo docker restart dokploy-traefik && sleep 10"
 echo "==> Smoke hel1"
 ssh "${SSH_OPTS[@]}" "${HOST}" "
   curl -sk -m 20 -o /dev/null -w 'api-health:%{http_code}\n' -H 'Host: api-b2b.socialdistribuidora.com.br' https://127.0.0.1/api/health
-  curl -sk -m 20 -o /dev/null -w 'web-root:%{http_code}\n' -H 'Host: b2b.socialdistribuidora.com.br' https://127.0.0.1/
+  curl -sk -m 20 -o /dev/null -w 'loja-root:%{http_code}\n' -H 'Host: b2b.socialdistribuidora.com.br' https://127.0.0.1/
+  curl -sk -m 20 -o /dev/null -w 'painel-login:%{http_code}\n' -H 'Host: painel-b2b.socialdistribuidora.com.br' https://127.0.0.1/login
 "
 
 echo ""
-echo "=== Deploy B2B NestJS monorepo ==="
-echo "  API:   https://api-b2b.socialdistribuidora.com.br/api/health"
-echo "  Painel: https://b2b.socialdistribuidora.com.br"
+echo "=== Deploy B2B monorepo ==="
+echo "  API:    https://api-b2b.socialdistribuidora.com.br/api/health"
+echo "  Loja:   https://b2b.socialdistribuidora.com.br"
+echo "  Painel: https://painel-b2b.socialdistribuidora.com.br/login"
+echo "  DNS:    painel-b2b → 178.105.147.61 (Cloudflare proxy) se ainda não existir"
 echo "  Backup: ${REMOTE_CODE}/*.bak-${STAMP}"
 echo "  Rollback: restaurar docker-compose.yml.bak + .env.bak e docker compose up"
