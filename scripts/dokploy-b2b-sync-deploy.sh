@@ -27,7 +27,11 @@ COMPOSE_PROJECT="${DOKPLOY_B2B_COMPOSE_PROJECT:-b2b-api-ic0ha1}"
 STAMP="$(date +%Y%m%d%H%M%S)"
 
 ssh_host="${HOST#*@}"
-if ! getent hosts "${ssh_host}" >/dev/null 2>&1 && ! ping -c1 -W1 "${ssh_host}" >/dev/null 2>&1; then
+resolved_host="$(ssh -G "${HOST}" 2>/dev/null | awk '/^hostname / {print $2; exit}')"
+[[ -n "${resolved_host}" ]] && ssh_host="${resolved_host}"
+
+if ! ping -c1 -W2 "${ssh_host}" >/dev/null 2>&1 \
+  && ! ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=8 "${HOST}" 'true' 2>/dev/null; then
   cat >&2 <<EOF
 Erro: host '${HOST}' não resolve nesta máquina (alias SSH ausente?).
 
