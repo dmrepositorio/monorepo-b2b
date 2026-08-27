@@ -9,7 +9,7 @@
 # Pré-requisitos:
 #   - SSH ubuntu-4gb-hel1-1 (~/.ssh/dokploy_social_hel1)
 #   - Túnel infra-tunnel-wms ativo (Postgres 15432, Redis, MinIO)
-#   - Túnel Sankhya Mac (opcional): ./scripts/b2b-sankhya-mac-tunnel.sh -d
+#   - Sankhya: MGE via Hostinger 31.97.240.214:8380 (mesmo padrão WMS homolog — sem túnel Mac)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -96,6 +96,13 @@ DB_NAME="${B2B_DB_NAME:-$(get_env DB_DATABASE)}"
 SANKHYA_URL="${B2B_SANKHYA_URL:-$(get_env API_SANKHYA_URL)}"
 SANKHYA_USER="${B2B_SANKHYA_USER:-$(get_env SANKHYA_USERNAME)}"
 SANKHYA_PASS="${B2B_SANKHYA_PASSWORD:-$(get_env SANKHYA_PASSWORD)}"
+# Hetzner hel1 não alcança api.socialdistribuidora.com.br:8380 — mesmo túnel Hostinger do WMS.
+SANKHYA_MGE_DEFAULT="http://31.97.240.214:8380/mge/service.sbr"
+if [[ -z "${SANKHYA_URL}" \
+  || "${SANKHYA_URL}" == *"api.socialdistribuidora.com.br"* \
+  || "${SANKHYA_URL}" == *"host.docker.internal:18380"* ]]; then
+  SANKHYA_URL="${SANKHYA_MGE_DEFAULT}"
+fi
 MINIO_HOST="${B2B_MINIO_ENDPOINT:-$(get_env MINIO_ENDPOINT)}"
 [[ -z "${MINIO_HOST}" ]] && MINIO_HOST="$(get_env AWS_ENDPOINT)"
 MINIO_KEY="${B2B_MINIO_ACCESS_KEY:-$(get_env MINIO_ACCESS_KEY)}"
@@ -144,7 +151,7 @@ JWT_SECRET=${JWT_SECRET}
 JWT_EXPIRES_IN=30d
 PORT=8000
 HOST=0.0.0.0
-API_SANKHYA_URL=${SANKHYA_URL:-http://host.docker.internal:18380/mge/service.sbr}
+API_SANKHYA_URL=${SANKHYA_URL}
 SANKHYA_USERNAME=${SANKHYA_USER}
 SANKHYA_PASSWORD=${SANKHYA_PASS}
 MINIO_ENDPOINT=${MINIO_HOST:-host.docker.internal}

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# DEV LOCAL ONLY — não usar em homolog/prod (deploy usa 31.97.240.214:8380, padrão WMS).
 # Túnel reverso Mac (VPN → MGE prod) → VPS B2B (ubuntu-4gb-hel1-1).
 # Mesmo padrão do WMS: wms-monorepo/scripts/sankhya-mac-vpn-tunnel.sh
 #
