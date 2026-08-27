@@ -16,7 +16,7 @@
       "build": {
         "executor": "nx:run-commands",
         "options": {
-          "command": "NEXT_DIST_DIR=.next-prod NODE_ENV=production pnpm exec next build",
+          "command": "NEXT_DIST_DIR=.next-prod NODE_ENV=production ./node_modules/.bin/next build",
           "cwd": "apps/front"
         }
       },
