@@ -27,8 +27,7 @@ ENV API_URL=${API_URL}
 ENV API_KEY=${API_KEY}
 ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 
-WORKDIR /app/apps/front
-RUN pnpm exec next build
+RUN pnpm nx build front
 
 FROM node:20-alpine AS runner
 WORKDIR /app
