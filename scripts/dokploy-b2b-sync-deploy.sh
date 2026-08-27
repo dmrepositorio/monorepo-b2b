@@ -13,6 +13,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SSH_KEY="${DOKPLOY_B2B_SSH_KEY:-$HOME/.ssh/dokploy_social_hel1}"
 SSH_OPTS=()
 RSYNC_SSH=(ssh)
@@ -24,6 +25,25 @@ HOST="${DOKPLOY_B2B_SSH_HOST:-ubuntu-4gb-hel1-1}"
 REMOTE_CODE="${DOKPLOY_B2B_COMPOSE_DIR:-/etc/dokploy/compose/b2b-api-ic0ha1/code}"
 COMPOSE_PROJECT="${DOKPLOY_B2B_COMPOSE_PROJECT:-b2b-api-ic0ha1}"
 STAMP="$(date +%Y%m%d%H%M%S)"
+
+ssh_host="${HOST#*@}"
+if ! getent hosts "${ssh_host}" >/dev/null 2>&1 && ! ping -c1 -W1 "${ssh_host}" >/dev/null 2>&1; then
+  cat >&2 <<EOF
+Erro: host '${HOST}' não resolve nesta máquina (alias SSH ausente?).
+
+Opção A — ~/.ssh/config:
+  Host ubuntu-4gb-hel1-1
+    HostName 95.216.159.146
+    User root
+
+Opção B — uma linha antes do script:
+  export DOKPLOY_B2B_SSH_HOST=root@95.216.159.146
+
+Teste: ssh \${DOKPLOY_B2B_SSH_HOST:-root@95.216.159.146}
+Chave pública precisa estar em authorized_keys do servidor (pedir pro Fabricio).
+EOF
+  exit 1
+fi
 
 echo "==> Snapshot remoto (compose + .env)"
 ssh "${SSH_OPTS[@]}" "${HOST}" "
@@ -143,11 +163,27 @@ ssh "${SSH_OPTS[@]}" "${HOST}" \
   "cp -f '${REMOTE_CODE}/docker-compose.dokploy.yml' '${REMOTE_CODE}/docker-compose.yml'"
 
 echo "==> Traefik hel1 — api-b2b + b2b (desativa b2b-api.yml legado)"
+TRAEFIK_YML="${DOKPLOY_B2B_TRAEFIK_YML:-}"
+if [[ -z "${TRAEFIK_YML}" ]]; then
+  for candidate in \
+    "${SCRIPT_DIR}/b2b-hel1-traefik-dynamic.yml" \
+    "${ROOT}/scripts/b2b-hel1-traefik-dynamic.yml" \
+    "${ROOT}/../scripts/b2b-hel1-traefik-dynamic.yml"; do
+    if [[ -f "${candidate}" ]]; then
+      TRAEFIK_YML="${candidate}"
+      break
+    fi
+  done
+fi
+if [[ -z "${TRAEFIK_YML}" || ! -f "${TRAEFIK_YML}" ]]; then
+  echo "Erro: b2b-hel1-traefik-dynamic.yml não encontrado (esperado em ${SCRIPT_DIR}/)" >&2
+  exit 1
+fi
 ssh "${SSH_OPTS[@]}" "${HOST}" "
   sudo cp -a /etc/dokploy/traefik/dynamic/b2b-api.yml /etc/dokploy/traefik/dynamic/b2b-api.yml.bak-${STAMP} 2>/dev/null || true
   sudo mv /etc/dokploy/traefik/dynamic/b2b-api.yml /etc/dokploy/traefik/dynamic/b2b-api.yml.disabled-${STAMP} 2>/dev/null || true
 "
-scp "${SSH_OPTS[@]}" "${ROOT}/../scripts/b2b-hel1-traefik-dynamic.yml" "${HOST}:/tmp/b2b-services.yml"
+scp "${SSH_OPTS[@]}" "${TRAEFIK_YML}" "${HOST}:/tmp/b2b-services.yml"
 ssh "${SSH_OPTS[@]}" "${HOST}" \
   "sudo cp -a /etc/dokploy/traefik/dynamic/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml.bak-${STAMP} 2>/dev/null || true; \
    sudo mv /tmp/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml"
