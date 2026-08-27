@@ -29,7 +29,29 @@ type ServerFetchInit = Omit<RequestInit, 'body'> & {
   body?: unknown;
   /** Quando já temos o token (ex.: logo após o login, antes do cookie). */
   token?: string | null;
+  /** Aborta fetch SSR se ERP/API demorar demais (ms). Login não usa. */
+  timeoutMs?: number;
 };
+
+/** Home e layout: fail-fast quando Sankhya não responde. */
+export const SSR_VITRINE_TIMEOUT_MS = 5_000;
+
+function signalComTimeout(
+  externo: AbortSignal | null | undefined,
+  timeoutMs: number | undefined,
+): { signal?: AbortSignal; limpar: () => void } {
+  if (!timeoutMs) return { signal: externo ?? undefined, limpar: () => {} };
+
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+
+  if (externo) {
+    if (externo.aborted) controller.abort();
+    else externo.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
+  return { signal: controller.signal, limpar: () => clearTimeout(id) };
+}
 
 /**
  * Fetch server-side contra a Nest. Injeta `X-API-KEY` e o Bearer do cookie.
@@ -57,13 +79,19 @@ export async function apiServer<T>(path: string, init: ServerFetchInit = {}): Pr
     }
   }
 
-  const res = await fetch(url, {
-    method: init.method ?? (body ? 'POST' : 'GET'),
-    headers,
-    body,
-    cache: 'no-store',
-    signal: init.signal,
-  });
+  const { signal, limpar } = signalComTimeout(init.signal, init.timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: init.method ?? (body ? 'POST' : 'GET'),
+      headers,
+      body,
+      cache: 'no-store',
+      signal,
+    });
+  } finally {
+    limpar();
+  }
 
   const json: unknown = await res.json().catch(() => null);
 

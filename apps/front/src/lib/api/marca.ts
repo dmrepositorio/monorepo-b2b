@@ -1,5 +1,5 @@
 import 'server-only';
-import { apiServer } from './server';
+import { apiServer, SSR_VITRINE_TIMEOUT_MS } from './server';
 
 export type Marca = {
   /**
@@ -32,7 +32,7 @@ export async function carregarMarca(): Promise<Marca> {
     const dados = await apiServer<{
       logo: ArquivoConfig;
       logo_rodape_efetivo: ArquivoConfig;
-    }>('/settings');
+    }>('/settings', { timeoutMs: SSR_VITRINE_TIMEOUT_MS });
 
     return {
       logoUrl: comVersao(dados.logo),

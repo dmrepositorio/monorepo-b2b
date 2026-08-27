@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { apiServer } from '@/lib/api/server';
+import { apiServer, SSR_VITRINE_TIMEOUT_MS } from '@/lib/api/server';
 import type {
   ListaCategorias,
   ListaProdutos,
@@ -28,7 +28,9 @@ export async function generateMetadata(): Promise<Metadata> {
 
 async function carregarCategorias() {
   try {
-    const data = await apiServer<ListaCategorias>('/product-groups');
+    const data = await apiServer<ListaCategorias>('/product-groups', {
+      timeoutMs: SSR_VITRINE_TIMEOUT_MS,
+    });
     return data.categorias;
   } catch {
     return [];
@@ -53,10 +55,14 @@ async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]
       if (sessao.customer?.codparc) {
         qs.set('codparc', String(sessao.customer.codparc));
       }
-      const data = await apiServer<ListaProdutos>(`/products?${qs}`);
+      const data = await apiServer<ListaProdutos>(`/products?${qs}`, {
+        timeoutMs: SSR_VITRINE_TIMEOUT_MS,
+      });
       return data.produtos.slice(0, 5);
     }
-    const data = await apiServer<ListaProdutos>('/public/products?limit=5');
+    const data = await apiServer<ListaProdutos>('/public/products?limit=5', {
+      timeoutMs: SSR_VITRINE_TIMEOUT_MS,
+    });
     // ProductCard é client: se `preco` vier no objeto, vaza no payload RSC
     // mesmo com <Price> retornando null. A rota pública não deve ter o campo.
     return data.produtos.slice(0, 5).map((p) => {
