@@ -1,129 +1,81 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-  Bell,
-  CaretDown,
-  Eye,
-  EyeSlash,
-  FlagCheckered,
-  ShoppingCartSimple,
-  User,
-} from '@phosphor-icons/react';
+import { usePathname } from 'next/navigation';
+import { List, ShoppingCartSimple, User, X } from '@phosphor-icons/react';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
-import { useMarca } from '@/features/marca/marca-provider';
 
-/**
- * Header de 72px — os valores vêm do arquivo do design
- * (`.design/telas/Social Distribuidora Home.dc.html`), não de aproximação.
- *
- * O bloco da direita é o mesmo nos dois estados, como no arquivo. Deslogado,
- * carrinho e conta levam para o login em vez de sumirem — o desenho continua
- * igual e o visitante entende para onde ir.
- *
- * Uma única diferença em relação ao arquivo: o sino vai **sem o badge "6"**.
- * Não existe endpoint de notificações, e número fixo na tela é dado inventado.
- */
+const LOGO_PADRAO = '/logo-social.png';
 
-/**
- * `privado` marca o que só existe com sessão. Deslogado, o item leva ao login
- * levando `next` — clicar em "Pedidos" e cair numa página vazia é pior do que
- * ser mandado para entrar.
- */
 const NAV = [
-  { href: '/busca', label: 'Categorias', caret: true, privado: false },
+  { href: '/busca', label: 'Catálogo', privado: false },
+  { href: '/campanhas', label: 'Ofertas', privado: false },
   { href: '/pedidos', label: 'Pedidos', privado: true },
-  { href: '/financeiro', label: 'Financeiro', privado: true },
-  { href: '/garantia', label: 'Garantia', privado: false },
-  { href: '/campanhas', label: 'Campanhas', privado: false },
+  { href: '/garantia', label: 'Trocas', privado: false },
 ] as const;
 
 function paraLogin(destino: string) {
   return `/entrar?next=${encodeURIComponent(destino)}`;
 }
 
-const BOTAO_ICONE =
-  'flex h-10 w-10 items-center justify-center rounded-[12px] border border-line bg-card text-ink-2 transition-colors hover:border-disabled';
-
 export function Header() {
-  const { logado, sessao, ocultarPrecos, toggleOcultarPrecos } = useSession();
+  const { logado, sessao } = useSession();
   const { count, hydrated } = useCart();
-  const { logoUrl } = useMarca();
+  const pathname = usePathname();
+  const [aberto, setAberto] = useState(false);
+
+  useEffect(() => {
+    setAberto(false);
+  }, [pathname]);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-line bg-card/[.94] backdrop-blur-[10px]">
-      <div className="mx-auto flex max-w-container flex-col gap-4 px-6 py-4 loja:h-header loja:flex-row loja:items-center loja:gap-7 loja:py-0">
-        <Link href="/" className="flex shrink-0 items-center gap-3 text-ink">
-          {/* Logo enviado no painel manda; sem ele, a marca desenhada no design. */}
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt="Social Distribuidora"
-              className="h-[42px] w-auto max-w-[190px] object-contain"
-            />
-          ) : (
-            <>
-              <span className="flex h-[42px] w-[42px] items-center justify-center rounded-[12px] bg-accent shadow-[0_6px_14px_rgba(235,90,14,.28)]">
-                <FlagCheckered size={22} weight="fill" color="#FFFFFF" />
-              </span>
-              <span>
-            <span className="block font-black italic leading-none tracking-[-.02em] text-[20px]">
-              SOCIAL
-            </span>
-            <span className="mt-[3px] block text-[9.5px] font-bold tracking-[.15em] text-muted-3">
-              DISTRIBUIDORA · PEÇAS &amp; ACESSÓRIOS
-            </span>
-              </span>
-            </>
-          )}
+    <header className="relative sticky top-0 z-50 border-b border-line bg-card/[.94] backdrop-blur-[10px]">
+      <div className="mx-auto flex h-16 max-w-container items-center gap-3 px-4 loja:h-header loja:gap-7 loja:px-6">
+        <button
+          type="button"
+          className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-line text-ink loja:hidden"
+          aria-expanded={aberto}
+          aria-controls="nav-loja"
+          aria-label={aberto ? 'Fechar menu' : 'Abrir menu'}
+          onClick={() => setAberto((v) => !v)}
+        >
+          {aberto ? <X size={20} /> : <List size={20} />}
+        </button>
+
+        <Link href="/" className="min-w-0 shrink">
+          <img
+            src={LOGO_PADRAO}
+            alt="Social Distribuidora"
+            className="h-9 w-auto max-w-[120px] object-contain sm:h-10 sm:max-w-[140px] loja:h-[52px] loja:max-w-[168px]"
+          />
         </Link>
 
-        <nav className="flex flex-wrap items-center gap-1 loja:flex-1 loja:flex-nowrap loja:justify-center">
+        <nav
+          id="nav-loja"
+          className="hidden flex-1 items-center justify-center gap-1 loja:flex"
+        >
           {NAV.map((item) => (
             <Link
               key={item.href}
-              href={
-                item.privado && !logado ? paraLogin(item.href) : item.href
-              }
-              className="flex items-center gap-1.5 rounded-pill px-[14px] py-[9px] text-[14px] font-semibold text-ink-2 transition-colors hover:bg-warm-2 hover:text-ink"
+              href={item.privado && !logado ? paraLogin(item.href) : item.href}
+              className="rounded-pill px-[14px] py-[9px] text-[14px] font-semibold text-ink-2 transition-colors hover:bg-warm-2 hover:text-ink"
             >
               {item.label}
-              {'caret' in item && item.caret ? (
-                <CaretDown size={11} color="#948E82" />
-              ) : null}
             </Link>
           ))}
         </nav>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={toggleOcultarPrecos}
-            title="Mostrar ou ocultar preços"
-            aria-label={ocultarPrecos ? 'Mostrar preços' : 'Ocultar preços'}
-            className={BOTAO_ICONE}
-          >
-            {ocultarPrecos ? <EyeSlash size={19} /> : <Eye size={19} />}
-          </button>
-
-          <button
-            type="button"
-            title="Notificações"
-            aria-label="Notificações"
-            className={BOTAO_ICONE}
-          >
-            <Bell size={19} />
-          </button>
-
+        <div className="ml-auto flex items-center gap-2">
           <Link
             href={logado ? '/carrinho' : paraLogin('/carrinho')}
-            className="flex h-10 items-center gap-2 rounded-[12px] bg-accent px-4 text-[13.5px] font-bold text-white shadow-accent-sm transition hover:brightness-[.94]"
+            className="relative flex h-10 items-center justify-center rounded-[12px] bg-accent px-3 text-[13px] font-bold text-white shadow-accent-sm transition hover:brightness-[.94] loja:gap-2 loja:px-4"
           >
             <ShoppingCartSimple size={18} />
-            Carrinho
+            <span className="hidden loja:inline">Carrinho</span>
             {logado && hydrated && count > 0 ? (
-              <span className="rounded-pill bg-white/[.24] px-2 py-px text-[12px]">
+              <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-pill bg-ink px-1 text-[11px] loja:static loja:ml-1 loja:bg-white/[.24]">
                 {count}
               </span>
             ) : null}
@@ -133,12 +85,26 @@ export function Header() {
             href={logado ? '/pedidos' : paraLogin('/pedidos')}
             title={logado ? (sessao?.nomeusu ?? 'Minha conta') : 'Entrar'}
             aria-label={logado ? 'Minha conta' : 'Entrar'}
-            className="flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-warm-2 text-ink-2 transition-colors hover:border-disabled"
+            className="flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-warm-2 text-ink-2"
           >
             <User size={18} />
           </Link>
         </div>
       </div>
+
+      {aberto ? (
+        <nav className="absolute inset-x-0 top-full z-50 border-b border-t border-line bg-card px-4 py-2 shadow-card loja:hidden">
+          {NAV.map((item) => (
+            <Link
+              key={item.href}
+              href={item.privado && !logado ? paraLogin(item.href) : item.href}
+              className="block rounded-[10px] px-3 py-3 text-[15px] font-semibold text-ink hover:bg-warm-2"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
     </header>
   );
 }

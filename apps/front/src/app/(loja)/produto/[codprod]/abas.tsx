@@ -6,6 +6,7 @@ import { parseAplicacoes } from '@/lib/api/aplicacoes';
 import type { Aplicacao } from '@/lib/api/types';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
+import { BloqueioConsulta } from './bloqueio-consulta';
 
 type Aba = 'aplicacoes' | 'ficha';
 
@@ -43,12 +44,16 @@ export function Abas({
   ncm,
   grupo,
   unidade,
+  logado,
+  next,
 }: {
   caracteristicas: string | null;
   complemento: string | null | undefined;
   ncm: string | null | undefined;
   grupo: string | null;
   unidade: string | null;
+  logado: boolean;
+  next: string;
 }) {
   const [aba, setAba] = useState<Aba>('aplicacoes');
   const [q, setQ] = useState('');
@@ -68,7 +73,7 @@ export function Abas({
   if (grupo) ficha.push({ label: 'Grupo', valor: grupo });
   if (unidade) ficha.push({ label: 'Unidade', valor: unidade });
   // Mesmo texto do ERP que a aba Aplicações parseia — a ficha mostra a origem.
-  if (caracteristicas?.trim()) {
+  if (logado && caracteristicas?.trim()) {
     ficha.push({
       label: 'Características',
       valor: caracteristicas.replace(/\r\n|\r/g, '\n').trim(),
@@ -88,7 +93,13 @@ export function Abas({
         {/* Códigos externos omitidos: não há campo na API. */}
       </div>
 
-      {aba === 'aplicacoes' ? (
+      {aba === 'aplicacoes' && !logado ? (
+        <BloqueioConsulta
+          titulo="Aplicações sob consulta"
+          texto="Montadora, veículo e motor só entram depois do login."
+          next={next}
+        />
+      ) : aba === 'aplicacoes' ? (
         <div className="mt-5">
           <label className="relative mb-4 block max-w-md">
             <MagnifyingGlass
@@ -176,8 +187,8 @@ export function Abas({
               key={item.label}
               className={
                 item.longo
-                  ? 'grid gap-2 px-5 py-3 loja:grid-cols-[140px_1fr] loja:gap-4'
-                  : 'grid grid-cols-[140px_1fr] gap-4 px-5 py-3'
+                  ? 'grid gap-2 px-4 py-3 sm:px-5 loja:grid-cols-[140px_1fr] loja:gap-4'
+                  : 'grid gap-1 px-4 py-3 sm:grid-cols-[140px_1fr] sm:gap-4 sm:px-5'
               }
             >
               <dt className="text-[12px] font-extrabold uppercase tracking-[0.06em] text-muted">

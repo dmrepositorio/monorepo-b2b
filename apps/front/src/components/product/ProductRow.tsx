@@ -23,7 +23,10 @@ export function ProductRow({ produto, className }: ProductRowProps) {
   return (
     <div
       className={cn(
-        'grid grid-cols-1 items-center gap-3 border-b border-line-soft px-3 py-3 hover:bg-warm-4 loja:grid-cols-[60px_1.7fr_.8fr_.6fr_1.15fr_128px_48px]',
+        'grid grid-cols-1 items-center gap-3 border-b border-line-soft px-3 py-3 hover:bg-warm-4',
+        logado
+          ? 'loja:grid-cols-[60px_1.7fr_.8fr_.6fr_1.15fr_128px_48px]'
+          : 'loja:grid-cols-[60px_1.7fr_.8fr_128px_48px]',
         className,
       )}
     >
@@ -50,13 +53,17 @@ export function ProductRow({ produto, className }: ProductRowProps) {
         {produto.referencia ?? '—'}
       </p>
 
-      <p className="text-[13px] font-extrabold text-success">
-        {produto.disponivel}
-      </p>
+      {logado ? (
+        <p className="text-[13px] font-extrabold text-success">
+          {produto.disponivel}
+        </p>
+      ) : null}
 
-      <div>
-        <Price value={produto.preco} className="text-[16px]" />
-      </div>
+      {logado ? (
+        <div>
+          <Price value={produto.preco} className="text-[16px]" />
+        </div>
+      ) : null}
 
       <QtyStepper
         size="row"

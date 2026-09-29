@@ -3,8 +3,8 @@ import { getSession } from '@/features/auth/session';
 import { apiServer } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import type { ListaCategorias, ListaProdutos, Produto } from '@/lib/api/types';
-import { Filtros } from './filtros';
-import { Resultados } from './resultados';
+import { produtoVitrineOk } from '@/lib/api/produto-vitrine';
+import { Catalogo } from './catalogo';
 import {
   caminhoProdutos,
   parseFiltros,
@@ -80,6 +80,17 @@ export default async function BuscaPage({ searchParams }: Props) {
     aviso = placaRes.aviso;
     erro = placaRes.erro;
     titulo = placaRes.titulo ?? titulo;
+  } else if (filtros.montadora && filtros.veiculo && logado && sessao) {
+    modoPlaca = true;
+    const veiculoRes = await carregarPorVeiculo(
+      filtros.montadora,
+      filtros.veiculo,
+      sessao.empresa.codemp,
+    );
+    produtos = veiculoRes.produtos;
+    aviso = veiculoRes.aviso;
+    erro = veiculoRes.erro;
+    titulo = veiculoRes.titulo ?? titulo;
   } else if (filtros.placa && !logado) {
     aviso = 'Busca por placa só está disponível para cliente logado.';
     const lista = await carregarLista({
@@ -116,25 +127,19 @@ export default async function BuscaPage({ searchParams }: Props) {
 
   return (
     <main className="container-b2b py-6 loja:py-8">
-      <div className="grid gap-5 loja:grid-cols-[272px_1fr] loja:items-start">
-        <Filtros
-          key={`${filtros.q}|${filtros.marca}|${filtros.grupo}|${filtros.placa}`}
-          atual={filtros}
-          marcas={marcasRes.marcas}
-          marcasOk={marcasRes.ok}
-          segmentos={segmentosRes}
-        />
-        <Resultados
-          key={`${filtros.q}|${filtros.marca}|${filtros.grupo}|${filtros.placa}|${logado}`}
-          iniciais={produtos}
-          proximoInicial={proximo}
-          caminhoBase={caminhoBase}
-          filtros={filtros}
-          erro={erro}
-          aviso={aviso}
-          titulo={titulo}
-        />
-      </div>
+      <Catalogo
+        filtros={filtros}
+        marcas={marcasRes.marcas}
+        marcasOk={marcasRes.ok}
+        segmentos={segmentosRes}
+        iniciais={produtos}
+        proximoInicial={proximo}
+        caminhoBase={caminhoBase}
+        erro={erro}
+        aviso={aviso}
+        titulo={titulo}
+        logado={logado}
+      />
     </main>
   );
 }
@@ -144,11 +149,14 @@ function semPrecoPublico(p: Produto): Produto {
   const { preco, codtab, ...resto } = p;
   void preco;
   void codtab;
-  return resto;
+  return { ...resto, disponivel: 0 };
 }
 
 function tituloDaBusca(f: ReturnType<typeof parseFiltros>): string {
   if (f.q) return `Resultados para “${f.q}”`;
+  if (f.montadora || f.veiculo) {
+    return [f.montadora, f.veiculo].filter(Boolean).join(' ');
+  }
   if (f.marca) return `Marca ${f.marca}`;
   if (f.placa) return `Placa ${f.placa}`;
   return 'Pesquisa de produtos';
@@ -165,9 +173,10 @@ async function carregarLista(opts: {
     const lista = await apiServer<ListaProdutos>(
       caminhoProdutos({ ...opts, limit: 40 }),
     );
-    const produtos = opts.logado
+    const produtos = (opts.logado
       ? lista.produtos
-      : lista.produtos.map(semPrecoPublico);
+      : lista.produtos.map(semPrecoPublico)
+    ).filter(produtoVitrineOk);
     return { produtos, proximo: lista.proximo, erro: null };
   } catch (e) {
     return {
@@ -254,25 +263,7 @@ async function carregarPorPlaca(
     });
     if (veiculo.ano) p.set('ano', veiculo.ano);
     const pecas = await apiServer<PecaCatalogo[]>(`/catalog/parts?${p.toString()}`);
-    const vistos = new Set<number>();
-    const produtos: Produto[] = [];
-    for (const peca of pecas) {
-      for (const item of peca.produtos) {
-        if (vistos.has(item.codprod)) continue;
-        vistos.add(item.codprod);
-        // catalog/parts não traz preço, foto nem agrupamento — não inventar.
-        produtos.push({
-          codprod: item.codprod,
-          descrprod: item.descrprod,
-          referencia: item.referencia,
-          marca: null,
-          unidade: item.unidade,
-          disponivel: item.disponivel,
-          agrupamento_minimo: null,
-          imagem: null,
-        });
-      }
-    }
+    const produtos = pecasParaProdutos(pecas);
     return {
       produtos,
       aviso: null,
@@ -299,6 +290,64 @@ async function carregarPorPlaca(
  * do fornecedor dela quando a base do Detran está fora, e isso é intermitente.
  * Por isso a mensagem aponta a saída que já está do lado, na mesma faixa.
  */
+async function carregarPorVeiculo(
+  marca: string,
+  modelo: string,
+  codemp: number,
+): Promise<{
+  produtos: Produto[];
+  aviso: string | null;
+  erro: string | null;
+  titulo: string | null;
+}> {
+  try {
+    const p = new URLSearchParams({
+      marca,
+      modelo,
+      codemp: String(codemp),
+    });
+    const pecas = await apiServer<PecaCatalogo[]>(`/catalog/parts?${p.toString()}`);
+    return {
+      produtos: pecasParaProdutos(pecas),
+      aviso: null,
+      erro: null,
+      titulo: `${marca} ${modelo}`,
+    };
+  } catch (e) {
+    return {
+      produtos: [],
+      aviso: null,
+      erro:
+        e instanceof ApiRequestError
+          ? e.message
+          : 'Catálogo de peças indisponível no momento.',
+      titulo: `${marca} ${modelo}`,
+    };
+  }
+}
+
+function pecasParaProdutos(pecas: PecaCatalogo[]): Produto[] {
+  const vistos = new Set<number>();
+  const produtos: Produto[] = [];
+  for (const peca of pecas) {
+    for (const item of peca.produtos) {
+      if (vistos.has(item.codprod)) continue;
+      vistos.add(item.codprod);
+      produtos.push({
+        codprod: item.codprod,
+        descrprod: item.descrprod,
+        referencia: item.referencia,
+        marca: null,
+        unidade: item.unidade,
+        disponivel: item.disponivel,
+        agrupamento_minimo: null,
+        imagem: null,
+      });
+    }
+  }
+  return produtos;
+}
+
 function mensagemDePlaca(status: number): string {
   if (status === 404) {
     return 'Não encontramos esse veículo. Confira os caracteres da placa.';

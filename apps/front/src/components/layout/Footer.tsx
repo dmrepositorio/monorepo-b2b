@@ -4,7 +4,6 @@ import {
   Barcode,
   Clock,
   FacebookLogo,
-  FlagCheckered,
   InstagramLogo,
   LinkedinLogo,
   LockKey,
@@ -39,13 +38,13 @@ const REDES = [
 ];
 
 const TITULO_COLUNA =
-  'mb-4 text-[12.5px] font-extrabold uppercase tracking-[.12em] text-white';
+  'mb-4 text-[12.5px] font-extrabold uppercase tracking-[.12em] text-ink';
 
 const SELO =
-  'inline-flex items-center gap-2 rounded-[10px] border border-white/[.14] px-3 py-2 text-[12.5px] text-[#C7CBD2]';
+  'inline-flex items-center gap-2 rounded-[10px] border border-line px-3 py-2 text-[12.5px] text-ink-2';
 
 const BANDEIRA =
-  'inline-flex items-center gap-1.5 rounded-[8px] border border-white/[.14] px-2.5 py-[5px] text-[11.5px] font-semibold tracking-[.04em] text-[#C7CBD2]';
+  'inline-flex items-center gap-1.5 rounded-[8px] border border-line px-2.5 py-[5px] text-[11.5px] font-semibold tracking-[.04em] text-ink-2';
 
 export type FooterProps = {
   /**
@@ -57,7 +56,7 @@ export type FooterProps = {
 
 export async function Footer({ variant = 'full' }: FooterProps) {
   // Componente de servidor, então lê a marca direto — não precisa do provider.
-  const { logoRodapeUrl } = await carregarMarca();
+  const { logoUrl, logoRodapeUrl } = await carregarMarca();
 
   if (variant === 'short') {
     return (
@@ -82,32 +81,16 @@ export async function Footer({ variant = 'full' }: FooterProps) {
   }
 
   return (
-    <footer className="mt-16 bg-dark-3 text-[#B9BEC6]">
-      <div className="mx-auto grid max-w-container gap-8 px-6 pt-[52px] loja:grid-cols-[1.35fr_1fr_1.15fr_1fr_1.2fr]">
+    <footer className="border-t border-line bg-white text-ink-2">
+      <div className="mx-auto grid max-w-container gap-8 px-4 pt-8 sm:grid-cols-2 sm:px-6 loja:grid-cols-[1.35fr_1fr_1.15fr_1fr_1.2fr] loja:pt-[40px]">
         <div>
           {/* Mesmo logo do cabeçalho; sem ele, a marca desenhada no design. */}
-          {logoRodapeUrl ? (
-            <img
-              src={logoRodapeUrl}
-              alt="Social Distribuidora"
-              className="h-[34px] w-auto max-w-[180px] object-contain"
-            />
-          ) : (
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-[34px] w-[34px] items-center justify-center rounded-[10px] bg-accent">
-                <FlagCheckered size={18} weight="fill" color="#FFFFFF" />
-              </span>
-              <span>
-                <span className="block text-[16px] font-black italic leading-none text-white">
-                  SOCIAL
-                </span>
-                <span className="mt-0.5 block text-[8.5px] font-bold tracking-[.15em] text-[#6E747E]">
-                  DISTRIBUIDORA
-                </span>
-              </span>
-            </div>
-          )}
-          <p className="mt-4 max-w-[250px] text-[13px] leading-[1.65] text-[#8B929C]">
+          <img
+            src={logoUrl ?? logoRodapeUrl ?? '/logo-social.png'}
+            alt="Social Distribuidora"
+            className="h-[72px] w-auto max-w-[200px] object-contain"
+          />
+          <p className="mt-4 max-w-[250px] text-[13px] leading-[1.65] text-muted">
             Distribuidora de autopeças com entrega ágil para oficinas, frotas e
             varejo em todo o Brasil.
           </p>
@@ -120,7 +103,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
               <Link
                 key={label}
                 href="/"
-                className="text-[13.5px] text-[#9AA1AA] transition-colors hover:text-white"
+                className="text-[13.5px] text-ink-2 transition-colors hover:text-ink"
               >
                 {label}
               </Link>
@@ -130,7 +113,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
 
         <div>
           <div className={TITULO_COLUNA}>Atendimento</div>
-          <div className="flex flex-col gap-[11px] text-[13.5px] text-[#9AA1AA]">
+          <div className="flex flex-col gap-[11px] text-[13.5px] text-ink-2">
             <span className="flex items-center gap-2">
               <Clock size={15} color="#6E747E" />
               Segunda a sexta · 08h às 18h
@@ -145,10 +128,10 @@ export async function Footer({ variant = 'full' }: FooterProps) {
               <Phone size={17} weight="fill" color="#FFFFFF" />
             </span>
             <span>
-              <span className="block text-[11px] text-[#8B929C]">
+              <span className="block text-[11px] text-muted">
                 Central de atendimento
               </span>
-              <span className="block text-[15.5px] font-extrabold tracking-[.02em] text-white">
+              <span className="block text-[15.5px] font-extrabold tracking-[.02em] text-ink">
                 0800 595 010
               </span>
             </span>
@@ -189,8 +172,8 @@ export async function Footer({ variant = 'full' }: FooterProps) {
         </div>
       </div>
 
-      <div className="mx-auto mt-11 flex max-w-container flex-col items-center justify-between gap-5 border-t border-white/10 px-6 py-[18px] loja:flex-row">
-        <span className="text-[12.5px] text-[#8B929C]">
+      <div className="mx-auto mt-11 flex max-w-container flex-col items-center justify-between gap-5 border-t border-line px-6 py-[18px] loja:flex-row">
+        <span className="text-[12.5px] text-muted">
           © 2026 Social Distribuidora — Peças &amp; Acessórios · CNPJ
           00.000.000/0001-00
         </span>
@@ -201,7 +184,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
               href="/"
               title={nome}
               aria-label={nome}
-              className="flex h-[34px] w-[34px] items-center justify-center rounded-pill border border-white/[.16] text-[#C7CBD2] transition-colors hover:border-white/40 hover:bg-white/[.06] hover:text-white"
+              className="flex h-[34px] w-[34px] items-center justify-center rounded-pill border border-line text-ink-2 transition-colors hover:border-disabled hover:bg-warm-2 hover:text-ink"
             >
               <Icone size={16} />
             </Link>

@@ -1,11 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  ArrowCounterClockwise,
+  LockKey,
+  ShieldCheck,
+  Truck,
+} from '@phosphor-icons/react';
 import { minimo } from '@/lib/api/qty';
 import type { Produto } from '@/lib/api/types';
-import { useCart } from '@/features/cart/cart-provider';
-import { Pill } from '@/components/ui/Pill';
+import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
 import { Price } from '@/components/ui/Price';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 
@@ -14,77 +19,115 @@ export function CardCompra({
   logado,
   preco,
   estoqueFilial,
+  complemento,
 }: {
   produto: Produto;
   logado: boolean;
-  /** Só chega aqui com sessão — senão vaza no payload RSC. */
   preco?: number | null;
   estoqueFilial: string | null;
+  complemento?: string | null;
 }) {
-  const { add } = useCart();
+  const router = useRouter();
+  const { adicionar, adicionado } = useAdicionarAoCarrinho();
   const [qty, setQty] = useState(() => minimo(produto.agrupamento_minimo));
   const unidade = produto.unidade?.trim() || 'un';
+  const marca = produto.marca?.trim();
+  const texto = complemento?.trim();
+
+  function comprar() {
+    if (!logado) {
+      adicionar(produto, qty);
+      return;
+    }
+    adicionar(produto, qty);
+    router.push('/carrinho');
+  }
 
   return (
-    <section className="rounded-card border border-line bg-card p-5 loja:p-6">
-      <h1 className="text-[25px] font-extrabold leading-tight tracking-tight text-ink">
+    <section>
+      <p className="text-[13px] font-semibold text-ink-2">
+        {marca || 'Social Distribuidora'}
+      </p>
+      <h1 className="mt-1 break-words text-[22px] font-extrabold leading-tight tracking-tight text-ink sm:text-[28px]">
         {produto.descrprod ?? `Produto ${produto.codprod}`}
       </h1>
-      {/* Favorito omitido: não há endpoint. */}
-
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Pill variant="muted" className="h-auto py-1.5 font-mono normal-case tracking-normal">
-          Cód. {produto.codprod}
-        </Pill>
-        {produto.referencia ? (
-          <Pill variant="muted" className="h-auto py-1.5 font-mono normal-case tracking-normal">
-            {produto.referencia}
-          </Pill>
-        ) : null}
-        {produto.marca ? (
-          <Pill variant="default" className="h-auto py-1.5 normal-case tracking-normal">
-            {produto.marca}
-          </Pill>
-        ) : null}
-        {/* Similares omitidos: não há campo na API. */}
-      </div>
-
-      <p className="mt-4 text-[14px] font-extrabold text-success">
-        {produto.disponivel.toLocaleString('pt-BR')} {unidade}
-        {estoqueFilial ? (
-          <span className="font-semibold text-muted"> · {estoqueFilial}</span>
-        ) : null}
+      <p className="mt-2 text-[13px] text-muted">
+        Cód. {produto.codprod}
+        {produto.referencia ? ` · ${produto.referencia}` : null}
       </p>
 
-      <div className="mt-5 min-h-[38px]">
-        <Price value={preco} suffix={`/${unidade}`} className="text-[31px]" />
-        {/* Linha do Pix omitida: a API não tem desconto e o design chumbou um fator. */}
+      <div className="mt-4 min-h-[36px]">
+        {logado && preco != null ? (
+          <Price value={preco} suffix={`/${unidade}`} className="text-[28px]" />
+        ) : (
+          <span className="text-[16px] font-bold text-ink-2">
+            Entrar para ver o preço da tabela
+          </span>
+        )}
       </div>
 
+      {texto ? (
+        <p className="mt-4 text-[13px] leading-relaxed text-ink-2">{texto}</p>
+      ) : null}
+
       {logado ? (
-        <div className="mt-5 flex items-center gap-3">
-          <QtyStepper
-            size="pdp"
-            value={qty}
-            agrupamentoMinimo={produto.agrupamento_minimo}
-            onChange={setQty}
-          />
-          <button
-            type="button"
-            onClick={() => add(produto, qty)}
-            className="flex h-[46px] flex-1 items-center justify-center rounded-[10px] bg-accent text-[14px] font-bold text-white shadow-accent-sm transition hover:bg-accent-hover"
-          >
-            Adicionar
-          </button>
-        </div>
+        <p className="mt-3 text-[13px] font-semibold text-success">
+          {produto.disponivel.toLocaleString('pt-BR')} {unidade}
+          {estoqueFilial ? (
+            <span className="font-semibold text-muted"> · {estoqueFilial}</span>
+          ) : null}
+        </p>
       ) : (
-        <Link
-          href="/entrar"
-          className="mt-5 flex h-[46px] items-center justify-center rounded-[10px] bg-accent text-[14px] font-bold text-white shadow-accent-sm transition hover:bg-accent-hover"
-        >
-          Entrar para comprar
-        </Link>
+        <p className="mt-3 text-[13px] font-semibold text-ink-2">
+          Estoque sob consulta
+        </p>
       )}
+
+      <div className="mt-5">
+        <QtyStepper
+          size="pdp"
+          value={qty}
+          agrupamentoMinimo={produto.agrupamento_minimo}
+          onChange={setQty}
+        />
+      </div>
+
+      <button
+        type="button"
+        onClick={() => adicionar(produto, qty)}
+        className="mt-4 flex h-[44px] w-full items-center justify-center rounded-pill bg-accent text-[13px] font-bold text-white transition hover:brightness-[.94]"
+      >
+        {adicionado ? 'Adicionado' : logado ? 'Adicionar ao carrinho' : 'Entrar para comprar'}
+      </button>
+      <button
+        type="button"
+        onClick={comprar}
+        className="mt-2.5 flex h-[44px] w-full items-center justify-center rounded-pill bg-ink text-[13px] font-bold text-white transition hover:brightness-[.94]"
+      >
+        {logado ? 'Comprar agora' : 'Entrar e comprar'}
+      </button>
+      <p className="mt-3 text-center text-[12px] text-muted">
+        Entrega para oficina, frota e varejo
+      </p>
+
+      <ul className="mt-6 grid grid-cols-2 gap-x-4 gap-y-3">
+        <li className="flex items-center gap-2 text-[11px] text-muted">
+          <LockKey size={16} />
+          Preço na sua tabela
+        </li>
+        <li className="flex items-center gap-2 text-[11px] text-muted">
+          <Truck size={16} />
+          Entrega para o varejo
+        </li>
+        <li className="flex items-center gap-2 text-[11px] text-muted">
+          <ArrowCounterClockwise size={16} />
+          Troca ágil
+        </li>
+        <li className="flex items-center gap-2 text-[11px] text-muted">
+          <ShieldCheck size={16} />
+          Pedido PJ
+        </li>
+      </ul>
     </section>
   );
 }

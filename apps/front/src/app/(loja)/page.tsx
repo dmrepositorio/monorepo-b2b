@@ -10,11 +10,15 @@ import type {
 import { getSession } from '@/features/auth/session';
 import { ProductCard } from '@/components/product/ProductCard';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Suspense } from 'react';
+import { SearchBar } from '@/components/layout/SearchBar';
 import { BannerCampanha } from './_home/banner-campanha';
 import { BannerRevisao } from './_home/banner-revisao';
 import { CarrosselCategorias } from './_home/carrossel-categorias';
 import { CarrosselMarcas } from './_home/carrossel-marcas';
 import { Newsletter } from './_home/newsletter';
+import { FaixaConfianca } from './_home/faixa-confianca';
+import { soVitrine } from '@/lib/api/produto-vitrine';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,13 +48,10 @@ async function carregarCategorias() {
  */
 async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]> {
   try {
-    // Cinto de segurança: `codemp` menor que 1 é recusado pelo DTO com 412, e
-    // a home aparecia vazia. Sem empresa definida, cai no catálogo público —
-    // sem preço, mas com produto na tela.
     if (sessao && Number(sessao.empresa?.codemp) > 0) {
       const qs = new URLSearchParams({
         codemp: String(sessao.empresa.codemp),
-        limit: '5',
+        limit: '20',
       });
       if (sessao.customer?.codparc) {
         qs.set('codparc', String(sessao.customer.codparc));
@@ -58,14 +59,12 @@ async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]
       const data = await apiServer<ListaProdutos>(`/products?${qs}`, {
         timeoutMs: SSR_VITRINE_TIMEOUT_MS,
       });
-      return data.produtos.slice(0, 5);
+      return soVitrine(data.produtos, 5);
     }
-    const data = await apiServer<ListaProdutos>('/public/products?limit=5', {
+    const data = await apiServer<ListaProdutos>('/public/products?limit=20', {
       timeoutMs: SSR_VITRINE_TIMEOUT_MS,
     });
-    // ProductCard é client: se `preco` vier no objeto, vaza no payload RSC
-    // mesmo com <Price> retornando null. A rota pública não deve ter o campo.
-    return data.produtos.slice(0, 5).map((p) => {
+    return soVitrine(data.produtos, 5).map((p) => {
       const { preco, codtab, ...resto } = p;
       void preco;
       void codtab;
@@ -76,49 +75,73 @@ async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]
   }
 }
 
+function Vitrine({
+  id,
+  titulo,
+  produtos,
+}: {
+  id: string;
+  titulo: string;
+  produtos: Produto[];
+}) {
+  return (
+    <section aria-labelledby={id}>
+      <div className="mb-5 flex items-end justify-between gap-4">
+        <h2 id={id} className="text-[22px] font-extrabold tracking-tight text-ink">
+          {titulo}
+        </h2>
+        <Link
+          href="/busca"
+          className="text-[13px] font-semibold text-accent transition hover:text-accent-ink"
+        >
+          Ver catálogo
+        </Link>
+      </div>
+      {produtos.length === 0 ? (
+        <EmptyState
+          title="Nenhum produto por aqui"
+          description="O catálogo não respondeu. Tente de novo em instantes."
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-x-12 gap-y-8 sm:grid-cols-2 loja:grid-cols-3">
+          {produtos.map((produto) => (
+            <ProductCard key={produto.codprod} produto={produto} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default async function HomePage() {
   const sessao = await getSession();
   const [categorias, produtos] = await Promise.all([
     carregarCategorias(),
     carregarProdutos(sessao),
   ]);
+  const destaques = produtos.slice(0, 3);
+  const revisao = produtos.slice(3);
 
   return (
-    <main className="container-b2b space-y-12 py-8 loja:space-y-16 loja:py-12">
+    <main className="bg-white">
       <BannerCampanha />
-      <CarrosselCategorias categorias={categorias} />
-
-      <section aria-labelledby="home-produtos">
-        <div className="mb-5 flex items-end justify-between gap-4">
-          <h2
-            id="home-produtos"
-            className="text-[24px] font-extrabold tracking-tight text-ink"
-          >
-            Produtos mais procurados
-          </h2>
-          <Link
-            href="/busca"
-            className="text-[13px] font-bold text-accent transition hover:text-accent-ink"
-          >
-            Ver catálogo
-          </Link>
-        </div>
-        {produtos.length === 0 ? (
-          <EmptyState
-            title="Nenhum produto por aqui"
-            description="O catálogo não respondeu. Tente de novo em instantes."
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 loja:grid-cols-5">
-            {produtos.map((produto) => (
-              <ProductCard key={produto.codprod} produto={produto} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <BannerRevisao />
-      <CarrosselMarcas />
+      <Suspense fallback={<div className="h-[239px] bg-dark" />}>
+        <SearchBar variant="home" />
+      </Suspense>
+      <div className="container-b2b space-y-12 py-10 loja:space-y-14 loja:py-12">
+        <CarrosselCategorias categorias={categorias} />
+        <Vitrine
+          id="home-produtos"
+          titulo="Mais procurados"
+          produtos={destaques.length ? destaques : produtos}
+        />
+        <BannerRevisao />
+        {revisao.length > 0 ? (
+          <Vitrine id="home-revisao-pecas" titulo="Para a revisão" produtos={revisao} />
+        ) : null}
+        <CarrosselMarcas />
+        <FaixaConfianca />
+      </div>
       <Newsletter />
     </main>
   );

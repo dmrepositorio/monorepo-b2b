@@ -18,6 +18,7 @@ import { Campo } from './campo';
 import { BotaoPrimario } from './botao';
 import { campoErro, deApi } from './erros';
 import { mascaraCnpj, soDigitos } from './mascaras';
+import { useBuscaStore } from '@/features/busca/busca.store';
 
 export function FormEntrar() {
   const router = useRouter();
@@ -60,7 +61,14 @@ export function FormEntrar() {
       // interno: `next` vem da URL, e aceitar destino absoluto abriria
       // redirecionamento para fora do site.
       const next = params.get('next');
-      router.push(next?.startsWith('/') && !next.startsWith('//') ? next : '/');
+      const pendente = useBuscaStore.getState().href();
+      const destino =
+        next?.startsWith('/') && !next.startsWith('//')
+          ? next
+          : pendente !== '/busca'
+            ? pendente
+            : '/';
+      router.push(destino);
     } catch (err) {
       const { message, fields: mapa, status } = deApi(err);
       setFields(mapa);

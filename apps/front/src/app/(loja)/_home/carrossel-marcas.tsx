@@ -30,7 +30,7 @@ export function CarrosselMarcas() {
           id="home-marcas"
           className="text-[24px] font-extrabold tracking-tight text-ink"
         >
-          Marcas parceiras
+          Marcas de linha
         </h2>
         <BotoesFaixa ir={ir} />
       </div>

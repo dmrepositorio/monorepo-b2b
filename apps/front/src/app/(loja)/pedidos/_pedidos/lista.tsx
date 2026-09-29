@@ -30,7 +30,7 @@ function dataBr(iso: string | null): string {
 
 export function ListaPedidos({ pedidos }: { pedidos: Pedido[] }) {
   return (
-    <div className="overflow-hidden rounded-card border border-line bg-card">
+    <div className="overflow-x-auto rounded-card border border-line bg-card">
       <div
         className={`${COLUNAS} bg-warm-1 text-[11px] font-extrabold tracking-[.08em] text-muted`}
       >

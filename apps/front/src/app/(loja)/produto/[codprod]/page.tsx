@@ -5,9 +5,13 @@ import { CaretRight } from '@phosphor-icons/react/dist/ssr';
 import { Abas } from './abas';
 import { CardCompra } from './card-compra';
 import { Dimensoes } from './dimensoes';
-import { carregarProduto } from './carregar';
+import { carregarProduto, carregarRelacionados } from './carregar';
 import { Estoque } from './estoque';
+import { FaqPdp } from './faq';
 import { Galeria } from './galeria';
+import { Porque } from './porque';
+import { Relacionados } from './relacionados';
+import { BloqueioConsulta } from './bloqueio-consulta';
 
 type Props = { params: Promise<{ codprod: string }> };
 
@@ -38,11 +42,19 @@ export default async function ProdutoPage({ params }: Props) {
 
   const { produto, sessao } = data;
   const logado = !!sessao;
+  const relacionados = await carregarRelacionados(produto.codprod, sessao);
 
-  // Sem sessão o preço não pode existir no payload RSC — <Price> some no
-  // client, mas o número ainda viajaria no HTML.
-  const { preco, ...semPreco } = produto;
-  const produtoCliente = logado ? produto : semPreco;
+  const {
+    preco,
+    caracteristicas,
+    estoque_por_local,
+    disponivel,
+    ...publico
+  } = produto;
+  const produtoCliente = logado
+    ? produto
+    : { ...publico, disponivel: 0 };
+  void disponivel;
 
   const filialSessao = sessao
     ? produto.estoque_por_local.find((l) => l.codemp === sessao.empresa.codemp)
@@ -80,19 +92,20 @@ export default async function ProdutoPage({ params }: Props) {
         </span>
       </nav>
 
-      <div className="grid gap-6 loja:grid-cols-[1.02fr_0.98fr] loja:gap-8">
+      <div className="grid gap-8 loja:grid-cols-2 loja:gap-12">
         <Galeria
           imagens={produto.imagens}
           capa={produto.imagem}
           alt={nome}
           marca={produto.marca}
         />
-        <div className="space-y-4">
+        <div className="space-y-6">
           <CardCompra
             produto={produtoCliente}
             logado={logado}
             preco={logado ? preco : undefined}
             estoqueFilial={estoqueFilial}
+            complemento={produto.complemento}
           />
           <Dimensoes
             dimensoes={produto.dimensoes}
@@ -102,15 +115,34 @@ export default async function ProdutoPage({ params }: Props) {
         </div>
       </div>
 
+      <Porque />
+
       <Abas
-        caracteristicas={produto.caracteristicas}
+        caracteristicas={logado ? caracteristicas : null}
         complemento={produto.complemento}
         ncm={produto.ncm}
         grupo={produto.grupo?.descricao ?? null}
         unidade={produto.unidade}
+        logado={logado}
+        next={`/produto/${produto.codprod}`}
       />
 
-      <Estoque locais={produto.estoque_por_local} />
+      {logado ? (
+        <Estoque locais={estoque_por_local} />
+      ) : (
+        <section className="mt-10">
+          <h2 className="mb-4 text-[18px] font-extrabold tracking-tight text-ink">
+            Estoque do produto
+          </h2>
+          <BloqueioConsulta
+            titulo="Estoque sob consulta"
+            texto="Saldo por filial só aparece na conta PJ."
+            next={`/produto/${produto.codprod}`}
+          />
+        </section>
+      )}
+      <FaqPdp />
+      <Relacionados produtos={relacionados} />
     </main>
   );
 }

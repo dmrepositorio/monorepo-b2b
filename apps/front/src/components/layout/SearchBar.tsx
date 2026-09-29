@@ -4,6 +4,10 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { CarProfile, MagnifyingGlass, Rows } from '@phosphor-icons/react';
 import { useSession } from '@/features/auth/session-provider';
+import { useBuscaStore } from '@/features/busca/busca.store';
+import { InputSelect } from '@/components/ui/InputSelect';
+import { MONTADORAS, modelosDaMontadora } from '@/lib/veiculos';
+import { hrefBusca } from '@/app/(loja)/busca/query';
 import { PlateSearch } from './PlateSearch';
 import { useSugestoes } from './use-sugestoes';
 import { CaixaSugestoes } from './CaixaSugestoes';
@@ -32,11 +36,6 @@ export type SearchBarProps = {
   onPlateSearch?: (placa: string) => void;
 };
 
-const MONTADORAS = [
-  'Chevrolet', 'Fiat', 'Ford', 'Honda', 'Hyundai',
-  'Mercedes-Benz', 'Renault', 'Toyota', 'Volkswagen',
-];
-
 export function SearchBar({
   variant,
   defaultQuery,
@@ -53,9 +52,10 @@ export function SearchBar({
   const [aberto, setAberto] = useState(false);
   const caixaRef = useRef<HTMLDivElement>(null);
   const { itens, carregando, minimo } = useSugestoes(aberto ? query : '');
+  const salvarBusca = useBuscaStore((s) => s.salvar);
   const [placa, setPlaca] = useState('');
-  const [montadora, setMontadora] = useState('');
-  const [veiculo, setVeiculo] = useState('');
+  const [montadora, setMontadora] = useState(params.get('montadora') ?? '');
+  const [veiculo, setVeiculo] = useState(params.get('veiculo') ?? '');
 
   // Fecha ao clicar fora: dropdown que só some no Esc prende o usuário.
   useEffect(() => {
@@ -67,19 +67,70 @@ export function SearchBar({
     return () => document.removeEventListener('mousedown', aoClicar);
   }, [aberto]);
 
+  function persistir(patch: {
+    q?: string;
+    placa?: string;
+    montadora?: string;
+    veiculo?: string;
+  }) {
+    salvarBusca({
+      q: patch.q ?? query.trim(),
+      placa: patch.placa ?? placa.trim(),
+      montadora: patch.montadora ?? montadora,
+      veiculo: patch.veiculo ?? veiculo,
+    });
+  }
+
   function buscarTexto(e?: FormEvent) {
     e?.preventDefault();
     const q = query.trim();
     setAberto(false);
+    persistir({ q });
     if (onSearch) return onSearch(q);
-    router.push(q ? `/busca?q=${encodeURIComponent(q)}` : '/busca');
+    router.push(
+      hrefBusca({
+        q,
+        marca: '',
+        grupo: '',
+        placa: '',
+        ordem: 'relevancia',
+        montadora,
+        veiculo,
+        soEstoque: false,
+        precoMin: '',
+        precoMax: '',
+      }),
+    );
   }
 
   function buscarPlaca() {
     const p = placa.trim();
     if (!p) return;
+    persistir({ placa: p });
     if (onPlateSearch) return onPlateSearch(p);
     router.push(`/busca?placa=${encodeURIComponent(p)}`);
+  }
+
+  function buscarVeiculo() {
+    const m = montadora.trim();
+    const v = veiculo.trim();
+    if (!m && !v) return;
+    const q = query.trim() || [v, m].filter(Boolean).join(' ');
+    persistir({ q, montadora: m, veiculo: v });
+    router.push(
+      hrefBusca({
+        q: logado && m && v ? '' : q,
+        marca: '',
+        grupo: '',
+        placa: '',
+        ordem: 'relevancia',
+        montadora: m,
+        veiculo: v,
+        soEstoque: false,
+        precoMin: '',
+        precoMax: '',
+      }),
+    );
   }
 
   /** Caixa branca com o botão laranja embutido à direita, e as sugestões. */
@@ -135,34 +186,38 @@ export function SearchBar({
     <button
       type="button"
       onClick={() => router.push('/busca')}
-      className="flex h-[46px] shrink-0 items-center gap-2 whitespace-nowrap rounded-[12px] border border-white/[.22] px-4 text-[13px] font-semibold text-[#E8E6E1] transition-colors hover:border-white/50"
+      aria-label="Busca massiva"
+      className="flex h-[46px] w-[46px] shrink-0 items-center justify-center gap-2 rounded-[12px] border border-white/[.22] text-[13px] font-semibold text-[#E8E6E1] transition-colors hover:border-white/50 sm:w-auto sm:px-4"
     >
       <Rows size={16} />
-      Busca massiva
+      <span className="hidden sm:inline">Busca massiva</span>
     </button>
   );
 
   const selects = (
     <>
-      <SelectVeiculo
+      <InputSelect
         label="Montadora"
         value={montadora}
-        onChange={setMontadora}
-        options={MONTADORAS}
-        width={modo === 'home' ? undefined : 150}
+        options={[...MONTADORAS]}
+        onChange={(v) => {
+          setMontadora(v);
+          if (!modelosDaMontadora(v).includes(veiculo)) setVeiculo('');
+        }}
+        className={modo === 'home' ? undefined : 'w-[150px]'}
       />
-      <SelectVeiculo
+      <InputSelect
         label="Veículo"
         value={veiculo}
+        options={modelosDaMontadora(montadora)}
         onChange={setVeiculo}
-        options={[]}
-        width={modo === 'home' ? undefined : 130}
+        className={modo === 'home' ? undefined : 'w-[160px]'}
       />
       <button
         type="button"
         title="Buscar pelo veículo"
         aria-label="Buscar pelo veículo"
-        onClick={buscarPlaca}
+        onClick={buscarVeiculo}
         className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[12px] bg-accent text-white transition hover:brightness-[.94]"
       >
         <MagnifyingGlass size={18} />
@@ -173,13 +228,13 @@ export function SearchBar({
   if (modo === 'home') {
     return (
       <div className="bg-dark">
-        <div className="mx-auto grid max-w-container items-start gap-7 px-6 py-[22px] loja:grid-cols-[1.05fr_1px_1fr]">
+        <div className="mx-auto grid max-w-container items-start gap-5 px-4 py-4 loja:grid-cols-[1.05fr_1px_1fr] loja:gap-7 loja:px-6 loja:py-[22px]">
           <div>
             <div className="flex items-baseline gap-3">
               <span className="text-[16.5px] font-extrabold text-white">
                 Buscar produtos
               </span>
-              <span className="text-[12.5px] text-[#8B929C]">
+              <span className="hidden text-[12.5px] text-[#8B929C] sm:inline">
                 nome, marca, código ou fabricante
               </span>
             </div>
@@ -202,13 +257,13 @@ export function SearchBar({
               <span className="text-[16.5px] font-extrabold text-white">
                 {logado ? 'Pesquise pela placa' : 'Pesquise pelo veículo'}
               </span>
-              <span className="text-[12.5px] text-[#8B929C]">
+              <span className="hidden text-[12.5px] text-[#8B929C] sm:inline">
                 {logado ? 'ou pelos dados do veículo' : 'montadora e modelo'}
               </span>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2.5">
+            <div className="mt-3 flex flex-col gap-2.5">
               {logado ? (
-                <>
+                <div className="flex flex-wrap items-center gap-2.5">
                   <PlateSearch
                     size="home"
                     value={placa}
@@ -218,9 +273,11 @@ export function SearchBar({
                   <span className="text-[11px] font-extrabold tracking-[.08em] text-[#6E747E]">
                     OU
                   </span>
-                </>
+                </div>
               ) : null}
-              {selects}
+              <div className="grid grid-cols-[1fr_1fr_46px] items-center gap-2.5">
+                {selects}
+              </div>
             </div>
           </div>
         </div>
@@ -230,7 +287,7 @@ export function SearchBar({
 
   return (
     <div className="bg-dark">
-      <div className="mx-auto flex max-w-container flex-col gap-3 px-6 py-[18px] loja:flex-row loja:items-center">
+      <div className="mx-auto flex max-w-container flex-col gap-3 px-4 py-3.5 loja:flex-row loja:items-center loja:px-6 loja:py-[18px]">
         <div className="flex min-w-0 flex-[1.1] gap-3">
           {campoBusca}
           {buscaMassiva}
@@ -251,40 +308,3 @@ export function SearchBar({
   );
 }
 
-/**
- * Não existe endpoint que liste montadora e modelo; o select segura o valor
- * que a consulta de placa preenche, e a lista fixa é a mesma do design.
- */
-function SelectVeiculo({
-  label,
-  value,
-  onChange,
-  options,
-  width,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  options: string[];
-  width?: number;
-}) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      aria-label={label}
-      style={width ? { width } : undefined}
-      className="h-[46px] min-w-0 cursor-pointer rounded-[12px] bg-white px-3 text-[13.5px] font-semibold text-ink-2 outline-none loja:flex-1"
-    >
-      <option value="">{label}</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-      {value && !options.includes(value) ? (
-        <option value={value}>{value}</option>
-      ) : null}
-    </select>
-  );
-}

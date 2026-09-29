@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { Header } from '@/components/layout/Header';
-import { SearchBar } from '@/components/layout/SearchBar';
+import { PromoBar } from '@/components/layout/PromoBar';
+import { SearchBarSlot } from '@/components/layout/SearchBarSlot';
 import { Footer } from '@/components/layout/Footer';
 import { HelpFab } from '@/components/layout/HelpFab';
 
@@ -10,10 +11,11 @@ export default function LojaLayout({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col bg-white">
+      <PromoBar />
       <Header />
       <Suspense fallback={<div className="h-[62px] bg-dark loja:h-[70px]" />}>
-        <SearchBar />
+        <SearchBarSlot />
       </Suspense>
       <div className="flex-1">{children}</div>
       <Footer />

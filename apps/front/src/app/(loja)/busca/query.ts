@@ -1,11 +1,34 @@
 /** Query string da Pesquisa. Filtros vivem na URL para a página continuar SSR. */
 
+export const ORDENS_BUSCA = [
+  'relevancia',
+  'nome_asc',
+  'nome_desc',
+  'preco_asc',
+  'preco_desc',
+  'estoque_desc',
+] as const;
+
+export type OrdemBusca = (typeof ORDENS_BUSCA)[number];
+
 export type FiltrosBusca = {
   q: string;
   marca: string;
   grupo: string;
   placa: string;
+  ordem: OrdemBusca;
+  montadora: string;
+  veiculo: string;
+  soEstoque: boolean;
+  precoMin: string;
+  precoMax: string;
 };
+
+export function parseOrdem(value: string): OrdemBusca {
+  return ORDENS_BUSCA.includes(value as OrdemBusca)
+    ? (value as OrdemBusca)
+    : 'relevancia';
+}
 
 export type MarcaFacet = {
   nome: string;
@@ -28,6 +51,12 @@ export function parseFiltros(
     // Home manda `grupo`; a PDP manda `codgrupoprod`. Os dois são o mesmo filtro.
     grupo: (umParam(sp.grupo) || umParam(sp.codgrupoprod)).trim(),
     placa: umParam(sp.placa).trim().toUpperCase(),
+    ordem: parseOrdem(umParam(sp.ordem)),
+    montadora: umParam(sp.montadora).trim(),
+    veiculo: umParam(sp.veiculo).trim(),
+    soEstoque: umParam(sp.so_estoque) === '1',
+    precoMin: umParam(sp.preco_min).trim(),
+    precoMax: umParam(sp.preco_max).trim(),
   };
 }
 
@@ -37,12 +66,28 @@ export function hrefBusca(f: FiltrosBusca): string {
   if (f.marca) p.set('marca', f.marca);
   if (f.grupo) p.set('grupo', f.grupo);
   if (f.placa) p.set('placa', f.placa);
+  if (f.ordem && f.ordem !== 'relevancia') p.set('ordem', f.ordem);
+  if (f.montadora) p.set('montadora', f.montadora);
+  if (f.veiculo) p.set('veiculo', f.veiculo);
+  if (f.soEstoque) p.set('so_estoque', '1');
+  if (f.precoMin) p.set('preco_min', f.precoMin);
+  if (f.precoMax) p.set('preco_max', f.precoMax);
   const qs = p.toString();
   return qs ? `/busca?${qs}` : '/busca';
 }
 
 export function filtrosAtivos(f: FiltrosBusca): boolean {
-  return Boolean(f.q || f.marca || f.grupo || f.placa);
+  return Boolean(
+    f.q ||
+      f.marca ||
+      f.grupo ||
+      f.placa ||
+      f.montadora ||
+      f.veiculo ||
+      f.soEstoque ||
+      f.precoMin ||
+      f.precoMax,
+  );
 }
 
 /**
@@ -51,7 +96,7 @@ export function filtrosAtivos(f: FiltrosBusca): boolean {
  * é o único jeito de filtrar facet sem um param `marca` em /products.
  */
 export function termoDaApi(f: FiltrosBusca): string | undefined {
-  const t = f.q || f.marca;
+  const t = f.q || f.marca || [f.veiculo, f.montadora].filter(Boolean).join(' ');
   return t.length >= 2 ? t : undefined;
 }
 

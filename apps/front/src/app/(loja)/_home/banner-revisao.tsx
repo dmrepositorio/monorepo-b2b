@@ -20,22 +20,68 @@ export function BannerRevisao() {
   return (
     <section
       aria-labelledby="home-revisao"
-      className="overflow-hidden rounded-card-lg bg-dark-2 px-8 py-10 text-white loja:px-12 loja:py-12"
+      className="grid gap-4 loja:grid-cols-[1.15fr_0.85fr]"
     >
-      <div className="grid items-center gap-8 loja:grid-cols-[1.1fr_0.9fr]">
-        <h2 id="home-revisao" className="max-w-lg">
-          <span className="box-decoration-clone bg-accent px-[0.35em] py-[0.12em] text-[28px] font-black italic uppercase leading-[1.35] tracking-[-0.01em] loja:text-[36px]">
-            Tudo para a revisão do seu cliente
-          </span>
-        </h2>
-        <div className="flex flex-wrap gap-2">
-          {ITENS.map((item) => (
-            <Link key={item.q} href={`/busca?q=${encodeURIComponent(item.q)}`}>
-              <Pill variant="default" className="bg-white/10 text-white hover:bg-white/20">
-                {item.label}
-              </Pill>
-            </Link>
-          ))}
+      <div className="relative overflow-hidden rounded-[20px] text-white">
+        <div
+          className="absolute inset-0 bg-[#0b1020] bg-[url('/banners/oferta-relampago.jpg')] bg-cover bg-[position:78%_center]"
+          aria-hidden
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-r from-[#0b1020] via-[#0b1020]/88 to-[#0b1020]/25"
+          aria-hidden
+        />
+        <div className="relative z-10 px-5 py-7 sm:px-8 loja:px-10">
+          <h2
+            id="home-revisao"
+            className="text-[22px] font-extrabold tracking-[0.04em]"
+          >
+            Oferta relâmpago
+          </h2>
+          <p className="mt-2 text-[13px] text-white/78">Revisão do seu cliente.</p>
+          <p className="mt-1 text-[12px] text-white/55">Busca que já existe — sem preço inventado.</p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {ITENS.slice(0, 4).map((item) => (
+              <Link key={item.q} href={`/busca?q=${encodeURIComponent(item.q)}`}>
+                <Pill variant="default" className="bg-white/10 text-white hover:bg-white/20">
+                  {item.label}
+                </Pill>
+              </Link>
+            ))}
+          </div>
+          <Link
+            href="/busca"
+            className="mt-6 inline-flex h-[38px] items-center rounded-pill border border-white/35 px-[18px] text-[13px] font-bold text-white"
+          >
+            Ver ofertas
+          </Link>
+        </div>
+      </div>
+      <div className="relative overflow-hidden rounded-[20px]">
+        <div
+          className="absolute inset-0 bg-[#f3f4f7] bg-[url('/banners/linha-nova.jpg')] bg-cover bg-[position:82%_center]"
+          aria-hidden
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-r from-white via-white/88 to-white/20"
+          aria-hidden
+        />
+        <div className="relative z-10 px-5 py-7 sm:px-8 loja:px-10">
+          <h2 className="text-[22px] font-extrabold text-ink">Linha nova</h2>
+          <p className="mt-2 text-[13px] text-ink-2">Chegou no estoque</p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {ITENS.slice(4).map((item) => (
+              <Link key={item.q} href={`/busca?q=${encodeURIComponent(item.q)}`}>
+                <Pill variant="default">{item.label}</Pill>
+              </Link>
+            ))}
+          </div>
+          <Link
+            href="/busca"
+            className="mt-6 inline-flex h-[38px] items-center rounded-pill bg-ink px-[18px] text-[13px] font-bold text-white"
+          >
+            Ver novidades
+          </Link>
         </div>
       </div>
     </section>
