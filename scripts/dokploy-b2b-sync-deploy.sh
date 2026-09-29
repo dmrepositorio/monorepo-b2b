@@ -136,6 +136,18 @@ APIBRASIL_URL="${B2B_APIBRASIL_URL:-$(get_env APIBRASIL_URL)}"
 APIBRASIL_TOKEN="${B2B_APIBRASIL_TOKEN:-$(get_env APIBRASIL_TOKEN)}"
 CATALOG_API_URL="${B2B_CATALOG_API_URL:-$(get_env CATALOG_API_URL)}"
 CATALOG_API_KEY="${B2B_CATALOG_API_KEY:-$(get_env CATALOG_API_KEY)}"
+# SMTP do código de verificação do cadastro PJ. Sem isto no .env reescrito
+# abaixo, cada deploy apagava o MAIL_* e a API subia com "e-mails não serão
+# enviados" — o cliente via "código enviado" e nada chegava.
+MAIL_HOST="${B2B_MAIL_HOST:-$(get_env MAIL_HOST)}"
+MAIL_PORT="${B2B_MAIL_PORT:-$(get_env MAIL_PORT)}"
+MAIL_USERNAME="${B2B_MAIL_USERNAME:-$(get_env MAIL_USERNAME)}"
+MAIL_PASSWORD="${B2B_MAIL_PASSWORD:-$(get_env MAIL_PASSWORD)}"
+MAIL_FROM_ADDRESS="${B2B_MAIL_FROM_ADDRESS:-$(get_env MAIL_FROM_ADDRESS)}"
+MAIL_FROM_NAME="${B2B_MAIL_FROM_NAME:-$(get_env MAIL_FROM_NAME)}"
+if [[ -z "${MAIL_HOST}" ]]; then
+  echo "Aviso: MAIL_HOST vazio — a API vai subir sem enviar e-mail (exporte B2B_MAIL_*)." >&2
+fi
 
 MINIO_HOST="${MINIO_HOST#http://}"
 MINIO_HOST="${MINIO_HOST#https://}"
@@ -165,6 +177,12 @@ APIBRASIL_URL=${APIBRASIL_URL:-https://gateway.apibrasil.io}
 APIBRASIL_TOKEN=${APIBRASIL_TOKEN}
 CATALOG_API_URL=${CATALOG_API_URL}
 CATALOG_API_KEY=${CATALOG_API_KEY}
+MAIL_HOST=${MAIL_HOST}
+MAIL_PORT=${MAIL_PORT:-465}
+MAIL_USERNAME=${MAIL_USERNAME}
+MAIL_PASSWORD=${MAIL_PASSWORD}
+MAIL_FROM_ADDRESS=${MAIL_FROM_ADDRESS}
+MAIL_FROM_NAME=${MAIL_FROM_NAME:-Social Distribuidora}
 VITE_API_URL=https://api-b2b.socialdistribuidora.com.br/api
 FRONT_API_URL=http://api:8000/api
 NEXT_PUBLIC_SITE_URL=https://b2b.socialdistribuidora.com.br
