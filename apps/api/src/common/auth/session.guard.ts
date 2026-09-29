@@ -9,7 +9,12 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TokenService } from './token.service';
-import { AUTENTICADO_KEY, PERMISSOES_KEY, Sessao } from './session.decorator';
+import {
+  AUTENTICADO_KEY,
+  PERMISSOES_KEY,
+  PERMISSOES_QUALQUER_KEY,
+  Sessao,
+} from './session.decorator';
 import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog';
 
 /**
@@ -36,10 +41,15 @@ export class SessionGuard implements CanActivate {
 
     const exigidas =
       this.reflector.getAllAndOverride<Permissao[]>(PERMISSOES_KEY, alvos) ?? [];
+    const qualquer =
+      this.reflector.getAllAndOverride<Permissao[]>(
+        PERMISSOES_QUALQUER_KEY,
+        alvos,
+      ) ?? [];
     const exigeSessao =
       this.reflector.getAllAndOverride<boolean>(AUTENTICADO_KEY, alvos) ?? false;
 
-    if (!exigidas.length && !exigeSessao) return true;
+    if (!exigidas.length && !qualquer.length && !exigeSessao) return true;
 
     const req = context.switchToHttp().getRequest<Request>();
     const sessao = await this.carregarSessao(req);
@@ -55,6 +65,15 @@ export class SessionGuard implements CanActivate {
     if (faltando.length) {
       throw new ForbiddenException(
         `Seu acesso não inclui: ${faltando.join(', ')}. Fale com o administrador.`,
+      );
+    }
+
+    if (
+      qualquer.length &&
+      !qualquer.some((p) => sessao.permissoes.includes(p))
+    ) {
+      throw new ForbiddenException(
+        `Seu acesso não inclui: ${qualquer.join(' ou ')}. Fale com o administrador.`,
       );
     }
 

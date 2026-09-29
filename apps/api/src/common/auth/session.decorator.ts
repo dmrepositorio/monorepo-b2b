@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog';
 
 export const PERMISSOES_KEY = 'permissoesExigidas';
+export const PERMISSOES_QUALQUER_KEY = 'permissoesQualquer';
 export const AUTENTICADO_KEY = 'exigeSessao';
 
 /**
@@ -13,6 +14,10 @@ export const AUTENTICADO_KEY = 'exigeSessao';
  */
 export const RequirePermission = (...permissoes: Permissao[]) =>
   SetMetadata(PERMISSOES_KEY, permissoes);
+
+/** Uma das chaves basta — checkout do cliente PJ precisa de lista de TGFTPV. */
+export const RequireAnyPermission = (...permissoes: Permissao[]) =>
+  SetMetadata(PERMISSOES_QUALQUER_KEY, permissoes);
 
 /** Exige sessão válida, sem cobrar permissão específica. */
 export const Autenticado = () => SetMetadata(AUTENTICADO_KEY, true);

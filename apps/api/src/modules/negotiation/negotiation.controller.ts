@@ -3,7 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, Max, Min } from 'class-validator';
 import { NegotiationService } from './negotiation.service';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import { RequireAnyPermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 
 class ListNegotiationsDto {
@@ -22,7 +22,7 @@ class ListNegotiationsDto {
 }
 
 @ApiTags('negotiations')
-@RequirePermission(PERMISSOES.NEGOCIACOES_VER)
+@RequireAnyPermission(PERMISSOES.PEDIDOS_CRIAR, PERMISSOES.NEGOCIACOES_VER)
 @Controller('negotiations')
 export class NegotiationController {
   constructor(private readonly negotiationService: NegotiationService) {}
