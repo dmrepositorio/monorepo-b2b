@@ -525,6 +525,19 @@ export class SankhyaRepository {
    * a confirmação de pedido sem AD_CODPARCREDESPACHO, e o CACSP só preenche o
    * CODPARCTRANSP.
    */
+  /**
+   * Transportadora padrão da Social no parceiro.
+   * TGFPAR não tem CODPARCTRANSP; o valor que o app usa (ex. 283) fica em
+   * AD_CODPARCTRANSPSOCIAL. Sem isto o CACSP grava a nota com transportadora 0.
+   */
+  async findTranspSocial(codparc: number): Promise<number> {
+    const row = await this.sankhya.queryFirst<{ transp: number }>(
+      `select nvl(AD_CODPARCTRANSPSOCIAL, 0) as transp
+         from TGFPAR where CODPARC = ${sqlInt(codparc)}`,
+    );
+    return Number(row?.transp ?? 0);
+  }
+
   async findTransporteByNunota(
     nunota: number,
   ): Promise<{ codparctransp: number; redespacho: number } | null> {
