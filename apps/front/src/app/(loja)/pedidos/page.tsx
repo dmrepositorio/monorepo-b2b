@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Package } from '@phosphor-icons/react/dist/ssr';
 import { redirect } from 'next/navigation';
-import { logout } from '@/features/auth/actions';
 import { requireSession } from '@/features/auth/session';
 import { apiServer } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
@@ -57,8 +56,7 @@ export default async function PedidosPage({
     pedidos = await apiServer<Pedido[]>(`/orders?${qs}`);
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 401) {
-      await logout();
-      redirect('/entrar');
+      redirect('/sair');
     }
     erro =
       err instanceof Error ? err.message : 'Não foi possível listar os pedidos.';
