@@ -40,6 +40,7 @@ RUN apk add --no-cache wget
 
 COPY --from=builder /app/apps/front/.next-prod/standalone ./
 COPY --from=builder /app/apps/front/.next-prod/static ./apps/front/.next-prod/static
+COPY --from=builder /app/apps/front/public ./apps/front/public
 
 EXPOSE 3000
 

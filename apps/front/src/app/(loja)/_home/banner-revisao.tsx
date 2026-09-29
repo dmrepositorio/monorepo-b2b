@@ -1,5 +1,8 @@
+import Image from 'next/image';
 import Link from 'next/link';
 import { Pill } from '@/components/ui/Pill';
+import linhaNova from '../../../../public/banners/linha-nova.jpg';
+import ofertaRelampago from '../../../../public/banners/oferta-relampago.jpg';
 
 /**
  * Banner editorial. Não há campanha/revisão na API — as pílulas só
@@ -23,10 +26,16 @@ export function BannerRevisao() {
       className="grid gap-4 loja:grid-cols-[1.15fr_0.85fr]"
     >
       <div className="relative overflow-hidden rounded-[20px] text-white">
-        <div
-          className="absolute inset-0 bg-[#0b1020] bg-[url('/banners/oferta-relampago.jpg')] bg-cover bg-[position:78%_center]"
-          aria-hidden
-        />
+        <div className="absolute inset-0 bg-[#0b1020]" aria-hidden>
+          <Image
+            src={ofertaRelampago}
+            alt=""
+            fill
+            sizes="(min-width: 1150px) 60vw, 100vw"
+            className="object-cover object-[78%_center]"
+            priority
+          />
+        </div>
         <div
           className="absolute inset-0 bg-gradient-to-r from-[#0b1020] via-[#0b1020]/88 to-[#0b1020]/25"
           aria-hidden
@@ -58,10 +67,16 @@ export function BannerRevisao() {
         </div>
       </div>
       <div className="relative overflow-hidden rounded-[20px]">
-        <div
-          className="absolute inset-0 bg-[#f3f4f7] bg-[url('/banners/linha-nova.jpg')] bg-cover bg-[position:82%_center]"
-          aria-hidden
-        />
+        <div className="absolute inset-0 bg-[#f3f4f7]" aria-hidden>
+          <Image
+            src={linhaNova}
+            alt=""
+            fill
+            sizes="(min-width: 1150px) 40vw, 100vw"
+            className="object-cover object-[82%_center]"
+            priority
+          />
+        </div>
         <div
           className="absolute inset-0 bg-gradient-to-r from-white via-white/88 to-white/20"
           aria-hidden
