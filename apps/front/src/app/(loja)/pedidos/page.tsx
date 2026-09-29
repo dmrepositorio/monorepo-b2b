@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Package } from '@phosphor-icons/react/dist/ssr';
+import { redirect } from 'next/navigation';
+import { logout } from '@/features/auth/actions';
 import { requireSession } from '@/features/auth/session';
 import { apiServer } from '@/lib/api/server';
+import { ApiRequestError } from '@/lib/api/unwrap';
 import { formatBRL } from '@/lib/api/money';
 import type { Pedido } from '@/lib/api/types';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -53,6 +56,10 @@ export default async function PedidosPage({
     if (soRascunhos) qs.set('rascunho', 'true');
     pedidos = await apiServer<Pedido[]>(`/orders?${qs}`);
   } catch (err) {
+    if (err instanceof ApiRequestError && err.status === 401) {
+      await logout();
+      redirect('/entrar');
+    }
     erro =
       err instanceof Error ? err.message : 'Não foi possível listar os pedidos.';
   }

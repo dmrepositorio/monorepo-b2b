@@ -236,9 +236,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     etapa === 'pagamento' ? 'Enviar pedido' : 'Avançar';
 
   const bloquearEnvio =
-    cart.itens.length === 0 ||
-    !codparc ||
-    (etapa === 'pagamento' && !codtipvenda);
+    !codparc || (etapa === 'pagamento' && !codtipvenda);
 
   return (
     <main className="container-b2b py-8 loja:py-10">
@@ -258,7 +256,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         <StepperCheckout
           etapa={etapa}
           onIr={(prox) => {
-            if (cart.itens.length === 0 && prox !== 'itens') return;
+            if (cart.itens.length === 0 && prox !== 'itens') {
+              setErro('Inclua ao menos um item para avançar.');
+              return;
+            }
             setErro(null);
             setEtapa(prox);
           }}
