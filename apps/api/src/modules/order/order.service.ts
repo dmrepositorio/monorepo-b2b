@@ -226,6 +226,14 @@ export class OrderService {
     };
     if (dto.vlrfrete) campos.VLRFRETE = dto.vlrfrete;
 
+    // Sem redespacho a confirmação cai em "EXIGIR INFORMAR TRANSPORTADORA".
+    // O ERP escolhe a transportadora pelo cadastro do parceiro; o redespacho
+    // recebe a mesma, como nos pedidos do app (3368890: 283 nos dois).
+    const transporte = await this.repo.findTransporteByNunota(nunota);
+    if (transporte && transporte.codparctransp > 0 && !transporte.redespacho) {
+      campos.AD_CODPARCREDESPACHO = transporte.codparctransp;
+    }
+
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });
 
     return {

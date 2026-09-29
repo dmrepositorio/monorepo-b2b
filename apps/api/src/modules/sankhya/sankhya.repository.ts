@@ -518,6 +518,24 @@ export class SankhyaRepository {
     );
   }
 
+  /**
+   * Transportadora e redespacho que o ERP gravou no pedido.
+   *
+   * A regra EXIGIR INFORMAR TRANSPORTADORA (STP_VAL_TRANS_NAOINFORMADA) barra
+   * a confirmação de pedido sem AD_CODPARCREDESPACHO, e o CACSP só preenche o
+   * CODPARCTRANSP.
+   */
+  async findTransporteByNunota(
+    nunota: number,
+  ): Promise<{ codparctransp: number; redespacho: number } | null> {
+    return this.sankhya.queryFirst(
+      `select nvl(CODPARCTRANSP, 0) as codparctransp,
+              nvl(AD_CODPARCREDESPACHO, 0) as redespacho
+         from TGFCAB
+        where NUNOTA = ${sqlInt(nunota)}`,
+    );
+  }
+
   async findPedidoByNunota(nunota: number): Promise<Pedido | null> {
     return this.sankhya.queryFirst<Pedido>(
       `select c.NUNOTA as nunota, c.NUMNOTA as numnota,
