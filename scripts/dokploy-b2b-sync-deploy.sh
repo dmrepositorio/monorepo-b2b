@@ -9,7 +9,8 @@
 # Pré-requisitos:
 #   - SSH ubuntu-4gb-hel1-1 (~/.ssh/dokploy_social_hel1)
 #   - Túnel infra-tunnel-wms ativo (Postgres 15432, Redis, MinIO)
-#   - Sankhya: MGE via Hostinger 31.97.240.214:8380 (mesmo padrão WMS homolog — sem túnel Mac)
+#   - Sankhya homolog: túnel systemd b2b-sankhya-tunnel → api.social :8380
+#     (host.docker.internal:18381). Nunca :8180.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -96,9 +97,14 @@ DB_NAME="${B2B_DB_NAME:-$(get_env DB_DATABASE)}"
 SANKHYA_URL="${B2B_SANKHYA_URL:-$(get_env API_SANKHYA_URL)}"
 SANKHYA_USER="${B2B_SANKHYA_USER:-$(get_env SANKHYA_USERNAME)}"
 SANKHYA_PASS="${B2B_SANKHYA_PASSWORD:-$(get_env SANKHYA_PASSWORD)}"
-# Hetzner hel1 não alcança api.socialdistribuidora.com.br:8380 — mesmo túnel Hostinger do WMS.
-SANKHYA_MGE_DEFAULT="http://31.97.240.214:8380/mge/service.sbr"
+# hel1 não abre a 8380 direto. O systemd b2b-sankhya-tunnel.service escuta
+# 127.0.0.1:18381 e encaminha para api.socialdistribuidora.com.br:8380
+# (homolog, 4.36b109). O bridge publica em 172.17.0.1:18381.
+# :8180 é produção. Não gravar esse destino no .env.
+SANKHYA_MGE_DEFAULT="http://host.docker.internal:18381/mge/service.sbr"
 if [[ -z "${SANKHYA_URL}" \
+  || "${SANKHYA_URL}" == *":8180"* \
+  || "${SANKHYA_URL}" == *"31.97.240.214"* \
   || "${SANKHYA_URL}" == *"api.socialdistribuidora.com.br"* \
   || "${SANKHYA_URL}" == *"host.docker.internal:18380"* ]]; then
   SANKHYA_URL="${SANKHYA_MGE_DEFAULT}"
