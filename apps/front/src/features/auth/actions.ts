@@ -3,6 +3,7 @@
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { apiServer } from '@/lib/api/server';
+import { ApiRequestError } from '@/lib/api/unwrap';
 import {
   COOKIE_SESSAO,
   cookieOptions,
@@ -15,11 +16,22 @@ import type { LoginApiResponse, LoginResult } from '@/lib/api/types';
  * client é `{ autorizado, usuario }`, nunca o JWT.
  */
 export async function login(cgcCpf: string, password: string): Promise<LoginResult> {
-  const data = await apiServer<LoginApiResponse>('/gateway/login?type=b2b', {
-    method: 'POST',
-    body: { cgc_cpf: cgcCpf, password },
-    token: null,
-  });
+  let data: LoginApiResponse;
+  try {
+    data = await apiServer<LoginApiResponse>('/gateway/login?type=b2b', {
+      method: 'POST',
+      body: { cgc_cpf: cgcCpf, password },
+      token: null,
+    });
+  } catch (err) {
+    // Throw de server action em produção vira o texto genérico do Next
+    // ("Server Components render"). Credencial recusada tem que voltar
+    // como motivo, senão o formulário não mostra "senha inválida".
+    if (err instanceof ApiRequestError) {
+      return { autorizado: false, motivo: err.message };
+    }
+    throw err;
+  }
 
   if (!data.autorizado) {
     return { autorizado: false, motivo: data.motivo };
