@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { List, ShoppingCartSimple, User, X } from '@phosphor-icons/react';
+import { logout } from '@/features/auth/actions';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 
@@ -24,11 +25,32 @@ export function Header() {
   const { logado, sessao } = useSession();
   const { count, hydrated } = useCart();
   const pathname = usePathname();
+  const router = useRouter();
   const [aberto, setAberto] = useState(false);
+  const [menuConta, setMenuConta] = useState(false);
+  const contaRef = useRef<HTMLDivElement>(null);
+  const nome = sessao?.customer?.nomeparc || sessao?.nomeusu;
 
   useEffect(() => {
     setAberto(false);
+    setMenuConta(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!menuConta) return;
+    function fora(e: MouseEvent) {
+      if (!contaRef.current?.contains(e.target as Node)) setMenuConta(false);
+    }
+    document.addEventListener('mousedown', fora);
+    return () => document.removeEventListener('mousedown', fora);
+  }, [menuConta]);
+
+  async function sair() {
+    setMenuConta(false);
+    await logout();
+    router.push('/');
+    router.refresh();
+  }
 
   return (
     <header className="relative sticky top-0 z-50 border-b border-line bg-card/[.94] backdrop-blur-[10px]">
@@ -81,14 +103,64 @@ export function Header() {
             ) : null}
           </Link>
 
-          <Link
-            href={logado ? '/pedidos' : paraLogin('/pedidos')}
-            title={logado ? (sessao?.nomeusu ?? 'Minha conta') : 'Entrar'}
-            aria-label={logado ? 'Minha conta' : 'Entrar'}
-            className="flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-warm-2 text-ink-2"
-          >
-            <User size={18} />
-          </Link>
+          {logado ? (
+            <div ref={contaRef} className="relative">
+              <button
+                type="button"
+                title={nome ?? 'Minha conta'}
+                aria-label="Minha conta"
+                aria-expanded={menuConta}
+                aria-haspopup="menu"
+                onClick={() => setMenuConta((v) => !v)}
+                className="flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-warm-2 text-ink-2"
+              >
+                <User size={18} />
+              </button>
+              {menuConta ? (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-[240px] overflow-hidden rounded-card border border-line bg-card py-1 shadow-float"
+                >
+                  <p className="truncate px-3 py-2 text-[13px] font-extrabold text-ink">
+                    {nome ?? 'Minha conta'}
+                  </p>
+                  {[
+                    { href: '/pedidos', label: 'Pedidos' },
+                    { href: '/carrinho', label: 'Carrinho' },
+                    { href: '/campanhas', label: 'Ofertas' },
+                    { href: '/garantia', label: 'Trocas' },
+                  ].map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      role="menuitem"
+                      className="block px-3 py-2 text-[14px] font-semibold text-ink-2 hover:bg-warm-2 hover:text-ink"
+                      onClick={() => setMenuConta(false)}
+                    >
+                      {item.label}
+                    </Link>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={sair}
+                    className="block w-full px-3 py-2 text-left text-[14px] font-semibold text-ink-2 hover:bg-warm-2 hover:text-ink"
+                  >
+                    Sair
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <Link
+              href={paraLogin('/pedidos')}
+              title="Entrar"
+              aria-label="Entrar"
+              className="flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-warm-2 text-ink-2"
+            >
+              <User size={18} />
+            </Link>
+          )}
         </div>
       </div>
 

@@ -23,9 +23,9 @@ import {
  */
 
 const AJUDA = [
-  'Este site é seguro?',
-  'Pagamento',
-  'Trocas e devoluções',
+  { label: 'Este site é seguro?', href: '/' },
+  { label: 'Pagamento', href: '/' },
+  { label: 'Trocas e devoluções', href: '/garantia' },
 ];
 
 const PAGAMENTOS = ['Visa', 'Mastercard', 'Elo', 'Hipercard', 'Amex'];
@@ -99,13 +99,13 @@ export async function Footer({ variant = 'full' }: FooterProps) {
         <div>
           <div className={TITULO_COLUNA}>Ajuda</div>
           <div className="flex flex-col gap-[11px]">
-            {AJUDA.map((label) => (
+            {AJUDA.map((item) => (
               <Link
-                key={label}
-                href="/"
+                key={item.label}
+                href={item.href}
                 className="text-[13.5px] text-ink-2 transition-colors hover:text-ink"
               >
-                {label}
+                {item.label}
               </Link>
             ))}
           </div>

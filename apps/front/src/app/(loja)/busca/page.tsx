@@ -75,6 +75,7 @@ export default async function BuscaPage({ searchParams }: Props) {
     const placaRes = await carregarPorPlaca(
       filtros.placa,
       sessao.empresa.codemp,
+      sessao.customer?.codparc,
     );
     produtos = placaRes.produtos;
     aviso = placaRes.aviso;
@@ -86,6 +87,7 @@ export default async function BuscaPage({ searchParams }: Props) {
       filtros.montadora,
       filtros.veiculo,
       sessao.empresa.codemp,
+      sessao.customer?.codparc,
     );
     produtos = veiculoRes.produtos;
     aviso = veiculoRes.aviso;
@@ -213,6 +215,7 @@ async function carregarSegmentos() {
 async function carregarPorPlaca(
   placa: string,
   codemp: number,
+  codparc: number | null | undefined,
 ): Promise<{
   produtos: Produto[];
   aviso: string | null;
@@ -225,14 +228,9 @@ async function carregarPorPlaca(
       `/plate/${encodeURIComponent(placa)}`,
     );
   } catch (e) {
-    // A mensagem crua vem do fornecedor da consulta ("Fornecedor retornou erro
-    // ao processar a consulta") e não diz nada a quem está comprando. Fica no
-    // log, para diagnóstico, e a tela recebe algo acionável.
+    // Mensagem crua do fornecedor não serve na tela. O 503/502 já fica no
+    // log da API; console.error aqui vira overlay do Next no meio da busca.
     const status = e instanceof ApiRequestError ? e.status : 0;
-    console.error(
-      `[placa] ${placa} falhou (${status}):`,
-      e instanceof Error ? e.message : e,
-    );
 
     return {
       produtos: [],
@@ -270,16 +268,13 @@ async function carregarPorPlaca(
       erro: null,
       titulo: titulo || `Placa ${veiculo.placa}`,
     };
-  } catch (e) {
-    return {
-      produtos: [],
-      aviso: null,
-      erro:
-        e instanceof ApiRequestError
-          ? e.message
-          : 'Catálogo de peças indisponível no momento.',
-      titulo: titulo || `Placa ${veiculo.placa}`,
-    };
+  } catch {
+    return estoquePeloModelo(
+      veiculo.modelo,
+      codemp,
+      codparc,
+      titulo || `Placa ${veiculo.placa}`,
+    );
   }
 }
 
@@ -294,6 +289,7 @@ async function carregarPorVeiculo(
   marca: string,
   modelo: string,
   codemp: number,
+  codparc: number | null | undefined,
 ): Promise<{
   produtos: Produto[];
   aviso: string | null;
@@ -313,17 +309,43 @@ async function carregarPorVeiculo(
       erro: null,
       titulo: `${marca} ${modelo}`,
     };
-  } catch (e) {
+  } catch {
+    return estoquePeloModelo(modelo, codemp, codparc, `${marca} ${modelo}`);
+  }
+}
+
+async function estoquePeloModelo(
+  modelo: string,
+  codemp: number,
+  codparc: number | null | undefined,
+  titulo: string,
+): Promise<{
+  produtos: Produto[];
+  aviso: string | null;
+  erro: string | null;
+  titulo: string;
+}> {
+  const lista = await carregarLista({
+    logado: true,
+    codemp,
+    codparc,
+    search: modelo,
+  });
+  if (lista.produtos.length > 0) {
     return {
-      produtos: [],
-      aviso: null,
-      erro:
-        e instanceof ApiRequestError
-          ? e.message
-          : 'Catálogo de peças indisponível no momento.',
-      titulo: `${marca} ${modelo}`,
+      produtos: lista.produtos,
+      aviso:
+        'Catálogo de aplicação fora. Lista o que tem o modelo no nome, no estoque da Social.',
+      erro: null,
+      titulo,
     };
   }
+  return {
+    produtos: [],
+    aviso: null,
+    erro: lista.erro ?? 'Catálogo de peças indisponível no momento.',
+    titulo,
+  };
 }
 
 function pecasParaProdutos(pecas: PecaCatalogo[]): Produto[] {

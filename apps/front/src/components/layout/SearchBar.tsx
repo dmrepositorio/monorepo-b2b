@@ -112,6 +112,13 @@ export function SearchBar({
   }
 
   function buscarVeiculo() {
+    // O único botão laranja da coluna fica ao lado da montadora. Quem digitou
+    // a placa clica nele — Enter no campo da placa é fácil de não ver.
+    const p = placa.trim();
+    if (p) {
+      buscarPlaca();
+      return;
+    }
     const m = montadora.trim();
     const v = veiculo.trim();
     if (!m && !v) return;
