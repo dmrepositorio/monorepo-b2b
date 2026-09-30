@@ -47,8 +47,8 @@ async function carregarCategorias() {
  * `codparc` quando houver) para cair na tabela do cliente.
  */
 async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]> {
-  try {
-    if (sessao && Number(sessao.empresa?.codemp) > 0) {
+  if (sessao && Number(sessao.empresa?.codemp) > 0) {
+    try {
       const qs = new URLSearchParams({
         codemp: String(sessao.empresa.codemp),
         limit: '20',
@@ -60,7 +60,11 @@ async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]
         timeoutMs: SSR_VITRINE_TIMEOUT_MS,
       });
       return soVitrine(data.produtos, 5);
+    } catch {
+      // Token morto: cookie ainda existe, /products 401. Catálogo aberto segue.
     }
+  }
+  try {
     const data = await apiServer<ListaProdutos>('/public/products?limit=20', {
       timeoutMs: SSR_VITRINE_TIMEOUT_MS,
     });

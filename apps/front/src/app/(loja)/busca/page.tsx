@@ -48,7 +48,7 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 export default async function BuscaPage({ searchParams }: Props) {
   const filtros = parseFiltros(await searchParams);
   const sessao = await getSession();
-  const logado = Boolean(sessao);
+  let logado = Boolean(sessao);
   const grupo = filtros.grupo ? Number(filtros.grupo) : NaN;
   const codgrupoprod = Number.isFinite(grupo) && grupo > 0 ? grupo : undefined;
   const termo = termoDaApi(filtros);
@@ -114,6 +114,7 @@ export default async function BuscaPage({ searchParams }: Props) {
     produtos = lista.produtos;
     proximo = lista.proximo;
     erro = lista.erro;
+    if (lista.sessaoCaiu) logado = false;
   }
 
   const caminhoBase =
@@ -170,7 +171,12 @@ async function carregarLista(opts: {
   codparc?: number | null;
   search?: string;
   codgrupoprod?: number;
-}): Promise<{ produtos: Produto[]; proximo: number | null; erro: string | null }> {
+}): Promise<{
+  produtos: Produto[];
+  proximo: number | null;
+  erro: string | null;
+  sessaoCaiu?: boolean;
+}> {
   try {
     const lista = await apiServer<ListaProdutos>(
       caminhoProdutos({ ...opts, limit: 40 }),
@@ -181,6 +187,10 @@ async function carregarLista(opts: {
     ).filter(produtoVitrineOk);
     return { produtos, proximo: lista.proximo, erro: null };
   } catch (e) {
+    if (opts.logado && e instanceof ApiRequestError && e.status === 401) {
+      const retry = await carregarLista({ ...opts, logado: false });
+      return { ...retry, sessaoCaiu: true };
+    }
     return {
       produtos: [],
       proximo: null,
