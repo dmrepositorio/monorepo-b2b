@@ -142,7 +142,7 @@ export default async function ProdutoPage({ params }: Props) {
         </section>
       )}
       <FaqPdp />
-      <Relacionados produtos={relacionados} />
+      <Relacionados produtos={relacionados} codprod={produto.codprod} />
     </main>
   );
 }

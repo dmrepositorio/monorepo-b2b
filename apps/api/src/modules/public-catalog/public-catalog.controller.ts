@@ -76,6 +76,18 @@ export class PublicCatalogController {
     });
   }
 
+  @Get(':codprod/similares')
+  @ApiOperation({ summary: 'Similares públicos (mesmo grupo), sem preço.' })
+  async similares(
+    @Param('codprod', ParseIntPipe) codprod: number,
+    @Query() query: PublicDetailDto,
+  ) {
+    return this.publicCatalogService.findSimilares({
+      codprod,
+      codemp: query.codemp,
+    });
+  }
+
   @Get(':codprod')
   @ApiOperation({ summary: 'Detalhe público do produto, sem preço.' })
   async findOne(

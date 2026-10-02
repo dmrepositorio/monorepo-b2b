@@ -971,8 +971,7 @@ export class SankhyaRepository {
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
                       nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                              from TGFEST e
-                            where e.CODPROD = p.CODPROD
-                              and e.CODEMP = ${sqlInt(params.codemp)}), 0)
+                            where e.CODPROD = p.CODPROD), 0)
                         as DISPONIVEL
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
@@ -1018,6 +1017,41 @@ export class SankhyaRepository {
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
                 where p.CODPROD = ${sqlInt(codprod)}) b`,
+    );
+  }
+
+  /**
+   * Peças do mesmo grupo (TGFGRU). A tabela dedicada de similares o time
+   * ainda não passou — até lá o grupo do cadastro é o recorte do ERP.
+   */
+  async findSimilares(params: {
+    codprod: number;
+    codgrupoprod: number;
+    codemp: number;
+    codtab: number | null;
+    limit?: number;
+  }): Promise<ProdutoBusca[]> {
+    const limit = params.limit ?? 8;
+    const preco =
+      params.codtab === null
+        ? 'null'
+        : `SNK_PRECO(${sqlInt(params.codtab)}, p.CODPROD)`;
+
+    return this.sankhya.query<ProdutoBusca>(
+      `select p.CODPROD as codprod, p.DESCRPROD as descrprod,
+              p.REFERENCIA as referencia, p.MARCA as marca, p.CODVOL as codvol,
+              nvl(p.AGRUPMIN, 1) as agrupmin,
+              nvl(p.USAIMPAGRUPMIN, 'N') as impoe_agrup,
+              nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                     from TGFEST e
+                    where e.CODPROD = p.CODPROD), 0) as disponivel,
+              ${preco} as preco
+         from TGFPRO p
+        where p.ATIVO = 'S' and p.USOPROD = 'R'
+          and p.CODGRUPOPROD = ${sqlInt(params.codgrupoprod)}
+          and p.CODPROD <> ${sqlInt(params.codprod)}
+        order by p.CODPROD
+        fetch first ${sqlInt(limit)} rows only`,
     );
   }
 

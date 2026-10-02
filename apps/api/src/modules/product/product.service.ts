@@ -147,6 +147,41 @@ export class ProductService {
     };
   }
 
+  async findSimilares(params: {
+    codprod: number;
+    codemp: number;
+    codparc?: number;
+    semPreco?: boolean;
+  }) {
+    const codtab = params.semPreco
+      ? null
+      : await this.repo.findCodtabDoCliente(params.codparc);
+
+    const produto = await this.repo.findProdutoDetalhe(
+      params.codprod,
+      params.codemp,
+      null,
+    );
+    if (!produto?.codgrupoprod) return { produtos: [] };
+
+    const itens = await this.repo.findSimilares({
+      codprod: params.codprod,
+      codgrupoprod: Number(produto.codgrupoprod),
+      codemp: params.codemp,
+      codtab,
+    });
+
+    const formatados = itens.map((p) => this.format(p));
+    const capas = await this.imagens.capas(formatados.map((p) => p.codprod));
+
+    return {
+      produtos: formatados.map((p) => ({
+        ...p,
+        imagem: capas.get(p.codprod) ?? null,
+      })),
+    };
+  }
+
   private format(p: ProdutoBusca | ProdutoDetalhe) {
     const agrupamento = Number(p.agrupmin ?? 1);
 

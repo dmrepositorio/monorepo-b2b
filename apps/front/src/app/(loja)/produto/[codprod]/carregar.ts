@@ -1,7 +1,7 @@
 import { cache } from 'react';
 import { apiServer, SSR_VITRINE_TIMEOUT_MS } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
-import type { ListaProdutos, Produto, ProdutoDetalhe, UsuarioSessao } from '@/lib/api/types';
+import type { Produto, ProdutoDetalhe, UsuarioSessao } from '@/lib/api/types';
 import { getSession } from '@/features/auth/session';
 import { soVitrine } from '@/lib/api/produto-vitrine';
 
@@ -60,31 +60,26 @@ export async function carregarRelacionados(
     if (sessao && Number(sessao.empresa?.codemp) > 0) {
       const qs = new URLSearchParams({
         codemp: String(sessao.empresa.codemp),
-        limit: '20',
       });
       if (sessao.customer?.codparc) {
         qs.set('codparc', String(sessao.customer.codparc));
       }
-      const data = await apiServer<ListaProdutos>(`/products?${qs}`, {
-        timeoutMs: SSR_VITRINE_TIMEOUT_MS,
-      });
-      return soVitrine(
-        data.produtos.filter((p) => p.codprod !== atual),
-        3,
+      const data = await apiServer<{ produtos: Produto[] }>(
+        `/products/${atual}/similares?${qs}`,
+        { timeoutMs: SSR_VITRINE_TIMEOUT_MS },
       );
+      return soVitrine(data.produtos, 8);
     }
-    const data = await apiServer<ListaProdutos>('/public/products?limit=20', {
-      timeoutMs: SSR_VITRINE_TIMEOUT_MS,
+    const data = await apiServer<{ produtos: Produto[] }>(
+      `/public/products/${atual}/similares`,
+      { timeoutMs: SSR_VITRINE_TIMEOUT_MS },
+    );
+    return soVitrine(data.produtos, 8).map((p) => {
+      const { preco, codtab, ...resto } = p;
+      void preco;
+      void codtab;
+      return resto;
     });
-    return soVitrine(
-      data.produtos.filter((p) => p.codprod !== atual),
-      3,
-    ).map((p) => {
-        const { preco, codtab, ...resto } = p;
-        void preco;
-        void codtab;
-        return resto;
-      });
   } catch {
     return [];
   }

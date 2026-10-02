@@ -97,6 +97,21 @@ export class ProductController {
     });
   }
 
+  @Get(':codprod/similares')
+  @ApiOperation({
+    summary: 'Peças do mesmo grupo no ERP (similares até vir a tabela oficial).',
+  })
+  async similares(
+    @Param('codprod', ParseIntPipe) codprod: number,
+    @Query() query: ProductDetailDto,
+  ) {
+    return this.productService.findSimilares({
+      codprod,
+      codemp: query.codemp,
+      codparc: query.codparc,
+    });
+  }
+
   @Get(':codprod')
   @ApiOperation({ summary: 'Detalhe do produto com saldo por local.' })
   async findOne(

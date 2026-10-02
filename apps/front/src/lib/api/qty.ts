@@ -37,14 +37,16 @@ export function proximoValidoAcima(
   return resto === 0 ? qty + p : qty + (p - resto);
 }
 
-/** Próximo múltiplo válido abaixo. Não desce do mínimo. */
+/** Próximo múltiplo válido abaixo. `allowZero` zera em vez de parar no mínimo. */
 export function proximoValidoAbaixo(
   qty: number,
   agrupamentoMinimo: number | null | undefined,
+  allowZero = false,
 ): number {
   const p = passo(agrupamentoMinimo);
   const m = minimo(agrupamentoMinimo);
   const candidato = qty % p === 0 ? qty - p : qty - (qty % p);
+  if (allowZero && candidato < m) return 0;
   return Math.max(m, candidato);
 }
 

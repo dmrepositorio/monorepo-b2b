@@ -26,7 +26,7 @@ export function useAdicionarAoCarrinho() {
   const pathname = usePathname();
   const params = useSearchParams();
   const { logado } = useSession();
-  const { add } = useCart();
+  const { add, setItem } = useCart();
   const [adicionado, setAdicionado] = useState(false);
 
   const adicionar = useCallback(
@@ -45,5 +45,18 @@ export function useAdicionarAoCarrinho() {
     [logado, add, router, pathname, params],
   );
 
-  return { adicionar, adicionado, logado };
+  const definir = useCallback(
+    (produto: Produto, quantidade: number) => {
+      if (!logado) {
+        const query = params.toString();
+        const volta = query ? `${pathname}?${query}` : pathname;
+        router.push(`/entrar?next=${encodeURIComponent(volta)}`);
+        return;
+      }
+      setItem(produto, quantidade);
+    },
+    [logado, setItem, router, pathname, params],
+  );
+
+  return { adicionar, definir, adicionado, logado };
 }

@@ -53,6 +53,15 @@ export class PublicCatalogService {
     return this.semPreco(produto);
   }
 
+  async findSimilares(params: { codprod: number; codemp?: number }) {
+    const data = await this.productService.findSimilares({
+      codprod: params.codprod,
+      codemp: params.codemp ?? this.codempPadrao,
+      semPreco: true,
+    });
+    return { produtos: data.produtos.map((p) => this.semPreco(p)) };
+  }
+
   /** Tira o campo em vez de zerá-lo: nulo ainda seria um preço no contrato. */
   private semPreco<T extends { preco?: number | null }>(produto: T) {
     const { preco: _preco, ...resto } = produto;

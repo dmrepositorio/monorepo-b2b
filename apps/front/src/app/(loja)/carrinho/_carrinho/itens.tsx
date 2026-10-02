@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { Trash } from '@phosphor-icons/react';
 import type { CartItem } from '@/features/cart/cart-provider';
@@ -19,6 +20,17 @@ export function EtapaItens({
   onQty: (codprod: number, quantidade: number) => void;
   onRemove: (codprod: number) => void;
 }) {
+  const [busca, setBusca] = useState('');
+  const filtrados = itens.filter((it) => {
+    const t = busca.trim().toLowerCase();
+    if (!t) return true;
+    return (
+      String(it.codprod).includes(t) ||
+      (it.descrprod ?? '').toLowerCase().includes(t) ||
+      (it.referencia ?? '').toLowerCase().includes(t)
+    );
+  });
+
   return (
     <section className="overflow-hidden rounded-card border border-line bg-card shadow-card">
       <header className="flex items-center justify-between gap-4 border-b border-line px-5 py-4">
@@ -59,7 +71,15 @@ export function EtapaItens({
                 <span className="sr-only">Remover</span>
               </div>
             </div>
-            {itens.map((it) => (
+            <div className="border-b border-line px-4 py-3">
+              <input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar item no carrinho"
+                className="h-10 w-full rounded-[10px] border border-line px-3 text-[13px] outline-none"
+              />
+            </div>
+            {filtrados.map((it) => (
               <div
                 key={it.codprod}
                 className="grid grid-cols-[76px_1.8fr_.8fr_132px_.8fr_44px] items-center border-b border-line-soft last:border-0"
@@ -91,9 +111,12 @@ export function EtapaItens({
                 <div className="px-2 py-3">
                   <QtyStepper
                     size="row"
+                    allowZero
                     value={it.quantidade}
                     agrupamentoMinimo={it.agrupamento_minimo}
-                    onChange={(qty) => onQty(it.codprod, qty)}
+                    onChange={(qty) =>
+                      qty <= 0 ? onRemove(it.codprod) : onQty(it.codprod, qty)
+                    }
                   />
                 </div>
                 <div className="px-2 py-3">

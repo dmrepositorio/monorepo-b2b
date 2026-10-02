@@ -16,6 +16,8 @@ export type QtyStepperProps = {
   agrupamentoMinimo?: number | null;
   size?: QtyStepperSize;
   disabled?: boolean;
+  /** 0 = fora do carrinho. Menos no mínimo zera. */
+  allowZero?: boolean;
   className?: string;
 };
 
@@ -46,11 +48,12 @@ export function QtyStepper({
   agrupamentoMinimo = null,
   size = 'card',
   disabled,
+  allowZero = false,
   className,
 }: QtyStepperProps) {
   const s = SIZE[size];
   const min = minimo(agrupamentoMinimo);
-  const podeMenos = !disabled && value > min;
+  const podeMenos = !disabled && (allowZero ? value > 0 : value > min);
 
   return (
     <div
@@ -64,7 +67,9 @@ export function QtyStepper({
         type="button"
         aria-label="Diminuir quantidade"
         disabled={!podeMenos}
-        onClick={() => onChange(proximoValidoAbaixo(value, agrupamentoMinimo))}
+        onClick={() =>
+          onChange(proximoValidoAbaixo(value, agrupamentoMinimo, allowZero))
+        }
         className={cn(
           'flex items-center justify-center bg-warm-1 text-ink-2 transition hover:bg-warm-3 disabled:cursor-not-allowed disabled:text-disabled',
           s.btn,

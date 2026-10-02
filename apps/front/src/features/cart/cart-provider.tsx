@@ -38,6 +38,9 @@ export type CartContextValue = CartSnapshot & {
   add: (produto: Produto, quantidade?: number) => void;
   remove: (codprod: number) => void;
   setQty: (codprod: number, quantidade: number) => void;
+  /** Quantidade absoluta. 0 tira o item. Cria linha se ainda não existe. */
+  setItem: (produto: Produto, quantidade: number) => void;
+  qtyOf: (codprod: number) => number;
   clear: () => void;
   subtotal: number;
   /** Quantidade de linhas (badge do header). */
@@ -145,6 +148,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const setQty = useCallback(
     (codprod: number, quantidade: number) => {
       commit((prev) => {
+        if (quantidade <= 0) {
+          return {
+            ...prev,
+            revisao: prev.revisao + 1,
+            itens: prev.itens.filter((it) => it.codprod !== codprod),
+          };
+        }
         const itens = prev.itens.map((it) =>
           it.codprod === codprod
             ? {
@@ -153,6 +163,40 @@ export function CartProvider({ children }: { children: ReactNode }) {
               }
             : it,
         );
+        return { ...prev, revisao: prev.revisao + 1, itens };
+      });
+    },
+    [commit],
+  );
+
+  const setItem = useCallback(
+    (produto: Produto, quantidade: number) => {
+      commit((prev) => {
+        const agrup = produto.agrupamento_minimo;
+        if (quantidade <= 0) {
+          return {
+            ...prev,
+            revisao: prev.revisao + 1,
+            itens: prev.itens.filter((it) => it.codprod !== produto.codprod),
+          };
+        }
+        const qtd = normalizar(quantidade, agrup);
+        const i = prev.itens.findIndex((it) => it.codprod === produto.codprod);
+        const linha: CartItem = {
+          codprod: produto.codprod,
+          descrprod: produto.descrprod,
+          referencia: produto.referencia,
+          marca: produto.marca,
+          unidade: produto.unidade,
+          imagem: produto.imagem,
+          preco: produto.preco ?? null,
+          agrupamento_minimo: agrup,
+          quantidade: qtd,
+        };
+        const itens =
+          i >= 0
+            ? prev.itens.map((it, idx) => (idx === i ? { ...linha, preco: produto.preco ?? it.preco } : it))
+            : [...prev.itens, linha];
         return { ...prev, revisao: prev.revisao + 1, itens };
       });
     },
@@ -174,6 +218,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [state.itens],
   );
 
+  const qtyOf = useCallback(
+    (codprod: number) =>
+      state.itens.find((it) => it.codprod === codprod)?.quantidade ?? 0,
+    [state.itens],
+  );
+
   const value = useMemo<CartContextValue>(
     () => ({
       ...state,
@@ -181,11 +231,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
       add,
       remove,
       setQty,
+      setItem,
+      qtyOf,
       clear,
       subtotal,
       count: state.itens.length,
     }),
-    [state, hydrated, add, remove, setQty, clear, subtotal],
+    [state, hydrated, add, remove, setQty, setItem, qtyOf, clear, subtotal],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

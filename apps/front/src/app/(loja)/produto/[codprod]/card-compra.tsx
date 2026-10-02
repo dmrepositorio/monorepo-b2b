@@ -11,6 +11,7 @@ import {
 import { minimo } from '@/lib/api/qty';
 import type { Produto } from '@/lib/api/types';
 import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
+import { useCart } from '@/features/cart/cart-provider';
 import { Price } from '@/components/ui/Price';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 
@@ -28,8 +29,10 @@ export function CardCompra({
   complemento?: string | null;
 }) {
   const router = useRouter();
-  const { adicionar, adicionado } = useAdicionarAoCarrinho();
-  const [qty, setQty] = useState(() => minimo(produto.agrupamento_minimo));
+  const { adicionar, definir, adicionado } = useAdicionarAoCarrinho();
+  const { qtyOf } = useCart();
+  const [qtyLocal, setQtyLocal] = useState(() => minimo(produto.agrupamento_minimo));
+  const qty = logado ? qtyOf(produto.codprod) : qtyLocal;
   const unidade = produto.unidade?.trim() || 'un';
   const marca = produto.marca?.trim();
   const texto = complemento?.trim();
@@ -86,15 +89,21 @@ export function CardCompra({
       <div className="mt-5">
         <QtyStepper
           size="pdp"
+          allowZero={logado}
           value={qty}
           agrupamentoMinimo={produto.agrupamento_minimo}
-          onChange={setQty}
+          onChange={(q) => (logado ? definir(produto, q) : setQtyLocal(q))}
         />
       </div>
 
       <button
         type="button"
-        onClick={() => adicionar(produto, qty)}
+        onClick={() =>
+          adicionar(
+            produto,
+            qty === 0 ? minimo(produto.agrupamento_minimo) : qty,
+          )
+        }
         className="mt-4 flex h-[44px] w-full items-center justify-center rounded-pill bg-accent text-[13px] font-bold text-white transition hover:brightness-[.94]"
       >
         {adicionado ? 'Adicionado' : logado ? 'Adicionar ao carrinho' : 'Entrar para comprar'}

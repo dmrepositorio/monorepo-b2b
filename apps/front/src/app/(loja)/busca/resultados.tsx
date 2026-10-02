@@ -54,7 +54,7 @@ export function Resultados({
   const [proximo, setProximo] = useState(proximoInicial);
   const [carregando, setCarregando] = useState(false);
   const [erroMais, setErroMais] = useState<string | null>(null);
-  const [vista, setVista] = useState<Vista>('cards');
+  const [vista, setVista] = useState<Vista>('lista');
 
   function afinar(lista: Produto[]) {
     let out = ordenarProdutos(lista, filtros.ordem, logado);
@@ -200,20 +200,8 @@ export function Resultados({
       ) : null}
 
       {vista === 'lista' ? (
-        <div
-          className={`hidden border-b border-line-soft px-3 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.08em] text-muted-2 loja:grid loja:items-center loja:gap-3 ${
-            logado
-              ? 'loja:grid-cols-[60px_1.7fr_.8fr_.6fr_1.15fr_128px_48px]'
-              : 'loja:grid-cols-[60px_1.7fr_.8fr_128px_48px]'
-          }`}
-        >
-          <span />
-          <span>Produto</span>
-          <span>Referência</span>
-          {logado ? <span>Estoque</span> : null}
-          {logado ? <span>Preço</span> : null}
-          <span>Qtd</span>
-          <span />
+        <div className="hidden border-b border-line-soft px-3 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.08em] text-muted-2 loja:block">
+          Unidade · desconto · qtd · preço · estoque · similares
         </div>
       ) : null}
 

@@ -7,10 +7,12 @@ import { cn } from '@/lib/cn';
 import { minimo } from '@/lib/api/qty';
 import type { Produto } from '@/lib/api/types';
 import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
+import { useCart } from '@/features/cart/cart-provider';
 import { useSession } from '@/features/auth/session-provider';
 import { Price } from '@/components/ui/Price';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 import { ProductImage } from './ProductImage';
+import { SimilaresStrip } from './Similares';
 
 export type ProductCardProps = {
   produto: Produto;
@@ -18,9 +20,13 @@ export type ProductCardProps = {
 };
 
 export function ProductCard({ produto, className }: ProductCardProps) {
-  const { adicionar, adicionado, logado } = useAdicionarAoCarrinho();
+  const { adicionar, definir, adicionado, logado } = useAdicionarAoCarrinho();
+  const { qtyOf } = useCart();
   const { logado: temSessao } = useSession();
-  const [qty, setQty] = useState(() => minimo(produto.agrupamento_minimo));
+  const qtyCart = qtyOf(produto.codprod);
+  const [qtyLocal, setQtyLocal] = useState(() => minimo(produto.agrupamento_minimo));
+  const qty = logado ? qtyCart : qtyLocal;
+  const [similares, setSimilares] = useState(false);
   const marca = produto.marca?.trim();
   const unidade = produto.unidade?.trim();
   const ref = produto.referencia?.trim();
@@ -84,9 +90,10 @@ export function ProductCard({ produto, className }: ProductCardProps) {
         <div className="flex items-center gap-2">
           <QtyStepper
             size="card"
+            allowZero={logado}
             value={qty}
             agrupamentoMinimo={produto.agrupamento_minimo}
-            onChange={setQty}
+            onChange={(q) => (logado ? definir(produto, q) : setQtyLocal(q))}
           />
           <button
             type="button"
@@ -98,12 +105,24 @@ export function ProductCard({ produto, className }: ProductCardProps) {
         </div>
         <button
           type="button"
-          onClick={() => adicionar(produto, qty)}
+          onClick={() => adicionar(produto, qty === 0 ? minimo(produto.agrupamento_minimo) : qty)}
           className="flex h-[38px] w-full items-center justify-center rounded-[10px] bg-accent text-[12px] font-bold text-white transition hover:brightness-[.94]"
         >
           {logado ? 'Comprar' : 'Entrar'}
         </button>
+        <button
+          type="button"
+          onClick={() => setSimilares((v) => !v)}
+          className="text-[12px] font-semibold text-accent"
+        >
+          {similares ? 'Ocultar similares' : 'Ver similares'}
+        </button>
       </div>
+      {similares ? (
+        <div className="-mx-3 mt-3">
+          <SimilaresStrip codprod={produto.codprod} />
+        </div>
+      ) : null}
     </article>
   );
 }
