@@ -268,9 +268,11 @@ export function SearchBar({
                 {logado ? 'ou pelos dados do veículo' : 'montadora e modelo'}
               </span>
             </div>
-            <div className="mt-3 flex flex-col gap-2.5">
+            {/* Placa e veículo na mesma linha no desktop: empilhados, a busca
+                da direita ficava uma linha mais alta que a da esquerda. */}
+            <div className="mt-3 flex flex-col gap-2.5 loja:flex-row loja:items-center">
               {logado ? (
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-2.5">
                   <PlateSearch
                     size="home"
                     value={placa}
@@ -282,7 +284,7 @@ export function SearchBar({
                   </span>
                 </div>
               ) : null}
-              <div className="grid grid-cols-[1fr_1fr_46px] items-center gap-2.5">
+              <div className="grid min-w-0 grid-cols-[1fr_1fr_46px] items-center gap-2.5 loja:flex-1">
                 {selects}
               </div>
             </div>

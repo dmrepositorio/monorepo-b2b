@@ -124,6 +124,7 @@ export class SyncService {
       preco_base: Number(p.preco_base ?? 0) || null,
       agrupamento_minimo:
         p.impoe_agrup === 'S' && agrupamento > 1 ? agrupamento : null,
+      codigos: p.codigos?.trim() || null,
     };
   }
 

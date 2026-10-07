@@ -5,7 +5,13 @@ import { ArrowClockwise } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import { quantidadeValida } from '@/lib/api/qty';
-import type { Negociacao, Pedido, UsuarioSessao } from '@/lib/api/types';
+import type {
+  CobrancaPix,
+  Negociacao,
+  Pedido,
+  Transportadora,
+  UsuarioSessao,
+} from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
@@ -18,6 +24,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const cart = useCart();
   const [etapa, setEtapa] = useState<EtapaCheckout>('itens');
   const [tipfrete, setTipfrete] = useState<TipFrete>('S');
+  const [transportadora, setTransportadora] = useState<Transportadora | null>(null);
+  const [transpEnviada, setTranspEnviada] = useState<number | null>(null);
   const [codtipvenda, setCodtipvenda] = useState<number | null>(null);
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
   const [erroNegociacoes, setErroNegociacoes] = useState<string | null>(null);
@@ -32,6 +40,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   );
   const [seqPorProd, setSeqPorProd] = useState<Record<number, number>>({});
   const [confirmado, setConfirmado] = useState<Pedido | null>(null);
+  const [pix, setPix] = useState<CobrancaPix | null>(null);
 
   const filial =
     sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial ?? null;
@@ -41,7 +50,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     setErroNegociacoes(null);
     try {
       const lista = await apiClient<Negociacao[]>(
-        `/negotiations?seller_id=${sessao.codvend}&limit=20`,
+        `/negotiations?seller_id=${sessao.codvend}`,
       );
       setNegociacoes(lista);
       setCodtipvenda((atual) => atual ?? lista[0]?.codtipvenda ?? null);
@@ -72,11 +81,13 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     revisao: number,
     frete: TipFrete,
     pagamento: number,
+    transp: number | null,
   ) {
     setNunota(pedido.nunota);
     setRevisaoEnviada(revisao);
     setTipfreteEnviado(frete);
     setCodtipvendaEnviado(pagamento);
+    setTranspEnviada(transp);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
     setSeqPorProd(map);
@@ -163,8 +174,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // rascunho. Cabeçalho (tipfrete/codtipvenda) não tem PATCH — se
       // mudou depois do rascunho, mandamos revisão > da última, porque o
       // provider só incrementa revisão em add/remove/setQty.
+      const codparctransp = transportadora?.codparc ?? null;
       const headerMudou =
-        tipfrete !== tipfreteEnviado || codtipvenda !== codtipvendaEnviado;
+        tipfrete !== tipfreteEnviado ||
+        codtipvenda !== codtipvendaEnviado ||
+        codparctransp !== transpEnviada;
       const precisaGravar =
         nunota == null || revisaoEnviada !== cart.revisao || headerMudou;
 
@@ -184,16 +198,25 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             codemp: sessao.empresa.codemp,
             codtipvenda,
             tipfrete,
+            codparctransp: codparctransp ?? undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
               quantidade: i.quantidade,
             })),
           },
         });
-        lembrarRascunho(pedido, revisao, tipfrete, codtipvenda);
+        lembrarRascunho(pedido, revisao, tipfrete, codtipvenda, codparctransp);
       } else {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
       }
+
+      // Negociação Pix: o ERP só confirma pedido que já tem cobrança gerada.
+      const ehPix = negociacoes.find((n) => n.codtipvenda === codtipvenda)?.pix;
+      const cobranca = ehPix
+        ? await apiClient<CobrancaPix>(`/orders/${pedido.nunota}/pix`, {
+            method: 'POST',
+          })
+        : null;
 
       const enviado = await apiClient<Pedido>(
         `/orders/${pedido.nunota}/confirmar`,
@@ -206,6 +229,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         bloqueado: enviado.bloqueado ?? pedido.bloqueado,
       };
       cart.clear();
+      setPix(enviado.pix ?? cobranca);
       setConfirmado(final);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
@@ -223,7 +247,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   if (confirmado) {
     return (
       <main className="container-b2b py-10">
-        <ConfirmacaoPedido pedido={confirmado} />
+        <ConfirmacaoPedido pedido={confirmado} pix={pix} />
       </main>
     );
   }
@@ -292,7 +316,12 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             />
           ) : null}
           {etapa === 'transporte' ? (
-            <EtapaTransporte valor={tipfrete} onChange={setTipfrete} />
+            <EtapaTransporte
+              valor={tipfrete}
+              onChange={setTipfrete}
+              transportadora={transportadora}
+              onTransportadora={setTransportadora}
+            />
           ) : null}
           {etapa === 'pagamento' ? (
             <EtapaPagamento

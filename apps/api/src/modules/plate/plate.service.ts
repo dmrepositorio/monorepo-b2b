@@ -1,21 +1,20 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
+import { PrismaService } from '../../prisma/prisma.service';
 
 /**
  * Consulta de placa na APIBrasil.
  *
  * Cada chamada custa saldo real (R$ 0,10 na contratação atual), então o
- * resultado é cacheado em memória: a mesma placa consultada duas vezes na
- * montagem de um pedido não cobra duas vezes.
+ * resultado fica salvo em `plate_lookups`: placa já consultada não é cobrada
+ * de novo, nem depois de deploy ou restart.
  */
 @Injectable()
 export class PlateService {
   private readonly logger = new Logger(PlateService.name);
   private readonly http: AxiosInstance;
-  private readonly cache = new Map<string, { at: number; data: any }>();
-  private readonly TTL = 24 * 60 * 60 * 1000;
 
-  constructor() {
+  constructor(private readonly prisma: PrismaService) {
     this.http = axios.create({
       baseURL: process.env.APIBRASIL_URL ?? '',
       headers: {
@@ -35,9 +34,11 @@ export class PlateService {
 
     // O cache guarda a resposta crua, não a formatada: assim dá para corrigir
     // o mapeamento sem gastar consulta de novo.
-    const cached = this.cache.get(limpa);
-    if (cached && Date.now() - cached.at < this.TTL) {
-      return { ...this.format(limpa, cached.data), cache: true };
+    const salva = await this.prisma.plate_lookups.findUnique({
+      where: { placa: limpa },
+    });
+    if (salva) {
+      return { ...this.format(limpa, salva.payload), cache: true };
     }
 
     if (!process.env.APIBRASIL_TOKEN) {
@@ -45,7 +46,11 @@ export class PlateService {
     }
 
     const bruto = await this.consultar(limpa);
-    this.cache.set(limpa, { at: Date.now(), data: bruto });
+    await this.prisma.plate_lookups.upsert({
+      where: { placa: limpa },
+      create: { placa: limpa, payload: bruto },
+      update: { payload: bruto },
+    });
 
     return this.format(limpa, bruto);
   }

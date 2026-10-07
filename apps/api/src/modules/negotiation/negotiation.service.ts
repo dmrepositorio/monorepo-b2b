@@ -6,41 +6,55 @@ export class NegotiationService {
   constructor(private readonly repo: SankhyaRepository) {}
 
   /**
-   * As do vendedor primeiro, completando com as mais usadas da empresa.
+   * Todas as negociações ativas do ERP, com as que o vendedor mais usa no topo.
    *
-   * Só o histórico do vendedor não serve: quem vende pouco (ou entrou agora)
-   * ficaria com uma ou nenhuma opção e não conseguiria fechar pedido. Só o
-   * geral também não: perde a forma de pagamento que ele usa todo dia.
+   * A lista inteira porque o cliente B2B escolhe a forma de pagamento como
+   * escolheria no ERP — cortar nas mais usadas escondia, por exemplo, o Pix
+   * recém-criado. As do vendedor continuam primeiro para não obrigar quem
+   * usa sempre a mesma a procurar entre 500.
+   *
+   * `pix` diz ao front que o pedido precisa de cobrança Pix antes de
+   * confirmar (regra 209 do ERP).
    */
-  async list(codvend?: number, limit = 20) {
-    const doVendedor = codvend
-      ? await this.repo.findNegociacoes(codvend, limit)
-      : [];
+  async list(codvend?: number) {
+    const [doVendedor, ativas, pix] = await Promise.all([
+      codvend ? this.repo.findNegociacoes(codvend, 20) : Promise.resolve([]),
+      this.repo.findNegociacoesAtivas(),
+      this.repo.findNegociacoesPix(),
+    ]);
 
-    const gerais = await this.repo.findNegociacoes(null, limit);
+    const ehPix = new Set(pix);
+    const ativasPorCodigo = new Map(
+      ativas.map((n) => [Number(n.codtipvenda), n.descricao?.trim() ?? '']),
+    );
 
-    const vistos = new Set<number>();
     const saida: {
       codtipvenda: number;
       descricao: string;
       do_vendedor: boolean;
+      pix: boolean;
     }[] = [];
 
-    for (const { lista, doVend } of [
-      { lista: doVendedor, doVend: true },
-      { lista: gerais, doVend: false },
-    ]) {
-      for (const n of lista) {
-        const codigo = Number(n.codtipvenda);
-        if (vistos.has(codigo) || saida.length >= limit) continue;
+    // Mais usada pelo vendedor só entra se ainda estiver ativa no ERP.
+    for (const n of doVendedor) {
+      const codigo = Number(n.codtipvenda);
+      if (!ativasPorCodigo.has(codigo)) continue;
+      saida.push({
+        codtipvenda: codigo,
+        descricao: ativasPorCodigo.get(codigo)!,
+        do_vendedor: true,
+        pix: ehPix.has(codigo),
+      });
+      ativasPorCodigo.delete(codigo);
+    }
 
-        vistos.add(codigo);
-        saida.push({
-          codtipvenda: codigo,
-          descricao: n.descricao?.trim() ?? '',
-          do_vendedor: doVend,
-        });
-      }
+    for (const [codigo, descricao] of ativasPorCodigo) {
+      saida.push({
+        codtipvenda: codigo,
+        descricao,
+        do_vendedor: false,
+        pix: ehPix.has(codigo),
+      });
     }
 
     return saida;

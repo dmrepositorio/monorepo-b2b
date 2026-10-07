@@ -13,6 +13,7 @@ class ListNegotiationsDto {
   @Min(1, { message: 'Vendedor inválido' })
   seller_id?: number;
 
+  /** Ignorado: a lista agora é sempre completa. Fica para não recusar app antigo. */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -28,8 +29,10 @@ export class NegotiationController {
   constructor(private readonly negotiationService: NegotiationService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Formas de pagamento mais usadas (TGFTPV).' })
+  @ApiOperation({
+    summary: 'Todas as formas de pagamento ativas (TGFTPV), as do vendedor primeiro.',
+  })
   async list(@Query() query: ListNegotiationsDto) {
-    return this.negotiationService.list(query.seller_id, query.limit);
+    return this.negotiationService.list(query.seller_id);
   }
 }

@@ -147,6 +147,11 @@ export class ProductService {
     };
   }
 
+  /**
+   * Similares do produto (TGFPAL) — a mesma lista do painel "Produtos
+   * alternativos" do ERP. Só os ativos de revenda: os inativos aparecem no
+   * ERP, mas não dá para vender.
+   */
   async findSimilares(params: {
     codprod: number;
     codemp: number;
@@ -157,16 +162,8 @@ export class ProductService {
       ? null
       : await this.repo.findCodtabDoCliente(params.codparc);
 
-    const produto = await this.repo.findProdutoDetalhe(
-      params.codprod,
-      params.codemp,
-      null,
-    );
-    if (!produto?.codgrupoprod) return { produtos: [] };
-
     const itens = await this.repo.findSimilares({
       codprod: params.codprod,
-      codgrupoprod: Number(produto.codgrupoprod),
       codemp: params.codemp,
       codtab,
     });
@@ -181,6 +178,7 @@ export class ProductService {
       })),
     };
   }
+
 
   private format(p: ProdutoBusca | ProdutoDetalhe) {
     const agrupamento = Number(p.agrupmin ?? 1);

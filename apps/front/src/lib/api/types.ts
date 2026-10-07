@@ -121,6 +121,8 @@ export type PedidoItem = {
 };
 
 export type Pedido = {
+  /** Só na resposta do `/confirmar`, quando a negociação é Pix. */
+  pix?: CobrancaPix | null;
   nunota: number;
   numnota: number | null;
   dtneg: string | null;
@@ -146,6 +148,24 @@ export type Negociacao = {
   codtipvenda: number;
   descricao: string;
   do_vendedor: boolean;
+  /** Exige cobrança Pix antes de confirmar (regra do ERP). */
+  pix: boolean;
+};
+
+export type Transportadora = {
+  codparc: number;
+  nomeparc: string;
+  razaosocial: string | null;
+  cgc_cpf: string | null;
+};
+
+export type CobrancaPix = {
+  nunota: number;
+  valor: number | null;
+  copia_e_cola: string | null;
+  expira_em: string | null;
+  pago_em: string | null;
+  situacao: 'pago' | 'aguardando' | 'expirado';
 };
 
 export type EnderecoSessao = {

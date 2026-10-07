@@ -32,6 +32,7 @@ import { CheckinModule } from './modules/checkin/checkin.module';
 import { PlateModule } from './modules/plate/plate.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { NegotiationModule } from './modules/negotiation/negotiation.module';
+import { CarrierModule } from './modules/carrier/carrier.module';
 import { VisitRegistrationModule } from './modules/visit-registration/visit-registration.module';
 import { AdminModule } from './modules/admin/admin.module';
 
@@ -70,6 +71,7 @@ import { AdminModule } from './modules/admin/admin.module';
     PlateModule,
     DashboardModule,
     NegotiationModule,
+    CarrierModule,
     AdminModule,
   ],
   providers: [

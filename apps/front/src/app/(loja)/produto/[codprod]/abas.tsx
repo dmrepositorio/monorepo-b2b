@@ -10,6 +10,8 @@ import { BloqueioConsulta } from './bloqueio-consulta';
 
 type Aba = 'aplicacoes' | 'ficha';
 
+const POR_PAGINA = 15;
+
 function configMotor(a: Aplicacao): string {
   return [a.valvulas, a.combustivel, a.turbo ? 'Turbo' : null]
     .filter(Boolean)
@@ -57,6 +59,7 @@ export function Abas({
 }) {
   const [aba, setAba] = useState<Aba>('aplicacoes');
   const [q, setQ] = useState('');
+  const [pagina, setPagina] = useState(1);
   const aplicacoes = useMemo(
     () => parseAplicacoes(caracteristicas),
     [caracteristicas],
@@ -66,6 +69,12 @@ export function Abas({
     if (!termo) return aplicacoes;
     return aplicacoes.filter((a) => textoBusca(a).includes(termo));
   }, [aplicacoes, q]);
+  const totalPaginas = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const visiveis = filtradas.slice(
+    (paginaAtual - 1) * POR_PAGINA,
+    paginaAtual * POR_PAGINA,
+  );
 
   const ficha: { label: string; valor: string; longo?: boolean }[] = [];
   if (ncm) ficha.push({ label: 'NCM', valor: ncm });
@@ -109,7 +118,10 @@ export function Abas({
             <input
               type="search"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setPagina(1);
+              }}
               placeholder="Filtrar aplicação"
               className="h-11 w-full rounded-control border border-line bg-white pl-9 pr-3 text-[13px] text-ink outline-none placeholder:text-muted-3 focus:border-accent"
             />
@@ -129,6 +141,7 @@ export function Abas({
               }
             />
           ) : (
+            <>
             <div className="overflow-x-auto rounded-card border border-line bg-card">
               <table className="min-w-[760px] w-full text-left text-[13px]">
                 <thead className="border-b border-line bg-warm-1 text-[11px] font-extrabold uppercase tracking-[0.06em] text-muted">
@@ -143,7 +156,7 @@ export function Abas({
                   </tr>
                 </thead>
                 <tbody>
-                  {filtradas.map((a, i) => (
+                  {visiveis.map((a, i) => (
                     <tr
                       key={`${a.montadora}-${a.veiculo}-${a.motor}-${i}`}
                       className="border-b border-line-soft last:border-0"
@@ -172,6 +185,32 @@ export function Abas({
                 </tbody>
               </table>
             </div>
+            {totalPaginas > 1 ? (
+              <div className="mt-3 flex items-center justify-between gap-3 text-[13px] text-ink-2">
+                <span>
+                  {filtradas.length} aplicações · página {paginaAtual} de {totalPaginas}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={paginaAtual === 1}
+                    onClick={() => setPagina(paginaAtual - 1)}
+                    className="h-9 rounded-control border border-line bg-white px-3 font-semibold disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+                  <button
+                    type="button"
+                    disabled={paginaAtual === totalPaginas}
+                    onClick={() => setPagina(paginaAtual + 1)}
+                    className="h-9 rounded-control border border-line bg-white px-3 font-semibold disabled:opacity-40"
+                  >
+                    Próxima
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            </>
           )}
         </div>
       ) : ficha.length === 0 ? (

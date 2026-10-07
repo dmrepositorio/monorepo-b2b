@@ -17,7 +17,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { ProductService } from './product.service';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import { RequirePermission, Sessao, UsuarioLogado } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 
 class SearchProductsDto {
@@ -86,11 +86,15 @@ export class ProductController {
     summary:
       'Vitrine paginada; com `search` filtra por código, referência, descrição ou marca.',
   })
-  async search(@Query() query: SearchProductsDto) {
+  async search(
+    @Query() query: SearchProductsDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
     return this.productService.search({
       termo: query.search,
       codemp: query.codemp,
-      codparc: query.codparc,
+      // Conta de cliente vê só a própria tabela, mande o que mandar na URL.
+      codparc: usuario.codparc ?? query.codparc,
       codgrupoprod: query.codgrupoprod,
       depoisDe: query.depois_de,
       limit: query.limit,
@@ -99,16 +103,17 @@ export class ProductController {
 
   @Get(':codprod/similares')
   @ApiOperation({
-    summary: 'Peças do mesmo grupo no ERP (similares até vir a tabela oficial).',
+    summary: 'Similares do ERP (TGFPAL, painel "Produtos alternativos"), com preço do cliente.',
   })
   async similares(
     @Param('codprod', ParseIntPipe) codprod: number,
     @Query() query: ProductDetailDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
     return this.productService.findSimilares({
       codprod,
       codemp: query.codemp,
-      codparc: query.codparc,
+      codparc: usuario.codparc ?? query.codparc,
     });
   }
 
@@ -117,11 +122,12 @@ export class ProductController {
   async findOne(
     @Param('codprod', ParseIntPipe) codprod: number,
     @Query() query: ProductDetailDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
     return this.productService.findOne({
       codprod,
       codemp: query.codemp,
-      codparc: query.codparc,
+      codparc: usuario.codparc ?? query.codparc,
     });
   }
 }

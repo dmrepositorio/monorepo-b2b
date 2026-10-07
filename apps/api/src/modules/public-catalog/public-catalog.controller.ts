@@ -77,7 +77,7 @@ export class PublicCatalogController {
   }
 
   @Get(':codprod/similares')
-  @ApiOperation({ summary: 'Similares públicos (mesmo grupo), sem preço.' })
+  @ApiOperation({ summary: 'Similares públicos (TGFPAL), sem preço.' })
   async similares(
     @Param('codprod', ParseIntPipe) codprod: number,
     @Query() query: PublicDetailDto,

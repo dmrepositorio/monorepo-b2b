@@ -56,6 +56,21 @@ export type Pedido = {
   qtd_itens?: number | null;
 };
 
+/**
+ * Linha da `AD_TGSPIX`. `status`: 'N' gerada, 'Q' paga, 'E' erro/expirada —
+ * 'Q' é o que a regra de liberação do ERP aceita como pago.
+ */
+export type PixCobranca = {
+  nunota: number;
+  txid: string | null;
+  status: string | null;
+  valor: number | null;
+  copia_e_cola: string | null;
+  url_qrcode: string | null;
+  expira_em: string | null;
+  pago_em: string | null;
+};
+
 export type PedidoItem = {
   sequencia: number;
   codprod: number;
@@ -133,6 +148,8 @@ export type ProdutoCarga = {
   agrupmin: number | null;
   impoe_agrup: string | null;
   preco_base: number | null;
+  /** Ref. do fornecedor, códigos nos fornecedores e de barras, sem pontuação. */
+  codigos: string | null;
 };
 
 export type EstoqueCarga = {
@@ -265,6 +282,14 @@ const PARCEIRO_FIELDS = [
  * (confirmado: ORA-00942 em todas, `all_views` retorna zero). Por isso tudo
  * aqui usa tabela padrão: TGFPAR, TGFVEN, TSIUSU, TSIEMP, TSICUS.
  */
+const COM_ACENTO = 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ';
+const SEM_ACENTO = 'AAAAAEEEEIIIIOOOOOUUUUC';
+const CONECTIVOS = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'COM', 'PARA']);
+
+function semAcento(valor: string): string {
+  return valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 @Injectable()
 export class SankhyaRepository {
   constructor(private readonly sankhya: SankhyaService) {}
@@ -612,8 +637,19 @@ export class SankhyaRepository {
       `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
               b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
               b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
-              SNK_PRECO(0, b.CODPROD) as preco_base
+              SNK_PRECO(0, b.CODPROD) as preco_base,
+              -- Os códigos que a busca online também pesquisa (palavraBate),
+              -- para o app achar offline pelo código do fornecedor ou de
+              -- barras. ~0,5s a mais por página de 5.000, medido.
+              translate(upper(b.REFFORN || ' ' ||
+                (select listagg(a.CODPROPARC || ' ' || a.CODBARRAPARC, ' ')
+                          within group (order by a.CODPARC)
+                   from TGFPAP a where a.CODPROD = b.CODPROD) || ' ' ||
+                (select listagg(x.CODBARRA, ' ') within group (order by x.CODBARRA)
+                   from TGFBAR x where x.CODPROD = b.CODPROD)),
+                'A.-/', 'A') as codigos
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
+                      p.REFFORN,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP
                  from TGFPRO p
@@ -873,8 +909,8 @@ export class SankhyaRepository {
    * function PL/SQL, e chamá-la dentro do filtro faria o Oracle avaliá-la
    * produto a produto nos 172 mil ativos.
    *
-   * O termo numérico tenta CODPROD primeiro — é como o vendedor procura quando
-   * sabe o código — e só cai na referência se não achar.
+   * Código e referência exatos vêm primeiro; depois, a busca por palavras
+   * (ver palavraBate), na ordem da descrição.
    */
   async searchProdutos(params: {
     termo?: string;
@@ -896,30 +932,86 @@ export class SankhyaRepository {
       return this.produtosPorFiltro('1 = 1', params, limit);
     }
 
-    if (/^\d+$/.test(termo)) {
-      const porCodigo = await this.produtosPorFiltro(
-        `p.CODPROD = ${sqlInt(termo)}`,
-        params,
-        limit,
-      );
-      if (porCodigo.length > 0) return porCodigo;
-    }
-
-    // Referência exata antes do "contém": quem digita a referência inteira quer
-    // aquela peça, não as 300 que a contêm.
-    const exata = await this.produtosPorFiltro(
+    // Código exato e referência exata vêm no topo da primeira página — quem
+    // digita o código quer aquela peça. Mas não param a busca: um número que
+    // é CODPROD também pode ser código de fornecedor ou de barras de outra
+    // peça, e antes ele escondia todas elas.
+    const exato = [
+      /^\d+$/.test(termo) ? `p.CODPROD = ${sqlInt(termo)}` : null,
       `trim(p.REFERENCIA) = ${sqlString(alvo)}`,
-      params,
-      limit,
-    );
-    if (exata.length > 0) return exata;
+    ]
+      .filter(Boolean)
+      .join(' or ');
+    const quantosExatos = params.depoisDe ? 0 : Math.min(10, limit - 1);
+    const exatos =
+      quantosExatos > 0
+        ? await this.produtosPorFiltro(`(${exato})`, params, quantosExatos)
+        : [];
 
-    return this.produtosPorFiltro(
-      `(upper(p.DESCRPROD) like ${sqlString(`%${alvo}%`)}
-        or upper(trim(p.REFERENCIA)) like ${sqlString(`${alvo}%`)}
-        or upper(p.MARCA) like ${sqlString(`${alvo}%`)})`,
+    // Como a busca do Sankhya: cada palavra, sem acento e sem conectivo, pode
+    // estar na descrição, na marca ou nas referências, em qualquer ordem.
+    // "lanterna cofran" só acha porque COFRAN é a MARCA, não a descrição.
+    // A ordem por descrição põe "DISCO FREIO…" antes de "PASTILHA FREIO
+    // (…DISCOVERY…)", que também casa as duas palavras.
+    const texto = `translate(upper(p.DESCRPROD || ' ' || p.MARCA || ' ' || p.REFERENCIA || ' ' || p.REFFORN), '${COM_ACENTO}', '${SEM_ACENTO}')`;
+    const palavras = semAcento(alvo)
+      .split(/\s+/)
+      .filter((w) => w && !CONECTIVOS.has(w));
+    const termos = palavras.length > 0 ? palavras : [semAcento(alvo)];
+
+    const geral = await this.produtosPorFiltro(
+      // Fora os exatos em toda página, senão reaparecem na ordem alfabética.
+      `${termos.map((w) => this.palavraBate(texto, w)).join(' and ')}
+        and not (${exato})`,
       params,
-      limit,
+      limit - exatos.length,
+      'descricao',
+    );
+
+    return [...exatos, ...geral];
+  }
+
+  /**
+   * Uma palavra da busca: no texto do produto ou, se tem número, em algum dos
+   * códigos que o ERP também pesquisa — código do produto no fornecedor
+   * (TGFPAP, diferente da REFERENCIA em 94% dos casos), código de barras
+   * (TGFBAR e o do fornecedor) e as referências.
+   *
+   * Ponto, traço, barra e espaço não contam: "0003320.40", "3320.40" e
+   * "332040" acham a mesma lanterna. O `in` não é correlacionado — o Oracle
+   * resolve a lista uma vez (~0,5s medido), não por produto.
+   */
+  private palavraBate(texto: string, palavra: string): string {
+    const noTexto = `${texto} like ${sqlString(`%${palavra}%`)}`;
+    const codigo = palavra.replace(/[.\-/ ]/g, '');
+    if (!/\d/.test(codigo)) return noTexto;
+
+    const limpar = (campo: string) => `translate(upper(${campo}), 'A.-/ ', 'A')`;
+    const like = sqlString(`%${codigo}%`);
+
+    return `(${noTexto}
+      or ${limpar('p.REFERENCIA')} like ${like}
+      or ${limpar('p.REFFORN')} like ${like}
+      or p.CODPROD in (select a.CODPROD from TGFPAP a
+                        where ${limpar('a.CODPROPARC')} like ${like}
+                           or a.CODBARRAPARC like ${like}
+                       union
+                       select b.CODPROD from TGFBAR b
+                        where b.CODBARRA like ${like}))`;
+  }
+
+  /** Similares do ERP (TGFPAL), os mesmos do painel "Produtos alternativos". */
+  async findSimilares(params: {
+    codprod: number;
+    codemp: number;
+    codtab: number | null;
+  }): Promise<ProdutoBusca[]> {
+    return this.produtosPorFiltro(
+      `p.CODPROD in (select a.CODPRODALT from TGFPAL a
+                      where a.CODPROD = ${sqlInt(params.codprod)})`,
+      params,
+      100,
+      'descricao',
     );
   }
 
@@ -938,10 +1030,27 @@ export class SankhyaRepository {
       depoisDe?: number;
     },
     limit: number,
+    /**
+     * 'descricao' é a ordem da busca, como no ERP. O cursor continua sendo o
+     * último CODPROD: a descrição dele vem por subconsulta, e o CODPROD
+     * desempata as descrições repetidas sem pular nem repetir item.
+     */
+    ordem: 'codprod' | 'descricao' = 'codprod',
   ): Promise<ProdutoBusca[]> {
-    const cursor = params.depoisDe
-      ? `and p.CODPROD > ${sqlInt(params.depoisDe)}`
+    const ultimaDescricao = params.depoisDe
+      ? `(select nvl(x.DESCRPROD, ' ') from TGFPRO x where x.CODPROD = ${sqlInt(params.depoisDe)})`
       : '';
+    const cursor = !params.depoisDe
+      ? ''
+      : ordem === 'codprod'
+        ? `and p.CODPROD > ${sqlInt(params.depoisDe)}`
+        : `and (nvl(p.DESCRPROD, ' ') > ${ultimaDescricao}
+                or (nvl(p.DESCRPROD, ' ') = ${ultimaDescricao}
+                    and p.CODPROD > ${sqlInt(params.depoisDe)}))`;
+    const ordenar = (t: string) =>
+      ordem === 'codprod'
+        ? `${t}.CODPROD`
+        : `nvl(${t}.DESCRPROD, ' '), ${t}.CODPROD`;
 
     // A subárvore de uma categoria é faixa contínua de códigos — ver
     // faixaDoGrupo, que explica o porquê e traz a conferência. Filtrar por
@@ -976,9 +1085,9 @@ export class SankhyaRepository {
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
                   and ${condicao} ${grupo} ${cursor}
-                order by p.CODPROD
+                order by ${ordenar('p')}
                 fetch first ${sqlInt(limit)} rows only) b
-        order by b.CODPROD`,
+        order by ${ordenar('b')}`,
     );
   }
 
@@ -1017,41 +1126,6 @@ export class SankhyaRepository {
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
                 where p.CODPROD = ${sqlInt(codprod)}) b`,
-    );
-  }
-
-  /**
-   * Peças do mesmo grupo (TGFGRU). A tabela dedicada de similares o time
-   * ainda não passou — até lá o grupo do cadastro é o recorte do ERP.
-   */
-  async findSimilares(params: {
-    codprod: number;
-    codgrupoprod: number;
-    codemp: number;
-    codtab: number | null;
-    limit?: number;
-  }): Promise<ProdutoBusca[]> {
-    const limit = params.limit ?? 8;
-    const preco =
-      params.codtab === null
-        ? 'null'
-        : `SNK_PRECO(${sqlInt(params.codtab)}, p.CODPROD)`;
-
-    return this.sankhya.query<ProdutoBusca>(
-      `select p.CODPROD as codprod, p.DESCRPROD as descrprod,
-              p.REFERENCIA as referencia, p.MARCA as marca, p.CODVOL as codvol,
-              nvl(p.AGRUPMIN, 1) as agrupmin,
-              nvl(p.USAIMPAGRUPMIN, 'N') as impoe_agrup,
-              nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
-                     from TGFEST e
-                    where e.CODPROD = p.CODPROD), 0) as disponivel,
-              ${preco} as preco
-         from TGFPRO p
-        where p.ATIVO = 'S' and p.USOPROD = 'R'
-          and p.CODGRUPOPROD = ${sqlInt(params.codgrupoprod)}
-          and p.CODPROD <> ${sqlInt(params.codprod)}
-        order by p.CODPROD
-        fetch first ${sqlInt(limit)} rows only`,
     );
   }
 
@@ -1438,6 +1512,7 @@ export class SankhyaRepository {
               PERCENTUAL as percentual
          from TGFTAB
         where CODTAB = ${sqlInt(codtab)}
+          and DTVIGOR <= sysdate
         order by DTVIGOR desc`,
     );
   }
@@ -1469,6 +1544,90 @@ export class SankhyaRepository {
         group by t.CODTIPVENDA, t.DESCRTIPVENDA
         order by count(c.NUNOTA) desc
         fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /**
+   * Todas as negociações ativas, para o cliente escolher qualquer uma.
+   *
+   * A TGFTPV guarda uma versão por `DHALTER`; vale a mais recente de cada
+   * código. Filtrar só `ATIVO = 'S'` em todas as versões traria negociação
+   * que foi desativada depois e repetiria as que mudaram de descrição.
+   */
+  async findNegociacoesAtivas(): Promise<{ codtipvenda: number; descricao: string }[]> {
+    return this.sankhya.query(
+      `select t.CODTIPVENDA as codtipvenda, t.DESCRTIPVENDA as descricao
+         from TGFTPV t
+        where t.ATIVO = 'S'
+          and t.DHALTER = (select max(x.DHALTER) from TGFTPV x
+                            where x.CODTIPVENDA = t.CODTIPVENDA)
+        order by t.DESCRTIPVENDA`,
+    );
+  }
+
+  /**
+   * Negociações que exigem cobrança Pix antes da confirmação.
+   *
+   * É a mesma lista que a regra do ERP lê (`STP_VALIDAR_PAGPIX_SOCIAL`,
+   * parâmetro 209): com ela o site sabe quando gerar o Pix, sem fixar código.
+   */
+  async findNegociacoesPix(): Promise<number[]> {
+    const linhas = await this.sankhya.query<{ codtipvenda: number }>(
+      `select CODTIPVENDA as codtipvenda from AD_RELPARMTPV where NURELPARM = 209`,
+    );
+    return linhas.map((l) => Number(l.codtipvenda));
+  }
+
+  /** Transportadoras ativas, filtradas por nome, razão social ou CNPJ. */
+  async findTransportadoras(
+    termo: string,
+    limit: number,
+  ): Promise<{ codparc: number; nomeparc: string; razaosocial: string | null; cgc_cpf: string | null }[]> {
+    const palavras = termo
+      .toUpperCase()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(
+        (w) =>
+          `upper(NOMEPARC || ' ' || RAZAOSOCIAL || ' ' || CGC_CPF) like ${sqlString(`%${w}%`)}`,
+      );
+
+    return this.sankhya.query(
+      `select CODPARC as codparc, NOMEPARC as nomeparc,
+              RAZAOSOCIAL as razaosocial, CGC_CPF as cgc_cpf
+         from TGFPAR
+        where TRANSPORTADORA = 'S' and ATIVO = 'S'
+          ${palavras.map((w) => `and ${w}`).join(' ')}
+        order by NOMEPARC
+        fetch first ${sqlInt(limit)} rows only`,
+    );
+  }
+
+  /** A negociação do pedido é Pix (regra 209)? */
+  async pedidoExigePix(nunota: number): Promise<boolean> {
+    const linha = await this.sankhya.queryFirst<{ n: number }>(
+      `select count(*) as n
+         from TGFCAB c
+         join AD_RELPARMTPV r on r.CODTIPVENDA = c.CODTIPVENDA
+                             and r.NURELPARM = 209
+        where c.NUNOTA = ${sqlInt(nunota)}`,
+    );
+    return Number(linha?.n ?? 0) > 0;
+  }
+
+  /** Cobrança Pix mais recente do pedido, gravada pelo botão do ERP. */
+  async findPix(nunota: number): Promise<PixCobranca | null> {
+    return this.sankhya.queryFirst<PixCobranca>(
+      `select NUNOTA as nunota, TXID as txid, STATUS as status,
+              VLRPEDIDO as valor,
+              dbms_lob.substr(CHAVE_COPIA_COLA, 4000, 1) as copia_e_cola,
+              URL_QRCODEQ as url_qrcode,
+              to_char(DH_EXPIRACAO, 'YYYY-MM-DD"T"HH24:MI:SS') as expira_em,
+              to_char(DH_BAIXA, 'YYYY-MM-DD"T"HH24:MI:SS') as pago_em
+         from AD_TGSPIX
+        where NUNOTA = ${sqlInt(nunota)}
+        order by IDCONTROLE desc
+        fetch first 1 rows only`,
     );
   }
 

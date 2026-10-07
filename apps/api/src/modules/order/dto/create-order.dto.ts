@@ -123,6 +123,16 @@ export class CreateOrderDto {
   @Min(0, { message: 'Valor do frete inválido' })
   vlrfrete?: number;
 
+  /**
+   * Transportadora escolhida pelo cliente (CODPARC com TRANSPORTADORA = 'S').
+   * Sem ela vale a que o ERP tira do cadastro do cliente.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Transportadora inválida' })
+  @Min(1, { message: 'Transportadora inválida' })
+  codparctransp?: number;
+
   @IsArray()
   @ArrayNotEmpty({ message: 'Informe ao menos um item' })
   @ValidateNested({ each: true })

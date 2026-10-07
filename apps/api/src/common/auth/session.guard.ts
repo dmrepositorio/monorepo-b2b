@@ -111,9 +111,8 @@ export class SessionGuard implements CanActivate {
         released: true,
         permissions: { select: { permission: true } },
         user_integrations: {
-          where: { type: 'vendor' },
-          select: { seller_code: true },
-          take: 1,
+          where: { type: { in: ['vendor', 'company'] } },
+          select: { type: true, seller_code: true, erp_sync_id: true },
         },
       },
     });
@@ -131,7 +130,13 @@ export class SessionGuard implements CanActivate {
       nome: usuario.name,
       email: usuario.email,
       perfil: usuario.role as Perfil,
-      codvend: usuario.user_integrations[0]?.seller_code ?? null,
+      codvend:
+        usuario.user_integrations.find((i) => i.type === 'vendor')?.seller_code ??
+        null,
+      codparc:
+        Number(
+          usuario.user_integrations.find((i) => i.type === 'company')?.erp_sync_id,
+        ) || null,
       permissoes: usuario.permissions.map((p) => p.permission as Permissao),
     };
   }

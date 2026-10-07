@@ -23,7 +23,7 @@ function paraLogin(destino: string) {
 
 export function Header() {
   const { logado, sessao } = useSession();
-  const { count, hydrated } = useCart();
+  const { count, hydrated, clear } = useCart();
   const pathname = usePathname();
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
@@ -47,6 +47,8 @@ export function Header() {
 
   async function sair() {
     setMenuConta(false);
+    // O carrinho fica no localStorage: sem limpar, a próxima conta herda ele.
+    clear();
     await logout();
     router.push('/');
     router.refresh();
@@ -153,7 +155,7 @@ export function Header() {
             </div>
           ) : (
             <Link
-              href={paraLogin('/pedidos')}
+              href={paraLogin('/')}
               title="Entrar"
               aria-label="Entrar"
               className="flex h-10 w-10 items-center justify-center rounded-pill border border-line bg-warm-2 text-ink-2"

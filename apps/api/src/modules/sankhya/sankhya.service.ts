@@ -299,15 +299,54 @@ export class SankhyaService {
     return envelope.responseBody ?? {};
   }
 
+  /**
+   * Dispara um botão de ação Java da Central de Notas sobre um pedido.
+   *
+   * É como o ERP expõe rotina customizada (o Pix, por exemplo): o código mora
+   * no Sankhya, e chamar o botão é a única forma de rodar a mesma regra que o
+   * usuário roda na tela. Vive no `/mge/` e exige `application`/`resourceID`
+   * na URL, como fazia a API antiga.
+   */
+  async executarBotao(idBotao: number, nunota: number): Promise<void> {
+    const serviceName = 'ActionButtonsSP.executeJava';
+    const requestBody = {
+      javaCall: {
+        actionID: String(idBotao),
+        rows: { row: { field: { fieldName: 'NUNOTA', $: String(nunota) } } },
+      },
+    };
+    const extra = {
+      application: 'CentralNotas',
+      resourceID: 'br.com.sankhya.com.mov.CentralNotas',
+    };
+
+    let token = await this.session_();
+    let envelope = await this.post(serviceName, requestBody, token, extra);
+
+    if (this.isSessionError(envelope)) {
+      token = await this.session_(true);
+      envelope = await this.post(serviceName, requestBody, token, extra);
+    }
+
+    if (envelope?.status !== '1') {
+      const message = envelope?.statusMessage
+        ? this.decode(envelope.statusMessage)
+        : `Não foi possível executar o botão ${idBotao}`;
+      this.logger.error(`Botão ${idBotao} falhou para ${nunota}: ${message}`);
+      throw new BadRequestException(message);
+    }
+  }
+
   private async post(
     serviceName: string,
     requestBody: Record<string, any>,
     token: string,
+    extra: Record<string, string> = {},
   ) {
     const { data } = await this.http.request<SankhyaEnvelope>({
       method: 'POST',
       url: this.url,
-      params: { serviceName, outputType: 'json', sessionId: token },
+      params: { serviceName, outputType: 'json', sessionId: token, ...extra },
       headers: {
         'Content-Type': 'application/json; charset=UTF-8',
         Cookie: `JSESSIONID=${token}`,

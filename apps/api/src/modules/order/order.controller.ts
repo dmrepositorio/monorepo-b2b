@@ -18,7 +18,11 @@ import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { OrderService } from './order.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import {
+  RequirePermission,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 
 class ListOrdersDto {
@@ -86,8 +90,16 @@ export class OrderController {
   // código como erro. Com 201 o pedido entrava no ERP e a tela acusava falha,
   // e o vendedor reenviava — duplicando o pedido.
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Sobe o rascunho para o ERP (CACSP, TOP 1000).' })
-  async create(@Body() body: CreateOrderDto) {
+  @ApiOperation({
+    summary: 'Sobe o rascunho para o ERP (CACSP): TOP 1002 do vendedor, 1000 do cliente.',
+  })
+  async create(@Body() body: CreateOrderDto, @UsuarioLogado() usuario: Sessao) {
+    // Conta de cliente compra só como ela mesma, e sempre como venda passiva —
+    // o app não manda `origem`, e o login com CNPJ caía como vendedor.
+    if (usuario.codparc) {
+      body.codparc = usuario.codparc;
+      body.origem = 'empresa';
+    }
     return this.orderService.create(body);
   }
 
@@ -134,5 +146,21 @@ export class OrderController {
   @ApiOperation({ summary: 'Envia de verdade: confirma a nota no ERP.' })
   async confirmar(@Param('nunota', ParseIntPipe) nunota: number) {
     return this.orderService.confirmar(nunota);
+  }
+
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @Post(':nunota/pix')
+  @ApiOperation({
+    summary: 'Gera (ou devolve a vigente) a cobrança Pix do pedido. Chamar antes de confirmar.',
+  })
+  async gerarPix(@Param('nunota', ParseIntPipe) nunota: number) {
+    return this.orderService.gerarPix(nunota);
+  }
+
+  @RequirePermission(PERMISSOES.PEDIDOS_VER)
+  @Get(':nunota/pix')
+  @ApiOperation({ summary: 'Situação da cobrança Pix do pedido.' })
+  async consultarPix(@Param('nunota', ParseIntPipe) nunota: number) {
+    return this.orderService.consultarPix(nunota);
   }
 }

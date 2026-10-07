@@ -7,6 +7,7 @@ import {
 import {
   Pedido,
   PedidoItem,
+  PixCobranca,
   SankhyaRepository,
 } from '../sankhya/sankhya.repository';
 import { SankhyaService } from '../sankhya/sankhya.service';
@@ -15,10 +16,18 @@ import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 
 /**
- * Valores que os 64 pedidos reais deste vendedor usam na TGFCAB. Não são
- * chute: saíram de `group by` sobre os pedidos já gravados com a TOP 1000.
+ * TOP por quem montou o pedido.
+ *
+ * Vendedor: 1002 "LISTAGEM DE PEDIDO", que é o pedido de fato. Antes ia como
+ * orçamento 1000 e alguém faturava para 1002 depois (85 dos 97 pedidos 1002
+ * de abr–out/2026 nasceram assim, de minutos a dias depois).
+ * Cliente final (B2B): continua 1000 até a Social definir a TOP de venda
+ * direta.
+ *
+ * CODNAT e CODCENCUS são os que os pedidos reais das duas TOPs usam — não são
+ * chute: saíram de `group by` sobre a TGFCAB.
  */
-const TOP_ORCAMENTO = 1000;
+const TOP = { vendedor: 1002, empresa: 1000 } as const;
 const CODNAT = 6010101;
 const CODCENCUS = 1302007;
 
@@ -34,6 +43,12 @@ const CODCENCUS = 1302007;
  * 801.358 pedidos da TOP 1000 — é o padrão de todos.
  */
 const MARCA_RASCUNHO = 'AD_OFFLINE';
+
+/**
+ * Botão de ação "Gerar Pix Banco Brasil" (TSIBTA 1078, Central de Notas).
+ * É o que gerou as cobranças da `AD_TGSPIX` com QR do qrcodepix.bb.com.br.
+ */
+const BOTAO_GERAR_PIX = 1078;
 
 /**
  * `AD_ORIGEM` — campo da Social que separa venda ativa de passiva.
@@ -150,11 +165,12 @@ export class OrderService {
 
   /** Grava cabeçalho + itens no ERP e devolve o NUNOTA. */
   private async gravar(dto: CreateOrderDto) {
-    const top = await this.repo.findTopVigente(TOP_ORCAMENTO);
+    const codtipoper = TOP[dto.origem ?? 'vendedor'];
+    const top = await this.repo.findTopVigente(codtipoper);
 
     if (!top) {
       throw new BadRequestException(
-        `Tipo de operação ${TOP_ORCAMENTO} não está ativo no ERP.`,
+        `Tipo de operação ${codtipoper} não está ativo no ERP.`,
       );
     }
 
@@ -186,7 +202,7 @@ export class OrderService {
           CODEMP: dto.codemp,
           CODEMPNEGOC: dto.codemp,
           CODVEND: dto.codvend,
-          CODTIPOPER: TOP_ORCAMENTO,
+          CODTIPOPER: codtipoper,
           DHTIPOPER: top.dhalter,
           CODTIPVENDA: dto.codtipvenda,
           TIPMOV: 'P',
@@ -228,13 +244,22 @@ export class OrderService {
 
     // Sem redespacho a confirmação cai em "EXIGIR INFORMAR TRANSPORTADORA".
     // O ERP escolhe a transportadora pelo cadastro do parceiro; o redespacho
-    // recebe a mesma, como nos pedidos do app (3368890: 283 nos dois).
-    const transporte = await this.repo.findTransporteByNunota(nunota);
-    const naNota = Number(transporte?.codparctransp ?? 0);
-    const transp = naNota > 0 ? naNota : await this.repo.findTranspSocial(dto.codparc);
-    if (transp > 0 && !naNota) campos.CODPARCTRANSP = transp;
-    if (transp > 0 && !Number(transporte?.redespacho ?? 0)) {
-      campos.AD_CODPARCREDESPACHO = transp;
+    // recebe a mesma, como nos pedidos do app (3368890: 283 nos dois). Se o
+    // cliente escolheu outra, ela vale nos dois campos — e vai aqui, depois
+    // do incluirNota, porque ele preenche a do cadastro por cima. Sem
+    // escolha e sem transportadora na nota, vale a Social do parceiro.
+    if (dto.codparctransp) {
+      campos.CODPARCTRANSP = dto.codparctransp;
+      campos.AD_CODPARCREDESPACHO = dto.codparctransp;
+    } else {
+      const transporte = await this.repo.findTransporteByNunota(nunota);
+      const naNota = Number(transporte?.codparctransp ?? 0);
+      const transp =
+        naNota > 0 ? naNota : await this.repo.findTranspSocial(dto.codparc);
+      if (transp > 0 && !naNota) campos.CODPARCTRANSP = transp;
+      if (transp > 0 && !Number(transporte?.redespacho ?? 0)) {
+        campos.AD_CODPARCREDESPACHO = transp;
+      }
     }
 
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });
@@ -431,6 +456,13 @@ export class OrderService {
       );
     }
 
+    // Negociação Pix sem cobrança o ERP recusa confirmar. O site e o app já
+    // geram antes, mas aparelho com catálogo antigo não sabe que a negociação
+    // é Pix — então a API garante aqui e devolve o Pix junto.
+    const pix = (await this.repo.pedidoExigePix(nunota))
+      ? await this.gerarPix(nunota)
+      : null;
+
     await this.sankhya.invokeCom('CACSP.confirmarNota', {
       nota: {
         NUNOTA: { $: String(nunota) },
@@ -451,7 +483,56 @@ export class OrderService {
       { NUNOTA: nunota },
     );
 
-    return this.findByNunota(nunota);
+    return { ...(await this.findByNunota(nunota)), pix };
+  }
+
+  /**
+   * Gera a cobrança Pix do pedido pelo botão do ERP ("Gerar Pix Banco Brasil").
+   *
+   * Tem que vir antes do `confirmar`: nas negociações Pix a regra do ERP
+   * (`STP_VALIDAR_PAGPIX_SOCIAL`) recusa confirmar pedido sem cobrança. O
+   * Banco do Brasil, as credenciais e o QR ficam todos no Sankhya; aqui só
+   * se dispara o botão e lê o que ele gravou na `AD_TGSPIX`.
+   *
+   * Cobrança ainda válida é devolvida em vez de gerar outra: o cliente que
+   * recarrega a tela não pode abrir um segundo Pix para o mesmo pedido.
+   */
+  async gerarPix(nunota: number) {
+    const atual = await this.repo.findPix(nunota);
+    if (atual && this.situacaoPix(atual) !== 'expirado') {
+      return { ...atual, situacao: this.situacaoPix(atual) };
+    }
+
+    await this.sankhya.executarBotao(BOTAO_GERAR_PIX, nunota);
+
+    const nova = await this.repo.findPix(nunota);
+    if (!nova?.copia_e_cola) {
+      throw new BadRequestException(
+        'O ERP não gerou a cobrança Pix deste pedido. Tente de novo ou escolha outra forma de pagamento.',
+      );
+    }
+
+    return { ...nova, situacao: this.situacaoPix(nova) };
+  }
+
+  /** Situação da cobrança, para o site acompanhar o pagamento. */
+  async consultarPix(nunota: number) {
+    const pix = await this.repo.findPix(nunota);
+    if (!pix) throw new NotFoundException('Este pedido não tem cobrança Pix.');
+    return { ...pix, situacao: this.situacaoPix(pix) };
+  }
+
+  /**
+   * 'Q' é o pago que a regra de liberação do ERP aceita. Sem QR é linha que o
+   * botão não completou; com QR vencido o banco já não aceita o pagamento.
+   */
+  private situacaoPix(pix: PixCobranca): 'pago' | 'aguardando' | 'expirado' {
+    if (pix.status === 'Q') return 'pago';
+    if (!pix.copia_e_cola || pix.status === 'E') return 'expirado';
+    if (pix.expira_em && new Date(pix.expira_em).getTime() < Date.now()) {
+      return 'expirado';
+    }
+    return 'aguardando';
   }
 
   /**

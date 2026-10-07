@@ -30,6 +30,12 @@ export type Sessao = {
   perfil: Perfil;
   /** CODVEND do vínculo de vendedor; nulo para empresa e admin sem vínculo. */
   codvend: number | null;
+  /**
+   * CODPARC da conta de empresa (cliente B2B); nulo para os demais. Quando
+   * existe, manda sobre o `codparc` que vem na requisição: o cliente só vê o
+   * preço e só compra como ele mesmo.
+   */
+  codparc: number | null;
   permissoes: Permissao[];
 };
 
