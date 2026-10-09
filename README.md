@@ -1,49 +1,106 @@
-# api-b2b — NestJS (padrão WMS / Força de Vendas)
+# b2b — monorepo Nx (API + loja + admin)
 
-Template para uma API que conversa com o Flutter em `app-forca-vendas`.
+Monorepo **Nx + pnpm** da plataforma B2B / Força de Vendas (padrão `wms-monorepo`).
+O app Flutter continua em `app-forca-vendas` (repo irmão).
 
-## Como autentica
+**Deploy / homolog (Obsidian):** `desenvolvimento/social distribuidora/operations/guia-deploy-b2b-gilliard.md`
 
-- Envie `X-API-KEY: <valor>`
-- `API_KEY` (env) aceita múltiplas chaves separadas por `|` (ex.: `key1|key2`)
-- Rotas marcadas com `@Public()` (ex.: `GET /api/health`) não exigem chave.
+## Estrutura
 
-## Endpoints
-
-- `GET /api/health` (público)
-- `GET /api/demo/sum?a=<int>&b=<int>` (protegido)
-
-## Formato de resposta (wrapper)
-
-Sucesso (sempre):
-
-```json
-{ "status": "success", "data": { "..." } }
+```
+apps/
+  api/     # NestJS (porta 8000/8001, prefixo /api)
+  front/   # Next.js — loja B2B/B2C (e-commerce)
+  web/     # Vite + React — painel admin
+packages/  # libs compartilhadas (futuro)
+scripts/   # deploy Dokploy, proxy reverso, túnel Sankhya (só dev local)
+docker/
+docker-compose.dokploy.yml   # produção hel1 (api + front + web)
+Dockerfile          # API
+Dockerfile.front    # loja Next (standalone)
+Dockerfile.web      # admin (nginx)
 ```
 
-Erro:
+## URLs homolog / produção
 
-```json
-{
-  "status": "precondition_failed" | "bad_request" | "unauthorized" | "not_found" | "exception",
-  "trace_id": "<uuid>",
-  "show": true | false,
-  "error": "<string ou array>"
-}
-```
+| Peça | URL |
+|------|-----|
+| API | https://api-b2b.socialdistribuidora.com.br/api |
+| **Loja** (catálogo, carrinho) | https://b2b.socialdistribuidora.com.br |
+| **Login cliente PJ** | https://b2b.socialdistribuidora.com.br/entrar |
+| **Admin** | https://b2b.socialdistribuidora.com.br/login · dashboard `/painel` |
+| Admin (subdomínio opcional) | https://painel-b2b.socialdistribuidora.com.br/login |
+
+Não confundir **`/login`** (admin) com **`/entrar`** (cliente loja).
 
 ## Rodando local
 
+> Guia: `desenvolvimento/social distribuidora/operations/b2b-painel-local.md`
+
 ```bash
-cd api-b2b
+cd b2b
+cp apps/api/.env.example apps/api/.env
 cp .env.example .env
-npm install
-npm run start:dev
+pnpm install
+pnpm dev          # api + web (+ front conforme targets Nx)
 ```
 
-Depois:
+| Serviço | URL local |
+|---------|-----------|
+| API | `http://127.0.0.1:8001/api` |
+| Painel admin | `http://localhost:4201/login` |
+| Swagger | `http://127.0.0.1:8001/docs` |
+
+### Primeiro admin do painel
 
 ```bash
-curl -s http://localhost:8000/api/health
+pnpm admin:criar "admin@socialdistribuidora.com.br" "sua-senha" "Administrador"
 ```
 
+## Docker
+
+```bash
+cp apps/api/.env.example apps/api/.env
+pnpm docker:up
+```
+
+- API: `http://localhost:8000/api`
+- Painel: `http://localhost:8081`
+
+## Deploy
+
+```bash
+export DOKPLOY_B2B_SSH_HOST=root@95.216.159.146   # se não tiver alias SSH
+./scripts/dokploy-b2b-sync-deploy.sh
+```
+
+- **Compose:** `docker-compose.dokploy.yml` — build `api`, `front`, `web`
+- **HTTPS:** Cloudflare → `wms-homolog` → Traefik hel1 (`scripts/b2b-hel1-traefik-dynamic.yml`)
+- **Sankhya homolog:** `API_SANKHYA_URL=http://31.97.240.214:8380/mge/service.sbr` (Hostinger, **mesmo padrão WMS**). O script de deploy força isso; **não** usar túnel Mac em homolog.
+- **Sankhya dev local (opcional):** `./scripts/b2b-sankhya-mac-tunnel.sh -d` (VPN + Mac)
+
+## Painel admin (`apps/web`)
+
+| Tela | Rota web | API |
+|------|----------|-----|
+| Login | `/login` | `POST /api/admin/auth/login` |
+| Dashboard | `/painel` | — |
+| Usuários | `/usuarios` | `GET /api/admin/users` |
+
+Auth: `X-API-KEY` + `Authorization: Bearer <token>`.
+
+## Loja (`apps/front`)
+
+| Fluxo | Rota |
+|-------|------|
+| Login / cadastro PJ | `/entrar`, `/entrar/senha`, `/entrar/verificar` |
+| Catálogo | `/`, `/busca`, `/produto/:id` |
+
+SSR chama a API com `API_URL` + `API_KEY` (server-only).
+
+## App mobile
+
+- `POST /api/gateway/login?type=seller` — vendedor (Sankhya)
+- `POST /api/gateway/login?type=b2b` — empresa (senha local)
+
+Repo GitHub: `Social-Distribuidora/monorepo-b2b` (redirect de `api-b2b`).

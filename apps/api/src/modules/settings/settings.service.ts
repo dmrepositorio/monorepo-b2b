@@ -1,0 +1,220 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../checkin/storage.service';
+import {
+  ARQUIVOS,
+  CHAVES_DE_TEXTO,
+  CONTATO,
+  SOCIAIS,
+  textoExiste,
+} from './settings.catalog';
+
+/** Formatos aceitos. SVG entra porque logo é arte vetorial. */
+const MIMES = new Map([
+  ['image/png', 'png'],
+  ['image/svg+xml', 'svg'],
+  ['image/webp', 'webp'],
+  ['image/jpeg', 'jpg'],
+]);
+
+const TAMANHO_MAXIMO = 2 * 1024 * 1024;
+
+/**
+ * Configurações da vitrine.
+ *
+ * O arquivo vai para o MinIO (bucket padrão `app-b2b`, prefixo `config/`) e o
+ * Postgres guarda o ponteiro — mesma divisão dos banners e das fotos.
+ *
+ * As URLs que saem daqui apontam para a **própria API**, e não para o MinIO: a
+ * URL assinada do bucket expira em uma hora, e o logo vai dentro de página
+ * renderizada no servidor e cacheada. Link que morre em 60 minutos deixaria o
+ * site sem marca.
+ */
+@Injectable()
+export class SettingsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
+
+  /**
+   * O que o front lê.
+   *
+   * `logo_rodape` vazio devolve o do cabeçalho: quem tem uma arte só não
+   * precisa subir duas vezes, e quem tem versão clara sobrescreve. Nulo nos
+   * dois = o layout desenha a marca padrão.
+   */
+  async publicas() {
+    const linhas = await this.prisma.settings.findMany();
+    const por = new Map(linhas.map((l) => [l.chave, l]));
+
+    const cabecalho = this.formatar(por.get('logo'), 'logo');
+    const rodape = this.formatar(por.get('logo_rodape'), 'logo-rodape');
+
+    const texto = (chave: string) => por.get(chave)?.valor?.trim() || null;
+
+    return {
+      logo: cabecalho,
+      logo_rodape: rodape,
+      /** O que o rodapé deve usar de fato, já resolvido. */
+      logo_rodape_efetivo: rodape ?? cabecalho,
+
+      contato: Object.fromEntries(
+        CONTATO.map((c) => [c.chave, texto(c.chave)]),
+      ) as Record<string, string | null>,
+
+      /**
+       * Só as redes preenchidas. Filtrar aqui, e não na tela, evita que cada
+       * lugar que mostra rede social repita a mesma regra.
+       */
+      social: SOCIAIS.map((r) => ({
+        id: r.id as string,
+        nome: r.nome as string,
+        url: texto(r.chave),
+      })).filter(
+        (r): r is { id: string; nome: string; url: string } => r.url !== null,
+      ),
+    };
+  }
+
+  /** O que o painel edita — inclui as chaves vazias, para montar o formulário. */
+  async textos() {
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: CHAVES_DE_TEXTO } },
+    });
+    const por = new Map(linhas.map((l) => [l.chave, l.valor]));
+
+    return {
+      contato: CONTATO.map((c) => ({ ...c, valor: por.get(c.chave) ?? '' })),
+      sociais: SOCIAIS.map((r) => ({ ...r, valor: por.get(r.chave) ?? '' })),
+    };
+  }
+
+  /**
+   * Grava um lote de textos.
+   *
+   * Em lote porque o painel salva o formulário inteiro de uma vez; um PATCH
+   * por campo faria dez requisições para um botão só.
+   *
+   * Valor vazio **apaga** a linha em vez de gravar string vazia: o front
+   * decide o que mostrar por "existe ou não", e `''` no banco viraria um
+   * telefone em branco no rodapé.
+   */
+  async salvarTextos(valores: Record<string, string>) {
+    const entradas = Object.entries(valores).filter(([chave]) =>
+      textoExiste(chave),
+    );
+
+    for (const [chave, bruto] of entradas) {
+      const valor = (bruto ?? '').trim();
+
+      if (!valor) {
+        await this.prisma.settings.deleteMany({ where: { chave } });
+        continue;
+      }
+
+      await this.prisma.settings.upsert({
+        where: { chave },
+        create: { chave, valor },
+        update: { valor, updated_at: new Date() },
+      });
+    }
+
+    return this.publicas();
+  }
+
+  /** URL assinada do objeto, para o redirect da rota de leitura. */
+  async urlDoArquivo(chave: string): Promise<string> {
+    const linha = await this.prisma.settings.findUnique({ where: { chave } });
+
+    if (!linha?.object_key) throw new NotFoundException('Arquivo não enviado');
+
+    return this.storage.url(linha.object_key);
+  }
+
+  async salvarArquivo(chave: string, arquivo?: Express.Multer.File) {
+    if (!arquivo) throw new BadRequestException('Envie o arquivo.');
+
+    const ext = MIMES.get(arquivo.mimetype);
+    if (!ext) {
+      throw new BadRequestException('Use PNG, SVG, WebP ou JPEG.');
+    }
+    if (arquivo.size > TAMANHO_MAXIMO) {
+      throw new BadRequestException('O arquivo passa de 2 MB.');
+    }
+
+    const anterior = await this.prisma.settings.findUnique({ where: { chave } });
+
+    const objectKey = `config/${chave}-${randomUUID()}.${ext}`;
+    await this.storage.enviar(objectKey, arquivo.buffer, arquivo.mimetype);
+
+    try {
+      await this.prisma.settings.upsert({
+        where: { chave },
+        create: {
+          chave,
+          object_key: objectKey,
+          mime: arquivo.mimetype,
+          bytes: arquivo.size,
+        },
+        update: {
+          object_key: objectKey,
+          mime: arquivo.mimetype,
+          bytes: arquivo.size,
+          updated_at: new Date(),
+        },
+      });
+    } catch (erro) {
+      // Sem isto o objeto fica órfão no bucket quando o upsert falha.
+      await this.storage.remover(objectKey).catch(() => undefined);
+      throw erro;
+    }
+
+    // O antigo só sai depois que o novo já está gravado: na ordem inversa, uma
+    // falha no meio deixaria a loja sem marca nenhuma.
+    if (anterior?.object_key) {
+      await this.storage.remover(anterior.object_key).catch(() => undefined);
+    }
+
+    return this.publicas();
+  }
+
+  /** Volta para o padrão: a marca do layout, ou o logo do cabeçalho. */
+  async removerArquivo(chave: string) {
+    const linha = await this.prisma.settings.findUnique({ where: { chave } });
+
+    if (!linha) return this.publicas();
+
+    await this.prisma.settings.delete({ where: { chave } });
+    if (linha.object_key) {
+      await this.storage.remover(linha.object_key).catch(() => undefined);
+    }
+
+    return this.publicas();
+  }
+
+  /** Os arquivos configuráveis, para o painel montar a tela. */
+  arquivos() {
+    return { arquivos: ARQUIVOS };
+  }
+
+  private formatar(
+    linha: { object_key: string | null; mime: string | null; updated_at: Date } | undefined,
+    slug: string,
+  ) {
+    if (!linha?.object_key) return null;
+
+    return {
+      // Estável de propósito — ver o comentário da classe.
+      url: `/api/settings/${slug}`,
+      mime: linha.mime,
+      // Muda a cada upload e serve de cache-buster no browser.
+      versao: linha.updated_at.getTime(),
+    };
+  }
+}

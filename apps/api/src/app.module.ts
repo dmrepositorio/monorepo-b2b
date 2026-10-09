@@ -1,0 +1,94 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ConfigModule } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ApiKeyGuard } from './common/guards/api-key.guard';
+import { SessionGuard } from './common/auth/session.guard';
+import { SessionModule } from './common/auth/session.module';
+import { HealthModule } from './modules/health/health.module';
+import { DemoModule } from './modules/demo/demo.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { SankhyaModule } from './modules/sankhya/sankhya.module';
+import { MailModule } from './modules/mail/mail.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UserModule } from './modules/user/user.module';
+import { CustomerModule } from './modules/customer/customer.module';
+import { PriceTableModule } from './modules/price-table/price-table.module';
+import { VisitModule } from './modules/visit/visit.module';
+import { OrderModule } from './modules/order/order.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
+import { ProductModule } from './modules/product/product.module';
+import { ProductImageModule } from './modules/product-image/product-image.module';
+import { ProductGroupModule } from './modules/product-group/product-group.module';
+import { PublicCatalogModule } from './modules/public-catalog/public-catalog.module';
+import { CompanyModule } from './modules/company/company.module';
+import { BrandModule } from './modules/brand/brand.module';
+import { FavoriteModule } from './modules/favorite/favorite.module';
+import { BannerModule } from './modules/banner/banner.module';
+import { SettingsModule } from './modules/settings/settings.module';
+import { NewsletterModule } from './modules/newsletter/newsletter.module';
+import { SyncModule } from './modules/sync/sync.module';
+import { CheckinModule } from './modules/checkin/checkin.module';
+import { PlateModule } from './modules/plate/plate.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { NegotiationModule } from './modules/negotiation/negotiation.module';
+import { CarrierModule } from './modules/carrier/carrier.module';
+import { VisitRegistrationModule } from './modules/visit-registration/visit-registration.module';
+import { AdminModule } from './modules/admin/admin.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    // Teto global folgado, como o `throttle:api` da antiga (12000/min).
+    // As rotas sensíveis apertam isso com @Throttle.
+    ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
+    PrismaModule,
+    SessionModule,
+    SankhyaModule,
+    MailModule,
+    HealthModule,
+    DemoModule,
+    AuthModule,
+    UserModule,
+    CustomerModule,
+    PriceTableModule,
+    VisitModule,
+    VisitRegistrationModule,
+    OrderModule,
+    CatalogModule,
+    ProductModule,
+    ProductImageModule,
+    ProductGroupModule,
+    PublicCatalogModule,
+    CompanyModule,
+    BrandModule,
+    FavoriteModule,
+    BannerModule,
+    SettingsModule,
+    NewsletterModule,
+    SyncModule,
+    CheckinModule,
+    PlateModule,
+    DashboardModule,
+    NegotiationModule,
+    CarrierModule,
+    AdminModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ApiKeyGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+    // Depois da API key: primeiro "este cliente pode falar com a API", só
+    // então "esta pessoa pode ver esta tela".
+    {
+      provide: APP_GUARD,
+      useClass: SessionGuard,
+    },
+  ],
+})
+export class AppModule {}

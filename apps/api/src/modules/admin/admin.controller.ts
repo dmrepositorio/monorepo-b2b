@@ -1,0 +1,164 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AdminUserService } from './admin-user.service';
+import { AdminPanelService } from './admin-panel.service';
+import {
+  Autenticado,
+  RequirePermission,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
+import { CATALOGO_PERMISSOES, PERMISSOES, PERMISSOES_DO_PERFIL } from './permissions.catalog';
+import {
+  AdminLoginDto,
+  CreateAdminUserDto,
+  ListAdminCheckinsDto,
+  ListAdminFichasDto,
+  ListAdminUsersDto,
+  SetPermissionsDto,
+  UpdateAdminUserDto,
+} from './dto/admin.dto';
+
+/**
+ * Login do painel de admin.
+ *
+ * Separado do `/gateway/login` do app porque a regra é outra: aqui só entra
+ * quem tem senha local, e o vendedor comum autentica no Sankhya.
+ */
+@ApiTags('admin')
+@Controller('admin/auth')
+export class AdminAuthController {
+  constructor(private readonly usuarios: AdminUserService) {}
+
+  @Post('login')
+  @HttpCode(HttpStatus.OK)
+  // O painel manda em permissão de todo mundo: força bruta aqui vale mais a
+  // pena para o atacante do que em qualquer outra rota.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Entra no painel e devolve o token da sessão.' })
+  async login(@Body() dto: AdminLoginDto) {
+    return this.usuarios.login(dto.email.toLowerCase(), dto.password);
+  }
+
+  @Get('me')
+  @Autenticado()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Quem está logado e o que pode.' })
+  me(@UsuarioLogado() usuario: Sessao) {
+    return usuario;
+  }
+}
+
+/** Cadastro de usuários e do que cada um vê no app. */
+@ApiTags('admin')
+@ApiBearerAuth()
+@Controller('admin/users')
+export class AdminUserController {
+  constructor(private readonly usuarios: AdminUserService) {}
+
+  @Get()
+  @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
+  @ApiOperation({ summary: 'Lista as contas, com perfil e permissões.' })
+  async listar(@Query() query: ListAdminUsersDto) {
+    return this.usuarios.listar(query);
+  }
+
+  @Get(':id')
+  @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
+  @ApiOperation({ summary: 'Uma conta.' })
+  async porId(@Param('id', ParseIntPipe) id: number) {
+    return this.usuarios.porId(id);
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission(PERMISSOES.ADMIN_USUARIOS_GERENCIAR)
+  @ApiOperation({
+    summary: 'Cria conta com perfil, senha e permissões (ou as do perfil).',
+  })
+  async criar(@Body() dto: CreateAdminUserDto) {
+    return this.usuarios.criar(dto);
+  }
+
+  @Patch(':id')
+  @RequirePermission(PERMISSOES.ADMIN_USUARIOS_GERENCIAR)
+  @ApiOperation({ summary: 'Altera nome, e-mail, perfil, senha ou bloqueio.' })
+  async atualizar(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateAdminUserDto,
+  ) {
+    return this.usuarios.atualizar(id, dto);
+  }
+
+  @Put(':id/permissions')
+  @RequirePermission(PERMISSOES.ADMIN_USUARIOS_GERENCIAR)
+  @ApiOperation({
+    summary: 'Grava a lista completa de permissões da conta (estado dos checkboxes).',
+  })
+  async permissoes(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SetPermissionsDto,
+  ) {
+    return this.usuarios.definirPermissoes(id, dto.permissoes);
+  }
+}
+
+/** Check-ins, fotos e fichas de visita — o que o painel exibe. */
+@ApiTags('admin')
+@ApiBearerAuth()
+@Controller('admin')
+export class AdminPanelController {
+  constructor(private readonly painel: AdminPanelService) {}
+
+  @Get('permissions')
+  @Autenticado()
+  @ApiOperation({
+    summary: 'Catálogo de permissões e o conjunto padrão de cada perfil.',
+  })
+  catalogo() {
+    return { areas: CATALOGO_PERMISSOES, perfis: PERMISSOES_DO_PERFIL };
+  }
+
+  @Get('checkins')
+  @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
+  @ApiOperation({
+    summary: 'Check-ins de todos os vendedores, com a foto da fachada.',
+  })
+  async checkins(@Query() query: ListAdminCheckinsDto) {
+    return this.painel.checkins(query);
+  }
+
+  @Get('checkins/:codchk')
+  @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
+  @ApiOperation({ summary: 'Um check-in com a foto e o EXIF cru.' })
+  async checkin(@Param('codchk', ParseIntPipe) codchk: number) {
+    return this.painel.checkin(codchk);
+  }
+
+  @Get('visit-registrations')
+  @RequirePermission(PERMISSOES.ADMIN_FICHAS_VER)
+  @ApiOperation({ summary: 'Fichas de visita de todos os vendedores, com fotos.' })
+  async fichas(@Query() query: ListAdminFichasDto) {
+    return this.painel.fichas(query);
+  }
+
+  @Get('visit-registrations/:id')
+  @RequirePermission(PERMISSOES.ADMIN_FICHAS_VER)
+  @ApiOperation({ summary: 'Uma ficha com as fotos.' })
+  async ficha(@Param('id', ParseIntPipe) id: number) {
+    return this.painel.ficha(id);
+  }
+}

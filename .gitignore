@@ -1,6 +1,14 @@
 node_modules/
 dist/
+apps/api/dist/
+apps/api/tsconfig.build.tsbuildinfo
 .env
+apps/api/.env
 coverage/
 *.log
 .DS_Store
+.nx/cache
+.nx/workspace-data
+package-lock.json
+*.tsbuildinfo
+CLAUDE.md

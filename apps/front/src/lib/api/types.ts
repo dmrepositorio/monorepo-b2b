@@ -1,0 +1,263 @@
+/** Envelope de sucesso da API Nest — sempre desembrulhar `data`. */
+export type ApiSuccess<T> = {
+  status: 'success';
+  data: T;
+};
+
+/**
+ * Erro da API. Validação sai 412; `error` é string OU mapa de campo.
+ * Use `normalizeError` em unwrap.ts para tratar os dois no mesmo tipo.
+ */
+export type ApiErrorBody = {
+  status: string;
+  trace_id?: string;
+  show?: boolean;
+  error: string | Record<string, string[]>;
+};
+
+export type FieldErrors = Record<string, string[]>;
+
+/** Produto na listagem. `preco` e `codtab` só existem com sessão. */
+export type Produto = {
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  marca: string | null;
+  unidade: string | null;
+  disponivel: number;
+  agrupamento_minimo: number | null;
+  /** Nulo em ~66% dos produtos — é o caso comum, não o erro. */
+  imagem: string | null;
+  /** Ausente no catálogo público. Não mockar. */
+  preco?: number | null;
+  codtab?: number | null;
+};
+
+export type EstoqueLocal = {
+  codemp: number;
+  empresa: string | null;
+  codlocal: number;
+  local: string | null;
+  estoque: number;
+  reservado: number;
+  disponivel: number;
+  atualizado_em: string | null;
+};
+
+export type ProdutoGrupo = {
+  codigo: number;
+  descricao: string | null;
+};
+
+/**
+ * Medidas do cadastro do ERP. As chaves vêm sempre, mesmo nulas: a tela mostra
+ * os rótulos em todo produto, para o cliente ver que o campo existe e está sem
+ * preenchimento — e não achar que a peça não tem peso.
+ */
+export type DimensoesProduto = {
+  altura_mm: number | null;
+  largura_mm: number | null;
+  espessura_mm: number | null;
+  peso_bruto_kg: number | null;
+  peso_liquido_kg: number | null;
+};
+
+export type ProdutoDetalhe = Produto & {
+  dimensoes?: DimensoesProduto;
+  imagens: string[];
+  estoque_por_local: EstoqueLocal[];
+  grupo: ProdutoGrupo | null;
+  /**
+   * Texto do ERP, um registro por linha (`\r`). Parsear com
+   * `parseAplicacoes` — a API não devolve a tabela pronta.
+   */
+  caracteristicas: string | null;
+  complemento?: string | null;
+  ncm?: string | null;
+};
+
+export type ListaProdutos = {
+  proximo: number | null;
+  produtos: Produto[];
+  codtab?: number | null;
+};
+
+export type Empresa = {
+  codemp: number;
+  nome: string | null;
+  razao_social: string | null;
+  cnpj: string | null;
+};
+
+export type ListaEmpresas = {
+  empresas: Empresa[];
+};
+
+/**
+ * Categoria de peça (GRAU 2). `codigos` é plural de propósito: o mesmo
+ * nome existe em várias linhas (leve/pesada/moto) e a busca aceita um
+ * código por vez.
+ */
+export type Categoria = {
+  nome: string;
+  codigo: number;
+  codigos: number[];
+};
+
+export type ListaCategorias = {
+  grau: number;
+  categorias: Categoria[];
+};
+
+export type PedidoItem = {
+  sequencia: number;
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  quantidade: number;
+  valor_unitario: number;
+  valor_total: number;
+  unidade: string | null;
+};
+
+export type Pedido = {
+  /** Só na resposta do `/confirmar`, quando a negociação é Pix. */
+  pix?: CobrancaPix | null;
+  nunota: number;
+  numnota: number | null;
+  dtneg: string | null;
+  codparc: number;
+  nomeparc: string | null;
+  valor: number;
+  status: string | null;
+  status_desc: string | null;
+  pendente: boolean;
+  rascunho: boolean;
+  codtipoper?: number | null;
+  codemp?: number;
+  codvend?: number;
+  /** Quantas linhas o pedido tem. Só vem na listagem; nulo no detalhe. */
+  qtd_itens?: number | null;
+  itens?: PedidoItem[];
+  duplicado?: boolean;
+  avisos?: string[];
+  bloqueado?: boolean;
+};
+
+export type Negociacao = {
+  codtipvenda: number;
+  descricao: string;
+  do_vendedor: boolean;
+  /** Exige cobrança Pix antes de confirmar (regra do ERP). */
+  pix: boolean;
+};
+
+/** Opção de entrega da cidade do cliente, com o frete calculado pelo ERP. */
+export type OpcaoEntrega = {
+  codparc: number;
+  nome: string;
+  descricao: string | null;
+  /** RS retirar na Social, FS Social-Redespacho, TE terceirizada. */
+  tipo: string;
+  vlrfrete: number;
+  /** C a Social paga, F o cliente paga, S/R sem frete. */
+  cif_fob: string | null;
+  /** Pedido a partir do qual a transportadora vira CIF (0 = sem mínimo). */
+  minimo_cif: number;
+  /** É a transportadora do cadastro do cliente. */
+  padrao: boolean;
+};
+
+export type CobrancaPix = {
+  nunota: number;
+  valor: number | null;
+  copia_e_cola: string | null;
+  expira_em: string | null;
+  pago_em: string | null;
+  situacao: 'pago' | 'aguardando' | 'expirado';
+};
+
+export type EnderecoSessao = {
+  cep: string | null;
+  codcid: number | null;
+  codend: number | null;
+  codbai: number | null;
+  numend: string | null;
+  complemento: string | null;
+};
+
+export type ClienteSessao = {
+  codparc: number;
+  nomeparc: string | null;
+  razaosocial: string | null;
+  cgc_cpf: string | null;
+  email: string | null;
+  telefone: string | null;
+  tippessoa?: string | null;
+  identinscestad?: string | null;
+  ativo?: boolean;
+  cliente?: boolean;
+  fornecedor?: boolean;
+  codvend: number | null;
+  codtab: number | null;
+  codreg?: number | null;
+  endereco?: EnderecoSessao;
+};
+
+export type EmpresaSessao = {
+  codemp: number;
+  codtabcalc?: number;
+  cgc: string | null;
+  nomefantasia: string | null;
+  razaosocial: string | null;
+};
+
+/**
+ * `usuario` devolvido pelo login B2B. É de onde saem `codparc`, `codvend`
+ * e `codemp` — `/gateway/me` não traz o parceiro.
+ */
+export type UsuarioSessao = {
+  codusu?: number;
+  nomeusu: string | null;
+  nomeusucplt: string | null;
+  email: string | null;
+  codvend: number;
+  perfil?: {
+    perfil_desc: string;
+    perfil_valor: string;
+  };
+  perfil_acesso?: string;
+  permissoes?: string[];
+  empresa: EmpresaSessao;
+  customer: ClienteSessao | null;
+};
+
+export type LoginSucesso = {
+  autorizado: true;
+  token: string;
+  usuario: UsuarioSessao;
+};
+
+export type LoginRecusado = {
+  autorizado: false;
+  motivo: string;
+};
+
+export type LoginApiResponse = LoginSucesso | LoginRecusado;
+
+/** Resultado de `login()` no front — o token nunca chega no browser. */
+export type LoginResult =
+  | { autorizado: true; usuario: UsuarioSessao }
+  | { autorizado: false; motivo: string };
+
+export type Aplicacao = {
+  montadora: string | null;
+  veiculo: string | null;
+  motor: string | null;
+  modeloMotor: string | null;
+  valvulas: string | null;
+  combustivel: string | null;
+  turbo: boolean | null;
+  anoInicial: number | null;
+  anoFinal: number | null;
+};

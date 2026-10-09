@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+dist
+.turbo
+*.log
+.env
+.env*.local
+!.env.local.example
+.DS_Store
+tsconfig.tsbuildinfo
+.next-prod

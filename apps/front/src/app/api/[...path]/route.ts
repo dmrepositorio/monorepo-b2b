@@ -1,0 +1,124 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  COOKIE_SESSAO,
+  cookieOptions,
+  parseSessionCookie,
+  serializeSession,
+} from '@/lib/api/session-cookie';
+import type { LoginApiResponse } from '@/lib/api/types';
+
+export const dynamic = 'force-dynamic';
+
+function nestBase() {
+  const url = process.env.API_URL?.replace(/\/$/, '');
+  if (!url) {
+    throw new Error('API_URL não configurada');
+  }
+  return url;
+}
+
+function isLogin(path: string[], method: string) {
+  return method === 'POST' && path[0] === 'gateway' && path[1] === 'login';
+}
+
+async function proxy(req: NextRequest, path: string[]) {
+  const key = process.env.API_KEY;
+  if (!key) {
+    return NextResponse.json(
+      { status: 'exception', error: 'API_KEY não configurada' },
+      { status: 500 },
+    );
+  }
+
+  const target = `${nestBase()}/${path.join('/')}${req.nextUrl.search}`;
+  const sessao = parseSessionCookie(req.cookies.get(COOKIE_SESSAO)?.value);
+
+  const headers = new Headers();
+  headers.set('X-API-KEY', key);
+  headers.set('Accept', req.headers.get('accept') ?? 'application/json');
+
+  const contentType = req.headers.get('content-type');
+  if (contentType) headers.set('Content-Type', contentType);
+
+  if (sessao?.token) {
+    headers.set('Authorization', `Bearer ${sessao.token}`);
+  }
+
+  const method = req.method.toUpperCase();
+  const hasBody = method !== 'GET' && method !== 'HEAD';
+  const body = hasBody ? await req.arrayBuffer() : undefined;
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, {
+      method,
+      headers,
+      body,
+      cache: 'no-store',
+    });
+  } catch {
+    return NextResponse.json(
+      { status: 'exception', error: 'API indisponível' },
+      { status: 502 },
+    );
+  }
+
+  const raw = await upstream.arrayBuffer();
+  const outHeaders = new Headers();
+  const pass = ['content-type', 'cache-control'];
+  for (const name of pass) {
+    const v = upstream.headers.get(name);
+    if (v) outHeaders.set(name, v);
+  }
+
+  const out = new NextResponse(raw, {
+    status: upstream.status,
+    headers: outHeaders,
+  });
+
+  // Login pelo proxy também grava o cookie e tira o JWT do JSON.
+  // Sem isso, um POST via apiClient deixaria o token no response do browser.
+  if (isLogin(path, method) && upstream.ok) {
+    try {
+      const json = JSON.parse(new TextDecoder().decode(raw)) as {
+        status?: string;
+        data?: LoginApiResponse;
+      };
+      const data = json?.data;
+      if (data && 'autorizado' in data && data.autorizado && data.token) {
+        const res = NextResponse.json(
+          { status: 'success', data: { autorizado: true, usuario: data.usuario } },
+          { status: upstream.status },
+        );
+        res.cookies.set(
+          COOKIE_SESSAO,
+          serializeSession({ token: data.token, usuario: data.usuario }),
+          cookieOptions(),
+        );
+        return res;
+      }
+    } catch {
+      // Corpo inesperado: devolve o upstream como veio.
+    }
+  }
+
+  return out;
+}
+
+type Ctx = { params: Promise<{ path: string[] }> };
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  return proxy(req, (await ctx.params).path);
+}
+export async function POST(req: NextRequest, ctx: Ctx) {
+  return proxy(req, (await ctx.params).path);
+}
+export async function PUT(req: NextRequest, ctx: Ctx) {
+  return proxy(req, (await ctx.params).path);
+}
+export async function PATCH(req: NextRequest, ctx: Ctx) {
+  return proxy(req, (await ctx.params).path);
+}
+export async function DELETE(req: NextRequest, ctx: Ctx) {
+  return proxy(req, (await ctx.params).path);
+}

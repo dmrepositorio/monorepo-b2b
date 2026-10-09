@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e ' *)",
+      "Bash(timeout 60 flutter devices)",
+      "Bash(timeout 400 node /tmp/claude-1000/-media-gilliard-Desenvolvimento-social-api-b2b/a5144df1-6922-42e1-83ce-7d5888261ffb/scratchpad/capture.js)",
+      "Bash(pnpm --version)",
+      "Bash(pnpm install *)",
+      "Bash(node -e \"const b=require\\('bcrypt'\\);const h=b.hashSync\\('x',10\\);console.log\\('bcrypt OK:',h.startsWith\\('\\\\$2'\\),'| compare:',b.compareSync\\('x',h\\)\\)\")",
+      "Bash(node -e \"const{PrismaClient}=require\\('@prisma/client'\\);console.log\\('prisma OK, models:',Object.keys\\(new PrismaClient\\(\\)\\).filter\\(k=>!k.startsWith\\('_'\\)&&!k.startsWith\\('\\\\$'\\)\\).join\\(','\\)\\)\")",
+      "Bash(pnpm run *)",
+      "Bash(grep -oE \"Mapped \\\\{[^}]+\\\\}, [A-Z]+\" /tmp/claude-1000/-media-gilliard-Desenvolvimento-social-api-b2b/a5144df1-6922-42e1-83ce-7d5888261ffb/scratchpad/dev.log)"
+    ],
+    "additionalDirectories": [
+      "/media/gilliard/Desenvolvimento/social/forca-vendas/app-forca-vendas/test"
+    ]
+  }
+}

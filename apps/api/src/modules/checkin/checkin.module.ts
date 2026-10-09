@@ -1,0 +1,20 @@
+import { Module } from '@nestjs/common';
+import { CheckinController } from './checkin.controller';
+import { CheckinService } from './checkin.service';
+import { CheckinFotoService } from './checkin-foto.service';
+import { GeocodeService } from './geocode.service';
+import { StorageService } from './storage.service';
+import { SankhyaModule } from '../sankhya/sankhya.module';
+import { PrismaModule } from '../../prisma/prisma.module';
+
+@Module({
+  imports: [SankhyaModule, PrismaModule],
+  controllers: [CheckinController],
+  providers: [
+    CheckinService,
+    CheckinFotoService,
+    GeocodeService,
+    StorageService,
+  ],
+})
+export class CheckinModule {}

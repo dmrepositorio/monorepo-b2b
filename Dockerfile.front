@@ -1,0 +1,50 @@
+# Loja B2B (Next.js apps/front) — monorepo Nx
+
+FROM node:20-alpine AS deps
+RUN npm i -g pnpm@9
+WORKDIR /app
+
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
+COPY apps/api/package.json ./apps/api/
+COPY apps/web/package.json ./apps/web/
+COPY apps/front/package.json ./apps/front/
+
+RUN pnpm install --frozen-lockfile
+
+FROM node:20-alpine AS builder
+RUN npm i -g pnpm@9
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/apps/front/node_modules ./apps/front/node_modules
+COPY . .
+
+ARG API_URL=https://api-b2b.socialdistribuidora.com.br/api
+ARG API_KEY
+ARG NEXT_PUBLIC_SITE_URL=https://b2b.socialdistribuidora.com.br
+ENV NEXT_DIST_DIR=.next-prod
+ENV NODE_ENV=production
+ENV API_URL=${API_URL}
+ENV API_KEY=${API_KEY}
+ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
+
+RUN pnpm nx build front
+
+FROM node:20-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+
+RUN apk add --no-cache wget
+
+COPY --from=builder /app/apps/front/.next-prod/standalone ./
+COPY --from=builder /app/apps/front/.next-prod/static ./apps/front/.next-prod/static
+COPY --from=builder /app/apps/front/public ./apps/front/public
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=20s --timeout=10s --retries=5 --start-period=60s \
+  CMD wget -qO- http://127.0.0.1:3000/ >/dev/null 2>&1 || exit 1
+
+CMD ["node", "apps/front/server.js"]

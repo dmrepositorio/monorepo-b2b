@@ -1,0 +1,45 @@
+# Traefik dynamic (ubuntu-4gb-hel1-1) — roteia Host → container
+# Instalar: /etc/dokploy/traefik/dynamic/b2b-services.yml
+http:
+  routers:
+    b2b-api-hel1:
+      rule: Host(`api-b2b.socialdistribuidora.com.br`)
+      service: b2b-api-hel1
+      entryPoints:
+        - websecure
+      tls: {}
+    # Admin no mesmo host (legado b2b…/login). Prioridade acima da loja.
+    b2b-admin-paths-hel1:
+      rule: Host(`b2b.socialdistribuidora.com.br`) && (PathPrefix(`/login`) || PathPrefix(`/cadastro`) || PathPrefix(`/painel`) || PathPrefix(`/usuarios`) || PathPrefix(`/checkins`) || PathPrefix(`/fichas`) || PathPrefix(`/banners`) || PathPrefix(`/mailing`) || PathPrefix(`/configuracoes`) || PathPrefix(`/assets/`))
+      priority: 100
+      service: b2b-admin-hel1
+      entryPoints:
+        - websecure
+      tls: {}
+    b2b-loja-hel1:
+      rule: Host(`b2b.socialdistribuidora.com.br`)
+      priority: 1
+      service: b2b-front-hel1
+      entryPoints:
+        - websecure
+      tls: {}
+    b2b-painel-hel1:
+      rule: Host(`painel-b2b.socialdistribuidora.com.br`)
+      service: b2b-admin-hel1
+      entryPoints:
+        - websecure
+      tls: {}
+
+  services:
+    b2b-api-hel1:
+      loadBalancer:
+        servers:
+          - url: http://b2b-api-ic0ha1-api-1:8000
+    b2b-front-hel1:
+      loadBalancer:
+        servers:
+          - url: http://b2b-api-ic0ha1-front-1:3000
+    b2b-admin-hel1:
+      loadBalancer:
+        servers:
+          - url: http://b2b-api-ic0ha1-web-1:80

@@ -1,0 +1,15 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+
+allowBuilds:
+  '@nestjs/core': true
+  '@prisma/client': true
+  '@prisma/engines': true
+  '@scarf/scarf': false
+  bcrypt: true
+  nx: true
+  prisma: true
+  # Binário nativo do otimizador de imagem do Next (apps/front).
+  sharp: true
+  unrs-resolver: true

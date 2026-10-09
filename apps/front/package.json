@@ -1,0 +1,64 @@
+{
+  "name": "@b2b/front",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vitrine B2B da Social Distribuidora — Next.js App Router.",
+  "nx": {
+    "name": "front",
+    "targets": {
+      "serve": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "next dev --port 3000",
+          "cwd": "apps/front"
+        }
+      },
+      "build": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "NEXT_DIST_DIR=.next-prod NODE_ENV=production ./node_modules/.bin/next build",
+          "cwd": "apps/front"
+        }
+      },
+      "start": {
+        "executor": "nx:run-commands",
+        "options": {
+          "command": "NEXT_DIST_DIR=.next-prod NODE_ENV=production next start --port 3001",
+          "cwd": "apps/front"
+        }
+      },
+      "test": {
+        "options": {
+          "passWithNoTests": true
+        }
+      }
+    }
+  },
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "clsx": "^2.1.1",
+    "motion": "^12.43.0",
+    "next": "^15.3.2",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "server-only": "^0.0.1",
+    "tailwind-merge": "^3.3.1",
+    "uuid": "^11.1.0",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.17",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.8.3"
+  }
+}

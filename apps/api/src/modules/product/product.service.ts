@@ -1,0 +1,238 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  EstoqueLocal,
+  ProdutoBusca,
+  ProdutoDetalhe,
+  SankhyaRepository,
+} from '../sankhya/sankhya.repository';
+import { ProductImageService } from '../product-image/product-image.service';
+
+/**
+ * Consulta de produto e estoque — a aba de estoque do app.
+ *
+ * O preço sai do `SNK_PRECO(CODTAB, CODPROD)`, a function do próprio Sankhya.
+ * Medido contra pedidos reais: bate na quarta casa (produto 142469 -> 126,507;
+ * 142471 -> 107,2274, iguais ao que o ERP cobrou). Por isso não recalculamos
+ * preço por fora — a tentativa anterior, deduzindo a tabela vigente por
+ * TGFEXC/TGFTAB, errava (dava 130,4196 no primeiro caso).
+ *
+ * O contrato aqui é bem menor que o da API antiga de propósito: part number,
+ * aplicações, categoria, promoção e garantia vinham de views `vw_js_app_*` e
+ * da tabela `AD_APPPRODUTODETALHE`, que são da JS Peças e **não existem** na
+ * base da Social (verificado em ALL_OBJECTS).
+ *
+ * Imagem é a exceção: ela existe, mas fora do ERP. `AD_IMGPRODUTOS` é fila de
+ * exportação e esvazia sozinha, então a foto vem do índice do bucket
+ * (ProductImageService), não do Oracle.
+ */
+@Injectable()
+export class ProductService {
+  constructor(
+    private readonly repo: SankhyaRepository,
+    private readonly imagens: ProductImageService,
+  ) {}
+
+  /**
+   * Sem `termo` devolve a vitrine inteira, paginada — é o que alimenta a
+   * rolagem infinita do grid. `proximo` é o cursor da página seguinte; nulo
+   * significa que acabou.
+   */
+  async search(params: {
+    termo?: string;
+    codemp: number;
+    codparc?: number;
+    codgrupoprod?: number;
+    depoisDe?: number;
+    limit?: number;
+    /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
+    semPreco?: boolean;
+  }) {
+    const codtab = params.semPreco
+      ? null
+      : await this.repo.findCodtabDoCliente(params.codparc);
+    const limit = params.limit ?? 40;
+
+    const faixa = params.codgrupoprod
+      ? await this.repo.faixaDoGrupo(params.codgrupoprod)
+      : null;
+
+    const produtos = await this.repo.searchProdutos({
+      termo: params.termo,
+      codemp: params.codemp,
+      codtab,
+      grupoDe: faixa?.de,
+      grupoAte: faixa?.ate,
+      depoisDe: params.depoisDe,
+      limit,
+    });
+
+    const formatados = produtos.map((p) => this.format(p));
+
+    // Uma consulta só para a página inteira, em vez de uma por produto.
+    const capas = await this.imagens.capas(formatados.map((p) => p.codprod));
+
+    return {
+      codtab,
+      // Página cheia significa que provavelmente há mais. Página curta é o
+      // fim — evita uma chamada extra só para descobrir que acabou.
+      proximo:
+        produtos.length === limit
+          ? Number(produtos[produtos.length - 1].codprod)
+          : null,
+      produtos: formatados.map((p) => ({
+        ...p,
+        // Só ~34% dos produtos têm foto. Nulo é o caso comum, não o erro — a
+        // tela precisa ter placeholder de verdade.
+        imagem: capas.get(p.codprod) ?? null,
+      })),
+    };
+  }
+
+  async findOne(params: {
+    codprod: number;
+    codemp: number;
+    codparc?: number;
+    /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
+    semPreco?: boolean;
+  }) {
+    const codtab = params.semPreco
+      ? null
+      : await this.repo.findCodtabDoCliente(params.codparc);
+
+    const produto = await this.repo.findProdutoDetalhe(
+      params.codprod,
+      params.codemp,
+      codtab,
+    );
+
+    if (!produto) throw new NotFoundException('Produto não encontrado');
+
+    const [locais, galeria] = await Promise.all([
+      this.repo.findEstoquePorLocal(params.codprod),
+      this.imagens.galeria(params.codprod),
+    ]);
+
+    return {
+      ...this.format(produto),
+      codtab,
+      imagem: galeria[0] ?? null,
+      imagens: galeria,
+      complemento: produto.compldesc?.trim() || null,
+      ncm: produto.ncm?.trim() || null,
+      caracteristicas: produto.caracteristicas?.trim() || null,
+      /**
+       * Medidas e pesos do cadastro do ERP.
+       *
+       * As chaves vão sempre, mesmo vazias, porque a tela mostra os rótulos em
+       * todo produto — o cliente precisa ver que o campo existe e está sem
+       * preenchimento, não achar que a peça não tem peso.
+       *
+       * Cobertura medida sobre os 166.962 ativos de revenda: altura, largura e
+       * espessura em 1,6%; peso bruto em 46%; peso líquido em 40%.
+       */
+      dimensoes: {
+        altura_mm: medida(produto.altura),
+        largura_mm: medida(produto.largura),
+        espessura_mm: medida(produto.espessura),
+        peso_bruto_kg: peso(produto.pesobruto),
+        peso_liquido_kg: peso(produto.pesoliq),
+      },
+      grupo: produto.codgrupoprod
+        ? {
+            codigo: Number(produto.codgrupoprod),
+            descricao: produto.descrgrupoprod?.trim() ?? null,
+          }
+        : null,
+      estoque_por_local: locais.map((l) => this.formatLocal(l)),
+    };
+  }
+
+  /**
+   * Similares do produto (TGFPAL) — a mesma lista do painel "Produtos
+   * alternativos" do ERP. Só os ativos de revenda: os inativos aparecem no
+   * ERP, mas não dá para vender.
+   */
+  async findSimilares(params: {
+    codprod: number;
+    codemp: number;
+    codparc?: number;
+    semPreco?: boolean;
+  }) {
+    const codtab = params.semPreco
+      ? null
+      : await this.repo.findCodtabDoCliente(params.codparc);
+
+    const itens = await this.repo.findSimilares({
+      codprod: params.codprod,
+      codemp: params.codemp,
+      codtab,
+    });
+
+    const formatados = itens.map((p) => this.format(p));
+    const capas = await this.imagens.capas(formatados.map((p) => p.codprod));
+
+    return {
+      produtos: formatados.map((p) => ({
+        ...p,
+        imagem: capas.get(p.codprod) ?? null,
+      })),
+    };
+  }
+
+
+  private format(p: ProdutoBusca | ProdutoDetalhe) {
+    const agrupamento = Number(p.agrupmin ?? 1);
+
+    return {
+      codprod: Number(p.codprod),
+      descrprod: p.descrprod?.trim() ?? null,
+      referencia: p.referencia?.trim() || null,
+      marca: p.marca?.trim() || null,
+      unidade: p.codvol?.trim() || null,
+      disponivel: Number(p.disponivel ?? 0),
+      // Sem preço de tabela o ERP recusaria o item; devolver 0 faria a tela
+      // mostrar "R$ 0,00" como se fosse de graça.
+      preco: Number(p.preco ?? 0) || null,
+      /**
+       * Quantidade mínima e o salto entre quantidades. O ERP recusa o pedido
+       * inteiro com "deve ser negociado em múltiplos de X" — a tela precisa
+       * travar o campo antes, senão o vendedor só descobre dias depois, na
+       * sincronização, longe do cliente.
+       */
+      agrupamento_minimo:
+        p.impoe_agrup === 'S' && agrupamento > 1 ? agrupamento : null,
+    };
+  }
+
+  private formatLocal(l: EstoqueLocal) {
+    return {
+      codemp: Number(l.codemp ?? 0),
+      empresa: l.nomeempresa?.trim() ?? null,
+      codlocal: Number(l.codlocal ?? 0),
+      local: l.descrlocal?.trim() ?? null,
+      estoque: Number(l.estoque ?? 0),
+      reservado: Number(l.reservado ?? 0),
+      disponivel: Number(l.disponivel ?? 0),
+      // Informativo. Em homologação todas as linhas têm a mesma data (marca da
+      // cópia da base), então não serve para decidir sincronismo.
+      atualizado_em: l.dh_alteracao ?? null,
+    };
+  }
+}
+
+/** Medida em mm. Zero no ERP significa "não informado", não "mede zero". */
+function medida(valor: number | null | undefined): number | null {
+  const n = Number(valor ?? 0);
+  return n > 0 ? n : null;
+}
+
+/**
+ * Peso em kg.
+ *
+ * Descarta valores abaixo de 1 grama: o cadastro usa `0,00001` como marcador
+ * de "não pesado", e mostrar isso na tela seria pior do que deixar em branco.
+ */
+function peso(valor: number | null | undefined): number | null {
+  const n = Number(valor ?? 0);
+  return n >= 0.001 ? n : null;
+}

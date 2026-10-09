@@ -1,0 +1,142 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayNotEmpty,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+
+export class CreateOrderItemDto {
+  @Type(() => Number)
+  @IsInt({ message: 'Produto inválido' })
+  @Min(1, { message: 'Produto inválido' })
+  codprod!: number;
+
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Quantidade inválida' })
+  @Min(0.01, { message: 'Quantidade deve ser maior que zero' })
+  quantidade!: number;
+
+  /**
+   * Ignorado na gravação: quem define o preço é a tabela vigente do cliente no
+   * ERP (INFORMARPRECO 'False' — veja OrderService.create). Continua aceito no
+   * corpo para não quebrar o app, que manda o preço de referência da vitrine.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Valor unitário inválido' })
+  @Min(0, { message: 'Valor unitário inválido' })
+  valor_unitario?: number;
+
+  /**
+   * Local de estoque de origem. Opcional: o app não tem como saber esse código
+   * (cada produto fica num local diferente), então quando vem vazio o servidor
+   * escolhe o local com mais saldo.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Local de estoque inválido' })
+  @Min(0, { message: 'Local de estoque inválido' })
+  codlocal?: number;
+}
+
+export class CreateOrderDto {
+  /**
+   * Identificador do rascunho, gerado no aparelho quando o pedido nasce.
+   *
+   * É a trava contra pedido duplicado: o app offline reenvia até ter resposta,
+   * e sem isso um timeout viraria dois pedidos no ERP. Opcional para não
+   * quebrar quem já chama sem ele, mas o app deve sempre mandar.
+   */
+  @IsOptional()
+  @IsString({ message: 'uuid inválido' })
+  @MaxLength(64, { message: 'uuid inválido' })
+  uuid?: string;
+
+  /**
+   * Versão do rascunho, incrementada pelo app a cada edição.
+   *
+   * É o que separa reenvio de rede (mesma revisão → devolve o pedido que já
+   * existe) de edição offline (revisão maior → refaz o pedido no ERP, que é a
+   * única via em que o ERP precifica).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Revisão inválida' })
+  @Min(0, { message: 'Revisão inválida' })
+  revisao?: number;
+
+  /**
+   * Quem montou o pedido. Vira `AD_ORIGEM` na TGFCAB:
+   * `'vendedor'` -> '1' (Ativa), `'empresa'` -> '2' (Passiva).
+   *
+   * Padrão 'vendedor' porque é o que os 799.700 pedidos da TOP 1000 usam — o
+   * B2B com a empresa comprando sozinha é que é o caso novo.
+   */
+  @IsOptional()
+  @IsIn(['vendedor', 'empresa'], { message: 'Origem inválida' })
+  origem?: 'vendedor' | 'empresa';
+
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc!: number;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Vendedor inválido' })
+  @Min(1, { message: 'Vendedor inválido' })
+  codvend!: number;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Empresa inválida' })
+  @Min(1, { message: 'Empresa inválida' })
+  codemp!: number;
+
+  /** Tipo de negociação (prazo/forma de pagamento). */
+  @Type(() => Number)
+  @IsInt({ message: 'Negociação inválida' })
+  @Min(1, { message: 'Negociação inválida' })
+  codtipvenda!: number;
+
+  /**
+   * Tipo de frete. 'S' (por conta do emitente) em 801.328 dos pedidos reais
+   * contra 3 em 'N', então é o padrão.
+   *
+   */
+  @IsOptional()
+  @IsIn(['S', 'N'], { message: 'Tipo de frete inválido' })
+  tipfrete?: string;
+
+  /**
+   * Frete estimado na tela. O que vale é o que o ERP calcula pela
+   * transportadora e cidade (OrderService.gravarFrete); este só entra se o
+   * cálculo do ERP não responder.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Valor do frete inválido' })
+  @Min(0, { message: 'Valor do frete inválido' })
+  vlrfrete?: number;
+
+  /**
+   * Transportadora escolhida pelo cliente (CODPARC com TRANSPORTADORA = 'S').
+   * Sem ela vale a que o ERP tira do cadastro do cliente.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Transportadora inválida' })
+  @Min(1, { message: 'Transportadora inválida' })
+  codparctransp?: number;
+
+  @IsArray()
+  @ArrayNotEmpty({ message: 'Informe ao menos um item' })
+  @ValidateNested({ each: true })
+  @Type(() => CreateOrderItemDto)
+  itens!: CreateOrderItemDto[];
+}

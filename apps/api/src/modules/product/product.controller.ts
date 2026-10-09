@@ -1,0 +1,133 @@
+import {
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Query,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import { ProductService } from './product.service';
+import { RequirePermission, Sessao, UsuarioLogado } from '../../common/auth/session.decorator';
+import { PERMISSOES } from '../admin/permissions.catalog';
+
+class SearchProductsDto {
+  /** Código, referência, descrição ou marca. Ausente = vitrine completa. */
+  @IsOptional()
+  @IsString({ message: 'Busca inválida' })
+  @MinLength(2, { message: 'Busque por ao menos 2 caracteres' })
+  @MaxLength(60, { message: 'Busca muito longa' })
+  search?: string;
+
+  /** Cursor da rolagem infinita: último `codprod` que o app já tem. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cursor inválido' })
+  @Min(1, { message: 'Cursor inválido' })
+  depois_de?: number;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Empresa inválida' })
+  @Min(1, { message: 'Empresa inválida' })
+  codemp!: number;
+
+  /** Cliente, para o preço sair da tabela dele. Sem ele vale a tabela 0. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc?: number;
+
+  /** Categoria do TGFGRU. Vale qualquer nível: filtra a subárvore inteira. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Categoria inválida' })
+  @Min(1, { message: 'Categoria inválida' })
+  codgrupoprod?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+class ProductDetailDto {
+  @Type(() => Number)
+  @IsInt({ message: 'Empresa inválida' })
+  @Min(1, { message: 'Empresa inválida' })
+  codemp!: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc?: number;
+}
+
+@ApiTags('products')
+@RequirePermission(PERMISSOES.CATALOGO_VER)
+@Controller('products')
+export class ProductController {
+  constructor(private readonly productService: ProductService) {}
+
+  @Get()
+  @ApiOperation({
+    summary:
+      'Vitrine paginada; com `search` filtra por código, referência, descrição ou marca.',
+  })
+  async search(
+    @Query() query: SearchProductsDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.productService.search({
+      termo: query.search,
+      codemp: query.codemp,
+      // Conta de cliente vê só a própria tabela, mande o que mandar na URL.
+      codparc: usuario.codparc ?? query.codparc,
+      codgrupoprod: query.codgrupoprod,
+      depoisDe: query.depois_de,
+      limit: query.limit,
+    });
+  }
+
+  @Get(':codprod/similares')
+  @ApiOperation({
+    summary: 'Similares do ERP (TGFPAL, painel "Produtos alternativos"), com preço do cliente.',
+  })
+  async similares(
+    @Param('codprod', ParseIntPipe) codprod: number,
+    @Query() query: ProductDetailDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.productService.findSimilares({
+      codprod,
+      codemp: query.codemp,
+      codparc: usuario.codparc ?? query.codparc,
+    });
+  }
+
+  @Get(':codprod')
+  @ApiOperation({ summary: 'Detalhe do produto com saldo por local.' })
+  async findOne(
+    @Param('codprod', ParseIntPipe) codprod: number,
+    @Query() query: ProductDetailDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.productService.findOne({
+      codprod,
+      codemp: query.codemp,
+      codparc: usuario.codparc ?? query.codparc,
+    });
+  }
+}

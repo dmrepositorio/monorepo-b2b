@@ -1,0 +1,557 @@
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
+import axios, { AxiosInstance } from 'axios';
+
+type SankhyaEnvelope = {
+  status?: string;
+  statusMessage?: string;
+  responseBody?: any;
+};
+
+/** Um logradouro devolvido pelo PesquisaCepSP. */
+export type CepResult = {
+  codend: number;
+  codbai: number;
+  codcid: number;
+  logradouro: string | null;
+  bairro: string | null;
+  cidade: string | null;
+};
+
+/**
+ * Cliente do Sankhya (MGE, `service.sbr`).
+ *
+ * Porta o que a API antiga fazia em RequestService + SankhyaHttpService +
+ * DbExplorer, com duas diferenças deliberadas:
+ *
+ *  - a sessão é resolvida preguiçosamente (a API antiga lia o cache no
+ *    construtor e estourava TypeError em cold start);
+ *  - o SQL é montado com valores já escapados aqui, em vez de interpolação
+ *    crua de string vinda do request.
+ *
+ * O modo gateway (Bearer) não é portado: o .env da Social não define nenhuma
+ * variável GATEWAY_*, então o caminho efetivo sempre foi o MGE direto.
+ */
+@Injectable()
+export class SankhyaService {
+  private readonly logger = new Logger(SankhyaService.name);
+  private readonly http: AxiosInstance;
+  private readonly url: string;
+  private readonly username: string;
+  private readonly password: string;
+
+  private session: string | null = null;
+  private pendingLogin: Promise<string> | null = null;
+
+  constructor() {
+    this.url = process.env.API_SANKHYA_URL ?? '';
+    this.username = process.env.SANKHYA_USERNAME ?? '';
+    this.password = process.env.SANKHYA_PASSWORD ?? '';
+    this.http = axios.create({ timeout: 60_000 });
+  }
+
+  /**
+   * Valida usuário/senha no Sankhya e devolve o jsessionid.
+   * É o que autentica o vendedor — o Sankhya é a fonte de verdade da senha.
+   *
+   * Separa credencial recusada de indisponibilidade porque a API antiga
+   * tratava os dois casos de forma diferente: `status === '0'` virava
+   * exceção 400, e qualquer outra falha virava `autorizado: false`.
+   */
+  async login(
+    username: string,
+    password: string,
+  ): Promise<{ session: string | null; invalidCredentials: boolean }> {
+    const payload = {
+      serviceName: 'MobileLoginSP.login',
+      requestBody: {
+        NOMUSU: { $: username },
+        INTERNO: { $: password },
+        KEEPCONNECTED: { $: 'S' },
+      },
+    };
+
+    try {
+      const { data } = await this.http.request<SankhyaEnvelope>({
+        method: 'POST',
+        url: this.url,
+        params: { serviceName: 'MobileLoginSP.login', outputType: 'json' },
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        data: payload,
+      });
+
+      // status '0' = o Sankhya recusou a credencial.
+      if (data?.status === '0') {
+        return { session: null, invalidCredentials: true };
+      }
+
+      const jsessionid =
+        data?.status === '1' ? data?.responseBody?.jsessionid?.$ : null;
+
+      return {
+        session: jsessionid ? String(jsessionid) : null,
+        invalidCredentials: false,
+      };
+    } catch (err) {
+      this.logger.error(
+        `Falha no MobileLoginSP.login: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { session: null, invalidCredentials: false };
+    }
+  }
+
+  /** Sessão de serviço (usuário técnico do .env), resolvida sob demanda. */
+  private async session_(force = false): Promise<string> {
+    if (this.session && !force) return this.session;
+    if (this.pendingLogin && !force) return this.pendingLogin;
+
+    this.pendingLogin = (async () => {
+      const { session } = await this.login(this.username, this.password);
+      if (!session) {
+        throw new InternalServerErrorException(
+          'Não foi possível autenticar no Sankhya',
+        );
+      }
+      this.session = session;
+      return session;
+    })();
+
+    try {
+      return await this.pendingLogin;
+    } finally {
+      this.pendingLogin = null;
+    }
+  }
+
+  /**
+   * Executa SQL no Oracle do Sankhya via DbExplorerSP.executeQuery.
+   * Em sessão inválida refaz o login e repete a query uma vez — mesmo
+   * comportamento do DbExplorer antigo.
+   */
+  async query<T = Record<string, any>>(sql: string): Promise<T[]> {
+    let token = await this.session_();
+
+    let envelope = await this.executeQuery(sql, token);
+
+    if (this.isSessionError(envelope)) {
+      token = await this.session_(true);
+      envelope = await this.executeQuery(sql, token);
+    }
+
+    if (envelope?.status !== '1') {
+      const message = envelope?.statusMessage
+        ? this.decode(envelope.statusMessage)
+        : 'Erro desconhecido no Sankhya';
+      this.logger.error(`DbExplorerSP.executeQuery falhou: ${message}`);
+      throw new BadRequestException(message);
+    }
+
+    return this.parseRows<T>(envelope);
+  }
+
+  /** Primeira linha, ou null. */
+  async queryFirst<T = Record<string, any>>(sql: string): Promise<T | null> {
+    const rows = await this.query<T>(sql);
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  /**
+   * Grava um registro pelo CRUDServiceProvider.saveRecord.
+   *
+   * INSERT direto não serve: o TGFPAR tem 23 triggers (crédito, score, tabela
+   * de preço, log) e o CODPARC não tem sequence — a numeração e as regras
+   * vivem no ERP. Só o saveRecord respeita tudo isso.
+   *
+   * `key` ausente = inclusão; presente = alteração.
+   */
+  async saveRecord(
+    entity: string,
+    fields: Record<string, string | number | null>,
+    key?: Record<string, string | number>,
+  ): Promise<Record<string, any>> {
+    const token = await this.session_();
+
+    const localFields: Record<string, { $: string }> = {};
+    for (const [name, value] of Object.entries(fields)) {
+      if (value === null || value === undefined) continue;
+      localFields[name.toUpperCase()] = { $: String(value) };
+    }
+
+    const dataRow: Record<string, any> = { localFields };
+
+    if (key) {
+      const parsedKey: Record<string, { $: string }> = {};
+      for (const [name, value] of Object.entries(key)) {
+        parsedKey[name.toUpperCase()] = { $: String(value) };
+      }
+      dataRow.key = parsedKey;
+    }
+
+    const payload = {
+      serviceName: 'CRUDServiceProvider.saveRecord',
+      requestBody: {
+        dataSet: {
+          rootEntity: entity,
+          includePresentationFields: 'N',
+          dataRow,
+          entity: {
+            fieldset: { list: Object.keys(localFields).join(',') },
+          },
+        },
+      },
+    };
+
+    const { data } = await this.http.request<SankhyaEnvelope>({
+      method: 'POST',
+      url: this.url,
+      params: {
+        serviceName: 'CRUDServiceProvider.saveRecord',
+        outputType: 'json',
+        sessionId: token,
+      },
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        Cookie: `JSESSIONID=${token}`,
+        JSESSIONID: token,
+      },
+      data: payload,
+      validateStatus: () => true,
+    });
+
+    if (data?.status !== '1') {
+      const message = data?.statusMessage
+        ? this.decode(data.statusMessage)
+        : 'Não foi possível gravar no Sankhya';
+      this.logger.error(`saveRecord(${entity}) falhou: ${message}`);
+      throw new BadRequestException(message);
+    }
+
+    return this.parseSavedRecord(data);
+  }
+
+  /**
+   * Chama um serviço de nota (CACSP.*).
+   *
+   * Estes serviços NÃO respondem no /mge — só no /mgecom. A API antiga tinha
+   * uma lista explícita disso (`RequestService::isMgeCom`); aqui a troca é na
+   * URL, porque o resto do protocolo é idêntico.
+   *
+   * Usar CACSP em vez de INSERT não é preferência: a TGFCAB tem 51 triggers
+   * (numeração, estoque, preço, imposto, comissão). Só o serviço do ERP
+   * respeita essas regras.
+   */
+  async invokeCom(
+    serviceName: string,
+    requestBody: Record<string, any>,
+  ): Promise<Record<string, any>> {
+    let token = await this.session_();
+
+    let envelope = await this.postCom(serviceName, requestBody, token);
+
+    if (this.isSessionError(envelope)) {
+      token = await this.session_(true);
+      envelope = await this.postCom(serviceName, requestBody, token);
+    }
+
+    if (envelope?.status !== '1') {
+      const message = envelope?.statusMessage
+        ? this.decode(envelope.statusMessage)
+        : `Não foi possível executar ${serviceName}`;
+      this.logger.error(`${serviceName} falhou: ${message}`);
+      throw new BadRequestException(message);
+    }
+
+    return (envelope.responseBody ?? {}) as Record<string, any>;
+  }
+
+  /**
+   * Mesma coisa do `invokeCom`, mas no endpoint `/mge/`.
+   *
+   * Nem todo serviço vive no mgecom: o `DatasetSP.removeRecord`, por exemplo,
+   * é do mge. A API antiga mantinha uma lista de quem vai para onde
+   * (`RequestService::isMgeCom`).
+   */
+  async invoke(
+    serviceName: string,
+    requestBody: Record<string, any>,
+  ): Promise<Record<string, any>> {
+    let token = await this.session_();
+
+    let envelope = await this.post(serviceName, requestBody, token);
+
+    if (this.isSessionError(envelope)) {
+      token = await this.session_(true);
+      envelope = await this.post(serviceName, requestBody, token);
+    }
+
+    if (envelope?.status !== '1') {
+      const message = envelope?.statusMessage
+        ? this.decode(envelope.statusMessage)
+        : `Falha ao executar ${serviceName}`;
+      this.logger.error(`${serviceName} falhou: ${message}`);
+      throw new BadRequestException(message);
+    }
+
+    return envelope.responseBody ?? {};
+  }
+
+  /**
+   * Dispara um botão de ação Java da Central de Notas sobre um pedido.
+   *
+   * É como o ERP expõe rotina customizada (o Pix, por exemplo): o código mora
+   * no Sankhya, e chamar o botão é a única forma de rodar a mesma regra que o
+   * usuário roda na tela. Vive no `/mge/` e exige `application`/`resourceID`
+   * na URL, como fazia a API antiga.
+   */
+  async executarBotao(idBotao: number, nunota: number): Promise<void> {
+    const serviceName = 'ActionButtonsSP.executeJava';
+    const requestBody = {
+      javaCall: {
+        actionID: String(idBotao),
+        rows: { row: { field: { fieldName: 'NUNOTA', $: String(nunota) } } },
+      },
+    };
+    const extra = {
+      application: 'CentralNotas',
+      resourceID: 'br.com.sankhya.com.mov.CentralNotas',
+    };
+
+    let token = await this.session_();
+    let envelope = await this.post(serviceName, requestBody, token, extra);
+
+    if (this.isSessionError(envelope)) {
+      token = await this.session_(true);
+      envelope = await this.post(serviceName, requestBody, token, extra);
+    }
+
+    if (envelope?.status !== '1') {
+      const message = envelope?.statusMessage
+        ? this.decode(envelope.statusMessage)
+        : `Não foi possível executar o botão ${idBotao}`;
+      this.logger.error(`Botão ${idBotao} falhou para ${nunota}: ${message}`);
+      throw new BadRequestException(message);
+    }
+  }
+
+  private async post(
+    serviceName: string,
+    requestBody: Record<string, any>,
+    token: string,
+    extra: Record<string, string> = {},
+  ) {
+    const { data } = await this.http.request<SankhyaEnvelope>({
+      method: 'POST',
+      url: this.url,
+      params: { serviceName, outputType: 'json', sessionId: token, ...extra },
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        Cookie: `JSESSIONID=${token}`,
+        JSESSIONID: token,
+      },
+      data: { serviceName, requestBody },
+      validateStatus: () => true,
+    });
+
+    return data;
+  }
+
+  private async postCom(
+    serviceName: string,
+    requestBody: Record<string, any>,
+    token: string,
+  ) {
+    const { data } = await this.http.request<SankhyaEnvelope>({
+      method: 'POST',
+      url: this.url.replace('/mge/', '/mgecom/'),
+      // `mgeSession`, não `sessionId`: com o nome errado o mgecom responde
+      // uma página HTML de login com HTTP 200, e o erro fica mudo.
+      params: { serviceName, outputType: 'json', mgeSession: token },
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        Cookie: `JSESSIONID=${token}`,
+        JSESSIONID: token,
+      },
+      data: { serviceName, requestBody },
+      validateStatus: () => true,
+    });
+
+    return data;
+  }
+
+  /**
+   * Consulta o CEP no serviço do próprio Sankhya.
+   *
+   * É a base de CEP do ERP, e devolve direto as chaves de endereço. Um CEP
+   * pode ter mais de um logradouro (CEP de cidade inteira), por isso a lista.
+   * `codend = 0` é resposta legítima: aponta o TSIEND "SEM ENDERECO".
+   */
+  async lookupCep(cep: string): Promise<CepResult[]> {
+    const token = await this.session_();
+
+    const { data } = await this.http.request<SankhyaEnvelope>({
+      method: 'POST',
+      url: this.url,
+      params: {
+        serviceName: 'PesquisaCepSP.obterDadosDoCep',
+        outputType: 'json',
+        sessionId: token,
+      },
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        Cookie: `JSESSIONID=${token}`,
+        JSESSIONID: token,
+      },
+      data: {
+        serviceName: 'PesquisaCepSP.obterDadosDoCep',
+        requestBody: { cep: { $: cep } },
+      },
+      validateStatus: () => true,
+    });
+
+    if (data?.status !== '1') {
+      const message = data?.statusMessage
+        ? this.decode(data.statusMessage)
+        : 'sem detalhe';
+      this.logger.warn(`PesquisaCepSP(${cep}) falhou: ${message}`);
+      return [];
+    }
+
+    const enderecos = (data as any)?.responseBody?.ceps?.enderecos;
+    if (!enderecos) return [];
+
+    const list = Array.isArray(enderecos) ? enderecos : [enderecos];
+
+    return list.map((e: any) => ({
+      codend: Number(e.codEnd ?? 0),
+      codbai: Number(e.codBairro ?? 0),
+      codcid: Number(e.codCid ?? 0),
+      logradouro: e.descEnd ?? null,
+      bairro: e.descBairro ?? null,
+      cidade: e.descCid ?? null,
+    }));
+  }
+
+  /** O saveRecord devolve o registro gravado em `entities.entity`. */
+  private parseSavedRecord(envelope: SankhyaEnvelope): Record<string, any> {
+    const entity = envelope?.responseBody?.entities?.entity;
+    const record = Array.isArray(entity) ? entity[0] : entity;
+
+    if (!record || typeof record !== 'object') return {};
+
+    const parsed: Record<string, any> = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (key.startsWith('$')) continue;
+      parsed[key.replace(/^f/, '').toLowerCase()] =
+        value && typeof value === 'object' ? (value as any).$ : value;
+    }
+    return parsed;
+  }
+
+  private async executeQuery(
+    sql: string,
+    token: string,
+  ): Promise<SankhyaEnvelope> {
+    const { data } = await this.http.request<SankhyaEnvelope>({
+      method: 'POST',
+      url: this.url,
+      params: {
+        serviceName: 'DbExplorerSP.executeQuery',
+        outputType: 'json',
+        sessionId: token,
+      },
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        Cookie: `JSESSIONID=${token}`,
+        JSESSIONID: token,
+      },
+      data: {
+        serviceName: 'DbExplorerSP.executeQuery',
+        requestBody: { sql },
+      },
+      validateStatus: () => true,
+    });
+
+    return data ?? {};
+  }
+
+  private isSessionError(envelope: SankhyaEnvelope): boolean {
+    if (envelope?.status === '3') return true;
+    const message = envelope?.statusMessage ?? '';
+    return /sess[ãa]o|session|n[ãa]o autenticado/i.test(this.decode(message));
+  }
+
+  /**
+   * O DbExplorerSP devolve `{ fieldsMetadata: [{name}], rows: [[v1, v2]] }`.
+   * Vira uma lista de objetos com chaves minúsculas, como o app espera.
+   */
+  private parseRows<T>(envelope: SankhyaEnvelope): T[] {
+    const body = envelope?.responseBody;
+    const rows: any[][] = body?.rows ?? [];
+    const fields: string[] = (body?.fieldsMetadata ?? []).map((f: any) =>
+      String(f?.name ?? '').toLowerCase(),
+    );
+
+    if (fields.length === 0 || rows.length === 0) return [];
+
+    return rows.map((row) => {
+      const obj: Record<string, any> = {};
+      fields.forEach((name, i) => {
+        obj[name] = row[i] ?? null;
+      });
+      return obj as T;
+    });
+  }
+
+  /** O Sankhya devolve statusMessage em hex nas mensagens de erro de negócio. */
+  private decode(message: string): string {
+    if (/^[0-9a-fA-F]+$/.test(message) && message.length % 2 === 0) {
+      try {
+        return this.legivel(Buffer.from(message, 'hex').toString('utf8'));
+      } catch {
+        return message;
+      }
+    }
+    return this.legivel(message);
+  }
+
+  /**
+   * Extrai o motivo de um erro de gatilho do Sankhya.
+   *
+   * As validações customizadas levantam ORA-20101 com uma página HTML inteira
+   * (logo, fontes, "Informações para o Implantador"), e o motivo real fica
+   * numa linha no meio. Mostrar isso cru na tela do vendedor não ajuda: o que
+   * importa é "Necessário Informar a Conta para Agrupamento".
+   */
+  private legivel(message: string): string {
+    if (!message.includes('<')) return message;
+
+    const motivo = /<b>\s*Motivo:\s*<\/b>([\s\S]*?)(?:<br|<p|$)/i.exec(message);
+    const bruto = motivo ? motivo[1] : message;
+
+    const limpo = bruto
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return limpo.length > 0 ? limpo : message;
+  }
+}
+
+/** Escapa string para interpolar em SQL Oracle com segurança. */
+export function sqlString(value: string): string {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/** Garante que o valor é inteiro antes de entrar no SQL. */
+export function sqlInt(value: number | string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n)) {
+    throw new BadRequestException('Parâmetro numérico inválido');
+  }
+  return n;
+}

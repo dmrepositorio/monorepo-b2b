@@ -1,0 +1,110 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { apiClient } from '@/lib/api/client';
+import type { Produto } from '@/lib/api/types';
+import { useSession } from '@/features/auth/session-provider';
+import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
+import { useCart } from '@/features/cart/cart-provider';
+import { ProductImage } from './ProductImage';
+import { Price } from '@/components/ui/Price';
+import { QtyStepper } from '@/components/ui/QtyStepper';
+
+export function SimilaresStrip({
+  codprod,
+  iniciais = [],
+}: {
+  codprod: number;
+  iniciais?: Produto[];
+}) {
+  const { logado, sessao } = useSession();
+  const [produtos, setProdutos] = useState<Produto[]>(iniciais);
+  const [carregando, setCarregando] = useState(iniciais.length === 0);
+
+  useEffect(() => {
+    if (iniciais.length > 0) {
+      setProdutos(iniciais);
+      setCarregando(false);
+      return;
+    }
+    let cancel = false;
+    const qs = new URLSearchParams();
+    if (sessao?.empresa.codemp) qs.set('codemp', String(sessao.empresa.codemp));
+    if (sessao?.customer?.codparc) {
+      qs.set('codparc', String(sessao.customer.codparc));
+    }
+    const path = logado
+      ? `/products/${codprod}/similares?${qs}`
+      : `/public/products/${codprod}/similares`;
+    apiClient<{ produtos: Produto[] }>(path)
+      .then((data) => {
+        if (!cancel) setProdutos(data.produtos ?? []);
+      })
+      .catch(() => {
+        if (!cancel) setProdutos([]);
+      })
+      .finally(() => {
+        if (!cancel) setCarregando(false);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [codprod, iniciais, logado, sessao]);
+
+  if (carregando) {
+    return <p className="px-3 pb-3 text-[12px] text-muted">Carregando similares…</p>;
+  }
+  if (produtos.length === 0) {
+    return (
+      <p className="px-3 pb-3 text-[12px] text-muted">
+        Nenhum similar neste grupo.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex gap-3 overflow-x-auto px-3 pb-3">
+      {produtos.map((p) => (
+        <SimilarCard key={p.codprod} produto={p} />
+      ))}
+    </div>
+  );
+}
+
+function SimilarCard({ produto }: { produto: Produto }) {
+  const { definir, logado } = useAdicionarAoCarrinho();
+  const { qtyOf } = useCart();
+  const qty = qtyOf(produto.codprod);
+
+  return (
+    <article className="w-[148px] shrink-0 rounded-[12px] border border-line bg-white p-2">
+      <Link href={`/produto/${produto.codprod}`}>
+        <ProductImage
+          src={produto.imagem}
+          alt={produto.descrprod ?? `Produto ${produto.codprod}`}
+          size="row"
+          className="h-[88px] w-full rounded-[8px]"
+        />
+        <p className="mt-1 text-[11px] font-extrabold text-accent">{produto.codprod}</p>
+        <p className="line-clamp-2 min-h-[32px] text-[11px] leading-snug text-ink">
+          {produto.descrprod ?? '—'}
+        </p>
+        {logado ? (
+          <Price value={produto.preco} className="text-[13px]" />
+        ) : (
+          <p className="text-[11px] text-muted">Entrar para ver preço</p>
+        )}
+      </Link>
+      <div className="mt-2">
+        <QtyStepper
+          size="row"
+          allowZero
+          value={qty}
+          agrupamentoMinimo={produto.agrupamento_minimo}
+          onChange={(q) => definir(produto, q)}
+        />
+      </div>
+    </article>
+  );
+}
