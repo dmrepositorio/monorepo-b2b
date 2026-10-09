@@ -44,11 +44,12 @@ jobs:
             docker compose -p b2b-apps up -d --remove-orphans
           '
 
-      - name: Smoke test (health da API)
+      - name: Smoke test (health da API via Traefik)
         run: |
+          # api nao publica porta no host (so Traefik via rede docker); testar pelo dominio publico.
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" '
             for i in $(seq 1 15); do
-              code=$(curl -s -o /dev/null -w "%{http_code}" -m 10 http://127.0.0.1:8000/api/health || true)
+              code=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://api-b2b.socialdistribuidora.com.br/api/health || true)
               [ "$code" = "200" ] && echo "API health 200" && exit 0
               sleep 4
             done
