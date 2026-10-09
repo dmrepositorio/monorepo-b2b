@@ -1,174 +1,144 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { MagnifyingGlass } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
-import type { Transportadora } from '@/lib/api/types';
+import type { OpcaoEntrega } from '@/lib/api/types';
+import { Price } from '@/components/ui/Price';
 import { cn } from '@/lib/cn';
 
-export type TipFrete = 'S' | 'N';
-
 /**
- * Etapa 2 não existe no design — deriva do mesmo card.
- * `tipfrete` no ERP: 'S' = por conta do emitente (o padrão da base),
- * 'N' = por conta do destinatário.
+ * Entrega do pedido, como o ERP decide: só as transportadoras que atendem a
+ * cidade do cliente, cada uma com o frete e quem paga, calculados pelo ERP
+ * para o total do carrinho. Antes era uma busca livre entre as 610
+ * transportadoras, sem saber se atendiam a cidade, e um CIF/FOB escolhido à
+ * mão que o ERP recalculava de qualquer jeito.
  */
 export function EtapaTransporte({
+  codparc,
+  total,
   valor,
   onChange,
-  transportadora,
-  onTransportadora,
 }: {
-  valor: TipFrete;
-  onChange: (tipfrete: TipFrete) => void;
+  codparc: number | null;
+  total: number;
   /** Nula = a do cadastro do cliente, que o ERP preenche sozinho. */
-  transportadora: Transportadora | null;
-  onTransportadora: (t: Transportadora | null) => void;
+  valor: OpcaoEntrega | null;
+  onChange: (opcao: OpcaoEntrega | null) => void;
 }) {
-  return (
-    <section className="rounded-card border border-line bg-card p-5 shadow-card">
-      <h2 className="text-[15px] font-extrabold text-ink">Transporte</h2>
-      <p className="mt-1 text-[13px] text-muted">
-        Quem paga o frete. Não há calculadora de valor na API — o ERP
-        registra só o tipo.
-      </p>
-
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <Opcao
-          selecionada={valor === 'S'}
-          titulo="Por conta da Social"
-          descricao="CIF — o emitente assume o frete (tipfrete S). É o padrão dos pedidos desta base."
-          onClick={() => onChange('S')}
-        />
-        <Opcao
-          selecionada={valor === 'N'}
-          titulo="Por conta do destinatário"
-          descricao="FOB — o cliente assume o frete (tipfrete N)."
-          onClick={() => onChange('N')}
-        />
-      </div>
-
-      <BuscaTransportadora valor={transportadora} onChange={onTransportadora} />
-    </section>
-  );
-}
-
-/** As 610 ativas do ERP, filtradas no servidor enquanto o cliente digita. */
-function BuscaTransportadora({
-  valor,
-  onChange,
-}: {
-  valor: Transportadora | null;
-  onChange: (t: Transportadora | null) => void;
-}) {
-  const [q, setQ] = useState('');
-  const [lista, setLista] = useState<Transportadora[]>([]);
+  const [opcoes, setOpcoes] = useState<OpcaoEntrega[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
+  // CIF/FOB e o valor dependem do total: refaz quando o carrinho muda.
   useEffect(() => {
+    if (!codparc) return;
     let ativo = true;
     const id = setTimeout(async () => {
       try {
-        const r = await apiClient<Transportadora[]>(
-          `/carriers?search=${encodeURIComponent(q.trim())}&limit=30`,
+        const lista = await apiClient<OpcaoEntrega[]>(
+          `/carriers/opcoes?codparc=${codparc}&total=${total.toFixed(2)}`,
         );
-        if (ativo) {
-          setLista(r);
-          setErro(null);
+        if (!ativo) return;
+        setOpcoes(lista);
+        setErro(null);
+        // A escolhida pode ter mudado de valor ou de CIF/FOB com o total.
+        const atual = valor && lista.find((o) => o.codparc === valor.codparc);
+        if (atual) onChange(atual);
+        else if (!valor) {
+          const padrao = lista.find((o) => o.padrao);
+          if (padrao) onChange(padrao);
         }
       } catch {
-        if (ativo) setErro('Não foi possível carregar as transportadoras.');
+        if (ativo) setErro('Não foi possível carregar as opções de entrega.');
       }
-    }, 300);
+    }, 250);
     return () => {
       ativo = false;
       clearTimeout(id);
     };
-  }, [q]);
+    // `valor`/`onChange` ficam fora: escolher uma opção não deve recarregar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codparc, total]);
 
   return (
-    <div className="mt-6">
-      <h3 className="text-[14px] font-extrabold text-ink">Transportadora</h3>
+    <section className="rounded-card border border-line bg-card p-5 shadow-card">
+      <h2 className="text-[15px] font-extrabold text-ink">Entrega</h2>
       <p className="mt-1 text-[13px] text-muted">
-        Selecionada: <b className="text-ink">{valor ? valor.nomeparc : 'a do seu cadastro'}</b>
-        {valor ? (
-          <button
-            type="button"
-            onClick={() => onChange(null)}
-            className="ml-2 font-semibold text-accent hover:underline"
-          >
-            usar a do cadastro
-          </button>
-        ) : null}
+        Transportadoras que atendem a sua cidade, com o frete calculado para
+        este pedido. O valor final é confirmado pelo ERP ao enviar.
       </p>
 
-      <label className="relative mt-3 block">
-        <MagnifyingGlass
-          size={16}
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-        />
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Buscar por nome ou CNPJ"
-          className="h-11 w-full rounded-control border border-line bg-white pl-9 pr-3 text-[13px] text-ink outline-none placeholder:text-muted-3 focus:border-accent"
-        />
-      </label>
+      {erro ? <p className="mt-4 text-[13px] text-danger">{erro}</p> : null}
 
-      {erro ? <p className="mt-3 text-[13px] text-danger">{erro}</p> : null}
+      {opcoes === null && !erro ? (
+        <p className="mt-4 text-[13px] text-muted">Carregando opções…</p>
+      ) : null}
 
-      <ul className="mt-3 grid max-h-[300px] gap-2 overflow-y-auto pr-1">
-        {lista.map((t) => (
-          <li key={t.codparc}>
-            <button
-              type="button"
-              onClick={() => onChange(t)}
-              className={cn(
-                'w-full rounded-control-lg border px-4 py-2.5 text-left transition',
-                valor?.codparc === t.codparc
-                  ? 'border-accent bg-accent-soft'
-                  : 'border-line bg-warm-4 hover:border-line-strong',
-              )}
-            >
-              <span className="block text-[13.5px] font-bold text-ink">{t.nomeparc}</span>
-              {t.cgc_cpf ? (
-                <span className="block text-[12px] text-muted">{t.cgc_cpf}</span>
-              ) : null}
-            </button>
-          </li>
-        ))}
+      {opcoes !== null && opcoes.length === 0 ? (
+        <p className="mt-4 text-[13px] text-muted">
+          Nenhuma transportadora cadastrada para a sua cidade. Vale a do seu
+          cadastro.
+        </p>
+      ) : null}
+
+      <ul className="mt-4 grid gap-2">
+        {(opcoes ?? []).map((o) => {
+          const ativa = valor?.codparc === o.codparc;
+          return (
+            <li key={o.codparc}>
+              <button
+                type="button"
+                onClick={() => onChange(o)}
+                className={cn(
+                  'flex w-full items-center justify-between gap-3 rounded-control-lg border px-4 py-3 text-left transition',
+                  ativa
+                    ? 'border-accent bg-accent-soft'
+                    : 'border-line bg-warm-4 hover:border-line-strong',
+                )}
+              >
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-bold text-ink">
+                    {o.nome}
+                    {o.padrao ? (
+                      <span className="ml-2 rounded-pill bg-warm-3 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-muted">
+                        Do cadastro
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-0.5 block text-[12.5px] text-muted">
+                    {quemPaga(o)}
+                    {o.cif_fob === 'F' && o.minimo_cif > 0 ? (
+                      <>
+                        {' · CIF a partir de '}
+                        <Price value={o.minimo_cif} className="text-[12.5px]" />
+                      </>
+                    ) : null}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[14px] font-bold text-ink">
+                  {o.vlrfrete > 0 ? <Price value={o.vlrfrete} /> : 'Sem frete'}
+                </span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
-    </div>
+
+      {valor ? (
+        <button
+          type="button"
+          onClick={() => onChange(null)}
+          className="mt-3 text-[13px] font-semibold text-accent hover:underline"
+        >
+          Usar a transportadora do meu cadastro
+        </button>
+      ) : null}
+    </section>
   );
 }
 
-function Opcao({
-  selecionada,
-  titulo,
-  descricao,
-  onClick,
-}: {
-  selecionada: boolean;
-  titulo: string;
-  descricao: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'rounded-card border px-4 py-4 text-left transition',
-        selecionada
-          ? 'border-accent bg-accent-soft shadow-accent-sm'
-          : 'border-line bg-warm-4 hover:border-line-strong',
-      )}
-    >
-      <span className="block text-[14px] font-extrabold text-ink">{titulo}</span>
-      <span className="mt-1 block text-[12.5px] leading-snug text-muted">
-        {descricao}
-      </span>
-    </button>
-  );
+/** C = a Social paga; F = o cliente paga; S/R = retirada, sem frete. */
+export function quemPaga(o: OpcaoEntrega): string {
+  if (o.cif_fob === 'C') return 'Frete por conta da Social (CIF)';
+  if (o.cif_fob === 'F') return 'Frete por sua conta (FOB)';
+  return o.descricao ?? 'Sem frete';
 }

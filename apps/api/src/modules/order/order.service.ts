@@ -229,18 +229,12 @@ export class OrderService {
       throw new BadRequestException('O ERP não devolveu o número do pedido.');
     }
 
-    // Frete e marca de rascunho vão juntos no mesmo saveRecord.
-    //
-    // O frete NÃO passa pelo CACSP. Medido: com o valor no cabecalho do
-    // incluirNota (string com ponto, número, e também num update posterior) o
-    // serviço responde status 1 e a TGFCAB fica com VLRFRETE = 0; com vírgula
-    // ele recusa. O saveRecord grava de verdade — por isso vai separado, e
-    // depois dos itens, para não perder o valor num recálculo da nota.
+    // Marca de rascunho e transportadora num saveRecord; o frete vem depois,
+    // porque o ERP calcula a partir da transportadora já gravada.
     const campos: Record<string, string | number> = {
       [MARCA_RASCUNHO]: 'S',
       AD_ORIGEM: ORIGEM[dto.origem ?? 'vendedor'],
     };
-    if (dto.vlrfrete) campos.VLRFRETE = dto.vlrfrete;
 
     // Sem redespacho a confirmação cai em "EXIGIR INFORMAR TRANSPORTADORA".
     // O ERP escolhe a transportadora pelo cadastro do parceiro; o redespacho
@@ -263,6 +257,7 @@ export class OrderService {
     }
 
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });
+    await this.gravarFrete(nunota, dto.vlrfrete);
 
     return {
       nunota,
@@ -272,6 +267,49 @@ export class OrderService {
       avisos: this.avisos(cabecalho),
       bloqueado: !!cabecalho?.liberacoes,
     };
+  }
+
+  /**
+   * Frete do pedido como o ERP calcula: lê a view `FRETE_SOCIAL` (a mesma do
+   * botão "Validar Frete Social", `STP_FRETE_SOCIAL`) e grava os mesmos campos
+   * que ele grava. O valor que o app manda é só a estimativa da tela.
+   *
+   * O valor vai pelo `CACSP.incluirAlterarCabecalhoNota` para SOMAR NA NOTA:
+   * com TIPFRETE 'S' (incluso) é o que os pedidos feitos no ERP mostram —
+   * VLRNOTA = itens + frete. Medido no 3368984: pelo saveRecord o VLRFRETE
+   * ficava 100 e o VLRNOTA 1,73; pelo serviço do cabeçalho, 101,73.
+   * Só soma quando o cliente paga (FOB); o CIF a Social paga, e fica
+   * registrado sem entrar no total.
+   *
+   * Se a view não responder, cai no valor do app para o pedido não sair sem
+   * frete nenhum.
+   */
+  private async gravarFrete(nunota: number, estimado?: number) {
+    const frete = await this.repo.findFretePedido(nunota).catch(() => null);
+    const valor = frete ? Number(frete.vlrfrete ?? 0) : Number(estimado ?? 0);
+    const cifFob = frete?.cif_fob ?? null;
+
+    if (frete) {
+      await this.sankhya.saveRecord(
+        'CabecalhoNota',
+        {
+          AD_FRTCALC: valor,
+          ...(cifFob ? { CIF_FOB: cifFob } : {}),
+          ...(frete.descrfrete ? { AD_DESCRCALCFRET: frete.descrfrete } : {}),
+          // CIF: registra o valor sem recalcular a nota.
+          ...(cifFob === 'C' ? { VLRFRETE: valor } : {}),
+        },
+        { NUNOTA: nunota },
+      );
+    }
+
+    if (!valor || cifFob === 'C') return;
+
+    await this.sankhya.invokeCom('CACSP.incluirAlterarCabecalhoNota', {
+      nota: {
+        cabecalho: this.campos({ NUNOTA: nunota, VLRFRETE: valor }),
+      },
+    });
   }
 
   /**

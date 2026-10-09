@@ -60,6 +60,23 @@ export type Pedido = {
  * Linha da `AD_TGSPIX`. `status`: 'N' gerada, 'Q' paga, 'E' erro/expirada —
  * 'Q' é o que a regra de liberação do ERP aceita como pago.
  */
+/**
+ * Opção de entrega. `tipo`: RS retirar na Social, FS Social-Redespacho, TE
+ * terceirizada. `cif_fob`: C a Social paga, F o cliente paga, S/R sem frete.
+ */
+export type OpcaoFrete = {
+  codparc: number;
+  nome: string;
+  tipo: string;
+  ordem: number;
+  isento: string;
+  vlrfrete: string | null;
+  cif_fob: string | null;
+  minimo_cif: string | null;
+  descricao: string | null;
+  padrao: string;
+};
+
 export type PixCobranca = {
   nunota: number;
   txid: string | null;
@@ -1613,6 +1630,69 @@ export class SankhyaRepository {
         where c.NUNOTA = ${sqlInt(nunota)}`,
     );
     return Number(linha?.n ?? 0) > 0;
+  }
+
+  /**
+   * Opções de entrega do cliente, com o frete calculado pelas funções do ERP.
+   *
+   * As transportadoras saem da `VW_TRANSPSOCIAL_REDESPACHO_FV` (a lista que
+   * o ERP mostra para força de vendas): retirar na Social, Social-Redespacho
+   * e as terceirizadas com rota até a cidade do cliente. Valor, CIF/FOB e o
+   * pedido mínimo para CIF vêm das mesmas `fc_*_social` que a view
+   * `FRETE_SOCIAL` usa no botão "Validar Frete Social" — só que com o total
+   * do carrinho, para o vendedor ver o frete antes de o pedido existir.
+   */
+  async findOpcoesFrete(codparc: number, total: number): Promise<OpcaoFrete[]> {
+    const t = Number.isFinite(total) && total > 0 ? total : 0;
+    const valor = t.toFixed(2);
+    // Número com ponto, qualquer que seja o NLS da sessão.
+    const num = (expr: string) =>
+      `to_char(${expr}, 'FM9999990D00', 'NLS_NUMERIC_CHARACTERS=''.,''')`;
+    const atende = 'fc_atendecidade_social(o.CODPARC, cli.CODCID, x.TIP)';
+
+    return this.sankhya.query<OpcaoFrete>(
+      `select o.CODPARC as codparc, o.RAZAOSOCIAL as nome, o.TIP_FRT as tipo,
+              o.ORDEM as ordem, cli.ISENTO as isento,
+              case when cli.ISENTO = 'S' then '0'
+                   else ${num(`fc_vlrfrete_social(o.CODPARC, cli.CODCID, x.TIP, ${atende}, ${valor})`)}
+              end as vlrfrete,
+              case when cli.ISENTO = 'S' then 'C'
+                   else fc_cif_fob_social(o.CODPARC, cli.CODCID, x.TIP, ${atende}, ${valor})
+              end as cif_fob,
+              ${num(`fc_vlrmin_social(o.CODPARC, cli.CODCID, x.TIP, ${atende}, ${valor})`)}
+                as minimo_cif,
+              fc_tabela_frete_social(o.CODPARC, cli.CODCID, x.TIP) as descricao,
+              case when o.CODPARC in (cli.TRANSP_CIF, cli.TRANSP_SOCIAL)
+                   then 'S' else 'N' end as padrao
+         from (select p.CODCID,
+                      decode(nvl(p.AD_ISTCOBFRT, 'N'), 'SIM', 'S', 'S', 'S', 'N') as ISENTO,
+                      nvl(p.AD_CODTRANSPCIF, 0) as TRANSP_CIF,
+                      nvl(p.AD_CODPARCTRANSPSOCIAL, 0) as TRANSP_SOCIAL
+                 from TGFPAR p
+                where p.CODPARC = ${sqlInt(codparc)}) cli
+         join (select distinct CODPARC, RAZAOSOCIAL, TIP_FRT, ORDEM, CODCIDDEST
+                 from VW_TRANSPSOCIAL_REDESPACHO_FV) o
+           on o.CODCIDDEST = cli.CODCID
+        cross apply (select fc_tiptransp_social(o.CODPARC) as TIP from dual) x
+        order by o.ORDEM, o.RAZAOSOCIAL`,
+    );
+  }
+
+  /**
+   * Frete do pedido gravado, pela mesma view do botão "Validar Frete Social"
+   * (`STP_FRETE_SOCIAL`): é o valor que o ERP aceita, não o que o app estimou.
+   */
+  async findFretePedido(nunota: number): Promise<{
+    vlrfrete: string | null;
+    cif_fob: string | null;
+    descrfrete: string | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select to_char(VLRFRETE, 'FM9999990D00', 'NLS_NUMERIC_CHARACTERS=''.,''') as vlrfrete,
+              CIF_FOB as cif_fob, DESCRFRETE as descrfrete
+         from FRETE_SOCIAL
+        where NUNOTA = ${sqlInt(nunota)}`,
+    );
   }
 
   /** Cobrança Pix mais recente do pedido, gravada pelo botão do ERP. */

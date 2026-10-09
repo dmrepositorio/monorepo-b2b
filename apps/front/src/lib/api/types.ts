@@ -152,11 +152,20 @@ export type Negociacao = {
   pix: boolean;
 };
 
-export type Transportadora = {
+/** Opção de entrega da cidade do cliente, com o frete calculado pelo ERP. */
+export type OpcaoEntrega = {
   codparc: number;
-  nomeparc: string;
-  razaosocial: string | null;
-  cgc_cpf: string | null;
+  nome: string;
+  descricao: string | null;
+  /** RS retirar na Social, FS Social-Redespacho, TE terceirizada. */
+  tipo: string;
+  vlrfrete: number;
+  /** C a Social paga, F o cliente paga, S/R sem frete. */
+  cif_fob: string | null;
+  /** Pedido a partir do qual a transportadora vira CIF (0 = sem mínimo). */
+  minimo_cif: number;
+  /** É a transportadora do cadastro do cliente. */
+  padrao: boolean;
 };
 
 export type CobrancaPix = {

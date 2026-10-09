@@ -9,13 +9,13 @@ import type {
   CobrancaPix,
   Negociacao,
   Pedido,
-  Transportadora,
+  OpcaoEntrega,
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
-import { EtapaTransporte, type TipFrete } from './transporte';
+import { EtapaTransporte } from './transporte';
 import { EtapaPagamento } from './pagamento';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
@@ -23,8 +23,7 @@ import { ConfirmacaoPedido } from './confirmacao';
 export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const cart = useCart();
   const [etapa, setEtapa] = useState<EtapaCheckout>('itens');
-  const [tipfrete, setTipfrete] = useState<TipFrete>('S');
-  const [transportadora, setTransportadora] = useState<Transportadora | null>(null);
+  const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
   const [transpEnviada, setTranspEnviada] = useState<number | null>(null);
   const [codtipvenda, setCodtipvenda] = useState<number | null>(null);
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
@@ -34,7 +33,6 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [avisos, setAvisos] = useState<string[]>([]);
   const [nunota, setNunota] = useState<number | null>(null);
   const [revisaoEnviada, setRevisaoEnviada] = useState<number | null>(null);
-  const [tipfreteEnviado, setTipfreteEnviado] = useState<TipFrete | null>(null);
   const [codtipvendaEnviado, setCodtipvendaEnviado] = useState<number | null>(
     null,
   );
@@ -79,13 +77,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   function lembrarRascunho(
     pedido: Pedido,
     revisao: number,
-    frete: TipFrete,
     pagamento: number,
     transp: number | null,
   ) {
     setNunota(pedido.nunota);
     setRevisaoEnviada(revisao);
-    setTipfreteEnviado(frete);
     setCodtipvendaEnviado(pagamento);
     setTranspEnviada(transp);
     const map: Record<number, number> = {};
@@ -174,9 +170,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // rascunho. Cabeçalho (tipfrete/codtipvenda) não tem PATCH — se
       // mudou depois do rascunho, mandamos revisão > da última, porque o
       // provider só incrementa revisão em add/remove/setQty.
-      const codparctransp = transportadora?.codparc ?? null;
+      const codparctransp = entrega?.codparc ?? null;
       const headerMudou =
-        tipfrete !== tipfreteEnviado ||
         codtipvenda !== codtipvendaEnviado ||
         codparctransp !== transpEnviada;
       const precisaGravar =
@@ -197,15 +192,18 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             codvend: sessao.codvend,
             codemp: sessao.empresa.codemp,
             codtipvenda,
-            tipfrete,
+            // O ERP decide CIF/FOB pela transportadora e o total; o valor
+            // vai só como estimativa — a API grava o frete calculado.
+            tipfrete: 'S',
             codparctransp: codparctransp ?? undefined,
+            vlrfrete: entrega?.vlrfrete || undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
               quantidade: i.quantidade,
             })),
           },
         });
-        lembrarRascunho(pedido, revisao, tipfrete, codtipvenda, codparctransp);
+        lembrarRascunho(pedido, revisao, codtipvenda, codparctransp);
       } else {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
       }
@@ -317,10 +315,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           ) : null}
           {etapa === 'transporte' ? (
             <EtapaTransporte
-              valor={tipfrete}
-              onChange={setTipfrete}
-              transportadora={transportadora}
-              onTransportadora={setTransportadora}
+              codparc={codparc}
+              total={cart.subtotal}
+              valor={entrega}
+              onChange={setEntrega}
             />
           ) : null}
           {etapa === 'pagamento' ? (
@@ -335,6 +333,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
         <ResumoPedido
           subtotal={cart.subtotal}
+          entrega={entrega}
           disabled={bloquearEnvio}
           loading={enviando}
           label={labelAvancar}

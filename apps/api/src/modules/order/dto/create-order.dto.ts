@@ -114,8 +114,9 @@ export class CreateOrderDto {
   tipfrete?: string;
 
   /**
-   * Valor do frete. Gravado num segundo passo, fora do CACSP — veja o
-   * comentário em OrderService.create.
+   * Frete estimado na tela. O que vale é o que o ERP calcula pela
+   * transportadora e cidade (OrderService.gravarFrete); este só entra se o
+   * cálculo do ERP não responder.
    */
   @IsOptional()
   @Type(() => Number)
