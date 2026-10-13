@@ -6,7 +6,7 @@ import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from './user-payload.builder';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { TokenService } from '../../common/auth/token.service';
-import type { Perfil } from '../admin/permissions.catalog';
+import { PERMISSOES_DO_PERFIL, type Perfil } from '../admin/permissions.catalog';
 
 type LoginResult =
   | { autorizado: false; motivo: string }
@@ -67,13 +67,14 @@ export class AuthService {
       return { autorizado: false, motivo: 'Login não autorizado' };
     }
 
-    const integration = await this.prisma.user_integrations.findFirst({
-      where: {
-        type: 'vendor',
-        erp_username: { equals: username, mode: 'insensitive' },
-      },
-      include: { users: true },
-    });
+    const integration =
+      (await this.prisma.user_integrations.findFirst({
+        where: {
+          type: 'vendor',
+          erp_username: { equals: username, mode: 'insensitive' },
+        },
+        include: { users: true },
+      })) ?? (await this.vincularVendedor(username));
 
     if (!integration) {
       throw new BadRequestException(
@@ -115,6 +116,70 @@ export class AuthService {
         permissoes: sessao.permissoes,
       },
     };
+  }
+
+  /**
+   * Cria o vínculo do vendedor no primeiro login.
+   *
+   * Antes só entrava quem tinha linha semeada à mão em user_integrations; agora
+   * basta o usuário do ERP ter CODVEND de um vendedor ativo. Se o admin já criou
+   * a conta com esse CODVEND (sem erp_username), reaproveita ela.
+   */
+  private async vincularVendedor(username: string) {
+    const vendedor = await this.sankhyaRepo.findVendedorDoUsuario(username);
+    if (!vendedor) return null;
+
+    const erpUsername = username.toUpperCase();
+    const meta = { codemp: Number(vendedor.codemp ?? 1), codtabcalc: 0, source: 'login' };
+    const agora = new Date();
+
+    const doAdmin = await this.prisma.user_integrations.findFirst({
+      where: { type: 'vendor', seller_code: vendedor.codvend, erp_username: null },
+    });
+
+    if (doAdmin) {
+      return this.prisma.user_integrations.update({
+        where: { id: doAdmin.id },
+        data: { erp_username: erpUsername, meta, updated_at: agora },
+        include: { users: true },
+      });
+    }
+
+    // users.email é obrigatório e único; o e-mail do TSIUSU muitas vezes é
+    // repetido ou de mentira ("email@email.com").
+    const emailErp = vendedor.email?.trim().toLowerCase();
+    const emailLivre =
+      emailErp &&
+      !(await this.prisma.users.findUnique({ where: { email: emailErp } }));
+    const email = emailLivre ? emailErp : `${username.toLowerCase()}@vendedor.erp`;
+
+    const conta = await this.prisma.users.create({
+      data: {
+        name: vendedor.nome?.trim() || erpUsername,
+        email,
+        role: 'vendedor',
+        email_verified_at: agora,
+        released: true,
+        created_at: agora,
+        updated_at: agora,
+        permissions: {
+          create: PERMISSOES_DO_PERFIL.vendedor.map((permission) => ({ permission })),
+        },
+        user_integrations: {
+          create: {
+            type: 'vendor',
+            seller_code: vendedor.codvend,
+            erp_username: erpUsername,
+            meta,
+            created_at: agora,
+            updated_at: agora,
+          },
+        },
+      },
+      include: { user_integrations: { include: { users: true } } },
+    });
+
+    return conta.user_integrations[0];
   }
 
   /**
