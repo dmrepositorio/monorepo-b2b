@@ -953,12 +953,14 @@ export class SankhyaRepository {
     // digita o código quer aquela peça. Mas não param a busca: um número que
     // é CODPROD também pode ser código de fornecedor ou de barras de outra
     // peça, e antes ele escondia todas elas.
-    const exato = [
-      /^\d+$/.test(termo) ? `p.CODPROD = ${sqlInt(termo)}` : null,
-      `trim(p.REFERENCIA) = ${sqlString(alvo)}`,
-    ]
-      .filter(Boolean)
-      .join(' or ');
+    const exatoDe = (t: string) =>
+      [
+        /^\d+$/.test(termo) ? `${t}.CODPROD = ${sqlInt(termo)}` : null,
+        `trim(${t}.REFERENCIA) = ${sqlString(alvo)}`,
+      ]
+        .filter(Boolean)
+        .join(' or ');
+    const exato = exatoDe('p');
     const quantosExatos = params.depoisDe ? 0 : Math.min(10, limit - 1);
     const exatos =
       quantosExatos > 0
@@ -970,15 +972,28 @@ export class SankhyaRepository {
     // "lanterna cofran" só acha porque COFRAN é a MARCA, não a descrição.
     // A ordem por descrição põe "DISCO FREIO…" antes de "PASTILHA FREIO
     // (…DISCOVERY…)", que também casa as duas palavras.
-    const texto = `translate(upper(p.DESCRPROD || ' ' || p.MARCA || ' ' || p.REFERENCIA || ' ' || p.REFFORN), '${COM_ACENTO}', '${SEM_ACENTO}')`;
     const palavras = semAcento(alvo)
       .split(/\s+/)
       .filter((w) => w && !CONECTIVOS.has(w));
     const termos = palavras.length > 0 ? palavras : [semAcento(alvo)];
+    const bateDe = (t: string) =>
+      termos.map((w) => this.palavraBate(t, w)).join(' and ');
+
+    // Busca por código traz também os similares, como o ERP: "f000zs0210"
+    // acha a bobina Bosch e o ERP lista mais 11 — os alternativos dela na
+    // TGFPAL e os alternativos desses (a Hella só está ligada à Magneti
+    // Marelli e à MTE, não à Bosch). Só com número: numa busca por texto
+    // os similares de centenas de resultados afogariam a lista.
+    const similares = /\d/.test(alvo)
+      ? await this.similaresDe(`${bateDe('q')} or ${exatoDe('q')}`)
+      : [];
+    const comSimilares = similares.length
+      ? `or p.CODPROD in (${similares.join(',')})`
+      : '';
 
     const geral = await this.produtosPorFiltro(
       // Fora os exatos em toda página, senão reaparecem na ordem alfabética.
-      `${termos.map((w) => this.palavraBate(texto, w)).join(' and ')}
+      `(${bateDe('p')} ${comSimilares})
         and not (${exato})`,
       params,
       limit - exatos.length,
@@ -998,7 +1013,8 @@ export class SankhyaRepository {
    * "332040" acham a mesma lanterna. O `in` não é correlacionado — o Oracle
    * resolve a lista uma vez (~0,5s medido), não por produto.
    */
-  private palavraBate(texto: string, palavra: string): string {
+  private palavraBate(t: string, palavra: string): string {
+    const texto = `translate(upper(${t}.DESCRPROD || ' ' || ${t}.MARCA || ' ' || ${t}.REFERENCIA || ' ' || ${t}.REFFORN), '${COM_ACENTO}', '${SEM_ACENTO}')`;
     const noTexto = `${texto} like ${sqlString(`%${palavra}%`)}`;
     const codigo = palavra.replace(/[.\-/ ]/g, '');
     if (!/\d/.test(codigo)) return noTexto;
@@ -1007,14 +1023,37 @@ export class SankhyaRepository {
     const like = sqlString(`%${codigo}%`);
 
     return `(${noTexto}
-      or ${limpar('p.REFERENCIA')} like ${like}
-      or ${limpar('p.REFFORN')} like ${like}
-      or p.CODPROD in (select a.CODPROD from TGFPAP a
+      or ${limpar(`${t}.REFERENCIA`)} like ${like}
+      or ${limpar(`${t}.REFFORN`)} like ${like}
+      or ${t}.CODPROD in (select a.CODPROD from TGFPAP a
                         where ${limpar('a.CODPROPARC')} like ${like}
                            or a.CODBARRAPARC like ${like}
                        union
                        select b.CODPROD from TGFBAR b
                         where b.CODBARRA like ${like}))`;
+  }
+
+  /**
+   * Alternativos (TGFPAL) dos produtos que batem com `condicao` (alias `q`),
+   * e os alternativos desses. Em consulta separada: dentro do filtro da
+   * busca o Oracle refazia a busca por código para cada nível (6,5s contra
+   * 1s). O `in` do Oracle aceita até 1.000 valores.
+   */
+  private async similaresDe(condicao: string): Promise<number[]> {
+    const linhas = await this.sankhya.query<{ n1: number; n2: number | null }>(
+      `select a1.CODPRODALT as n1, a2.CODPRODALT as n2
+         from TGFPAL a1
+         left join TGFPAL a2 on a2.CODPROD = a1.CODPRODALT
+        where a1.CODPROD in (select q.CODPROD from TGFPRO q
+                              where q.ATIVO = 'S' and (${condicao}))
+        fetch first 5000 rows only`,
+    );
+    const codigos = new Set<number>();
+    for (const l of linhas) {
+      codigos.add(Number(l.n1));
+      if (l.n2 != null) codigos.add(Number(l.n2));
+    }
+    return [...codigos].slice(0, 1000);
   }
 
   /** Similares do ERP (TGFPAL), os mesmos do painel "Produtos alternativos". */
