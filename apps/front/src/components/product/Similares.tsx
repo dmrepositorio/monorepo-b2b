@@ -86,7 +86,12 @@ function SimilarCard({ produto }: { produto: Produto }) {
           size="row"
           className="h-[88px] w-full rounded-[8px]"
         />
-        <p className="mt-1 text-[11px] font-extrabold text-accent">{produto.codprod}</p>
+        <p className="mt-1 truncate text-[11px] font-extrabold text-accent">
+          {produto.codprod}
+          {produto.marca ? (
+            <span className="font-semibold text-muted"> · {produto.marca}</span>
+          ) : null}
+        </p>
         <p className="line-clamp-2 min-h-[32px] text-[11px] leading-snug text-ink">
           {produto.descrprod ?? '—'}
         </p>
