@@ -24,8 +24,11 @@ export class NegotiationService {
     ]);
 
     const ehPix = new Set(pix);
+    // As de "Bom dia" não são oferecidas no pedido, nem no site nem no app.
     const ativasPorCodigo = new Map(
-      ativas.map((n) => [Number(n.codtipvenda), n.descricao?.trim() ?? '']),
+      ativas
+        .filter((n) => !/bom\s*dia/i.test(n.descricao ?? ''))
+        .map((n) => [Number(n.codtipvenda), n.descricao?.trim() ?? '']),
     );
 
     const saida: {
