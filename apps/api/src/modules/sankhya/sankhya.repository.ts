@@ -655,6 +655,54 @@ export class SankhyaRepository {
     );
   }
 
+  /**
+   * Base dos totais "com estoque" da Social (AD_VLRTOTCIMP e afins).
+   *
+   * Mesma conta do TRG_INC_UPD_TGFCAB_TOT_SOCIAL: cada item vale só a parte
+   * que tem estoque. O trigger só preenche quando a TOP não mexe no estoque
+   * (orçamento 1000); no ERP o 1002 nasce de um orçamento e herda os totais,
+   * mas o pedido da API nasce 1002 e ficava sem eles. A reserva do próprio
+   * pedido (RESERVA = 'S') volta para o disponível — senão o item que acabou
+   * de reservar o último saldo sairia do total.
+   */
+  async findBaseTotaisSocial(nunota: number): Promise<{
+    vlrtot: number;
+    totitens: number;
+    vlrst: number;
+    desconto: number;
+    ipi: number;
+    frete: number;
+    destaque: number;
+    totprodutos: number;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select nvl(sum(round(case when a.faturar = 0 then 0
+                                 else ((a.vlrunit + a.vlrsubst / a.qtdneg) * a.faturar)
+                                      - (a.vlrunit * a.faturar * a.percdesc / 100) end, 2)), 0) as vlrtot,
+              nvl(sum(a.vlrunit * a.faturar - a.vlrunit * a.faturar * a.percdesc / 100), 0) as totitens,
+              nvl(sum(a.vlrsubst / a.qtdneg * a.faturar), 0) as vlrst,
+              nvl(sum(round(a.vlrunit * a.faturar * a.percdesc / 100, 2)), 0) as desconto,
+              nvl(sum(a.vlripi), 0) as ipi,
+              nvl(max(c.VLRFRETE), 0) as frete,
+              nvl(max(c.VLRDESTAQUE), 0) as destaque,
+              nvl(FC_TOTALPEDSALDO2_SOCIAL(${sqlInt(nunota)}), 0) as totprodutos
+         from TGFCAB c
+         left join (select ite.NUNOTA as nunota, ite.VLRUNIT as vlrunit,
+                           nvl(ite.VLRSUBST, 0) as vlrsubst, ite.QTDNEG as qtdneg,
+                           nvl(ite.PERCDESC, 0) as percdesc, nvl(ite.VLRIPI, 0) as vlripi,
+                           greatest(least(est.ESTOQUE - est.RESERVADO
+                                          + case when ite.RESERVA = 'S' then ite.QTDNEG else 0 end,
+                                          ite.QTDNEG), 0) as faturar
+                      from TGFITE ite
+                      join TGFEST est on est.CODEMP = ite.CODEMP and est.CODPROD = ite.CODPROD
+                                     and est.CODLOCAL = ite.CODLOCALORIG
+                                     and est.CONTROLE = ite.CONTROLE and est.CODPARC = 0
+                     where ite.NUNOTA = ${sqlInt(nunota)} and ite.QTDNEG > 0) a
+           on a.nunota = c.NUNOTA and a.faturar > 0
+        where c.NUNOTA = ${sqlInt(nunota)}`,
+    );
+  }
+
   async findPedidoByNunota(nunota: number): Promise<Pedido | null> {
     return this.sankhya.queryFirst<Pedido>(
       `select c.NUNOTA as nunota, c.NUMNOTA as numnota,
