@@ -28,7 +28,14 @@ function dataBr(iso: string | null): string {
   return dia && mes && ano ? `${dia}/${mes}/${ano}` : iso;
 }
 
-export function ListaPedidos({ pedidos }: { pedidos: Pedido[] }) {
+export function ListaPedidos({
+  pedidos,
+  mostrarCliente,
+}: {
+  pedidos: Pedido[];
+  /** Vendedor vê pedidos de vários clientes: o nome entra na linha. */
+  mostrarCliente?: boolean;
+}) {
   return (
     <div className="overflow-x-auto rounded-card border border-line bg-card">
       <div
@@ -56,6 +63,11 @@ export function ListaPedidos({ pedidos }: { pedidos: Pedido[] }) {
             <span className="mt-0.5 block text-[11px] text-muted">
               {p.numnota ? `NF ${p.numnota}` : 'sem nota fiscal'}
             </span>
+            {mostrarCliente && p.nomeparc ? (
+              <span className="mt-0.5 block truncate text-[12px] font-semibold text-ink-2">
+                {p.nomeparc}
+              </span>
+            ) : null}
           </span>
 
           <span className="text-[13.5px] text-ink-2">{dataBr(p.dtneg)}</span>

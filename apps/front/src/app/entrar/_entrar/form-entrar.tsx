@@ -67,7 +67,9 @@ export function FormEntrar() {
           ? next
           : pendente !== '/busca'
             ? pendente
-            : '/';
+            : vendedor
+              ? '/vendedor'
+              : '/';
       router.push(destino);
     } catch (err) {
       const { message, fields: mapa, status } = deApi(err);

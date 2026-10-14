@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { ArrowClockwise } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
@@ -13,6 +14,7 @@ import type {
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
+import { ehVendedor } from '@/features/auth/vendedor';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
@@ -43,6 +45,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const filial =
     sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial ?? null;
   const codparc = sessao.customer?.codparc ?? null;
+  // Vendedor envia pelo cliente em atendimento, com a TOP de vendedor.
+  const vendedor = ehVendedor(sessao);
 
   const carregarNegociacoes = useCallback(async () => {
     setErroNegociacoes(null);
@@ -141,7 +145,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   async function enviar() {
     if (!codparc) {
-      setErro('Sua sessão não tem cliente vinculado. Entre de novo.');
+      setErro(
+        vendedor
+          ? 'Escolha o cliente antes de enviar o pedido.'
+          : 'Sua sessão não tem cliente vinculado. Entre de novo.',
+      );
       return;
     }
     if (!codtipvenda) {
@@ -187,7 +195,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           body: {
             uuid: cart.uuid,
             revisao,
-            origem: 'empresa',
+            origem: vendedor ? 'vendedor' : 'empresa',
             codparc,
             codvend: sessao.codvend,
             codemp: sessao.empresa.codemp,
@@ -273,6 +281,22 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           <ArrowClockwise size={18} weight="bold" />
         </button>
       </header>
+
+      {vendedor ? (
+        <p className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-accent-soft px-4 py-3 text-[13.5px] text-ink-2">
+          {sessao.customer ? (
+            <span>
+              Pedido para <strong className="text-ink">{sessao.customer.nomeparc}</strong>{' '}
+              <span className="font-mono text-muted">#{sessao.customer.codparc}</span>
+            </span>
+          ) : (
+            <strong className="text-ink">Nenhum cliente em atendimento.</strong>
+          )}
+          <Link href="/vendedor/clientes" className="font-bold text-accent">
+            {sessao.customer ? 'Trocar cliente' : 'Escolher cliente'}
+          </Link>
+        </p>
+      ) : null}
 
       <div className="mb-6">
         <StepperCheckout

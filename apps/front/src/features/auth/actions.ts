@@ -7,9 +7,15 @@ import { ApiRequestError } from '@/lib/api/unwrap';
 import {
   COOKIE_SESSAO,
   cookieOptions,
+  parseSessionCookie,
   serializeSession,
 } from '@/lib/api/session-cookie';
-import type { LoginApiResponse, LoginResult } from '@/lib/api/types';
+import type {
+  ClienteSessao,
+  LoginApiResponse,
+  LoginResult,
+} from '@/lib/api/types';
+import { ehVendedor } from './vendedor';
 
 /**
  * Login B2B. O token fica só no cookie httpOnly — a resposta para o
@@ -51,5 +57,51 @@ export async function login(cgcCpf: string, password: string): Promise<LoginResu
 export async function logout(): Promise<void> {
   const store = await cookies();
   store.delete(COOKIE_SESSAO);
+  revalidatePath('/', 'layout');
+}
+
+/**
+ * Vendedor passa a atender um cliente.
+ *
+ * O cliente vai para `usuario.customer` do próprio cookie: assim preço,
+ * frete, carrinho e pedidos usam o parceiro dele exatamente como se a empresa
+ * tivesse entrado — sem um segundo caminho em cada tela.
+ */
+export async function atenderCliente(
+  codparc: number,
+): Promise<{ ok: true } | { ok: false; motivo: string }> {
+  const store = await cookies();
+  const atual = parseSessionCookie(store.get(COOKIE_SESSAO)?.value);
+  if (!atual || !ehVendedor(atual.usuario)) {
+    return { ok: false, motivo: 'Só o vendedor escolhe cliente.' };
+  }
+
+  let cliente: ClienteSessao;
+  try {
+    cliente = await apiServer<ClienteSessao>(`/customers/${codparc}`);
+  } catch (err) {
+    if (err instanceof ApiRequestError) return { ok: false, motivo: err.message };
+    throw err;
+  }
+
+  store.set(
+    COOKIE_SESSAO,
+    serializeSession({ ...atual, usuario: { ...atual.usuario, customer: cliente } }),
+    cookieOptions(),
+  );
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+export async function pararAtendimento(): Promise<void> {
+  const store = await cookies();
+  const atual = parseSessionCookie(store.get(COOKIE_SESSAO)?.value);
+  if (!atual || !ehVendedor(atual.usuario)) return;
+
+  store.set(
+    COOKIE_SESSAO,
+    serializeSession({ ...atual, usuario: { ...atual.usuario, customer: null } }),
+    cookieOptions(),
+  );
   revalidatePath('/', 'layout');
 }

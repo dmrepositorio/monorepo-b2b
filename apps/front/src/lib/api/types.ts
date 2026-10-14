@@ -261,3 +261,63 @@ export type Aplicacao = {
   anoInicial: number | null;
   anoFinal: number | null;
 };
+
+/** Cliente no detalhe: o endereço vem com os nomes, não só as chaves. */
+export type ClienteDetalhe = ClienteSessao & {
+  endereco?: EnderecoSessao & {
+    logradouro?: string | null;
+    bairro?: string | null;
+    cidade?: string | null;
+    uf?: string | null;
+  };
+};
+
+export type EnderecoCep = {
+  cep: string;
+  logradouro: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+/** Agenda do vendedor. `codparc` nulo é prospect sem cadastro. */
+export type Visita = {
+  id: number;
+  seller_id: number;
+  codparc: number | null;
+  customer_name: string;
+  phone: string | null;
+  scheduled_at: string;
+  status: 'scheduled' | 'done' | 'canceled';
+  notes: string | null;
+};
+
+export type MetaVendedor = {
+  tem_meta: boolean;
+  meta_mes: number | null;
+  realizado_mes: number | null;
+  percentual?: number | null;
+  falta?: number | null;
+  meta_dia?: number;
+  venda_dia?: number;
+  dias_restantes?: number;
+  venda_mes?: number;
+  pedidos_faturar?: number;
+  devolucao_mes?: number;
+  datamov?: string | null;
+  atualizado_em?: string | null;
+};
+
+export type PendenciaVendedor = {
+  title: string;
+  subtitle: string;
+  codparc?: number;
+  visit_id?: number;
+};
+
+export type ResumoVendedor = {
+  visitas_agendadas: number;
+  meta: MetaVendedor;
+  checkups_pendentes: PendenciaVendedor[];
+  followups_pendentes: PendenciaVendedor[];
+};

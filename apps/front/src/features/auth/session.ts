@@ -4,6 +4,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { COOKIE_SESSAO, parseSessionCookie } from '@/lib/api/session-cookie';
 import type { UsuarioSessao } from '@/lib/api/types';
+import { ehVendedor } from './vendedor';
 
 /**
  * Lê o cookie no servidor. É esta leitura que decide se preço e busca
@@ -23,5 +24,12 @@ export async function getToken(): Promise<string | null> {
 export async function requireSession(): Promise<UsuarioSessao> {
   const sessao = await getSession();
   if (!sessao) redirect('/entrar');
+  return sessao;
+}
+
+/** Área do vendedor. Empresa logada volta para a loja. */
+export async function requireVendedor(): Promise<UsuarioSessao> {
+  const sessao = await requireSession();
+  if (!ehVendedor(sessao)) redirect('/');
   return sessao;
 }
