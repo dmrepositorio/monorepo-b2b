@@ -42,7 +42,7 @@ export default async function ClienteDetalhePage({ params }: Props) {
                   Editar
                 </Link>
               ) : null}
-              <BotaoAtender codparc={c.codparc} destino="/busca">
+              <BotaoAtender codparc={c.codparc} destino="/vendedor/pdv">
                 {atendendo ? 'Continuar pedido' : 'Novo pedido'}
               </BotaoAtender>
             </div>

@@ -16,7 +16,7 @@ export function BarraPedido() {
   const { count, subtotal, hydrated } = useCart();
   const pathname = usePathname();
 
-  if (!logado || !hydrated || count === 0 || pathname.startsWith('/carrinho')) {
+  if (!logado || !hydrated || count === 0 || pathname.startsWith('/carrinho') || pathname.startsWith('/vendedor/pdv')) {
     return null;
   }
 
@@ -38,7 +38,7 @@ export function BarraPedido() {
             ) : null}
           </div>
           <Link
-            href="/carrinho"
+            href={cliente !== null && sessao?.perfil?.perfil_valor === 'V' ? '/vendedor/pdv' : '/carrinho'}
             className="inline-flex h-control-sm shrink-0 items-center gap-2 rounded-control bg-accent px-4 text-[13px] font-extrabold text-white shadow-accent-sm hover:brightness-95"
           >
             Ir para o pedido <ArrowRight size={15} weight="bold" />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { CheckCircle } from '@phosphor-icons/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -11,9 +11,12 @@ import { Price } from '@/components/ui/Price';
 export function ConfirmacaoPedido({
   pedido,
   pix,
+  acoes,
 }: {
   pedido: Pedido;
   pix: CobrancaPix | null;
+  /** Troca os botões do rodapé (o PDV do vendedor tem "Novo pedido"). */
+  acoes?: ReactNode;
 }) {
   return (
     <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-10 text-center shadow-card">
@@ -47,6 +50,8 @@ export function ConfirmacaoPedido({
       ) : null}
 
       <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+        {acoes ?? (
+        <>
         <Link
           href={`/pedidos/${pedido.nunota}`}
           className="inline-flex h-control items-center rounded-control bg-accent px-5 text-[14px] font-extrabold text-white shadow-accent-sm hover:bg-accent-hover"
@@ -59,6 +64,8 @@ export function ConfirmacaoPedido({
         >
           Continuar comprando
         </Link>
+        </>
+        )}
       </div>
     </section>
   );

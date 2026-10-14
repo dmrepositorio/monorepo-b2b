@@ -158,7 +158,7 @@ export default async function ClientesPage({
                   {c.telefone ? ` · ${c.telefone}` : ''}
                 </span>
               </Link>
-              <BotaoAtender codparc={c.codparc} destino="/busca" />
+              <BotaoAtender codparc={c.codparc} destino="/vendedor/pdv" />
             </li>
           ))}
         </ul>

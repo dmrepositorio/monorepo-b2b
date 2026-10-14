@@ -10,6 +10,9 @@ export default async function VendedorLayout({ children }: { children: ReactNode
 
   const abas: Aba[] = [
     { href: '/vendedor', label: 'Início' },
+    ...(pode(sessao, 'pedidos.criar')
+      ? [{ href: '/vendedor/pdv', label: 'Novo pedido' }]
+      : []),
     ...(pode(sessao, 'clientes.ver')
       ? [{ href: '/vendedor/clientes', label: 'Clientes' }]
       : []),

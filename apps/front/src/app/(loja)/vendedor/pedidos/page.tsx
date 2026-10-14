@@ -70,7 +70,7 @@ export default async function PedidosVendedorPage({
       <CabecalhoVendedor
         titulo="Pedidos"
         acao={
-          <Link href={sessao.customer ? '/busca' : '/vendedor/clientes'} className={botaoPrimario}>
+          <Link href="/vendedor/pdv" className={botaoPrimario}>
             Novo pedido
           </Link>
         }

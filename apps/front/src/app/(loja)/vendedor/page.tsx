@@ -51,7 +51,7 @@ export default async function PainelVendedorPage() {
 
       <h2 className="mb-3 text-[15px] font-extrabold text-ink">Atalhos</h2>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 loja:grid-cols-5">
-        <Atalho href="/vendedor/clientes" icone={<ShoppingCartSimple size={22} />}>
+        <Atalho href="/vendedor/pdv" icone={<ShoppingCartSimple size={22} />}>
           Novo pedido
         </Atalho>
         <Atalho href="/vendedor/clientes" icone={<Users size={22} />}>

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Storefront, X } from '@phosphor-icons/react';
 import { atenderCliente, pararAtendimento } from '@/features/auth/actions';
 import { useSession } from '@/features/auth/session-provider';
@@ -19,7 +19,11 @@ export function FaixaAtendimento() {
   const router = useRouter();
   const [pendente, iniciar] = useTransition();
   const cart = useCart();
+  const pathname = usePathname();
   const cliente = sessao?.customer;
+
+  // O PDV tem o próprio campo de cliente.
+  if (pathname.startsWith('/vendedor/pdv')) return null;
 
   if (!cliente) {
     return (
@@ -28,7 +32,7 @@ export function FaixaAtendimento() {
           <strong className="text-ink">Nenhum cliente em atendimento.</strong> Escolha um
           cliente para ver o preço dele e montar o pedido.
         </span>
-        <Link href="/vendedor/clientes" className={botaoPrimario}>
+        <Link href="/vendedor/pdv" className={botaoPrimario}>
           Escolher cliente
         </Link>
       </div>

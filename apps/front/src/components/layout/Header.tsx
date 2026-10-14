@@ -21,6 +21,7 @@ const NAV = [
 /** Vendedor logado: o menu do app (sem check-in), mais o catálogo. */
 const NAV_VENDEDOR = [
   { href: '/vendedor', label: 'Início', privado: true },
+  { href: '/vendedor/pdv', label: 'Novo pedido', privado: true },
   { href: '/vendedor/clientes', label: 'Clientes', privado: true },
   { href: '/busca', label: 'Catálogo', privado: false },
   { href: '/vendedor/pedidos', label: 'Pedidos', privado: true },
@@ -35,6 +36,7 @@ const CONTA_EMPRESA = [
 
 const CONTA_VENDEDOR = [
   { href: '/vendedor', label: 'Área do vendedor' },
+  { href: '/vendedor/pdv', label: 'Novo pedido' },
   { href: '/vendedor/clientes', label: 'Clientes' },
   { href: '/vendedor/pedidos', label: 'Pedidos' },
   { href: '/carrinho', label: 'Carrinho' },
@@ -122,11 +124,12 @@ export function Header() {
 
         <div className="ml-auto flex items-center gap-2">
           <Link
-            href={logado ? '/carrinho' : paraLogin('/carrinho')}
+            // Vendedor monta o pedido no PDV, não no carrinho da loja.
+            href={vendedor ? '/vendedor/pdv' : logado ? '/carrinho' : paraLogin('/carrinho')}
             className="relative flex h-10 items-center justify-center rounded-[12px] bg-accent px-3 text-[13px] font-bold text-white shadow-accent-sm transition hover:brightness-[.94] loja:gap-2 loja:px-4"
           >
             <ShoppingCartSimple size={18} />
-            <span className="hidden loja:inline">Carrinho</span>
+            <span className="hidden loja:inline">{vendedor ? 'Pedido' : 'Carrinho'}</span>
             {logado && hydrated && count > 0 ? (
               <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-pill bg-ink px-1 text-[11px] loja:static loja:ml-1 loja:bg-white/[.24]">
                 {count}
