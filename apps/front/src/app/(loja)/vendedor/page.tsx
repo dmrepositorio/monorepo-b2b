@@ -147,34 +147,34 @@ export default async function PainelVendedorPage() {
 }
 
 function ResumoMeta({ meta }: { meta: MetaVendedor | undefined }) {
-  if (!meta?.tem_meta || !meta.meta_mes) {
-    return (
-      <Cartao titulo="Meta do mês">
-        <p className="text-[13.5px] text-muted">Sem meta cadastrada para este mês.</p>
-      </Cartao>
-    );
-  }
+  // Sem meta cadastrada o realizado ainda vale: venda + a faturar - devolução.
+  const temMeta = !!meta?.tem_meta && !!meta.meta_mes;
+  const realizado =
+    meta?.realizado_mes ??
+    (meta?.venda_mes ?? 0) + (meta?.pedidos_faturar ?? 0) - (meta?.devolucao_mes ?? 0);
+  const pct = temMeta ? Math.min(Math.max(meta?.percentual ?? 0, 0), 100) : 0;
 
-  const pct = Math.min(Math.max(meta.percentual ?? 0, 0), 100);
   return (
     <Cartao titulo="Meta do mês">
       <p className="text-[13px] text-muted">Realizado</p>
       <p className="text-[28px] font-extrabold tracking-[-.01em] text-ink">
-        {formatBRL(meta.realizado_mes ?? 0)}
+        {formatBRL(realizado)}
         <span className="ml-2 text-[14px] font-semibold text-muted">
-          de {formatBRL(meta.meta_mes)}
+          {temMeta ? `de ${formatBRL(meta!.meta_mes!)}` : 'sem meta cadastrada'}
         </span>
       </p>
       <div className="mt-3 h-2.5 overflow-hidden rounded-pill bg-warm-2">
         <div className="h-full rounded-pill bg-accent" style={{ width: `${pct}%` }} />
       </div>
-      <div className="mt-2 flex justify-between text-[12.5px] text-muted">
-        <span>{meta.percentual ?? 0}% da meta</span>
-        <span>
-          Falta <strong className="text-ink">{formatBRL(meta.falta ?? 0)}</strong>
-        </span>
-      </div>
-      <p className="mt-2 text-[12px] text-muted">{atualizado(meta)}</p>
+      {temMeta ? (
+        <div className="mt-2 flex justify-between text-[12.5px] text-muted">
+          <span>{meta?.percentual ?? 0}% da meta</span>
+          <span>
+            Falta <strong className="text-ink">{formatBRL(meta?.falta ?? 0)}</strong>
+          </span>
+        </div>
+      ) : null}
+      {meta ? <p className="mt-2 text-[12px] text-muted">{atualizado(meta)}</p> : null}
     </Cartao>
   );
 }

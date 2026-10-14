@@ -56,20 +56,22 @@ export function FormEntrar() {
           return;
         }
       }
+      // Vendedor vai para o painel dele, como no app. Só um `next` que não
+      // seja a home (ex.: link de pedido) tem precedência.
+      const next = params.get('next');
+      const nextValido = next?.startsWith('/') && !next.startsWith('//') ? next : null;
+      if (vendedor) {
+        // Navegação completa: o login do vendedor passa pelo proxy (não por
+        // server action), e o router do client manteria o layout deslogado.
+        window.location.assign(nextValido && nextValido !== '/' ? nextValido : '/vendedor');
+        return;
+      }
       router.refresh();
       // Volta para onde a pessoa estava quando pedimos o login. Só caminho
       // interno: `next` vem da URL, e aceitar destino absoluto abriria
       // redirecionamento para fora do site.
-      const next = params.get('next');
       const pendente = useBuscaStore.getState().href();
-      const destino =
-        next?.startsWith('/') && !next.startsWith('//')
-          ? next
-          : pendente !== '/busca'
-            ? pendente
-            : vendedor
-              ? '/vendedor'
-              : '/';
+      const destino = nextValido ?? (pendente !== '/busca' ? pendente : '/');
       router.push(destino);
     } catch (err) {
       const { message, fields: mapa, status } = deApi(err);
