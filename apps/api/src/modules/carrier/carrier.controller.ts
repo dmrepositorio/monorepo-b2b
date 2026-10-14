@@ -65,7 +65,19 @@ export class CarrierController {
       query.total ?? 0,
     );
 
-    return linhas.map((l) => ({
+    // A view repete a transportadora que tem mais de um tipo de frete
+    // (ex.: SOCIAL EXPRESSO como Social e como terceirizada). Vem ordenada
+    // por prioridade, então fica a primeira de cada CODPARC — repetida, a
+    // tela não sabe qual das duas o vendedor escolheu.
+    const vistos = new Set<number>();
+    const unicas = linhas.filter((l) => {
+      const codparc = Number(l.codparc);
+      if (vistos.has(codparc)) return false;
+      vistos.add(codparc);
+      return true;
+    });
+
+    return unicas.map((l) => ({
       codparc: Number(l.codparc),
       nome: l.nome?.trim() ?? '',
       descricao: l.descricao?.trim() || null,
