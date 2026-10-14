@@ -20,7 +20,7 @@ export type QtyStepperProps = {
   disabled?: boolean;
   /** 0 = fora do carrinho. Menos no mínimo zera. */
   allowZero?: boolean;
-  /** Deixa digitar a quantidade; vale ao sair do campo ou no Enter. */
+  /** Deixa digitar a quantidade (vale no Enter ou ao sair) e usar ↑/↓. */
   editavel?: boolean;
   className?: string;
 };
@@ -112,6 +112,17 @@ export function QtyStepper({
           onFocus={(e) => e.target.select()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
+            // ↑ e ↓ andam um passo, como o + e o −.
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              onChange(proximoValidoAcima(value, agrupamentoMinimo));
+            }
+            if (e.key === 'ArrowDown' && podeMenos) {
+              e.preventDefault();
+              onChange(
+                proximoValidoAbaixo(value, agrupamentoMinimo, allowZero),
+              );
+            }
           }}
           className={cn(
             'w-[44px] px-1 text-center font-bold tabular-nums text-ink outline-none focus:bg-warm-1',

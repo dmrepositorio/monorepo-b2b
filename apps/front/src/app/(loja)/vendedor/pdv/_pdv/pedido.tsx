@@ -203,6 +203,7 @@ export function PedidoPdv({
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <QtyStepper
                   size="row"
+                  editavel
                   value={i.quantidade}
                   agrupamentoMinimo={i.agrupamento_minimo}
                   onChange={(q) => cart.setQty(i.codprod, q)}
