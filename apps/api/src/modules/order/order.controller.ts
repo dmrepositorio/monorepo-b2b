@@ -114,7 +114,7 @@ export class OrderController {
   // e o vendedor reenviava — duplicando o pedido.
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Sobe o rascunho para o ERP (CACSP): TOP 1002 do vendedor, 1000 do cliente.',
+    summary: 'Sobe o rascunho para o ERP (CACSP): TOP 1008 do vendedor, 1000 do cliente (CNPJ).',
   })
   async create(@Body() body: CreateOrderDto, @UsuarioLogado() usuario: Sessao) {
     // Conta de cliente compra só como ela mesma, e sempre como venda passiva —
@@ -174,7 +174,7 @@ export class OrderController {
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Post(':nunota/pix')
   @ApiOperation({
-    summary: 'Gera (ou devolve a vigente) a cobrança Pix do pedido. Chamar antes de confirmar.',
+    summary: 'Gera (ou devolve a vigente) a cobrança Pix. Na TOP 1008 só sai após confirmar: antes disso devolve situacao aguardando_confirmacao.',
   })
   async gerarPix(@Param('nunota', ParseIntPipe) nunota: number) {
     return this.orderService.gerarPix(nunota);
