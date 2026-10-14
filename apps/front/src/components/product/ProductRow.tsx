@@ -8,7 +8,7 @@ import type { Produto } from '@/lib/api/types';
 import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
 import { useCart } from '@/features/cart/cart-provider';
 import { Price } from '@/components/ui/Price';
-import { QtyStepper } from '@/components/ui/QtyStepper';
+import { AdicionarAoPedido } from './AdicionarAoPedido';
 import { ProductImage } from './ProductImage';
 import { SimilaresStrip } from './Similares';
 
@@ -18,7 +18,7 @@ export type ProductRowProps = {
 };
 
 export function ProductRow({ produto, className }: ProductRowProps) {
-  const { definir, logado } = useAdicionarAoCarrinho();
+  const { logado } = useAdicionarAoCarrinho();
   const { qtyOf } = useCart();
   const [abertos, setAbertos] = useState(false);
   const qty = qtyOf(produto.codprod);
@@ -53,13 +53,7 @@ export function ProductRow({ produto, className }: ProductRowProps) {
             <span className="rounded-[6px] bg-warm-2 px-2 py-1 text-[11px] font-bold">
               0%
             </span>
-            <QtyStepper
-              size="row"
-              allowZero
-              value={qty}
-              agrupamentoMinimo={produto.agrupamento_minimo}
-              onChange={(q) => definir(produto, q)}
-            />
+            <AdicionarAoPedido produto={produto} />
           </div>
           {logado ? (
             <div className="mt-2 flex items-baseline justify-between gap-3">

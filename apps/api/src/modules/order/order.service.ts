@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  FiltroPedidos,
   Pedido,
   PedidoItem,
   PixCobranca,
@@ -67,6 +68,14 @@ const STATUS: Record<string, string> = {
   A: 'Aberto',
   L: 'Liberado',
   P: 'Pendente',
+};
+
+/// CIF_FOB do cabeçalho: quem paga o frete.
+const CIF_FOB: Record<string, string> = {
+  C: 'CIF (a Social paga)',
+  F: 'FOB (o cliente paga)',
+  S: 'Sem frete',
+  R: 'Retira',
 };
 
 @Injectable()
@@ -623,13 +632,13 @@ export class OrderService {
     return `${dia}/${mes}/${agora.getFullYear()}`;
   }
 
-  async findBySeller(codvend: number, limit?: number) {
-    const pedidos = await this.repo.findPedidosBySeller(codvend, limit);
+  async findBySeller(codvend: number, limit?: number, filtro?: FiltroPedidos) {
+    const pedidos = await this.repo.findPedidosBySeller(codvend, limit, filtro);
     return pedidos.map((p) => this.format(p));
   }
 
-  async findByCustomer(codparc: number, limit?: number) {
-    const pedidos = await this.repo.findPedidosByCustomer(codparc, limit);
+  async findByCustomer(codparc: number, limit?: number, filtro?: FiltroPedidos) {
+    const pedidos = await this.repo.findPedidosByCustomer(codparc, limit, filtro);
     return pedidos.map((p) => this.format(p));
   }
 
@@ -651,6 +660,7 @@ export class OrderService {
 
     return {
       ...this.format(pedido),
+      ...this.formatCabecalho(pedido),
       itens: itens.map((i) => this.formatItem(i)),
     };
   }
@@ -663,6 +673,7 @@ export class OrderService {
       dtneg: pedido.dtneg,
       codparc: pedido.codparc,
       nomeparc: pedido.nomeparc,
+      cgc_cpf: pedido.cgc_cpf ?? null,
       valor: Number(pedido.vlrnota ?? 0),
       status: pedido.statusnota,
       status_desc: STATUS[pedido.statusnota ?? ''] ?? pedido.statusnota,
@@ -678,6 +689,33 @@ export class OrderService {
         pedido.qtd_itens === undefined || pedido.qtd_itens === null
           ? null
           : Number(pedido.qtd_itens),
+    };
+  }
+
+  /** Frete, pagamento e transportadora: só o detalhe consulta. */
+  private formatCabecalho(pedido: Pedido) {
+    const parceiro = (codparc?: number | null, nome?: string | null) =>
+      Number(codparc) > 0
+        ? { codparc: Number(codparc), nome: nome?.trim() ?? null }
+        : null;
+
+    return {
+      frete: {
+        valor: Number(pedido.vlrfrete ?? 0),
+        cif_fob: pedido.cif_fob ?? null,
+        cif_fob_desc: CIF_FOB[pedido.cif_fob ?? ''] ?? null,
+        tipfrete: pedido.tipfrete ?? null,
+      },
+      pagamento: pedido.codtipvenda
+        ? {
+            codtipvenda: Number(pedido.codtipvenda),
+            descricao: pedido.descrtipvenda?.trim() ?? null,
+          }
+        : null,
+      transportadora: parceiro(pedido.codparctransp, pedido.nometransp),
+      redespacho: parceiro(pedido.codparcredespacho, pedido.nomeredespacho),
+      desconto: Number(pedido.vlrdesctot ?? 0),
+      observacao: pedido.observacao?.trim() || null,
     };
   }
 

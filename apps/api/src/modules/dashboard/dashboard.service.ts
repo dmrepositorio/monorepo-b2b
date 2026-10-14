@@ -113,14 +113,17 @@ export class DashboardService {
     return `Última visita há ${dias} dias`;
   }
 
+  /**
+   * A visita é gravada em UTC e o servidor roda em UTC: sem fuso explícito,
+   * a das 17h aparecia como 20h e o "hoje" virava às 21h de Brasília.
+   */
   private rotuloVisita(quando: Date) {
-    const agora = new Date();
-    const hoje = this.inicioDoDia(agora);
-    const dia = this.inicioDoDia(quando);
-    const diff = Math.round((dia.getTime() - hoje.getTime()) / 86_400_000);
+    const dia = (d: Date) => Date.parse(d.toLocaleDateString('sv-SE', { timeZone: FUSO }));
+    const diff = Math.round((dia(quando) - dia(new Date())) / 86_400_000);
     const hora = quando.toLocaleTimeString('pt-BR', {
       hour: '2-digit',
       minute: '2-digit',
+      timeZone: FUSO,
     });
 
     if (diff < 0) {
@@ -130,7 +133,7 @@ export class DashboardService {
     }
     if (diff === 0) return `Hoje · ${hora}`;
     if (diff === 1) return `Amanhã · ${hora}`;
-    return `${quando.toLocaleDateString('pt-BR')} · ${hora}`;
+    return `${quando.toLocaleDateString('pt-BR', { timeZone: FUSO })} · ${hora}`;
   }
 
   private parseDataErp(bruto: string | null): Date | null {
@@ -175,7 +178,7 @@ export class DashboardService {
       realizado_mes: round(realizado),
       percentual: meta > 0 ? round((realizado / meta) * 100) : null,
       falta: meta > 0 ? round(Math.max(meta - realizado, 0)) : null,
-      meta_dia: Number(linha.meta_dia ?? 0),
+      meta_dia: round(Number(linha.meta_dia ?? 0)),
       venda_dia: Number(linha.venda_dia ?? 0),
       dias_restantes: Number(linha.dias_restantes ?? 0),
       venda_mes: round(Number(linha.venda_mes ?? 0)),
@@ -183,9 +186,16 @@ export class DashboardService {
       devolucao_mes: round(Number(linha.devolucao_mes ?? 0)),
       datamov: linha.datamov,
       atualizado_em: linha.dt_atualizacao,
+      pedidos_hoje: Number(linha.pedidos_hoje ?? 0),
+      pedidos_hoje_valor: round(Number(linha.pedidos_hoje_valor ?? 0)),
+      pedidos_mes: Number(linha.pedidos_mes ?? 0),
+      pedidos_mes_valor: round(Number(linha.pedidos_mes_valor ?? 0)),
     };
   }
 }
+
+/** Fuso da Social: as visitas são marcadas no horário de Brasília. */
+const FUSO = 'America/Sao_Paulo';
 
 function round(valor: number) {
   return Math.round(valor * 100) / 100;

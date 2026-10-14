@@ -80,6 +80,15 @@ export class CreateCustomerDto {
   complement?: string;
 
   @ApiPropertyOptional({
+    maxLength: 200,
+    description: 'Ponto de referência da entrega. Vai para o OBSERVACOES do parceiro.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reference?: string;
+
+  @ApiPropertyOptional({
     maxLength: 16,
     description:
       'Inscrição estadual. Vazio vira ISENTO, que é como o ERP registra ' +
@@ -147,4 +156,13 @@ export class UpdateCustomerDto {
   @IsString()
   @MaxLength(70)
   complement?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description: 'Ponto de referência da entrega. Vai para o OBSERVACOES do parceiro.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reference?: string;
 }

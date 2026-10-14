@@ -7,6 +7,7 @@ import { List, ShoppingCartSimple, User, X } from '@phosphor-icons/react';
 import { logout } from '@/features/auth/actions';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
+import { ehVendedor } from '@/features/auth/vendedor';
 
 const LOGO_PADRAO = '/logo-social.png';
 
@@ -16,6 +17,31 @@ const NAV = [
   { href: '/pedidos', label: 'Pedidos', privado: true },
   { href: '/garantia', label: 'Trocas', privado: false },
 ] as const;
+
+/** Vendedor logado: o menu do app (sem check-in), mais o catálogo. */
+const NAV_VENDEDOR = [
+  { href: '/vendedor', label: 'Início', privado: true },
+  { href: '/vendedor/pdv', label: 'Novo pedido', privado: true },
+  { href: '/vendedor/clientes', label: 'Clientes', privado: true },
+  { href: '/busca', label: 'Catálogo', privado: false },
+  { href: '/vendedor/pedidos', label: 'Pedidos', privado: true },
+] as const;
+
+const CONTA_EMPRESA = [
+  { href: '/pedidos', label: 'Pedidos' },
+  { href: '/carrinho', label: 'Carrinho' },
+  { href: '/campanhas', label: 'Ofertas' },
+  { href: '/garantia', label: 'Trocas' },
+];
+
+const CONTA_VENDEDOR = [
+  { href: '/vendedor', label: 'Área do vendedor' },
+  { href: '/vendedor/pdv', label: 'Novo pedido' },
+  { href: '/vendedor/clientes', label: 'Clientes' },
+  { href: '/vendedor/pedidos', label: 'Pedidos' },
+  { href: '/carrinho', label: 'Carrinho' },
+  { href: '/vendedor/perfil', label: 'Meu perfil' },
+];
 
 function paraLogin(destino: string) {
   return `/entrar?next=${encodeURIComponent(destino)}`;
@@ -29,7 +55,12 @@ export function Header() {
   const [aberto, setAberto] = useState(false);
   const [menuConta, setMenuConta] = useState(false);
   const contaRef = useRef<HTMLDivElement>(null);
-  const nome = sessao?.customer?.nomeparc || sessao?.nomeusu;
+  const vendedor = ehVendedor(sessao);
+  const nav = vendedor ? NAV_VENDEDOR : NAV;
+  // Vendedor: o customer é o cliente em atendimento, não quem está logado.
+  const nome = vendedor
+    ? sessao?.nomeusucplt || sessao?.nomeusu
+    : sessao?.customer?.nomeparc || sessao?.nomeusu;
 
   useEffect(() => {
     setAberto(false);
@@ -80,7 +111,7 @@ export function Header() {
           id="nav-loja"
           className="hidden flex-1 items-center justify-center gap-1 loja:flex"
         >
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <Link
               key={item.href}
               href={item.privado && !logado ? paraLogin(item.href) : item.href}
@@ -93,11 +124,12 @@ export function Header() {
 
         <div className="ml-auto flex items-center gap-2">
           <Link
-            href={logado ? '/carrinho' : paraLogin('/carrinho')}
+            // Vendedor monta o pedido no PDV, não no carrinho da loja.
+            href={vendedor ? '/vendedor/pdv' : logado ? '/carrinho' : paraLogin('/carrinho')}
             className="relative flex h-10 items-center justify-center rounded-[12px] bg-accent px-3 text-[13px] font-bold text-white shadow-accent-sm transition hover:brightness-[.94] loja:gap-2 loja:px-4"
           >
             <ShoppingCartSimple size={18} />
-            <span className="hidden loja:inline">Carrinho</span>
+            <span className="hidden loja:inline">{vendedor ? 'Pedido' : 'Carrinho'}</span>
             {logado && hydrated && count > 0 ? (
               <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-pill bg-ink px-1 text-[11px] loja:static loja:ml-1 loja:bg-white/[.24]">
                 {count}
@@ -126,12 +158,7 @@ export function Header() {
                   <p className="truncate px-3 py-2 text-[13px] font-extrabold text-ink">
                     {nome ?? 'Minha conta'}
                   </p>
-                  {[
-                    { href: '/pedidos', label: 'Pedidos' },
-                    { href: '/carrinho', label: 'Carrinho' },
-                    { href: '/campanhas', label: 'Ofertas' },
-                    { href: '/garantia', label: 'Trocas' },
-                  ].map((item) => (
+                  {(vendedor ? CONTA_VENDEDOR : CONTA_EMPRESA).map((item) => (
                     <Link
                       key={item.href}
                       href={item.href}
@@ -168,7 +195,7 @@ export function Header() {
 
       {aberto ? (
         <nav className="absolute inset-x-0 top-full z-50 border-b border-t border-line bg-card px-4 py-2 shadow-card loja:hidden">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <Link
               key={item.href}
               href={item.privado && !logado ? paraLogin(item.href) : item.href}

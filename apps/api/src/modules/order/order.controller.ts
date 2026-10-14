@@ -14,7 +14,15 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { OrderService } from './order.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
@@ -51,6 +59,19 @@ class ListOrdersDto {
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   rascunho?: boolean;
+
+  /** Número do pedido/nota, CNPJ/CPF ou nome do cliente. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  busca?: string;
+
+  /** Página de `limit` pedidos, a partir de 1. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  pagina?: number;
 }
 
 @ApiTags('orders')
@@ -77,11 +98,13 @@ export class OrderController {
       );
     }
 
+    const filtro = { busca: query.busca, pagina: query.pagina };
+
     if (query.customer_id) {
-      return this.orderService.findByCustomer(query.customer_id, query.limit);
+      return this.orderService.findByCustomer(query.customer_id, query.limit, filtro);
     }
 
-    return this.orderService.findBySeller(query.seller_id!, query.limit);
+    return this.orderService.findBySeller(query.seller_id!, query.limit, filtro);
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)

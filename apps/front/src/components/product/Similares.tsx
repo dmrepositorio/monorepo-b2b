@@ -6,10 +6,9 @@ import { apiClient } from '@/lib/api/client';
 import type { Produto } from '@/lib/api/types';
 import { useSession } from '@/features/auth/session-provider';
 import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
-import { useCart } from '@/features/cart/cart-provider';
 import { ProductImage } from './ProductImage';
 import { Price } from '@/components/ui/Price';
-import { QtyStepper } from '@/components/ui/QtyStepper';
+import { AdicionarAoPedido } from './AdicionarAoPedido';
 
 export function SimilaresStrip({
   codprod,
@@ -73,9 +72,7 @@ export function SimilaresStrip({
 }
 
 function SimilarCard({ produto }: { produto: Produto }) {
-  const { definir, logado } = useAdicionarAoCarrinho();
-  const { qtyOf } = useCart();
-  const qty = qtyOf(produto.codprod);
+  const { logado } = useAdicionarAoCarrinho();
 
   return (
     <article className="w-[148px] shrink-0 rounded-[12px] border border-line bg-white p-2">
@@ -102,13 +99,7 @@ function SimilarCard({ produto }: { produto: Produto }) {
         )}
       </Link>
       <div className="mt-2">
-        <QtyStepper
-          size="row"
-          allowZero
-          value={qty}
-          agrupamentoMinimo={produto.agrupamento_minimo}
-          onChange={(q) => definir(produto, q)}
-        />
+        <AdicionarAoPedido produto={produto} empilhado />
       </div>
     </article>
   );

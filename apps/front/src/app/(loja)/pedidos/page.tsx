@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Package } from '@phosphor-icons/react/dist/ssr';
 import { redirect } from 'next/navigation';
 import { requireSession } from '@/features/auth/session';
+import { ehVendedor } from '@/features/auth/vendedor';
 import { apiServer } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import { formatBRL } from '@/lib/api/money';
@@ -28,6 +29,8 @@ export default async function PedidosPage({
   searchParams: Promise<{ rascunho?: string }>;
 }) {
   const sessao = await requireSession();
+  // Vendedor tem a lista dele, de todos os clientes.
+  if (ehVendedor(sessao)) redirect('/vendedor/pedidos');
   const codparc = sessao.customer?.codparc;
   const { rascunho } = await searchParams;
   const soRascunhos = rascunho === '1';

@@ -142,6 +142,20 @@ export type Pedido = {
   duplicado?: boolean;
   avisos?: string[];
   bloqueado?: boolean;
+  cgc_cpf?: string | null;
+  /** Só no detalhe: o cabeçalho completo do pedido no ERP. */
+  frete?: {
+    valor: number;
+    /** C a Social paga, F o cliente paga, S sem frete, R retira. */
+    cif_fob: string | null;
+    cif_fob_desc: string | null;
+    tipfrete: string | null;
+  };
+  pagamento?: { codtipvenda: number; descricao: string | null } | null;
+  transportadora?: { codparc: number; nome: string | null } | null;
+  redespacho?: { codparc: number; nome: string | null } | null;
+  desconto?: number;
+  observacao?: string | null;
 };
 
 export type Negociacao = {
@@ -260,4 +274,58 @@ export type Aplicacao = {
   turbo: boolean | null;
   anoInicial: number | null;
   anoFinal: number | null;
+};
+
+/** Cliente no detalhe: o endereço vem com os nomes, não só as chaves. */
+export type ClienteDetalhe = ClienteSessao & {
+  endereco?: EnderecoSessao & {
+    logradouro?: string | null;
+    bairro?: string | null;
+    cidade?: string | null;
+    uf?: string | null;
+    referencia?: string | null;
+  };
+};
+
+export type EnderecoCep = {
+  cep: string;
+  logradouro: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+export type MetaVendedor = {
+  tem_meta: boolean;
+  meta_mes: number | null;
+  realizado_mes: number | null;
+  percentual?: number | null;
+  falta?: number | null;
+  meta_dia?: number;
+  venda_dia?: number;
+  dias_restantes?: number;
+  venda_mes?: number;
+  pedidos_faturar?: number;
+  devolucao_mes?: number;
+  datamov?: string | null;
+  atualizado_em?: string | null;
+  /** Pedidos digitados em qualquer status (o ERP só conta o liberado). */
+  pedidos_hoje?: number;
+  pedidos_hoje_valor?: number;
+  pedidos_mes?: number;
+  pedidos_mes_valor?: number;
+};
+
+export type PendenciaVendedor = {
+  title: string;
+  subtitle: string;
+  codparc?: number;
+  visit_id?: number;
+};
+
+export type ResumoVendedor = {
+  visitas_agendadas: number;
+  meta: MetaVendedor;
+  checkups_pendentes: PendenciaVendedor[];
+  followups_pendentes: PendenciaVendedor[];
 };
