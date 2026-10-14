@@ -496,7 +496,7 @@ export class OrderService {
    * `CACSP.confirmarNota` não está no Swagger público.
    */
   async confirmar(nunota: number) {
-    await this.exigirRascunho(nunota);
+    const rascunho = await this.exigirRascunho(nunota);
 
     const itens = await this.repo.findItensByNunota(nunota);
 
@@ -505,6 +505,18 @@ export class OrderService {
       throw new BadRequestException(
         'O pedido não tem itens. Inclua ao menos um antes de enviar.',
       );
+    }
+
+    // Pedido de vendedor (1008) fica só incluído: quem confirma é o ERP.
+    // Enviar aqui é tirar a marca de rascunho. Sem confirmar, o botão do Pix
+    // da 1008 não gera a cobrança — ela sai pelo ERP após a confirmação.
+    if (Number(rascunho.codtipoper) === TOP.vendedor) {
+      await this.sankhya.saveRecord(
+        'CabecalhoNota',
+        { [MARCA_RASCUNHO]: '' },
+        { NUNOTA: nunota },
+      );
+      return { ...(await this.findByNunota(nunota)), pix: null };
     }
 
     // Negociação Pix: a ordem depende da TOP. Na 1002 o ERP recusa confirmar

@@ -1900,9 +1900,10 @@ export class SankhyaRepository {
          where c.CODVEND = a.codvend and c.TIPMOV = 'P' and c.DTNEG >= ${desde})`;
 
     // A fc_valped só conta a TOP 1002. O pedido do vendedor nasce na 1008
-    // (orçamento B2B) e ficaria fora do realizado até alguém convertê-lo;
-    // aqui entra o 1008 confirmado e ainda não convertido (sem TGFVAR),
-    // com a mesma janela e o mesmo valor líquido da função.
+    // (orçamento B2B), enviado sem confirmar, e ficaria fora do realizado até
+    // alguém convertê-lo; aqui entra o 1008 enviado (sem a marca de
+    // rascunho) e ainda não convertido (sem TGFVAR), com a mesma janela e o
+    // mesmo valor líquido da função.
     const orcamentosB2b = `(select nvl(sum(ite.VLRTOT - ite.VLRDESC - ite.VLRICMS
                  - nvl((select sum(din.VALOR) from TGFDIN din
                          where din.NUNOTA = ite.NUNOTA and din.SEQUENCIA = ite.SEQUENCIA
@@ -1911,8 +1912,9 @@ export class SankhyaRepository {
          join TGFITE ite on ite.NUNOTA = cab.NUNOTA
          join TSIEMP e on e.CODEMP = cab.CODEMP and nvl(e.AD_DESCANAVENDA, 'N') = 'N'
         where cab.CODVEND = ${cv} and cab.CODTIPOPER = 1008 and cab.TIPMOV = 'P'
-          and cab.STATUSNOTA = 'L' and cab.PENDENTE = 'S'
-          and cab.DTFATUR between trunc(sysdate) - 30 and trunc(sysdate) + 0.99999
+          and cab.STATUSNOTA in ('A', 'L') and cab.PENDENTE = 'S'
+          and nvl(cab.AD_OFFLINE, 'N') <> 'S'
+          and cab.DTNEG between trunc(sysdate) - 30 and trunc(sysdate) + 0.99999
           and not exists (select 1 from TGFVAR var where var.NUNOTAORIG = cab.NUNOTA))`;
 
     return this.sankhya.queryFirst<MetaVendedor>(
