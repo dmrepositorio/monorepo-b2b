@@ -122,10 +122,8 @@ export function PedidoPdv({
       });
       setUltimo({ revisao, cab });
 
-      // Negociação Pix: o ERP só confirma pedido com a cobrança gerada.
-      const cobranca = pagamento?.pix
-        ? await apiClient<CobrancaPix>(`/orders/${pedido.nunota}/pix`, { method: 'POST' })
-        : null;
+      // Pix: a API gera no confirmar, na ordem que a TOP exige (antes na
+      // 1002, depois na 1008), e devolve a cobrança junto.
       const enviado = await apiClient<Pedido>(`/orders/${pedido.nunota}/confirmar`, { method: 'POST' });
 
       onEnviado({
@@ -134,7 +132,7 @@ export function PedidoPdv({
           avisos: enviado.avisos ?? pedido.avisos,
           bloqueado: enviado.bloqueado ?? pedido.bloqueado,
         },
-        pix: enviado.pix ?? cobranca,
+        pix: enviado.pix ?? null,
       });
       cart.clear();
       setEntrega(null);
@@ -150,7 +148,7 @@ export function PedidoPdv({
     } finally {
       setEnviando(false);
     }
-  }, [codparc, cart, invalidos.length, codtipvenda, entrega, ultimo, sessao, pagamento, onEnviado]);
+  }, [codparc, cart, invalidos.length, codtipvenda, entrega, ultimo, sessao, onEnviado]);
 
   // F2 finaliza de qualquer lugar da tela, como em PDV.
   useEffect(() => {

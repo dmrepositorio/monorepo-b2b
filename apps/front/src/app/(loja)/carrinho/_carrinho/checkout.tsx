@@ -216,14 +216,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
       }
 
-      // Negociação Pix: o ERP só confirma pedido que já tem cobrança gerada.
-      const ehPix = negociacoes.find((n) => n.codtipvenda === codtipvenda)?.pix;
-      const cobranca = ehPix
-        ? await apiClient<CobrancaPix>(`/orders/${pedido.nunota}/pix`, {
-            method: 'POST',
-          })
-        : null;
-
+      // Pix: a API gera no confirmar, na ordem que a TOP exige, e devolve a
+      // cobrança junto.
       const enviado = await apiClient<Pedido>(
         `/orders/${pedido.nunota}/confirmar`,
         { method: 'POST' },
@@ -235,7 +229,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         bloqueado: enviado.bloqueado ?? pedido.bloqueado,
       };
       cart.clear();
-      setPix(enviado.pix ?? cobranca);
+      setPix(enviado.pix ?? null);
       setConfirmado(final);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {

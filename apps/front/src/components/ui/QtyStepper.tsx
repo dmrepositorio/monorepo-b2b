@@ -1,9 +1,11 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Minus, Plus } from '@phosphor-icons/react';
 import { cn } from '@/lib/cn';
 import {
   minimo,
+  normalizar,
   proximoValidoAbaixo,
   proximoValidoAcima,
 } from '@/lib/api/qty';
@@ -18,6 +20,8 @@ export type QtyStepperProps = {
   disabled?: boolean;
   /** 0 = fora do carrinho. Menos no mínimo zera. */
   allowZero?: boolean;
+  /** Deixa digitar a quantidade; vale ao sair do campo ou no Enter. */
+  editavel?: boolean;
   className?: string;
 };
 
@@ -49,11 +53,30 @@ export function QtyStepper({
   size = 'card',
   disabled,
   allowZero = false,
+  editavel = false,
   className,
 }: QtyStepperProps) {
   const s = SIZE[size];
   const min = minimo(agrupamentoMinimo);
   const podeMenos = !disabled && (allowZero ? value > 0 : value > min);
+  const [texto, setTexto] = useState(String(value));
+
+  useEffect(() => setTexto(String(value)), [value]);
+
+  /** Digitado fora do múltiplo sobe para o próximo válido, como no + e −. */
+  function aplicar() {
+    const qty = Number(texto);
+    if (texto.trim() === '' || !Number.isFinite(qty) || qty < 0) {
+      setTexto(String(value));
+      return;
+    }
+    const nova =
+      qty === 0 && allowZero
+        ? 0
+        : normalizar(Math.floor(qty), agrupamentoMinimo);
+    setTexto(String(nova));
+    if (nova !== value) onChange(nova);
+  }
 
   return (
     <div
@@ -77,14 +100,34 @@ export function QtyStepper({
       >
         <Minus size={12} weight="bold" />
       </button>
-      <span
-        className={cn(
-          'flex items-center justify-center px-1 font-bold tabular-nums text-ink',
-          s.value,
-        )}
-      >
-        {value}
-      </span>
+      {editavel ? (
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label="Quantidade"
+          disabled={disabled}
+          value={texto}
+          onChange={(e) => setTexto(e.target.value.replace(/\D/g, ''))}
+          onBlur={aplicar}
+          onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          className={cn(
+            'w-[44px] px-1 text-center font-bold tabular-nums text-ink outline-none focus:bg-warm-1',
+            s.value,
+          )}
+        />
+      ) : (
+        <span
+          className={cn(
+            'flex items-center justify-center px-1 font-bold tabular-nums text-ink',
+            s.value,
+          )}
+        >
+          {value}
+        </span>
+      )}
       <button
         type="button"
         aria-label="Aumentar quantidade"

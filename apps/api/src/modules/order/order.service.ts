@@ -19,18 +19,22 @@ import { SaveOrderItemDto } from './dto/order-item.dto';
 /**
  * TOP por quem montou o pedido.
  *
- * Vendedor: 1002 "LISTAGEM DE PEDIDO", que é o pedido de fato. Antes ia como
- * orçamento 1000 e alguém faturava para 1002 depois (85 dos 97 pedidos 1002
- * de abr–out/2026 nasceram assim, de minutos a dias depois).
- * Cliente final (B2B): continua 1000 até a Social definir a TOP de venda
- * direta.
+ * Vendedor (app e site): 1008 "ORCAMENTO DE VENDA - B2B", TOP criada pela
+ * Social em 14/10/2026 para os pedidos que chegam por aqui. Como a 1000, não
+ * mexe no estoque (ATUALEST = 'N'), e por isso o trigger do ERP preenche os
+ * totais da Social (AD_VLRTOTCIMP e afins) sozinho — na 1002, que reserva
+ * estoque, eles vinham vazios.
+ * Cliente final (B2B, login por CNPJ): continua 1000.
  *
  * CODNAT e CODCENCUS são os que os pedidos reais das duas TOPs usam — não são
  * chute: saíram de `group by` sobre a TGFCAB.
  */
-const TOP = { vendedor: 1002, empresa: 1000 } as const;
+const TOP = { vendedor: 1008, empresa: 1000 } as const;
 const CODNAT = 6010101;
 const CODCENCUS = 1302007;
+
+/** Cobrança que só sai depois de o pedido ser confirmado (TOP 1008). */
+const PIX_AGUARDANDO_CONFIRMACAO = 'aguardando_confirmacao';
 
 /**
  * Marca o pedido como rascunho vindo do app offline.
@@ -503,15 +507,12 @@ export class OrderService {
       );
     }
 
-    // Antes do Pix e da confirmação, que já leem o pedido com os totais.
-    await this.gravarTotaisSocial(nunota);
-
-    // Negociação Pix sem cobrança o ERP recusa confirmar. O site e o app já
-    // geram antes, mas aparelho com catálogo antigo não sabe que a negociação
-    // é Pix — então a API garante aqui e devolve o Pix junto.
-    const pix = (await this.repo.pedidoExigePix(nunota))
-      ? await this.gerarPix(nunota)
-      : null;
+    // Negociação Pix: a ordem depende da TOP. Na 1002 o ERP recusa confirmar
+    // sem a cobrança (regra 209), então ela vem antes; na 1008 o botão do Pix
+    // recusa pedido não confirmado, então vem depois — gerarPix devolve
+    // "aguardando_confirmacao" e a cobrança sai após o confirmarNota.
+    const exigePix = await this.repo.pedidoExigePix(nunota);
+    let pix = exigePix ? await this.gerarPix(nunota) : null;
 
     await this.sankhya.invokeCom('CACSP.confirmarNota', {
       nota: {
@@ -533,34 +534,24 @@ export class OrderService {
       { NUNOTA: nunota },
     );
 
-    return { ...(await this.findByNunota(nunota)), pix };
-  }
+    // Pedido já confirmado: falha no Pix vira aviso, não erro — senão o
+    // vendedor reenviaria um pedido que já está no ERP.
+    const avisos: string[] = [];
+    if (pix?.situacao === PIX_AGUARDANDO_CONFIRMACAO) {
+      try {
+        pix = await this.gerarPix(nunota);
+      } catch (err) {
+        pix = null;
+        avisos.push(
+          `Pedido confirmado, mas o Pix não foi gerado: ${
+            err instanceof Error ? err.message : 'erro no ERP'
+          }. Gere a cobrança pelo ERP.`,
+        );
+      }
+    }
 
-  /**
-   * Totais "com estoque" da Social no cabeçalho (os campos do quadro Totais
-   * da Central de Vendas). Conta e arredondamento do trigger do ERP: frete e
-   * despesas acessórias somam no total, com a parte de ST que cabe a eles, e
-   * o IPI por cima.
-   */
-  private async gravarTotaisSocial(nunota: number) {
-    const b = await this.repo.findBaseTotaisSocial(nunota);
-    if (!b) return;
-
-    const n = (v: unknown) => Number(v ?? 0);
-    const servicos = n(b.frete) + n(b.destaque);
-    const stServicos = servicos * (n(b.vlrst) / (n(b.totitens) || 1));
-    const round = (v: number) => Math.round(v * 100) / 100;
-
-    await this.sankhya.saveRecord(
-      'CabecalhoNota',
-      {
-        AD_VLRTOTCIMP: round(n(b.vlrtot) + servicos + stServicos + n(b.ipi)),
-        AD_VLRTOTPRODUTOS: round(n(b.totprodutos)),
-        AD_VLRTOTST: round(n(b.vlrst) + stServicos),
-        AD_VLRDESC: round(n(b.desconto)),
-      },
-      { NUNOTA: nunota },
-    );
+    const pedido = await this.findByNunota(nunota);
+    return avisos.length ? { ...pedido, pix, avisos } : { ...pedido, pix };
   }
 
   /**
@@ -580,7 +571,25 @@ export class OrderService {
       return { ...atual, situacao: this.situacaoPix(atual) };
     }
 
-    await this.sankhya.executarBotao(BOTAO_GERAR_PIX, nunota);
+    try {
+      await this.sankhya.executarBotao(BOTAO_GERAR_PIX, nunota);
+    } catch (err) {
+      // TOP 1008: o botão só gera para pedido confirmado. Quem chama antes de
+      // confirmar (o app instalado faz isso) recebe a cobrança pendente; o
+      // confirmar gera a de verdade e a devolve.
+      if (err instanceof Error && /n[ãa]o (est[áa] )?confirmado/i.test(err.message)) {
+        const pedido = await this.repo.findPedidoByNunota(nunota);
+        return {
+          nunota,
+          valor: Number(pedido?.vlrnota ?? 0),
+          copia_e_cola: null,
+          expira_em: null,
+          pago_em: null,
+          situacao: PIX_AGUARDANDO_CONFIRMACAO,
+        };
+      }
+      throw err;
+    }
 
     const nova = await this.repo.findPix(nunota);
     if (!nova?.copia_e_cola) {
