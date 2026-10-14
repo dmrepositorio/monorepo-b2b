@@ -112,6 +112,7 @@ export function EtapaItens({
                   <QtyStepper
                     size="row"
                     allowZero
+                    editavel
                     value={it.quantidade}
                     agrupamentoMinimo={it.agrupamento_minimo}
                     onChange={(qty) =>
