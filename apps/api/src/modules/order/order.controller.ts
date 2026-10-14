@@ -166,7 +166,10 @@ export class OrderController {
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Post(':nunota/confirmar')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Envia de verdade: confirma a nota no ERP.' })
+  @ApiOperation({
+    summary:
+      'Envia o pedido. TOP 1008 (vendedor) fica só incluído, sem confirmar; TOP 1000 (CNPJ) confirma a nota no ERP.',
+  })
   async confirmar(@Param('nunota', ParseIntPipe) nunota: number) {
     return this.orderService.confirmar(nunota);
   }

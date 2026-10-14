@@ -24,7 +24,7 @@ export type Enviado = { pedido: Pedido; pix: CobrancaPix | null };
 /**
  * O pedido em montagem, sempre à vista: itens, entrega, pagamento, totais e
  * finalizar. Envio igual ao do carrinho — uuid + revisão (reenvio não
- * duplica), Pix gerado antes de confirmar, TOP do vendedor.
+ * duplica), TOP do vendedor, enviado só como incluído.
  */
 export function PedidoPdv({
   sessao,
@@ -122,8 +122,8 @@ export function PedidoPdv({
       });
       setUltimo({ revisao, cab });
 
-      // Pix: a API gera no confirmar, na ordem que a TOP exige (antes na
-      // 1002, depois na 1008), e devolve a cobrança junto.
+      // Pedido de vendedor (1008): o confirmar só tira a marca de rascunho —
+      // fica incluído, quem confirma é o ERP. Sem confirmação não há Pix.
       const enviado = await apiClient<Pedido>(`/orders/${pedido.nunota}/confirmar`, { method: 'POST' });
 
       onEnviado({
