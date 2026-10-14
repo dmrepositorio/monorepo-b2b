@@ -113,14 +113,17 @@ export class DashboardService {
     return `Última visita há ${dias} dias`;
   }
 
+  /**
+   * A visita é gravada em UTC e o servidor roda em UTC: sem fuso explícito,
+   * a das 17h aparecia como 20h e o "hoje" virava às 21h de Brasília.
+   */
   private rotuloVisita(quando: Date) {
-    const agora = new Date();
-    const hoje = this.inicioDoDia(agora);
-    const dia = this.inicioDoDia(quando);
-    const diff = Math.round((dia.getTime() - hoje.getTime()) / 86_400_000);
+    const dia = (d: Date) => Date.parse(d.toLocaleDateString('sv-SE', { timeZone: FUSO }));
+    const diff = Math.round((dia(quando) - dia(new Date())) / 86_400_000);
     const hora = quando.toLocaleTimeString('pt-BR', {
       hour: '2-digit',
       minute: '2-digit',
+      timeZone: FUSO,
     });
 
     if (diff < 0) {
@@ -130,7 +133,7 @@ export class DashboardService {
     }
     if (diff === 0) return `Hoje · ${hora}`;
     if (diff === 1) return `Amanhã · ${hora}`;
-    return `${quando.toLocaleDateString('pt-BR')} · ${hora}`;
+    return `${quando.toLocaleDateString('pt-BR', { timeZone: FUSO })} · ${hora}`;
   }
 
   private parseDataErp(bruto: string | null): Date | null {
@@ -190,6 +193,9 @@ export class DashboardService {
     };
   }
 }
+
+/** Fuso da Social: as visitas são marcadas no horário de Brasília. */
+const FUSO = 'America/Sao_Paulo';
 
 function round(valor: number) {
   return Math.round(valor * 100) / 100;
