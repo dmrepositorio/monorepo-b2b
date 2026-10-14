@@ -175,7 +175,7 @@ export class DashboardService {
       realizado_mes: round(realizado),
       percentual: meta > 0 ? round((realizado / meta) * 100) : null,
       falta: meta > 0 ? round(Math.max(meta - realizado, 0)) : null,
-      meta_dia: Number(linha.meta_dia ?? 0),
+      meta_dia: round(Number(linha.meta_dia ?? 0)),
       venda_dia: Number(linha.venda_dia ?? 0),
       dias_restantes: Number(linha.dias_restantes ?? 0),
       venda_mes: round(Number(linha.venda_mes ?? 0)),
@@ -183,6 +183,10 @@ export class DashboardService {
       devolucao_mes: round(Number(linha.devolucao_mes ?? 0)),
       datamov: linha.datamov,
       atualizado_em: linha.dt_atualizacao,
+      pedidos_hoje: Number(linha.pedidos_hoje ?? 0),
+      pedidos_hoje_valor: round(Number(linha.pedidos_hoje_valor ?? 0)),
+      pedidos_mes: Number(linha.pedidos_mes ?? 0),
+      pedidos_mes_valor: round(Number(linha.pedidos_mes_valor ?? 0)),
     };
   }
 }

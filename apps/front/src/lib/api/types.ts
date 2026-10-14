@@ -309,6 +309,11 @@ export type MetaVendedor = {
   devolucao_mes?: number;
   datamov?: string | null;
   atualizado_em?: string | null;
+  /** Pedidos digitados em qualquer status (o ERP só conta o liberado). */
+  pedidos_hoje?: number;
+  pedidos_hoje_valor?: number;
+  pedidos_mes?: number;
+  pedidos_mes_valor?: number;
 };
 
 export type PendenciaVendedor = {

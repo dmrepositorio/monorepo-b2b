@@ -283,6 +283,11 @@ export type MetaVendedor = {
   venda_dia: number | null;
   dias_restantes: number | null;
   dt_atualizacao: string | null;
+  /// Pedidos digitados (qualquer status) hoje e no mês, com o valor.
+  pedidos_hoje: number | null;
+  pedidos_hoje_valor: number | null;
+  pedidos_mes: number | null;
+  pedidos_mes_valor: number | null;
 };
 
 const PARCEIRO_FIELDS = [
@@ -1875,40 +1880,48 @@ export class SankhyaRepository {
   }
 
   /**
-   * Meta e realizado do mês, de AD_INFGERVENDIA (carga diária do ERP).
+   * Meta e realizado do mês, calculados na hora.
    *
-   * Duas diferenças conscientes em relação ao painel do Sankhya:
+   * São as mesmas funções que o job `STP_INFGER_12_VENDASDIA` usa para
+   * carregar a AD_INFGERVENDIA (por empresa, só as com AD_DESCANAVENDA = 'N').
+   * Ler a tabela deixava o painel com o número da última carga — de ontem em
+   * produção, de anos atrás na homologação, onde o job não roda. Ao vivo
+   * custa ~0,5 s.
    *
-   * 1. O painel só aceita a carga de hoje ou de ontem (`TRUNC(SYSDATE)-1`).
-   *    Qualquer atraso maior no job deixa o painel vazio. Aqui pego a última
-   *    DATAMOV que existir e devolvo a data junto, para a tela avisar que o
-   *    número está velho em vez de sumir.
-   * 2. O painel resolve o vendedor por `FC_GETVENDEDOR_USULOGADO`, que depende
-   *    da sessão do Sankhya. Aqui o CODVEND vem do login do app.
-   *
-   * META_MES é MAX e não SUM: a meta é do vendedor, repetida em cada linha de
-   * empresa. Somar multiplicaria a meta pelo número de empresas.
+   * As regras do ERP valem aqui também: "venda" é o faturado; "a faturar" é
+   * pedido 1002 liberado (STATUSNOTA = 'L') e pendente nos últimos 30 dias.
+   * Pedido recém-digitado, ainda aberto, não entra em nenhum dos dois — por
+   * isso os pedidos do dia e do mês vão à parte, em qualquer status.
    */
   async findMetaVendedor(codvend: number): Promise<MetaVendedor | null> {
+    const cv = sqlInt(codvend);
+    const pedidos = (desde: string, campo: string) =>
+      `(select ${campo} from TGFCAB c
+         where c.CODVEND = a.codvend and c.TIPMOV = 'P' and c.DTNEG >= ${desde})`;
+
     return this.sankhya.queryFirst<MetaVendedor>(
-      `select v.CODVEND as codvend,
-              max(v.APELIDO) as apelido,
-              -- Formatado no banco: sem to_char o Sankhya devolve "31102025
-              -- 00:00:00", que o DateTime.parse do Dart não lê.
-              to_char(v.DATAMOV, 'YYYY-MM-DD') as datamov,
-              max(v.META_MES) as meta_mes,
-              sum(v.VENDA_MES) as venda_mes,
-              sum(v.PEDIDOS_FATURAR) as pedidos_faturar,
-              sum(v.DEVOLUCAO_MES) as devolucao_mes,
-              round(sum(v.META_DIA), 2) as meta_dia,
-              sum(v.VENDA_DIA) as venda_dia,
-              max(v.DIAS_RESTANTES) as dias_restantes,
-              to_char(max(v.DT_ATUALIZACAO), 'YYYY-MM-DD"T"HH24:MI:SS') as dt_atualizacao
-         from AD_INFGERVENDIA v
-        where v.CODVEND = ${sqlInt(codvend)}
-          and v.DATAMOV = (select max(d.DATAMOV) from AD_INFGERVENDIA d
-                            where d.CODVEND = ${sqlInt(codvend)})
-        group by v.CODVEND, v.DATAMOV`,
+      `select a.*,
+              decode(a.dias_restantes, 0, 0,
+                     greatest(a.meta_mes - a.venda_mes, 0) / a.dias_restantes) as meta_dia,
+              to_char(trunc(sysdate), 'YYYY-MM-DD') as datamov,
+              to_char(sysdate, 'YYYY-MM-DD"T"HH24:MI:SS') as dt_atualizacao,
+              ${pedidos('trunc(sysdate)', 'count(*)')} as pedidos_hoje,
+              ${pedidos('trunc(sysdate)', 'nvl(sum(c.VLRNOTA), 0)')} as pedidos_hoje_valor,
+              ${pedidos("trunc(sysdate, 'MM')", 'count(*)')} as pedidos_mes,
+              ${pedidos("trunc(sysdate, 'MM')", 'nvl(sum(c.VLRNOTA), 0)')} as pedidos_mes_valor
+         from (select v.CODVEND as codvend, max(v.APELIDO) as apelido,
+                      sum(fc_meta_venda_mes_social(e.CODEMP, v.CODVEND, trunc(sysdate), 'F')) as meta_mes,
+                      sum(fc_valven_periodo_social(e.CODEMP, trunc(sysdate), trunc(sysdate), v.CODVEND)) as venda_dia,
+                      sum(fc_valven_periodo_social(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND)) as venda_mes,
+                      sum(fc_valdev_periodo_social(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND)) as devolucao_mes,
+                      sum(fc_valped_periodo_social(e.CODEMP, trunc(sysdate) - 30, trunc(sysdate), v.CODVEND)) as pedidos_faturar,
+                      max(fc_dias_uteis_venda_social(e.CODEMP, trunc(sysdate, 'MM'), last_day(trunc(sysdate)), v.CODVEND)
+                          - fc_dias_uteis_venda_social(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND))
+                        as dias_restantes
+                 from TGFVEN v
+                cross join TSIEMP e
+                where v.CODVEND = ${cv} and nvl(e.AD_DESCANAVENDA, 'N') = 'N'
+                group by v.CODVEND) a`,
     );
   }
 

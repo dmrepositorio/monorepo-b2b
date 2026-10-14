@@ -118,13 +118,24 @@ function atualizado(meta: MetaVendedor): string {
 function Relatorio({ meta }: { meta: MetaVendedor | undefined }) {
   return (
     <Cartao titulo="Relatório do mês">
-      <Linha rotulo="Venda hoje" valor={formatBRL(meta?.venda_dia ?? 0)} />
+      <Linha
+        rotulo="Pedidos hoje"
+        valor={`${meta?.pedidos_hoje ?? 0} · ${formatBRL(meta?.pedidos_hoje_valor ?? 0)}`}
+      />
+      <Linha
+        rotulo="Pedidos no mês"
+        valor={`${meta?.pedidos_mes ?? 0} · ${formatBRL(meta?.pedidos_mes_valor ?? 0)}`}
+      />
+      <Linha rotulo="Venda hoje (faturada)" valor={formatBRL(meta?.venda_dia ?? 0)} />
       <Linha rotulo="Meta do dia" valor={formatBRL(meta?.meta_dia ?? 0)} />
-      <Linha rotulo="Venda no mês" valor={formatBRL(meta?.venda_mes ?? 0)} />
-      <Linha rotulo="Pedidos a faturar" valor={formatBRL(meta?.pedidos_faturar ?? 0)} />
+      <Linha rotulo="Venda no mês (faturada)" valor={formatBRL(meta?.venda_mes ?? 0)} />
+      <Linha rotulo="A faturar (liberados)" valor={formatBRL(meta?.pedidos_faturar ?? 0)} />
       <Linha rotulo="Devoluções no mês" valor={formatBRL(meta?.devolucao_mes ?? 0)} />
-      <Linha rotulo="Dias restantes" valor={String(meta?.dias_restantes ?? 0)} />
-      <Linha rotulo="Carga ERP" valor={dataBr(meta?.datamov)} />
+      <Linha rotulo="Dias úteis restantes" valor={String(meta?.dias_restantes ?? 0)} />
+      <p className="mt-2 text-[11.5px] leading-snug text-muted">
+        Regra do ERP: pedido entra em &quot;a faturar&quot; quando é liberado, e em
+        &quot;venda&quot; quando a nota é emitida.
+      </p>
     </Cartao>
   );
 }
