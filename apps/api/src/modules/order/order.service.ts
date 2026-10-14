@@ -503,6 +503,9 @@ export class OrderService {
       );
     }
 
+    // Antes do Pix e da confirmação, que já leem o pedido com os totais.
+    await this.gravarTotaisSocial(nunota);
+
     // Negociação Pix sem cobrança o ERP recusa confirmar. O site e o app já
     // geram antes, mas aparelho com catálogo antigo não sabe que a negociação
     // é Pix — então a API garante aqui e devolve o Pix junto.
@@ -531,6 +534,33 @@ export class OrderService {
     );
 
     return { ...(await this.findByNunota(nunota)), pix };
+  }
+
+  /**
+   * Totais "com estoque" da Social no cabeçalho (os campos do quadro Totais
+   * da Central de Vendas). Conta e arredondamento do trigger do ERP: frete e
+   * despesas acessórias somam no total, com a parte de ST que cabe a eles, e
+   * o IPI por cima.
+   */
+  private async gravarTotaisSocial(nunota: number) {
+    const b = await this.repo.findBaseTotaisSocial(nunota);
+    if (!b) return;
+
+    const n = (v: unknown) => Number(v ?? 0);
+    const servicos = n(b.frete) + n(b.destaque);
+    const stServicos = servicos * (n(b.vlrst) / (n(b.totitens) || 1));
+    const round = (v: number) => Math.round(v * 100) / 100;
+
+    await this.sankhya.saveRecord(
+      'CabecalhoNota',
+      {
+        AD_VLRTOTCIMP: round(n(b.vlrtot) + servicos + stServicos + n(b.ipi)),
+        AD_VLRTOTPRODUTOS: round(n(b.totprodutos)),
+        AD_VLRTOTST: round(n(b.vlrst) + stServicos),
+        AD_VLRDESC: round(n(b.desconto)),
+      },
+      { NUNOTA: nunota },
+    );
   }
 
   /**
