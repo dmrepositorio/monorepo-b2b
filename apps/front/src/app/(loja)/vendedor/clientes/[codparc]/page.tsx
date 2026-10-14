@@ -42,11 +42,6 @@ export default async function ClienteDetalhePage({ params }: Props) {
                   Editar
                 </Link>
               ) : null}
-              {pode(sessao, 'agenda.editar') ? (
-                <Link href={`/vendedor/visitas/nova?codparc=${c.codparc}`} className={botaoSecundario}>
-                  Agendar visita
-                </Link>
-              ) : null}
               <BotaoAtender codparc={c.codparc} destino="/busca">
                 {atendendo ? 'Continuar pedido' : 'Novo pedido'}
               </BotaoAtender>
@@ -71,6 +66,7 @@ export default async function ClienteDetalhePage({ params }: Props) {
           <Linha rotulo="Bairro" valor={e?.bairro} />
           <Linha rotulo="Cidade/UF" valor={e?.cidade ? `${e.cidade}${e.uf ? `/${e.uf}` : ''}` : null} />
           <Linha rotulo="CEP" valor={e?.cep} />
+          <Linha rotulo="Ponto de referência" valor={e?.referencia} />
         </Cartao>
       </div>
     </>

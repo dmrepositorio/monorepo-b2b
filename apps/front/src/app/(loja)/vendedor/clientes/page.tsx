@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { MagnifyingGlass, Users } from '@phosphor-icons/react/dist/ssr';
+import { Suspense } from 'react';
+import { Users } from '@phosphor-icons/react/dist/ssr';
 import { requireVendedor } from '@/features/auth/session';
 import { pode } from '@/features/auth/vendedor';
 import { apiServer } from '@/lib/api/server';
@@ -9,11 +10,11 @@ import { ApiRequestError } from '@/lib/api/unwrap';
 import type { ClienteSessao } from '@/lib/api/types';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { BotaoAtender } from '../_vendedor/atendimento';
+import { BuscaViva } from '../_vendedor/busca-viva';
 import {
   CabecalhoVendedor,
   Erro,
   botaoPrimario,
-  campo,
   documentoFormatado,
 } from '../_vendedor/ui';
 
@@ -49,7 +50,8 @@ export default async function ClientesPage({
   const sessao = await requireVendedor();
   if (!pode(sessao, 'clientes.ver')) redirect('/vendedor');
   const { q = '', f = '', o = '' } = await searchParams;
-  const termo = q.trim();
+  // CNPJ colado com pontuação vira só dígitos: a API busca CNPJ por dígitos.
+  const termo = /^[\d.\-/\s]+$/.test(q.trim()) ? q.replace(/\D/g, '') : q.trim();
 
   let clientes: ClienteSessao[] = [];
   let erro: string | null = null;
@@ -87,25 +89,9 @@ export default async function ClientesPage({
         }
       />
 
-      <form action="/vendedor/clientes" className="mb-4 flex gap-2">
-        <div className="relative flex-1">
-          <MagnifyingGlass
-            size={18}
-            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
-          />
-          <input
-            name="q"
-            defaultValue={termo}
-            placeholder="Código, CNPJ/CPF ou razão social"
-            className={`${campo} pl-10`}
-          />
-        </div>
-        {f ? <input type="hidden" name="f" value={f} /> : null}
-        {o ? <input type="hidden" name="o" value={o} /> : null}
-        <button type="submit" className={`${botaoPrimario} h-control`}>
-          Buscar
-        </button>
-      </form>
+      <Suspense>
+        <BuscaViva param="q" placeholder="Código, CNPJ/CPF, nome fantasia ou razão social" />
+      </Suspense>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">

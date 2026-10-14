@@ -47,20 +47,23 @@ export class CustomerService {
    */
   private async withAddressNames(parceiro: Parceiro) {
     const base = this.format(parceiro);
-
-    if (!parceiro.codend || !parceiro.codbai || !parceiro.codcid) {
-      return base;
-    }
-
-    const nomes = await this.repo.findAddressByKeys(
-      parceiro.codend,
-      parceiro.codbai,
-      parceiro.codcid,
+    const referencia = lerReferencia(
+      await this.repo.findObservacoes(parceiro.codparc),
     );
 
-    return nomes
-      ? { ...base, endereco: { ...base.endereco, ...nomes } }
-      : base;
+    const nomes =
+      parceiro.codend && parceiro.codbai && parceiro.codcid
+        ? await this.repo.findAddressByKeys(
+            parceiro.codend,
+            parceiro.codbai,
+            parceiro.codcid,
+          )
+        : null;
+
+    return {
+      ...base,
+      endereco: { ...base.endereco, ...(nomes ?? {}), referencia },
+    };
   }
 
   /**
@@ -86,6 +89,12 @@ export class CustomerService {
     if (dto.phone !== undefined) fields.TELEFONE = onlyDigits(dto.phone);
     if (dto.address_number !== undefined) fields.NUMEND = dto.address_number;
     if (dto.complement !== undefined) fields.COMPLEMENTO = dto.complement;
+    if (dto.reference !== undefined) {
+      fields.OBSERVACOES = gravarReferencia(
+        await this.repo.findObservacoes(codparc),
+        dto.reference,
+      );
+    }
 
     // O endereço é por chave no ERP: trocar o CEP obriga a remapear as três.
     if (dto.postal_code !== undefined) {
@@ -216,6 +225,7 @@ export class CustomerService {
       CODCID: endereco.codcid,
       NUMEND: dto.address_number ?? null,
       COMPLEMENTO: dto.complement ?? null,
+      OBSERVACOES: gravarReferencia(null, dto.reference) || null,
       CODVEND: dto.seller_id ?? null,
     });
 
@@ -255,4 +265,30 @@ export class CustomerService {
   private format(parceiro: Parceiro) {
     return this.payload.formatCustomer(parceiro);
   }
+}
+
+/**
+ * O TGFPAR não tem coluna de ponto de referência: ele fica numa linha
+ * marcada do OBSERVACOES, sem apagar o que o pessoal do ERP já escreveu ali.
+ */
+const ROTULO_REFERENCIA = 'Ponto de referência: ';
+
+function lerReferencia(observacoes: string | null): string | null {
+  const linha = (observacoes ?? '')
+    .split(/\r?\n/)
+    .find((l) => l.startsWith(ROTULO_REFERENCIA));
+  return linha ? linha.slice(ROTULO_REFERENCIA.length).trim() || null : null;
+}
+
+function gravarReferencia(
+  observacoes: string | null,
+  referencia: string | undefined,
+): string {
+  const outras = (observacoes ?? '')
+    .split(/\r?\n/)
+    .filter((l) => !l.startsWith(ROTULO_REFERENCIA));
+  const ref = referencia?.trim();
+  const linhas = ref ? [`${ROTULO_REFERENCIA}${ref}`, ...outras] : outras;
+  // Vazio e não null: o saveRecord pula null, e aí a referência não sairia.
+  return linhas.join('\n').trim().slice(0, 4000);
 }

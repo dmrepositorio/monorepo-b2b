@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireSession } from '@/features/auth/session';
+import { ehVendedor } from '@/features/auth/vendedor';
+import { formatBRL } from '@/lib/api/money';
 import { apiServer } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import type { Pedido } from '@/lib/api/types';
@@ -17,7 +19,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function PedidoDetalhePage({ params }: Props) {
-  await requireSession();
+  const sessao = await requireSession();
+  const voltar = ehVendedor(sessao) ? '/vendedor/pedidos' : '/pedidos';
   const { nunota: raw } = await params;
   const nunota = Number(raw);
   if (!Number.isInteger(nunota) || nunota < 1) notFound();
@@ -31,11 +34,12 @@ export default async function PedidoDetalhePage({ params }: Props) {
   }
 
   const itens = pedido.itens ?? [];
+  const subtotal = itens.reduce((soma, it) => soma + it.valor_total, 0);
 
   return (
     <main className="container-b2b py-8 loja:py-10">
       <Link
-        href="/pedidos"
+        href={voltar}
         className="text-[13px] font-bold text-muted hover:text-ink"
       >
         ← Pedidos
@@ -70,7 +74,8 @@ export default async function PedidoDetalhePage({ params }: Props) {
         </ul>
       ) : null}
 
-      <section className="overflow-hidden rounded-card border border-line bg-card shadow-card">
+      <div className="grid items-start gap-5 loja:grid-cols-[1fr_340px]">
+      <section className="overflow-x-auto rounded-card border border-line bg-card shadow-card">
         <h2 className="border-b border-line px-5 py-4 text-[15px] font-extrabold">
           Itens
         </h2>
@@ -128,6 +133,75 @@ export default async function PedidoDetalhePage({ params }: Props) {
           </table>
         )}
       </section>
+
+      <aside className="grid gap-4">
+        <Bloco titulo="Cliente">
+          <Dado rotulo="Nome" valor={pedido.nomeparc} />
+          <Dado rotulo="Código" valor={String(pedido.codparc)} />
+          <Dado rotulo="CNPJ/CPF" valor={documento(pedido.cgc_cpf)} />
+        </Bloco>
+
+        <Bloco titulo="Valores">
+          <Dado rotulo={`Itens (${itens.length})`} valor={formatBRL(subtotal)} />
+          {pedido.desconto ? (
+            <Dado rotulo="Desconto" valor={`- ${formatBRL(pedido.desconto)}`} />
+          ) : null}
+          <Dado rotulo="Frete" valor={formatBRL(pedido.frete?.valor ?? 0)} />
+          <div className="mt-1 flex justify-between border-t border-line pt-3 text-[15px] font-extrabold text-ink">
+            <span>Total do pedido</span>
+            <span>{formatBRL(pedido.valor)}</span>
+          </div>
+        </Bloco>
+
+        <Bloco titulo="Pagamento e entrega">
+          <Dado rotulo="Pagamento" valor={pedido.pagamento?.descricao ?? null} />
+          <Dado
+            rotulo="Tipo de frete"
+            valor={pedido.frete?.cif_fob_desc ?? pedido.frete?.cif_fob ?? null}
+          />
+          <Dado rotulo="Transportadora" valor={parceiro(pedido.transportadora)} />
+          {pedido.redespacho &&
+          pedido.redespacho.codparc !== pedido.transportadora?.codparc ? (
+            <Dado rotulo="Redespacho" valor={parceiro(pedido.redespacho)} />
+          ) : null}
+        </Bloco>
+
+        {pedido.observacao ? (
+          <Bloco titulo="Observação">
+            <p className="whitespace-pre-line text-[13.5px] text-ink-2">{pedido.observacao}</p>
+          </Bloco>
+        ) : null}
+      </aside>
+      </div>
     </main>
   );
+}
+
+function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-card border border-line bg-card p-5 shadow-card">
+      <h2 className="mb-2 text-[15px] font-extrabold text-ink">{titulo}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Dado({ rotulo, valor }: { rotulo: string; valor: string | null | undefined }) {
+  return (
+    <div className="flex justify-between gap-4 py-1.5 text-[13.5px]">
+      <span className="text-muted">{rotulo}</span>
+      <span className="text-right font-semibold text-ink">{valor || '—'}</span>
+    </div>
+  );
+}
+
+function parceiro(p: { codparc: number; nome: string | null } | null | undefined) {
+  return p ? `${p.nome ?? ''} (${p.codparc})`.trim() : null;
+}
+
+function documento(doc: string | null | undefined) {
+  const d = (doc ?? '').replace(/\D/g, '');
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  return doc ?? null;
 }

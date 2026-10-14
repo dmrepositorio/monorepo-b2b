@@ -8,18 +8,9 @@ import { CabecalhoVendedor } from '../../_vendedor/ui';
 
 export const metadata: Metadata = { title: 'Novo cliente' };
 
-/**
- * `?nome=&telefone=&visita=` vem de "Cadastrar como cliente" na agenda: o
- * prospect já chega preenchido e a visita é ligada ao cliente criado.
- */
-export default async function NovoClientePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ nome?: string; telefone?: string; visita?: string }>;
-}) {
+export default async function NovoClientePage() {
   const sessao = await requireVendedor();
   if (!pode(sessao, 'clientes.editar')) redirect('/vendedor/clientes');
-  const { nome, telefone, visita } = await searchParams;
 
   return (
     <>
@@ -29,11 +20,7 @@ export default async function NovoClientePage({
       <div className="mt-4">
         <CabecalhoVendedor titulo="Novo cliente" />
       </div>
-      <FormCliente
-        codvend={sessao.codvend}
-        inicial={{ nome, telefone }}
-        visitaId={visita ? Number(visita) : undefined}
-      />
+      <FormCliente codvend={sessao.codvend} />
     </>
   );
 }

@@ -29,13 +29,9 @@ function mascaraCpf(valor: string): string {
 export function FormCliente({
   codvend,
   cliente,
-  inicial,
-  visitaId,
 }: {
   codvend: number;
   cliente?: ClienteDetalhe;
-  inicial?: { nome?: string; telefone?: string };
-  visitaId?: number;
 }) {
   const router = useRouter();
   const editando = !!cliente;
@@ -43,11 +39,11 @@ export function FormCliente({
   const [documento, setDocumento] = useState(cliente?.cgc_cpf ?? '');
   const [isento, setIsento] = useState(false);
   const [ie, setIe] = useState('');
-  const [nome, setNome] = useState(cliente?.nomeparc ?? inicial?.nome ?? '');
+  const [nome, setNome] = useState(cliente?.nomeparc ?? '');
   const [razao, setRazao] = useState(cliente?.razaosocial ?? '');
   const [email, setEmail] = useState(cliente?.email ?? '');
   const [telefone, setTelefone] = useState(
-    mascaraTel(cliente?.telefone ?? inicial?.telefone ?? ''),
+    mascaraTel(cliente?.telefone ?? ''),
   );
   const cepOriginal = soDigitos(cliente?.endereco?.cep ?? '');
   const [cep, setCep] = useState(mascaraCep(cepOriginal));
@@ -66,6 +62,11 @@ export function FormCliente({
   const [erroCep, setErroCep] = useState<string | null>(null);
   const [numero, setNumero] = useState(cliente?.endereco?.numend ?? '');
   const [complemento, setComplemento] = useState(cliente?.endereco?.complemento ?? '');
+  const [referencia, setReferencia] = useState(cliente?.endereco?.referencia ?? '');
+  // CEP geral da cidade não traz a rua: aí ela é digitada e vai junto do
+  // complemento, porque o ERP grava o logradouro pela chave do CEP.
+  const [ruaDigitada, setRuaDigitada] = useState('');
+  const semRua = !!endereco && !endereco.logradouro?.trim();
   const [enviando, setEnviando] = useState(false);
   const [geral, setGeral] = useState<string | null>(null);
   const [fields, setFields] = useState<FieldErrors | null>(null);
@@ -106,16 +107,29 @@ export function FormCliente({
       setFields({ postal_code: ['Busque um CEP válido antes de salvar'] });
       return;
     }
+    if (mudouCep && semRua && !ruaDigitada.trim()) {
+      setFields({ street: ['Este CEP é da cidade inteira: digite a rua'] });
+      return;
+    }
+    if (!numero.trim()) {
+      setFields({ address_number: ['Informe o número (ou S/N)'] });
+      return;
+    }
 
     setEnviando(true);
     try {
+      const complementoFinal = [semRua ? ruaDigitada.trim() : '', complemento.trim()]
+        .filter(Boolean)
+        .join(' - ')
+        .slice(0, 70);
       const comum = {
         name: nome.trim(),
         corporate_name: razao.trim() || undefined,
         email: email.trim() || undefined,
         phone: soDigitos(telefone) || undefined,
         address_number: numero.trim() || undefined,
-        complement: complemento.trim() || undefined,
+        complement: complementoFinal || undefined,
+        reference: referencia.trim() || (editando ? '' : undefined),
       };
 
       const salvo = editando
@@ -134,14 +148,6 @@ export function FormCliente({
               seller_id: codvend,
             },
           });
-
-      // Prospect da agenda virou cliente: a visita passa a apontar para ele.
-      if (visitaId && !editando) {
-        await apiClient(`/visits/${visitaId}`, {
-          method: 'PUT',
-          body: { codparc: salvo.codparc },
-        }).catch(() => undefined);
-      }
 
       router.push(`/vendedor/clientes/${salvo.codparc}`);
       router.refresh();
@@ -232,37 +238,65 @@ export function FormCliente({
 
       <Cartao titulo="Endereço">
         <div className="grid gap-3.5">
-          <Campo rotulo="CEP *" erro={campoErro(fields, 'postal_code') ?? erroCep ?? undefined}>
-            <input
-              className={campo}
-              value={cep}
-              inputMode="numeric"
-              onChange={(e) => {
-                const v = mascaraCep(e.target.value);
-                setCep(v);
-                void buscarCep(v);
-              }}
-            />
-          </Campo>
-          {buscandoCep ? (
-            <p className="text-[13px] text-muted">Buscando endereço…</p>
-          ) : endereco ? (
-            <p className="rounded-control bg-warm-1 px-3.5 py-2.5 text-[13.5px] text-ink-2">
-              {endereco.logradouro}
-              {endereco.bairro ? ` · ${endereco.bairro}` : ''}
-              <br />
-              {endereco.cidade}
-              {endereco.uf ? `/${endereco.uf}` : ''}
-            </p>
-          ) : null}
-          <div className="grid grid-cols-[120px_1fr] gap-3">
-            <Campo rotulo="Número" erro={campoErro(fields, 'address_number')}>
-              <input className={campo} value={numero} onChange={(e) => setNumero(e.target.value)} maxLength={6} />
+          <div className="grid grid-cols-[160px_1fr] gap-3">
+            <Campo rotulo="CEP *" erro={campoErro(fields, 'postal_code') ?? erroCep ?? undefined}>
+              <input
+                className={campo}
+                value={cep}
+                inputMode="numeric"
+                placeholder="00000-000"
+                onChange={(e) => {
+                  const v = mascaraCep(e.target.value);
+                  setCep(v);
+                  void buscarCep(v);
+                }}
+              />
             </Campo>
-            <Campo rotulo="Complemento" erro={campoErro(fields, 'complement')}>
-              <input className={campo} value={complemento} onChange={(e) => setComplemento(e.target.value)} maxLength={70} />
+            <Campo rotulo="Rua *" erro={campoErro(fields, 'street')}>
+              <input
+                className={campo}
+                value={semRua ? ruaDigitada : endereco?.logradouro ?? ''}
+                onChange={(e) => setRuaDigitada(e.target.value)}
+                disabled={!semRua}
+                placeholder={buscandoCep ? 'Buscando…' : semRua ? 'Digite a rua' : 'Preenchida pelo CEP'}
+                maxLength={60}
+              />
             </Campo>
           </div>
+          <div className="grid grid-cols-[120px_1fr] gap-3">
+            <Campo rotulo="Número *" erro={campoErro(fields, 'address_number')}>
+              <input className={campo} value={numero} onChange={(e) => setNumero(e.target.value)} maxLength={6} placeholder="S/N" />
+            </Campo>
+            <Campo rotulo="Complemento" erro={campoErro(fields, 'complement')}>
+              <input
+                className={campo}
+                value={complemento}
+                onChange={(e) => setComplemento(e.target.value)}
+                maxLength={70}
+                placeholder="Sala, quadra, lote…"
+              />
+            </Campo>
+          </div>
+          <div className="grid grid-cols-[1fr_1fr_80px] gap-3">
+            <Campo rotulo="Bairro">
+              <input className={campo} value={endereco?.bairro ?? ''} disabled placeholder="Pelo CEP" />
+            </Campo>
+            <Campo rotulo="Cidade">
+              <input className={campo} value={endereco?.cidade ?? ''} disabled placeholder="Pelo CEP" />
+            </Campo>
+            <Campo rotulo="UF">
+              <input className={campo} value={endereco?.uf ?? ''} disabled />
+            </Campo>
+          </div>
+          <Campo rotulo="Ponto de referência" erro={campoErro(fields, 'reference')}>
+            <input
+              className={campo}
+              value={referencia}
+              onChange={(e) => setReferencia(e.target.value)}
+              maxLength={200}
+              placeholder="Ex.: ao lado do posto, portão azul"
+            />
+          </Campo>
         </div>
       </Cartao>
 

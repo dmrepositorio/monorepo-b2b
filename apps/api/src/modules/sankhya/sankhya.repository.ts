@@ -54,7 +54,23 @@ export type Pedido = {
   ad_offline: string | null;
   /// Quantas linhas o pedido tem. A listagem mostra isso sem abrir o pedido.
   qtd_itens?: number | null;
+  cgc_cpf?: string | null;
+  /// Só no detalhe: frete, pagamento e transportadora do cabeçalho.
+  vlrfrete?: number | null;
+  tipfrete?: string | null;
+  cif_fob?: string | null;
+  codtipvenda?: number | null;
+  descrtipvenda?: string | null;
+  codparctransp?: number | null;
+  nometransp?: string | null;
+  codparcredespacho?: number | null;
+  nomeredespacho?: string | null;
+  vlrdesctot?: number | null;
+  observacao?: string | null;
 };
+
+/** Filtro da lista de pedidos: busca livre e página (1 em diante). */
+export type FiltroPedidos = { busca?: string; pagina?: number };
 
 /**
  * Linha da `AD_TGSPIX`. `status`: 'N' gerada, 'Q' paga, 'E' erro/expirada —
@@ -354,8 +370,8 @@ export class SankhyaRepository {
    * Busca de clientes, com a mesma regra da API antiga
    * (CustomerService::findByParameter):
    *
-   *  - termo numérico  -> tenta CODPARC; se não achar, cai para CGC_CPF
-   *  - termo textual   -> razão social contendo o termo
+   *  - termo numérico  -> tenta CODPARC; se não achar, CGC_CPF contendo os dígitos
+   *  - termo textual   -> razão social ou nome fantasia contendo o termo
    *
    * Sempre `cliente = 'S'` e `ativo = 'S'`.
    */
@@ -374,7 +390,7 @@ export class SankhyaRepository {
 
       return this.sankhya.query<Parceiro>(
         `select ${PARCEIRO_FIELDS} from TGFPAR
-          where cgc_cpf like ${sqlString(`%${digits}`)}
+          where cgc_cpf like ${sqlString(`%${digits}%`)}
             and cliente = 'S' and ativo = 'S'
           order by nomeparc ${fetch}`,
       );
@@ -382,7 +398,8 @@ export class SankhyaRepository {
 
     return this.sankhya.query<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
-        where upper(razaosocial) like ${sqlString(`%${trimmed.toUpperCase()}%`)}
+        where (upper(razaosocial) like ${sqlString(`%${trimmed.toUpperCase()}%`)}
+               or upper(nomeparc) like ${sqlString(`%${trimmed.toUpperCase()}%`)})
           and cliente = 'S' and ativo = 'S'
         order by nomeparc ${fetch}`,
     );
@@ -507,36 +524,57 @@ export class SankhyaRepository {
    * Pedidos do vendedor. TIPMOV='P' é o que o Sankhya chama de pedido;
    * 'V' já é venda faturada.
    */
-  async findPedidosBySeller(codvend: number, limit = 50): Promise<Pedido[]> {
-    return this.sankhya.query<Pedido>(
-      `select c.NUNOTA as nunota, c.NUMNOTA as numnota,
-              -- Formatado no banco: cru o Sankhya devolve "21072026 00:00:00",
-              -- que o DateTime.parse do Dart não lê.
-              to_char(c.DTNEG, 'YYYY-MM-DD') as dtneg,
-              c.CODPARC as codparc, p.NOMEPARC as nomeparc,
-              c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
-              c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
-              c.CODEMP as codemp, c.CODVEND as codvend,
-              c.AD_OFFLINE as ad_offline,
-              (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
-                as qtd_itens
-         from TGFCAB c
-         left join TGFPAR p on p.CODPARC = c.CODPARC
-        where c.CODVEND = ${sqlInt(codvend)} and c.TIPMOV = 'P'
-        order by c.DTNEG desc, c.NUNOTA desc
-        fetch first ${sqlInt(limit)} rows only`,
-    );
+  async findPedidosBySeller(
+    codvend: number,
+    limit = 50,
+    filtro: FiltroPedidos = {},
+  ): Promise<Pedido[]> {
+    return this.listarPedidos(`c.CODVEND = ${sqlInt(codvend)}`, limit, filtro);
   }
 
   /** Pedidos da empresa, para o B2B — o mesmo formato da lista do vendedor. */
   async findPedidosByCustomer(
     codparc: number,
     limit = 50,
+    filtro: FiltroPedidos = {},
   ): Promise<Pedido[]> {
+    return this.listarPedidos(`c.CODPARC = ${sqlInt(codparc)}`, limit, filtro);
+  }
+
+  /**
+   * Lista de pedidos com busca e página.
+   *
+   * Busca só com dígitos (pontuação de CNPJ ignorada) casa o número do pedido,
+   * o da nota ou o CNPJ/CPF; com letras, o nome ou a razão social do cliente.
+   */
+  private listarPedidos(dono: string, limit: number, filtro: FiltroPedidos) {
+    const condicoes = [dono, `c.TIPMOV = 'P'`];
+    const busca = filtro.busca?.trim() ?? '';
+    const digitos = busca.replace(/[.\-/\s]/g, '');
+
+    if (busca && /^\d+$/.test(digitos)) {
+      const numero = Number(digitos);
+      const porNumero =
+        digitos.length <= 10
+          ? `c.NUNOTA = ${sqlInt(numero)} or c.NUMNOTA = ${sqlInt(numero)} or `
+          : '';
+      condicoes.push(`(${porNumero}p.CGC_CPF like ${sqlString(`%${digitos}%`)})`);
+    } else if (busca) {
+      const termo = sqlString(`%${busca.toUpperCase()}%`);
+      condicoes.push(
+        `(upper(p.NOMEPARC) like ${termo} or upper(p.RAZAOSOCIAL) like ${termo})`,
+      );
+    }
+
+    const pagina = Math.max(filtro.pagina ?? 1, 1);
+
     return this.sankhya.query<Pedido>(
       `select c.NUNOTA as nunota, c.NUMNOTA as numnota,
+              -- Formatado no banco: cru o Sankhya devolve "21072026 00:00:00",
+              -- que o DateTime.parse do Dart não lê.
               to_char(c.DTNEG, 'YYYY-MM-DD') as dtneg,
               c.CODPARC as codparc, p.NOMEPARC as nomeparc,
+              p.CGC_CPF as cgc_cpf,
               c.VLRNOTA as vlrnota, c.STATUSNOTA as statusnota,
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
@@ -545,9 +583,10 @@ export class SankhyaRepository {
                 as qtd_itens
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
-        where c.CODPARC = ${sqlInt(codparc)} and c.TIPMOV = 'P'
+        where ${condicoes.join(' and ')}
         order by c.DTNEG desc, c.NUNOTA desc
-        fetch first ${sqlInt(limit)} rows only`,
+        offset ${sqlInt((pagina - 1) * limit)} rows
+        fetch next ${sqlInt(limit)} rows only`,
     );
   }
 
@@ -623,9 +662,24 @@ export class SankhyaRepository {
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
-                as qtd_itens
+                as qtd_itens,
+              p.CGC_CPF as cgc_cpf,
+              c.VLRFRETE as vlrfrete, c.TIPFRETE as tipfrete,
+              c.CIF_FOB as cif_fob, c.VLRDESCTOT as vlrdesctot,
+              c.CODTIPVENDA as codtipvenda, t.DESCRTIPVENDA as descrtipvenda,
+              c.CODPARCTRANSP as codparctransp, tr.NOMEPARC as nometransp,
+              c.AD_CODPARCREDESPACHO as codparcredespacho,
+              rd.NOMEPARC as nomeredespacho,
+              c.OBSERVACAO as observacao
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
+         -- A negociação tem histórico: vale a versão gravada no pedido.
+         left join TGFTPV t on t.CODTIPVENDA = c.CODTIPVENDA
+                           and t.DHALTER = c.DHTIPVENDA
+         left join TGFPAR tr on tr.CODPARC = c.CODPARCTRANSP
+                            and c.CODPARCTRANSP > 0
+         left join TGFPAR rd on rd.CODPARC = c.AD_CODPARCREDESPACHO
+                            and c.AD_CODPARCREDESPACHO > 0
         where c.NUNOTA = ${sqlInt(nunota)} and c.TIPMOV = 'P'`,
     );
   }
@@ -1557,6 +1611,15 @@ export class SankhyaRepository {
   }
 
   /** Nomes de logradouro/bairro/cidade a partir das chaves do parceiro. */
+  /** OBSERVACOES do parceiro: fora do PARCEIRO_FIELDS por ter até 4000 caracteres. */
+  async findObservacoes(codparc: number): Promise<string | null> {
+    const row = await this.sankhya.queryFirst<{ observacoes: string | null }>(
+      `select OBSERVACOES as observacoes from TGFPAR
+        where CODPARC = ${sqlInt(codparc)}`,
+    );
+    return row?.observacoes ?? null;
+  }
+
   async findAddressByKeys(
     codend: number,
     codbai: number,

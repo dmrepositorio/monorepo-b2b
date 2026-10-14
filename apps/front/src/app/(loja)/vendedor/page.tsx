@@ -2,12 +2,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import {
-  CalendarCheck,
+  MagnifyingGlass,
   Package,
   ShoppingCartSimple,
   UserPlus,
   Users,
-  MagnifyingGlass,
 } from '@phosphor-icons/react/dist/ssr';
 import { requireVendedor } from '@/features/auth/session';
 import { apiServer } from '@/lib/api/server';
@@ -18,7 +17,7 @@ import { CabecalhoVendedor, Cartao, Erro, Linha, dataBr } from './_vendedor/ui';
 
 export const metadata: Metadata = { title: 'Área do vendedor' };
 
-/** Início do vendedor: a home do app (meta, visitas, pendências, relatório). */
+/** Início do vendedor: meta, relatório do mês e atalhos. */
 export default async function PainelVendedorPage() {
   const sessao = await requireVendedor();
 
@@ -45,30 +44,18 @@ export default async function PainelVendedorPage() {
 
       {erro ? <div className="mb-5"><Erro>{erro}</Erro></div> : null}
 
-      <div className="mb-5 grid gap-4 loja:grid-cols-[1.4fr_1fr]">
+      <div className="mb-6 grid gap-4 loja:grid-cols-[1.4fr_1fr]">
         <ResumoMeta meta={meta} />
-        <div className="grid grid-cols-2 gap-4">
-          <Kpi
-            rotulo="Meta do mês"
-            valor={meta?.tem_meta && meta.meta_mes != null ? formatBRL(meta.meta_mes) : '—'}
-          />
-          <Link href="/vendedor/visitas" className="contents">
-            <Kpi
-              rotulo="Próximas visitas"
-              valor={String(resumo?.visitas_agendadas ?? 0)}
-              link
-            />
-          </Link>
-        </div>
+        <Relatorio meta={meta} />
       </div>
 
       <h2 className="mb-3 text-[15px] font-extrabold text-ink">Atalhos</h2>
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 loja:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 loja:grid-cols-5">
         <Atalho href="/vendedor/clientes" icone={<ShoppingCartSimple size={22} />}>
           Novo pedido
         </Atalho>
-        <Atalho href="/vendedor/visitas/nova" icone={<CalendarCheck size={22} />}>
-          Nova visita
+        <Atalho href="/vendedor/clientes" icone={<Users size={22} />}>
+          Clientes
         </Atalho>
         <Atalho href="/vendedor/clientes/novo" icone={<UserPlus size={22} />}>
           Novo cliente
@@ -79,68 +66,6 @@ export default async function PainelVendedorPage() {
         <Atalho href="/vendedor/pedidos" icone={<Package size={22} />}>
           Pedidos
         </Atalho>
-      </div>
-
-      <div className="grid gap-4 loja:grid-cols-2">
-        <Cartao
-          titulo="Follow-ups pendentes"
-          acao={
-            <Link href="/vendedor/visitas" className="text-[13px] font-bold text-accent">
-              Ver agenda
-            </Link>
-          }
-        >
-          {resumo?.followups_pendentes.length ? (
-            <ul>
-              {resumo.followups_pendentes.map((f) => (
-                <li key={f.visit_id ?? f.title} className="border-t border-line-soft first:border-t-0">
-                  <Link
-                    href={f.visit_id ? `/vendedor/visitas/${f.visit_id}` : '/vendedor/visitas'}
-                    className="flex items-center justify-between gap-3 py-2.5 hover:text-accent"
-                  >
-                    <span className="truncate text-[14px] font-semibold text-ink">{f.title}</span>
-                    <span
-                      className={`shrink-0 text-[12.5px] ${
-                        f.subtitle.startsWith('Atrasad') ? 'font-bold text-danger' : 'text-muted'
-                      }`}
-                    >
-                      {f.subtitle}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[13.5px] text-muted">Nenhuma visita agendada.</p>
-          )}
-        </Cartao>
-
-        <Relatorio meta={meta} />
-      </div>
-
-      <div className="mt-4">
-        <Cartao titulo="Clientes sem visita há mais de 30 dias">
-          {resumo?.checkups_pendentes.length ? (
-            <ul>
-              {resumo.checkups_pendentes.map((c) => (
-                <li key={c.codparc ?? c.title} className="border-t border-line-soft first:border-t-0">
-                  <Link
-                    href={c.codparc ? `/vendedor/clientes/${c.codparc}` : '/vendedor/clientes'}
-                    className="flex items-center justify-between gap-3 py-2.5 hover:text-accent"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Users size={16} className="shrink-0 text-muted" />
-                      <span className="truncate text-[14px] font-semibold text-ink">{c.title}</span>
-                    </span>
-                    <span className="shrink-0 text-[12.5px] text-muted">{c.subtitle}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[13.5px] text-muted">Nenhum cliente pendente.</p>
-          )}
-        </Cartao>
       </div>
     </>
   );
@@ -201,19 +126,6 @@ function Relatorio({ meta }: { meta: MetaVendedor | undefined }) {
       <Linha rotulo="Dias restantes" valor={String(meta?.dias_restantes ?? 0)} />
       <Linha rotulo="Carga ERP" valor={dataBr(meta?.datamov)} />
     </Cartao>
-  );
-}
-
-function Kpi({ rotulo, valor, link }: { rotulo: string; valor: string; link?: boolean }) {
-  return (
-    <div
-      className={`flex flex-col justify-between rounded-card border border-line bg-card p-5 ${
-        link ? 'transition-colors hover:bg-warm-4' : ''
-      }`}
-    >
-      <span className="text-[12.5px] font-bold text-muted">{rotulo}</span>
-      <span className="mt-2 text-[22px] font-extrabold text-ink">{valor}</span>
-    </div>
   );
 }
 

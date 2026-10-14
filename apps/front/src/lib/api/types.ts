@@ -142,6 +142,20 @@ export type Pedido = {
   duplicado?: boolean;
   avisos?: string[];
   bloqueado?: boolean;
+  cgc_cpf?: string | null;
+  /** Só no detalhe: o cabeçalho completo do pedido no ERP. */
+  frete?: {
+    valor: number;
+    /** C a Social paga, F o cliente paga, S sem frete, R retira. */
+    cif_fob: string | null;
+    cif_fob_desc: string | null;
+    tipfrete: string | null;
+  };
+  pagamento?: { codtipvenda: number; descricao: string | null } | null;
+  transportadora?: { codparc: number; nome: string | null } | null;
+  redespacho?: { codparc: number; nome: string | null } | null;
+  desconto?: number;
+  observacao?: string | null;
 };
 
 export type Negociacao = {
@@ -269,6 +283,7 @@ export type ClienteDetalhe = ClienteSessao & {
     bairro?: string | null;
     cidade?: string | null;
     uf?: string | null;
+    referencia?: string | null;
   };
 };
 
@@ -278,18 +293,6 @@ export type EnderecoCep = {
   bairro: string | null;
   cidade: string | null;
   uf: string | null;
-};
-
-/** Agenda do vendedor. `codparc` nulo é prospect sem cadastro. */
-export type Visita = {
-  id: number;
-  seller_id: number;
-  codparc: number | null;
-  customer_name: string;
-  phone: string | null;
-  scheduled_at: string;
-  status: 'scheduled' | 'done' | 'canceled';
-  notes: string | null;
 };
 
 export type MetaVendedor = {

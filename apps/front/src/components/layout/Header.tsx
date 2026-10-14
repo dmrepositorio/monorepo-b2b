@@ -22,7 +22,6 @@ const NAV = [
 const NAV_VENDEDOR = [
   { href: '/vendedor', label: 'Início', privado: true },
   { href: '/vendedor/clientes', label: 'Clientes', privado: true },
-  { href: '/vendedor/visitas', label: 'Visitas', privado: true },
   { href: '/busca', label: 'Catálogo', privado: false },
   { href: '/vendedor/pedidos', label: 'Pedidos', privado: true },
 ] as const;
