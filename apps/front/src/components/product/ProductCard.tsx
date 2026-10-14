@@ -20,12 +20,13 @@ export type ProductCardProps = {
 };
 
 export function ProductCard({ produto, className }: ProductCardProps) {
-  const { adicionar, definir, adicionado, logado } = useAdicionarAoCarrinho();
+  const { adicionar, adicionado, logado } = useAdicionarAoCarrinho();
   const { qtyOf } = useCart();
   const { logado: temSessao } = useSession();
   const qtyCart = qtyOf(produto.codprod);
   const [qtyLocal, setQtyLocal] = useState(() => minimo(produto.agrupamento_minimo));
-  const qty = logado ? qtyCart : qtyLocal;
+  // O seletor só escolhe a quantidade; quem põe no pedido é o botão.
+  const qty = qtyLocal;
   const [similares, setSimilares] = useState(false);
   const marca = produto.marca?.trim();
   const unidade = produto.unidade?.trim();
@@ -90,10 +91,9 @@ export function ProductCard({ produto, className }: ProductCardProps) {
         <div className="flex items-center gap-2">
           <QtyStepper
             size="card"
-            allowZero={logado}
             value={qty}
             agrupamentoMinimo={produto.agrupamento_minimo}
-            onChange={(q) => (logado ? definir(produto, q) : setQtyLocal(q))}
+            onChange={setQtyLocal}
           />
           <button
             type="button"
@@ -105,11 +105,16 @@ export function ProductCard({ produto, className }: ProductCardProps) {
         </div>
         <button
           type="button"
-          onClick={() => adicionar(produto, qty === 0 ? minimo(produto.agrupamento_minimo) : qty)}
+          onClick={() => adicionar(produto, qty)}
           className="flex h-[38px] w-full items-center justify-center rounded-[10px] bg-accent text-[12px] font-bold text-white transition hover:brightness-[.94]"
         >
           {logado ? 'Comprar' : 'Entrar'}
         </button>
+        {logado && qtyCart > 0 ? (
+          <p className="text-center text-[12px] font-extrabold text-success">
+            No pedido: {qtyCart}
+          </p>
+        ) : null}
         <button
           type="button"
           onClick={() => setSimilares((v) => !v)}

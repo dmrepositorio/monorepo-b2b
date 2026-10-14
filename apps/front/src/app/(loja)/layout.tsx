@@ -4,6 +4,7 @@ import { PromoBar } from '@/components/layout/PromoBar';
 import { SearchBarSlot } from '@/components/layout/SearchBarSlot';
 import { Footer } from '@/components/layout/Footer';
 import { HelpFab } from '@/components/layout/HelpFab';
+import { BarraPedido } from '@/components/layout/BarraPedido';
 
 export default function LojaLayout({
   children,
@@ -19,6 +20,7 @@ export default function LojaLayout({
       </Suspense>
       <div className="flex-1">{children}</div>
       <Footer />
+      <BarraPedido />
       <HelpFab />
     </div>
   );

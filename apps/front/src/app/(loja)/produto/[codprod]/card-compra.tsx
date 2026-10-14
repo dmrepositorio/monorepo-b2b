@@ -29,10 +29,12 @@ export function CardCompra({
   complemento?: string | null;
 }) {
   const router = useRouter();
-  const { adicionar, definir, adicionado } = useAdicionarAoCarrinho();
+  const { adicionar, adicionado } = useAdicionarAoCarrinho();
   const { qtyOf } = useCart();
   const [qtyLocal, setQtyLocal] = useState(() => minimo(produto.agrupamento_minimo));
-  const qty = logado ? qtyOf(produto.codprod) : qtyLocal;
+  // O seletor só escolhe a quantidade; quem põe no pedido é o botão.
+  const qty = qtyLocal;
+  const noPedido = qtyOf(produto.codprod);
   const unidade = produto.unidade?.trim() || 'un';
   const marca = produto.marca?.trim();
   const texto = complemento?.trim();
@@ -89,20 +91,21 @@ export function CardCompra({
       <div className="mt-5">
         <QtyStepper
           size="pdp"
-          allowZero={logado}
           value={qty}
           agrupamentoMinimo={produto.agrupamento_minimo}
-          onChange={(q) => (logado ? definir(produto, q) : setQtyLocal(q))}
+          onChange={setQtyLocal}
         />
+        {logado && noPedido > 0 ? (
+          <p className="mt-2 text-[13px] font-extrabold text-success">
+            Já no pedido: {noPedido} {unidade}
+          </p>
+        ) : null}
       </div>
 
       <button
         type="button"
         onClick={() =>
-          adicionar(
-            produto,
-            qty === 0 ? minimo(produto.agrupamento_minimo) : qty,
-          )
+          adicionar(produto, qty)
         }
         className="mt-4 flex h-[44px] w-full items-center justify-center rounded-pill bg-accent text-[13px] font-bold text-white transition hover:brightness-[.94]"
       >
