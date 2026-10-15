@@ -181,7 +181,9 @@ export class OrderService {
     const codtipoper = TOP[dto.origem ?? 'vendedor'];
     const top = await this.repo.findTopVigente(codtipoper);
 
-    if (!top) {
+    // A consulta é por max(): sem a TOP no ERP ela devolve uma linha com
+    // DHALTER nulo, e o incluirNota sem DHTIPOPER estoura NPE no Sankhya.
+    if (!top?.dhalter) {
       throw new BadRequestException(
         `Tipo de operação ${codtipoper} não está ativo no ERP.`,
       );
