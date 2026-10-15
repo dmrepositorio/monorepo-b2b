@@ -14,8 +14,8 @@ export class CustomerService {
   ) {}
 
   /** Busca por código, CNPJ/CPF ou razão social. */
-  async search(term: string) {
-    const parceiros = await this.repo.searchParceiros(term);
+  async search(term: string, codvend?: number | null) {
+    const parceiros = await this.repo.searchParceiros(term, 50, codvend);
 
     if (parceiros.length === 0) {
       throw new NotFoundException('Cliente não encontrado');
@@ -31,14 +31,22 @@ export class CustomerService {
   }
 
   /** Um cliente pelo código. */
-  async findByCode(codparc: number) {
+  async findByCode(codparc: number, codvend?: number | null) {
     const parceiro = await this.repo.findParceiroByCodparc(codparc);
 
-    if (!parceiro) {
+    if (!parceiro || !this.daCarteira(parceiro, codvend)) {
       throw new NotFoundException('Cliente não encontrado');
     }
 
     return this.withAddressNames(parceiro);
+  }
+
+  /**
+   * Vendedor (codvend na sessão) só enxerga cliente da própria carteira
+   * (TGFPAR.CODVEND). Sem codvend — admin, empresa — não restringe aqui.
+   */
+  private daCarteira(parceiro: Parceiro, codvend?: number | null) {
+    return !codvend || Number(parceiro.codvend) === codvend;
   }
 
   /**
@@ -72,10 +80,14 @@ export class CustomerService {
    *
    * CGC_CPF e TIPPESSOA não entram: são identidade fiscal do parceiro.
    */
-  async update(codparc: number, dto: UpdateCustomerDto) {
+  async update(
+    codparc: number,
+    dto: UpdateCustomerDto,
+    codvend?: number | null,
+  ) {
     const parceiro = await this.repo.findParceiroByCodparc(codparc);
 
-    if (!parceiro) {
+    if (!parceiro || !this.daCarteira(parceiro, codvend)) {
       throw new NotFoundException('Cliente não encontrado');
     }
 

@@ -380,23 +380,29 @@ export class SankhyaRepository {
    *
    * Sempre `cliente = 'S'` e `ativo = 'S'`.
    */
-  async searchParceiros(term: string, limit = 50): Promise<Parceiro[]> {
+  async searchParceiros(
+    term: string,
+    limit = 50,
+    codvend?: number | null,
+  ): Promise<Parceiro[]> {
     const trimmed = term.trim();
     const digits = trimmed.replace(/\D/g, '');
     const fetch = `fetch first ${sqlInt(limit)} rows only`;
+    // Vendedor só acha cliente da carteira dele.
+    const carteira = codvend ? ` and codvend = ${sqlInt(codvend)}` : '';
 
     if (/^\d+$/.test(trimmed)) {
       const porCodigo = await this.sankhya.query<Parceiro>(
         `select ${PARCEIRO_FIELDS} from TGFPAR
           where codparc = ${sqlInt(trimmed)}
-            and cliente = 'S' and ativo = 'S'`,
+            and cliente = 'S' and ativo = 'S'${carteira}`,
       );
       if (porCodigo.length > 0) return porCodigo;
 
       return this.sankhya.query<Parceiro>(
         `select ${PARCEIRO_FIELDS} from TGFPAR
           where cgc_cpf like ${sqlString(`%${digits}%`)}
-            and cliente = 'S' and ativo = 'S'
+            and cliente = 'S' and ativo = 'S'${carteira}
           order by nomeparc ${fetch}`,
       );
     }
@@ -405,7 +411,7 @@ export class SankhyaRepository {
       `select ${PARCEIRO_FIELDS} from TGFPAR
         where (upper(razaosocial) like ${sqlString(`%${trimmed.toUpperCase()}%`)}
                or upper(nomeparc) like ${sqlString(`%${trimmed.toUpperCase()}%`)})
-          and cliente = 'S' and ativo = 'S'
+          and cliente = 'S' and ativo = 'S'${carteira}
         order by nomeparc ${fetch}`,
     );
   }
