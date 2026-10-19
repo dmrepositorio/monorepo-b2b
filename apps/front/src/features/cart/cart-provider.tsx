@@ -23,6 +23,8 @@ export type CartItem = {
   unidade: string | null;
   imagem: string | null;
   preco: number | null;
+  /** Preço de tabela quando o item está em promoção; ver Produto. */
+  preco_original?: number | null;
   agrupamento_minimo: number | null;
   quantidade: number;
 };
@@ -111,6 +113,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
                       ...it,
                       quantidade: normalizar(it.quantidade + qtdNova, agrup),
                       preco: produto.preco ?? it.preco,
+                      preco_original:
+                        produto.preco != null ? produto.preco_original : it.preco_original,
                     }
                   : it,
               )
@@ -124,6 +128,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
                   unidade: produto.unidade,
                   imagem: produto.imagem,
                   preco: produto.preco ?? null,
+                  preco_original: produto.preco_original ?? null,
                   agrupamento_minimo: agrup,
                   quantidade: qtdNova,
                 },
@@ -190,12 +195,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
           unidade: produto.unidade,
           imagem: produto.imagem,
           preco: produto.preco ?? null,
+          preco_original: produto.preco_original ?? null,
           agrupamento_minimo: agrup,
           quantidade: qtd,
         };
         const itens =
           i >= 0
-            ? prev.itens.map((it, idx) => (idx === i ? { ...linha, preco: produto.preco ?? it.preco } : it))
+            ? prev.itens.map((it, idx) => (idx === i
+                ? produto.preco != null
+                  ? linha
+                  : { ...linha, preco: it.preco, preco_original: it.preco_original }
+                : it))
             : [...prev.itens, linha];
         return { ...prev, revisao: prev.revisao + 1, itens };
       });

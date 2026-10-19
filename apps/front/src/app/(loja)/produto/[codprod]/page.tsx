@@ -46,6 +46,7 @@ export default async function ProdutoPage({ params }: Props) {
 
   const {
     preco,
+    preco_original,
     caracteristicas,
     estoque_por_local,
     disponivel,
@@ -104,6 +105,7 @@ export default async function ProdutoPage({ params }: Props) {
             produto={produtoCliente}
             logado={logado}
             preco={logado ? preco : undefined}
+            precoOriginal={logado ? preco_original : undefined}
             estoqueFilial={estoqueFilial}
             complemento={produto.complemento}
           />

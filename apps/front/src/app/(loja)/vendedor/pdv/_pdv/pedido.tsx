@@ -209,6 +209,9 @@ export function PedidoPdv({
                   onChange={(q) => cart.setQty(i.codprod, q)}
                 />
                 <span className="text-right text-[12px] text-muted">
+                  {i.preco_original != null ? (
+                    <s className="mr-1">{formatBRL(i.preco_original)}</s>
+                  ) : null}
                   {formatBRL(i.preco ?? 0)} ×{' '}
                   <strong className="text-[13.5px] text-ink">{formatBRL((i.preco ?? 0) * i.quantidade)}</strong>
                 </span>

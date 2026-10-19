@@ -169,6 +169,11 @@ function LinhaProduto({ produto, onAdicionado }: { produto: Produto; onAdicionad
         </div>
         <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-1">
           <span className="w-[92px] text-right text-[14px] font-extrabold text-ink">
+            {produto.preco_original != null ? (
+              <s className="block text-[11px] font-semibold text-muted">
+                {formatBRL(produto.preco_original)}
+              </s>
+            ) : null}
             {produto.preco == null ? '—' : formatBRL(produto.preco)}
           </span>
           <input

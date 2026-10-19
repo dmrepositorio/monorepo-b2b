@@ -57,7 +57,11 @@ export function ProductRow({ produto, className }: ProductRowProps) {
           </div>
           {logado ? (
             <div className="mt-2 flex items-baseline justify-between gap-3">
-              <Price value={produto.preco} className="text-[15px]" />
+              <Price
+                value={produto.preco}
+                original={produto.preco_original}
+                className="text-[15px]"
+              />
               <Price
                 value={total}
                 className="text-[15px] font-extrabold text-accent"

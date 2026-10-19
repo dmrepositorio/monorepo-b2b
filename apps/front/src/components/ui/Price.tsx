@@ -8,6 +8,8 @@ export type PriceProps = {
   value: number | null | undefined;
   /** Sufixo tipo `/un`. Só aparece quando o preço aparece. */
   suffix?: string;
+  /** Preço de tabela na promoção: aparece riscado antes de `value`. */
+  original?: number | null;
   className?: string;
 };
 
@@ -19,10 +21,12 @@ export type PriceProps = {
  * Passar um número aqui com sessão nula ainda não renderiza, mas o
  * número viajaria no payload RSC: não passe.
  */
-export function Price({ value, suffix, className }: PriceProps) {
+export function Price({ value, suffix, original, className }: PriceProps) {
   const { logado, ocultarPrecos } = useSession();
 
   if (!logado || value == null || !Number.isFinite(value)) return null;
+
+  const emPromocao = original != null && original > value;
 
   return (
     <span
@@ -32,6 +36,9 @@ export function Price({ value, suffix, className }: PriceProps) {
         className,
       )}
     >
+      {emPromocao ? (
+        <s className="text-[0.7em] font-semibold text-muted">{formatBRL(original)}</s>
+      ) : null}
       {formatBRL(value)}
       {suffix ? (
         <span className="text-[12px] font-semibold text-muted">{suffix}</span>

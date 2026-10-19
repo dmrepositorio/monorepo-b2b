@@ -133,6 +133,8 @@ export type ProdutoBusca = {
   impoe_agrup: string | null;
   disponivel: number | null;
   preco: number | null;
+  /** Preço na promoção vigente (TGFDES); ver precoPromoSql. */
+  preco_promo: number | null;
 };
 
 export type ProdutoDetalhe = ProdutoBusca & {
@@ -326,6 +328,27 @@ const CONECTIVOS = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'COM', 'PARA'])
 
 function semAcento(valor: string): string {
   return valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Pre\u00e7o da promo\u00e7\u00e3o vigente (TGFDES), pelas functions da pr\u00f3pria Social.
+ *
+ * `FC_GET_VLR_PROMO_SOCIAL` resolve a promo\u00e7\u00e3o do cliente (geral, do grupo de
+ * desconto dele ou s\u00f3 dele) e devolve o pre\u00e7o final. Medido contra pedidos
+ * reais: bate com o `VLRUNIT - VLRDESC/QTDNEG` que o ERP gravou (563 -> 8,22;
+ * 3877 -> 42,61). Sem cliente, `FC_GET_VLR_PROMO` traz s\u00f3 as promo\u00e7\u00f5es para
+ * todos. Sem promo\u00e7\u00e3o, ou promo\u00e7\u00e3o sem valor, devolve nulo ou o pr\u00f3prio pre\u00e7o
+ * de tabela \u2014 quem decide se \u00e9 promo\u00e7\u00e3o \u00e9 o `format` do ProductService.
+ */
+function precoPromoSql(params: {
+  codemp: number;
+  codtab: number | null;
+  codparc?: number;
+}): string {
+  if (params.codtab === null) return 'null';
+  return params.codparc
+    ? `FC_GET_VLR_PROMO_SOCIAL(${sqlInt(params.codemp)}, b.CODPROD, ${sqlInt(params.codparc)}, sysdate, 1)`
+    : `FC_GET_VLR_PROMO(${sqlInt(params.codemp)}, b.CODPROD, sysdate)`;
 }
 
 @Injectable()
@@ -1019,6 +1042,8 @@ export class SankhyaRepository {
     codemp: number;
     /** Nulo = catálogo público: a query nem chama o SNK_PRECO. */
     codtab: number | null;
+    /** Cliente da promoção; sem ele valem só as promoções gerais. */
+    codparc?: number;
     /** Faixa da subárvore da categoria; ver produtosPorFiltro. */
     grupoDe?: number;
     grupoAte?: number;
@@ -1146,6 +1171,7 @@ export class SankhyaRepository {
     codprod: number;
     codemp: number;
     codtab: number | null;
+    codparc?: number;
   }): Promise<ProdutoBusca[]> {
     return this.produtosPorFiltro(
       `p.CODPROD in (select a.CODPRODALT from TGFPAL a
@@ -1166,6 +1192,7 @@ export class SankhyaRepository {
     params: {
       codemp: number;
       codtab: number | null;
+      codparc?: number;
       grupoDe?: number;
       grupoAte?: number;
       depoisDe?: number;
@@ -1215,7 +1242,8 @@ export class SankhyaRepository {
               b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
               b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
               b.DISPONIVEL as disponivel,
-              ${preco} as preco
+              ${preco} as preco,
+              ${precoPromoSql(params)} as preco_promo
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
@@ -1232,11 +1260,28 @@ export class SankhyaRepository {
     );
   }
 
+  /** Preço de tabela e da promoção de uma lista de produtos. */
+  async findPrecosPromocao(params: {
+    codprods: number[];
+    codemp: number;
+    codtab: number;
+    codparc?: number;
+  }): Promise<Pick<ProdutoBusca, 'codprod' | 'preco' | 'preco_promo'>[]> {
+    return this.sankhya.query(
+      `select b.CODPROD as codprod,
+              SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD) as preco,
+              ${precoPromoSql(params)} as preco_promo
+         from TGFPRO b
+        where b.CODPROD in (${params.codprods.map(sqlInt).join(', ')})`,
+    );
+  }
+
   /** Um produto, com o que a TGFPRO da Social realmente tem. */
   async findProdutoDetalhe(
     codprod: number,
     codemp: number,
     codtab: number | null,
+    codparc?: number,
   ): Promise<ProdutoDetalhe | null> {
     // Ver produtosPorFiltro: nulo tira o SNK_PRECO da query, não da resposta.
     const preco =
@@ -1252,7 +1297,8 @@ export class SankhyaRepository {
               b.ALTURA as altura, b.LARGURA as largura,
               b.ESPESSURA as espessura, b.PESOBRUTO as pesobruto,
               b.PESOLIQ as pesoliq,
-              ${preco} as preco
+              ${preco} as preco,
+              ${precoPromoSql({ codemp, codtab, codparc })} as preco_promo
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
                       p.COMPLDESC, p.NCM, p.CARACTERISTICAS, p.CODGRUPOPROD,
                       p.ALTURA, p.LARGURA, p.ESPESSURA,
