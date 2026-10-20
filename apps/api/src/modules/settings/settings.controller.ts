@@ -87,20 +87,26 @@ export class SettingsController {
   }
 
   /**
-   * Redireciona para a URL assinada do bucket em vez de devolvê-la no JSON.
+   * Entrega o próprio arquivo, lido do MinIO pela rede interna.
    *
-   * Assim o `<img src>` do front aponta para um endereço estável: a assinatura
-   * do MinIO expira em uma hora, e o logo vive dentro de página renderizada no
-   * servidor e cacheada.
+   * Assim o `<img src>` aponta para um endereço estável na API. Antes era um
+   * redirect para o bucket, e o link dependia do endereço público do MinIO
+   * (`MINIO_PUBLIC_URL`): sem DNS para ele, a imagem não abria no painel nem
+   * entrava no Excel do orçamento. Cache curto: o painel muda o `?v=` a cada
+   * troca, e o resto pega a nova em minutos.
    */
   // @Public() dispensa a X-API-KEY: quem carrega isto é uma tag <img>, que não
   // manda cabeçalho nenhum. É logo de site público — não há o que proteger.
   @Public()
   @Get(':slug')
-  @ApiOperation({ summary: 'O arquivo configurado (302 para o bucket).' })
+  @ApiOperation({ summary: 'O arquivo configurado.' })
   async arquivo(@Param('slug') slug: string, @Res() res: Response) {
-    const url = await this.settingsService.urlDoArquivo(this.exigirChave(slug));
-    res.redirect(302, url);
+    const { conteudo, mime } = await this.settingsService.lerArquivo(
+      this.exigirChave(slug),
+    );
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    conteudo.pipe(res);
   }
 
   @Put(':slug')

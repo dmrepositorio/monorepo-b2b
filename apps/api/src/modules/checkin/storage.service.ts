@@ -105,6 +105,11 @@ export class StorageService {
     );
   }
 
+  /** O conteúdo do objeto, lido pela rede interna — sem passar por URL pública. */
+  async ler(chave: string): Promise<NodeJS.ReadableStream> {
+    return this.exigirCliente().getObject(this.bucket, chave);
+  }
+
   async remover(chave: string) {
     await this.exigirCliente().removeObject(this.bucket, chave);
   }
