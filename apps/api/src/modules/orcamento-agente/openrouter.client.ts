@@ -15,15 +15,21 @@ export type ItemPedido = {
   codigo: string | null;
   /** A peça em poucas palavras-chave, para a busca por descrição. */
   descricao: string | null;
+  /**
+   * Marca pedida, fora da descrição: sem o produto dela, a busca tenta a
+   * mesma peça de outra marca.
+   */
+  marca: string | null;
   quantidade: number;
 };
 
 const INSTRUCOES = `Você recebe linhas de um pedido de orçamento de autopeças, numeradas ("12: texto").
-Devolva JSON {"itens":[{"linha":12,"codigo":"...","descricao":"...","quantidade":2}]}.
+Devolva JSON {"itens":[{"linha":12,"codigo":"...","descricao":"...","marca":"...","quantidade":2}]}.
 Regras:
 - Um item por peça pedida. Ignore saudação, cabeçalho de planilha, totais, assinatura e linhas sem peça.
 - "codigo": o código da peça se a linha tiver (código do fornecedor, referência do fabricante, código de barras), exatamente como veio. Senão null.
-- "descricao": a peça em 2 a 5 palavras-chave em maiúsculas, sem artigos e sem quantidade (ex.: "PASTILHA FREIO GOL G5"). Inclua marca/veículo se vierem. Null se a linha só tiver código.
+- "descricao": a peça em 2 a 5 palavras-chave em maiúsculas, nunca mais de 5, sem artigos, sem quantidade, sem a marca e sem lado, ano ou motor (ex.: "PASTILHA FREIO GOL G5"). Inclua no máximo dois veículos, separados por espaço, sem barra. Null se a linha só tiver código.
+- "marca": o fabricante da peça, se vier (ex.: "NAKATA", "BOSCH"), em maiúsculas. Senão null.
 - "quantidade": inteiro; 1 se não vier.
 - Nunca invente código nem peça que não está no texto.`;
 
@@ -117,6 +123,7 @@ export class OpenRouterClient {
         linha: Number(i?.linha) || 0,
         codigo: limpo(i?.codigo),
         descricao: limpo(i?.descricao),
+        marca: limpo(i?.marca),
         quantidade: Math.max(1, Math.round(Number(i?.quantidade) || 1)),
       }))
       .filter((i) => i.codigo !== null || i.descricao !== null);

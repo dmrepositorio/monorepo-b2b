@@ -23,6 +23,8 @@ type Item = {
   situacao: Situacao;
   produto: Produto | null;
   opcoes: Produto[];
+  /** Outra marca, ou o código existe inativo no cadastro. */
+  nota?: string | null;
 };
 
 type Trabalho = {
@@ -550,6 +552,7 @@ function LinhaItem({
           <p className="font-mono text-[11.5px] text-muted">
             L{item.linha} · {item.quantidade}× {pedido}
           </p>
+          {item.nota ? <p className="text-[12px] font-semibold text-accent">{item.nota}</p> : null}
           {produto ? <ResumoProduto produto={produto} /> : null}
         </div>
         {produto ? (

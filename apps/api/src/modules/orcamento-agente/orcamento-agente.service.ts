@@ -20,6 +20,8 @@ export type ItemOrcamento = ItemPedido & {
   produto: Produto | null;
   /** Os candidatos, quando é dúvida. */
   opcoes: Produto[];
+  /** Por que o item ficou assim, quando não é óbvio (outra marca, inativo). */
+  nota?: string | null;
 };
 
 type Trabalho = {
@@ -265,22 +267,85 @@ export class OrcamentoAgenteService {
     trabalho.status = 'pronto';
   }
 
-  /** Código primeiro; sem resultado por código, tenta a descrição. */
+  /**
+   * Código primeiro; sem resultado por código, tenta a descrição.
+   *
+   * Cada tentativa só entra quando a anterior não achou nada:
+   * - o código sem o que vem depois do espaço ("6PK2870 ELITE", "STA7508
+   *   STD"): o cliente põe linha ou medida junto e a busca exige cada palavra;
+   * - a descrição com a marca, depois sem ela. Sem a marca pedida o resultado
+   *   é sempre dúvida: o agente não troca de marca pelo vendedor;
+   * - a descrição mais curta (ver encurtadas): o modelo às vezes descreve
+   *   demais ("RETENTOR MOTOR FIRE 1.4 8V") e cada palavra tem de bater.
+   *   Também é sempre dúvida — é um match mais solto.
+   * Nada achado e com código, confere se ele existe inativo no cadastro.
+   */
   private async resolver(
     item: ItemPedido,
     params: { codemp: number; codparc?: number },
   ): Promise<ItemOrcamento> {
     try {
-      if (item.codigo) {
-        const r = await this.classificar(item, item.codigo, params, true);
-        if (r.situacao !== 'nao_encontrado' || !item.descricao) return r;
+      const codigo = item.codigo?.trim() ?? '';
+      if (codigo) {
+        const r = await this.classificar(item, codigo, params, true);
+        if (r.situacao !== 'nao_encontrado') return r;
+
+        const nucleo = codigo.split(/\s+/)[0];
+        if (nucleo !== codigo) {
+          const r2 = await this.classificar(item, nucleo, params, true);
+          if (r2.situacao !== 'nao_encontrado') return r2;
+        }
       }
-      return await this.classificar(item, item.descricao!, params, false);
+
+      const descricao = item.descricao ? limparDescricao(item.descricao) : '';
+      if (descricao) {
+        if (item.marca) {
+          const r = await this.classificar(item, `${descricao} ${item.marca}`, params, false);
+          if (r.situacao !== 'nao_encontrado') return r;
+        }
+
+        const r = await this.classificar(item, descricao, params, false);
+        if (r.situacao !== 'nao_encontrado') {
+          if (!item.marca) return r;
+          return this.comoDuvida(r, `Sem ${item.marca}; opções de outra marca.`);
+        }
+
+        for (const curta of encurtadas(descricao)) {
+          const r2 = await this.classificar(item, curta, params, false);
+          if (r2.situacao !== 'nao_encontrado') {
+            return this.comoDuvida(r2, `Parecidos com "${curta}"; confira o modelo.`);
+          }
+        }
+      }
+
+      const inativos = codigo ? await this.repo.inativosComCodigo(codigo) : [];
+      return {
+        ...item,
+        situacao: 'nao_encontrado',
+        produto: null,
+        opcoes: [],
+        nota: inativos.length
+          ? `Existe inativo no cadastro: ${inativos
+              .map((p) => `#${p.codprod} ${p.referencia ?? ''}`.trim())
+              .join(', ')}.`
+          : null,
+      };
     } catch (erro: any) {
       // Uma busca que falha não derruba as outras 499.
       this.logger.warn(`Busca de "${item.codigo ?? item.descricao}" falhou: ${erro?.message}`);
       return { ...item, situacao: 'nao_encontrado', produto: null, opcoes: [] };
     }
+  }
+
+  /** Achado por um caminho solto: o vendedor escolhe, nunca o agente. */
+  private comoDuvida(r: ItemOrcamento, nota: string): ItemOrcamento {
+    return {
+      ...r,
+      situacao: 'duvida',
+      produto: null,
+      opcoes: r.produto ? [r.produto] : r.opcoes,
+      nota,
+    };
   }
 
   private async classificar(
@@ -335,4 +400,37 @@ export class OrcamentoAgenteService {
       if (t.criadoEm < limite) this.trabalhos.delete(id);
     }
   }
+}
+
+/**
+ * A descrição como a busca precisa: cada palavra tem de estar no produto.
+ * Barra vira espaço ("FOX/POLO/GOL" só bateria escrito igual), o ponto da
+ * abreviação sai ("ESTAB." não acha "ESTABILIZADORA"; "1.6" fica) e palavra
+ * de uma letra cai ("C/ANEL" deixava um "C" que casa com qualquer coisa).
+ */
+export function limparDescricao(descricao: string): string {
+  return descricao
+    .replace(/[/,;]+/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/\.+$/, ''))
+    .filter((w) => w.length > 1)
+    .join(' ');
+}
+
+/**
+ * Versões mais curtas da descrição, da mais fiel à mais solta. Ficam sempre
+ * as duas primeiras palavras, que são a peça ("ANEL SEGMENTO", "KIT COIFA" —
+ * só "KIT" achava emblema), e a última, que costuma ser o veículo: cortar do
+ * fim fazia "BOIA TANQUE FIESTA" virar "BOIA TANQUE" e trazer boia de
+ * caminhão. Por último, cortes do fim que deixam quatro palavras ou mais,
+ * para quando a última é ano ou motor.
+ */
+export function encurtadas(descricao: string): string[] {
+  const p = descricao.split(' ').filter(Boolean);
+  if (p.length <= 3) return [];
+  const ultima = p[p.length - 1];
+  const versoes: string[] = [];
+  for (let n = p.length - 1; n >= 3; n--) versoes.push([...p.slice(0, n - 1), ultima].join(' '));
+  for (let n = p.length - 1; n >= 4; n--) versoes.push(p.slice(0, n).join(' '));
+  return [...new Set(versoes)].filter((v) => v !== descricao);
 }
