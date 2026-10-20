@@ -1,0 +1,230 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { ProductService } from '../product/product.service';
+import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ItemPedido, OpenRouterClient } from './openrouter.client';
+import { LINHAS_MAXIMAS } from './planilha';
+
+type Produto = Awaited<ReturnType<ProductService['search']>>['produtos'][number];
+
+export type Situacao = 'encontrado' | 'duvida' | 'nao_encontrado';
+
+export type ItemOrcamento = ItemPedido & {
+  situacao: Situacao;
+  produto: Produto | null;
+  /** Os candidatos, quando é dúvida. */
+  opcoes: Produto[];
+};
+
+type Trabalho = {
+  id: string;
+  dono: number;
+  criadoEm: number;
+  status: 'lendo' | 'buscando' | 'pronto' | 'erro';
+  erro: string | null;
+  /** Itens que o modelo achou no pedido. */
+  total: number;
+  /** Quantos já passaram pela busca. */
+  feitos: number;
+  itens: ItemOrcamento[];
+};
+
+/** Linhas por chamada ao modelo: cabe folgado na resposta de qualquer um. */
+const LOTE_MODELO = 80;
+/** Buscas simultâneas no Sankhya — cada uma custa ~1s de Oracle. */
+const BUSCAS_SIMULTANEAS = 4;
+const OPCOES = 5;
+/**
+ * Candidatos de uma busca por código. A busca traz os similares junto e em
+ * ordem de descrição: o produto do código pode vir em 12º (F000ZS0210 vem
+ * depois de onze bobinas alternativas).
+ */
+const CANDIDATOS_POR_CODIGO = 40;
+const VALIDADE_MS = 60 * 60 * 1000;
+
+/**
+ * Agente de orçamento: o vendedor cola o pedido (ou a planilha) do cliente e
+ * recebe cada item com produto e preço.
+ *
+ * O modelo só separa o texto em itens; quem acha o produto é a mesma busca da
+ * tela de Produtos, com o preço do cliente. Um item é "encontrado" quando o
+ * código bate exato em um produto só, ou quando a busca traz um único
+ * produto. Mais de um vira "dúvida", com as opções — o agente não escolhe.
+ *
+ * 500 itens levam minutos, então roda em segundo plano e a tela consulta o
+ * progresso. Os trabalhos ficam em memória: duram o tempo de o vendedor ler o
+ * resultado, e uma reinicialização da API só obriga a mandar de novo.
+ */
+@Injectable()
+export class OrcamentoAgenteService {
+  private readonly logger = new Logger(OrcamentoAgenteService.name);
+  private readonly trabalhos = new Map<string, Trabalho>();
+
+  constructor(
+    private readonly modelo: OpenRouterClient,
+    private readonly produtos: ProductService,
+    private readonly repo: SankhyaRepository,
+  ) {}
+
+  criar(params: {
+    dono: number;
+    linhas: string[];
+    codemp: number;
+    codparc?: number;
+  }): { id: string } {
+    if (params.linhas.length === 0) {
+      throw new BadRequestException('Cole o pedido ou anexe a planilha.');
+    }
+    if (params.linhas.length > LINHAS_MAXIMAS) {
+      throw new BadRequestException(
+        `O pedido passa de ${LINHAS_MAXIMAS} linhas. Divida em partes.`,
+      );
+    }
+
+    this.limparVencidos();
+
+    const trabalho: Trabalho = {
+      id: randomUUID(),
+      dono: params.dono,
+      criadoEm: Date.now(),
+      status: 'lendo',
+      erro: null,
+      total: 0,
+      feitos: 0,
+      itens: [],
+    };
+    this.trabalhos.set(trabalho.id, trabalho);
+
+    void this.processar(trabalho, params).catch((erro) => {
+      trabalho.status = 'erro';
+      trabalho.erro =
+        erro?.response?.message ?? erro?.message ?? 'Falha no agente.';
+      this.logger.error(`Orçamento ${trabalho.id} falhou: ${trabalho.erro}`);
+    });
+
+    return { id: trabalho.id };
+  }
+
+  consultar(id: string, dono: number) {
+    const trabalho = this.trabalhos.get(id);
+    // Trabalho de outro vendedor responde igual a inexistente.
+    if (!trabalho || trabalho.dono !== dono) {
+      throw new NotFoundException('Orçamento não encontrado ou expirado.');
+    }
+    const { dono: _dono, criadoEm: _criadoEm, ...resto } = trabalho;
+    return resto;
+  }
+
+  private async processar(
+    trabalho: Trabalho,
+    params: { linhas: string[]; codemp: number; codparc?: number },
+  ) {
+    const numeradas = params.linhas.map((texto, i) => ({
+      numero: i + 1,
+      texto: texto.slice(0, 300),
+    }));
+
+    const itens: ItemPedido[] = [];
+    for (let i = 0; i < numeradas.length; i += LOTE_MODELO) {
+      itens.push(
+        ...(await this.modelo.extrairItens(numeradas.slice(i, i + LOTE_MODELO))),
+      );
+    }
+
+    trabalho.total = itens.length;
+    trabalho.status = 'buscando';
+
+    // Resultado na ordem do pedido, mesmo com as buscas terminando fora dela.
+    const resultado: (ItemOrcamento | undefined)[] = new Array(itens.length);
+    let proximo = 0;
+    const trabalhar = async () => {
+      while (proximo < itens.length) {
+        const i = proximo++;
+        resultado[i] = await this.resolver(itens[i], params);
+        trabalho.feitos++;
+        trabalho.itens = resultado.filter((r): r is ItemOrcamento => !!r);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: BUSCAS_SIMULTANEAS }, () => trabalhar()),
+    );
+
+    trabalho.status = 'pronto';
+  }
+
+  /** Código primeiro; sem resultado por código, tenta a descrição. */
+  private async resolver(
+    item: ItemPedido,
+    params: { codemp: number; codparc?: number },
+  ): Promise<ItemOrcamento> {
+    try {
+      if (item.codigo) {
+        const r = await this.classificar(item, item.codigo, params, true);
+        if (r.situacao !== 'nao_encontrado' || !item.descricao) return r;
+      }
+      return await this.classificar(item, item.descricao!, params, false);
+    } catch (erro: any) {
+      // Uma busca que falha não derruba as outras 499.
+      this.logger.warn(`Busca de "${item.codigo ?? item.descricao}" falhou: ${erro?.message}`);
+      return { ...item, situacao: 'nao_encontrado', produto: null, opcoes: [] };
+    }
+  }
+
+  private async classificar(
+    item: ItemPedido,
+    termo: string,
+    params: { codemp: number; codparc?: number },
+    porCodigo: boolean,
+  ): Promise<ItemOrcamento> {
+    // A busca exige 2 caracteres; código de 1 dígito não acha nada útil.
+    const lista =
+      termo.trim().length < 2
+        ? []
+        : (
+            await this.produtos.search({
+              termo: termo.slice(0, 60),
+              codemp: params.codemp,
+              codparc: params.codparc,
+              limit: porCodigo ? CANDIDATOS_POR_CODIGO : OPCOES + 1,
+            })
+          ).produtos;
+
+    if (lista.length === 0) {
+      return { ...item, situacao: 'nao_encontrado', produto: null, opcoes: [] };
+    }
+    if (lista.length === 1) {
+      return { ...item, situacao: 'encontrado', produto: lista[0], opcoes: [] };
+    }
+
+    // Busca por código traz os similares junto; se só um bate exato, é ele.
+    if (porCodigo) {
+      const exatos = await this.repo.codigosExatos(
+        termo,
+        lista.map((p) => p.codprod),
+      );
+      if (exatos.length === 1) {
+        const produto = lista.find((p) => p.codprod === exatos[0])!;
+        return { ...item, situacao: 'encontrado', produto, opcoes: [] };
+      }
+    }
+
+    return {
+      ...item,
+      situacao: 'duvida',
+      produto: null,
+      opcoes: lista.slice(0, OPCOES),
+    };
+  }
+
+  private limparVencidos() {
+    const limite = Date.now() - VALIDADE_MS;
+    for (const [id, t] of this.trabalhos) {
+      if (t.criadoEm < limite) this.trabalhos.delete(id);
+    }
+  }
+}

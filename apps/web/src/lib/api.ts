@@ -346,6 +346,31 @@ export async function saveSettingsTexts(valores: Record<string, string>) {
   return unwrap(res);
 }
 
+/** Agente de orçamento. A chave nunca volta inteira: só o final. */
+export type AgenteConfig = {
+  modelo: string | null;
+  chave_configurada: boolean;
+  chave_final: string | null;
+};
+
+export async function getAgenteConfig() {
+  const res = await http.get<ApiSuccess<AgenteConfig>>('/settings/agente');
+  return unwrap(res);
+}
+
+/** `chave` vazia mantém a gravada. */
+export async function saveAgenteConfig(dados: { chave?: string; modelo: string }) {
+  const res = await http.patch<ApiSuccess<AgenteConfig>>('/settings/agente', dados);
+  return unwrap(res);
+}
+
+export async function getAgenteModelos() {
+  const res = await http.get<ApiSuccess<{ modelos: { id: string; nome: string }[] }>>(
+    '/orcamento-agente/modelos',
+  );
+  return unwrap(res).modelos;
+}
+
 /* ── Newsletter (mailing) ────────────────────────────────────────────── */
 
 export type Inscrito = {

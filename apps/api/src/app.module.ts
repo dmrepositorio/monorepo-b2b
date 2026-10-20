@@ -35,6 +35,7 @@ import { NegotiationModule } from './modules/negotiation/negotiation.module';
 import { CarrierModule } from './modules/carrier/carrier.module';
 import { VisitRegistrationModule } from './modules/visit-registration/visit-registration.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { OrcamentoAgenteModule } from './modules/orcamento-agente/orcamento-agente.module';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { AdminModule } from './modules/admin/admin.module';
     NegotiationModule,
     CarrierModule,
     AdminModule,
+    OrcamentoAgenteModule,
   ],
   providers: [
     {

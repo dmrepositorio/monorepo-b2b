@@ -23,6 +23,7 @@ export const PERMISSOES = {
   CADASTRO_VISITA_CRIAR: 'cadastro_visita.criar',
   DASHBOARD_VER: 'dashboard.ver',
   NEGOCIACOES_VER: 'negociacoes.ver',
+  ORCAMENTO_AGENTE_USAR: 'orcamento.agente.usar',
   ADMIN_USUARIOS_VER: 'admin.usuarios.ver',
   ADMIN_USUARIOS_GERENCIAR: 'admin.usuarios.gerenciar',
   ADMIN_CHECKINS_VER: 'admin.checkins.ver',
@@ -103,6 +104,15 @@ export const CATALOGO_PERMISSOES: {
     ],
   },
   {
+    area: 'Orçamento',
+    itens: [
+      {
+        chave: PERMISSOES.ORCAMENTO_AGENTE_USAR,
+        descricao: 'Usar o agente que monta a lista de preços de um pedido',
+      },
+    ],
+  },
+  {
     area: 'Administração',
     itens: [
       { chave: PERMISSOES.ADMIN_USUARIOS_VER, descricao: 'Ver usuários' },
@@ -163,6 +173,7 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.CADASTRO_VISITA_VER,
     PERMISSOES.DASHBOARD_VER,
     PERMISSOES.NEGOCIACOES_VER,
+    PERMISSOES.ORCAMENTO_AGENTE_USAR,
     PERMISSOES.ADMIN_USUARIOS_VER,
     PERMISSOES.ADMIN_CHECKINS_VER,
     PERMISSOES.ADMIN_FICHAS_VER,
@@ -185,6 +196,7 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.CADASTRO_VISITA_CRIAR,
     PERMISSOES.DASHBOARD_VER,
     PERMISSOES.NEGOCIACOES_VER,
+    PERMISSOES.ORCAMENTO_AGENTE_USAR,
   ],
   empresa: [
     PERMISSOES.CATALOGO_VER,

@@ -3,6 +3,7 @@ import { requireVendedor } from '@/features/auth/session';
 import { pode } from '@/features/auth/vendedor';
 import { AbasVendedor, type Aba } from './_vendedor/abas';
 import { FaixaAtendimento } from './_vendedor/atendimento';
+import { AgenteOrcamento } from './_vendedor/agente-orcamento';
 
 /** Área do vendedor: tudo do app, menos check-in e fotos. */
 export default async function VendedorLayout({ children }: { children: ReactNode }) {
@@ -27,6 +28,7 @@ export default async function VendedorLayout({ children }: { children: ReactNode
       <AbasVendedor abas={abas} />
       <FaixaAtendimento />
       {children}
+      {pode(sessao, 'orcamento.agente.usar') ? <AgenteOrcamento /> : null}
     </main>
   );
 }

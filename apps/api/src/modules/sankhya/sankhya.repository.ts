@@ -1289,6 +1289,47 @@ export class SankhyaRepository {
     );
   }
 
+  /**
+   * Dos candidatos, os que têm `codigo` como código exato — referência, código
+   * do fornecedor (TGFPAP), de barras (TGFBAR) ou o próprio CODPROD. Ponto,
+   * traço, barra e espaço não contam, como na busca. Vale também a referência
+   * com o prefixo da marca que a Social põe na frente do código do fabricante
+   * (BOF000ZS0210 para o F000ZS0210 da Bosch), como em
+   * findProdutosByCodigosFabricante.
+   *
+   * É o que separa o produto pedido dos similares que a busca por código traz
+   * junto: o agente de orçamento só dá o item por encontrado quando um
+   * candidato só bate exato.
+   */
+  async codigosExatos(codigo: string, codprods: number[]): Promise<number[]> {
+    const alvo = codigo.toUpperCase().replace(/[.\-/ ]/g, '');
+    if (!alvo || codprods.length === 0) return [];
+
+    const limpar = (campo: string) => `translate(upper(${campo}), 'A.-/ ', 'A')`;
+    const valor = sqlString(alvo);
+    const lista = codprods.map(sqlInt).join(', ');
+    const comPrefixo = /^[A-Z0-9]+$/.test(alvo)
+      ? `or regexp_like(${limpar('p.REFERENCIA')}, ${sqlString(`^[A-Z]{2,8}${alvo}$`)})`
+      : '';
+
+    const linhas = await this.sankhya.query<{ codprod: number }>(
+      `select p.CODPROD as codprod from TGFPRO p
+        where p.CODPROD in (${lista})
+          and (${limpar('p.REFERENCIA')} = ${valor}
+               or ${limpar('p.REFFORN')} = ${valor}
+               ${comPrefixo}
+               ${/^\d+$/.test(alvo) ? `or p.CODPROD = ${sqlInt(alvo)}` : ''})
+       union
+       select a.CODPROD from TGFPAP a
+        where a.CODPROD in (${lista})
+          and (${limpar('a.CODPROPARC')} = ${valor} or a.CODBARRAPARC = ${valor})
+       union
+       select b.CODPROD from TGFBAR b
+        where b.CODPROD in (${lista}) and b.CODBARRA = ${valor}`,
+    );
+    return linhas.map((l) => Number(l.codprod));
+  }
+
   /** Preço de tabela e da promoção de uma lista de produtos. */
   async findPrecosPromocao(params: {
     codprods: number[];

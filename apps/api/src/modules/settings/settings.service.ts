@@ -25,6 +25,14 @@ const MIMES = new Map([
 const TAMANHO_MAXIMO = 2 * 1024 * 1024;
 
 /**
+ * Configuração do agente de orçamento. Fora do catálogo de textos de propósito:
+ * `textos()` e `publicas()` só leem chaves do catálogo, então a chave do
+ * OpenRouter nunca sai pela rota pública da vitrine.
+ */
+const AGENTE_CHAVE = 'openrouter_api_key';
+const AGENTE_MODELO = 'agente_modelo';
+
+/**
  * Configurações da vitrine.
  *
  * O arquivo vai para o MinIO (bucket padrão `app-b2b`, prefixo `config/`) e o
@@ -126,6 +134,45 @@ export class SettingsService {
     }
 
     return this.publicas();
+  }
+
+  /** O que o painel mostra do agente: a chave só pelo final. */
+  async agente() {
+    const { chave, modelo } = await this.credenciaisAgente();
+    return {
+      modelo,
+      chave_configurada: chave !== null,
+      chave_final: chave ? `…${chave.slice(-4)}` : null,
+    };
+  }
+
+  /** Chave vazia mantém a atual: o painel não tem como reenviá-la. */
+  async salvarAgente(dados: { chave?: string; modelo: string }) {
+    const gravar = (chave: string, valor: string) =>
+      this.prisma.settings.upsert({
+        where: { chave },
+        create: { chave, valor },
+        update: { valor, updated_at: new Date() },
+      });
+
+    const chave = dados.chave?.trim();
+    if (chave) await gravar(AGENTE_CHAVE, chave);
+    await gravar(AGENTE_MODELO, dados.modelo.trim());
+
+    return this.agente();
+  }
+
+  /** Só para o agente chamar o OpenRouter. Nunca vai para resposta HTTP. */
+  async credenciaisAgente(): Promise<{
+    chave: string | null;
+    modelo: string | null;
+  }> {
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: [AGENTE_CHAVE, AGENTE_MODELO] } },
+    });
+    const valor = (c: string) =>
+      linhas.find((l) => l.chave === c)?.valor?.trim() || null;
+    return { chave: valor(AGENTE_CHAVE), modelo: valor(AGENTE_MODELO) };
   }
 
   /** URL assinada do objeto, para o redirect da rota de leitura. */

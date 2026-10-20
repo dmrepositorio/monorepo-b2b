@@ -21,7 +21,7 @@ import {
 } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
 import { chaveDoSlug, SLUGS } from './settings.catalog';
-import { SalvarTextosDto } from './settings.dto';
+import { SalvarAgenteDto, SalvarTextosDto } from './settings.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
@@ -61,6 +61,23 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava contato e redes sociais de uma vez.' })
   async salvarTextos(@Body() body: SalvarTextosDto) {
     return this.settingsService.salvarTextos(body.valores);
+  }
+
+  // Antes de `:slug`, senão `agente` cai na rota de arquivo.
+  @Get('agente')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Modelo do agente e se a chave está configurada.' })
+  async agente() {
+    return this.settingsService.agente();
+  }
+
+  @Patch('agente')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Grava a chave do OpenRouter e o modelo do agente.' })
+  async salvarAgente(@Body() body: SalvarAgenteDto) {
+    return this.settingsService.salvarAgente(body);
   }
 
   @Get('arquivos')
