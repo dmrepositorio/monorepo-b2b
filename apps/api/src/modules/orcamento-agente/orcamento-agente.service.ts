@@ -34,8 +34,12 @@ type Trabalho = {
   itens: ItemOrcamento[];
 };
 
-/** Linhas por chamada ao modelo: cabe folgado na resposta de qualquer um. */
-const LOTE_MODELO = 80;
+/**
+ * Linhas por chamada ao modelo. Cada lote leva ~15s (80 linhas levavam 27s),
+ * então os lotes vão em paralelo: 582 linhas eram 3,5 min em série.
+ */
+const LOTE_MODELO = 40;
+const LOTES_SIMULTANEOS = 6;
 /** Buscas simultâneas no Sankhya — cada uma custa ~1s de Oracle. */
 const BUSCAS_SIMULTANEAS = 4;
 const OPCOES = 5;
@@ -129,14 +133,27 @@ export class OrcamentoAgenteService {
       texto: texto.slice(0, 300),
     }));
 
-    const itens: ItemPedido[] = [];
+    const lotes: (typeof numeradas)[] = [];
     for (let i = 0; i < numeradas.length; i += LOTE_MODELO) {
-      itens.push(
-        ...(await this.modelo.extrairItens(numeradas.slice(i, i + LOTE_MODELO))),
-      );
+      lotes.push(numeradas.slice(i, i + LOTE_MODELO));
     }
 
+    // Na leitura, total/feitos contam lotes: a barra da tela anda já aqui.
+    trabalho.total = lotes.length;
+    const lidos: ItemPedido[][] = new Array(lotes.length);
+    let proximoLote = 0;
+    const ler = async () => {
+      while (proximoLote < lotes.length) {
+        const i = proximoLote++;
+        lidos[i] = await this.modelo.extrairItens(lotes[i]);
+        trabalho.feitos++;
+      }
+    };
+    await Promise.all(Array.from({ length: LOTES_SIMULTANEOS }, () => ler()));
+    const itens = lidos.flat();
+
     trabalho.total = itens.length;
+    trabalho.feitos = 0;
     trabalho.status = 'buscando';
 
     // Resultado na ordem do pedido, mesmo com as buscas terminando fora dela.
