@@ -17,7 +17,7 @@ const TIMEOUT_MS = 20_000;
 export const metadata: Metadata = {
   title: 'Ofertas',
   description:
-    'Vitrine de ofertas da Social Distribuidora. Preço da tabela do CNPJ, sem valor inventado.',
+    'Produtos em promoção na Social Distribuidora. Logado, o preço da promoção do seu CNPJ.',
 };
 
 async function carregarOfertas(sessao: UsuarioSessao | null): Promise<Produto[]> {
@@ -26,7 +26,7 @@ async function carregarOfertas(sessao: UsuarioSessao | null): Promise<Produto[]>
   let cursor: number | null = null;
 
   for (let pagina = 0; pagina < 6 && saida.length < META; pagina++) {
-    const qs = new URLSearchParams({ limit: String(META) });
+    const qs = new URLSearchParams({ limit: String(META), promocao: 'true' });
     if (logado && sessao) {
       qs.set('codemp', String(sessao.empresa.codemp));
       if (sessao.customer?.codparc) qs.set('codparc', String(sessao.customer.codparc));
@@ -115,31 +115,31 @@ export default async function CampanhasPage() {
             Ofertas
           </p>
           <h1 className="mt-2 text-[28px] font-extrabold tracking-tight text-ink">
-            {ofertas.length} itens do catálogo
+            {ofertas.length} produtos em promoção
           </h1>
           <p className="mt-2 max-w-[62ch] text-[14px] leading-relaxed text-ink-2">
-            Peças reais da tabela. Logado, o valor é o do seu CNPJ. Sem sessão,
-            a vitrine não mostra preço.
+            Promoções vigentes no ERP. Logado, você vê o preço da promoção do seu
+            CNPJ com o de tabela riscado. Sem sessão, a vitrine não mostra preço.
           </p>
         </header>
         {ofertas.length === 0 ? (
           <EmptyState
             title="Nenhuma oferta agora"
-            description="O catálogo não respondeu. Tente de novo em instantes."
+            description="Nenhum produto em promoção agora, ou o catálogo não respondeu. Tente de novo em instantes."
           />
         ) : (
           <>
             <Secao
               id="ofertas-destaque"
               titulo="Destaques"
-              texto="Primeira leva da vitrine, na ordem do catálogo."
+              texto="Primeira leva das promoções, na ordem do catálogo."
               produtos={destaques}
             />
             <BannerRevisao />
             <Secao
               id="ofertas-linha"
-              titulo="Linha da campanha"
-              texto="Mesma tabela, outro recorte da grade."
+              titulo="Mais ofertas"
+              texto="Outro recorte das promoções vigentes."
               produtos={linha}
             />
             <Secao

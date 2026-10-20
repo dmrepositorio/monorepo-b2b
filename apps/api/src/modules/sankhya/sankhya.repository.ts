@@ -351,6 +351,31 @@ function precoPromoSql(params: {
     : `FC_GET_VLR_PROMO(${sqlInt(params.codemp)}, b.CODPROD, sysdate)`;
 }
 
+/**
+ * Produtos com promoção vigente na empresa (TGFDES + AD_TGFDESPRO), o mesmo
+ * recorte que as functions de precoPromoSql leem. Sem cliente, só as
+ * promoções para todos — as do grupo de desconto ou do parceiro não valem para
+ * quem não tem um. Com cliente entra tudo, e o ProductService descarta as que
+ * não deram preço menor para ele.
+ */
+function emPromocaoSql(params: { codemp: number; codparc?: number }): string {
+  const soGerais = params.codparc
+    ? ''
+    : `and nvl(DES.CODPARC, 0) = 0
+       and DES.GRUPODESCPARC = '***************'
+       and nvl(DES.CODVEND, 0) = 0
+       and DES.GRUPODESCVEND = '***************'`;
+  return `p.CODPROD in (select DESP.CODPROD
+                          from AD_TGFDESPRO DESP
+                          join TGFDES DES on DES.NUPROMOCAO = DESP.NUPROMOCAO
+                         where DES.CODEMP = ${sqlInt(params.codemp)}
+                           and trunc(sysdate) between trunc(DES.DTINICIAL) and trunc(DES.DTFINAL)
+                           and nvl(DES.AD_E_COTACAO, 'N') = 'N'
+                           and (DES.PERCENTUAL > 0 or DES.VLRDESC > 0
+                                or DES.VLRVENDA > 0 or DES.USADESCQTD = 'S')
+                           ${soGerais})`;
+}
+
 @Injectable()
 export class SankhyaRepository {
   constructor(private readonly sankhya: SankhyaService) {}
@@ -1047,6 +1072,8 @@ export class SankhyaRepository {
     /** Faixa da subárvore da categoria; ver produtosPorFiltro. */
     grupoDe?: number;
     grupoAte?: number;
+    /** Só os produtos com promoção vigente; ver emPromocaoSql. */
+    promocao?: boolean;
     depoisDe?: number;
     limit?: number;
   }): Promise<ProdutoBusca[]> {
@@ -1195,6 +1222,7 @@ export class SankhyaRepository {
       codparc?: number;
       grupoDe?: number;
       grupoAte?: number;
+      promocao?: boolean;
       depoisDe?: number;
     },
     limit: number,
@@ -1227,6 +1255,7 @@ export class SankhyaRepository {
       params.grupoDe && params.grupoAte
         ? `and p.CODGRUPOPROD between ${sqlInt(params.grupoDe)} and ${sqlInt(params.grupoAte)}`
         : '';
+    const promocao = params.promocao ? `and ${emPromocaoSql(params)}` : '';
 
     // Catálogo público não tem cliente, logo não tem tabela de preço. Aqui o
     // SNK_PRECO sai da query inteira em vez de o campo sair da resposta:
@@ -1253,7 +1282,7 @@ export class SankhyaRepository {
                         as DISPONIVEL
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
-                  and ${condicao} ${grupo} ${cursor}
+                  and ${condicao} ${grupo} ${promocao} ${cursor}
                 order by ${ordenar('p')}
                 fetch first ${sqlInt(limit)} rows only) b
         order by ${ordenar('b')}`,
