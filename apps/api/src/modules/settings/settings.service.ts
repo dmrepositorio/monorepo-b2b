@@ -179,13 +179,18 @@ export class SettingsService {
     return { chave: valor(AGENTE_CHAVE), modelo: valor(AGENTE_MODELO) };
   }
 
-  /** URL assinada do objeto, para o redirect da rota de leitura. */
-  async urlDoArquivo(chave: string): Promise<string> {
+  /** O arquivo configurado e o tipo dele, para a rota de leitura entregar. */
+  async lerArquivo(
+    chave: string,
+  ): Promise<{ conteudo: NodeJS.ReadableStream; mime: string }> {
     const linha = await this.prisma.settings.findUnique({ where: { chave } });
 
     if (!linha?.object_key) throw new NotFoundException('Arquivo não enviado');
 
-    return this.storage.url(linha.object_key);
+    return {
+      conteudo: await this.storage.ler(linha.object_key),
+      mime: linha.mime ?? 'application/octet-stream',
+    };
   }
 
   async salvarArquivo(chave: string, arquivo?: Express.Multer.File) {
