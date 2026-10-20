@@ -1,5 +1,9 @@
 generator client {
   provider = "prisma-client-js"
+  /// O build da imagem gera o client num Alpine sem OpenSSL ("linux-musl"),
+  /// mas a imagem final tem OpenSSL 3. O entrypoint da API regenera ao subir;
+  /// as migrations do deploy rodam sem ele e precisam do motor já no build.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
 }
 
 datasource db {
