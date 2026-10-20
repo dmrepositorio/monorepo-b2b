@@ -28,6 +28,7 @@ export class PublicCatalogService {
     termo?: string;
     codemp?: number;
     codgrupoprod?: number;
+    promocao?: boolean;
     depoisDe?: number;
     limit?: number;
   }) {
@@ -35,6 +36,7 @@ export class PublicCatalogService {
       termo: params.termo,
       codemp: params.codemp ?? this.codempPadrao,
       codgrupoprod: params.codgrupoprod,
+      promocao: params.promocao,
       depoisDe: params.depoisDe,
       limit: params.limit,
       semPreco: true,

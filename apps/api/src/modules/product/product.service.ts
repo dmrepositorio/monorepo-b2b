@@ -42,6 +42,8 @@ export class ProductService {
     codemp: number;
     codparc?: number;
     codgrupoprod?: number;
+    /** Só os produtos em promoção — a página de ofertas. */
+    promocao?: boolean;
     depoisDe?: number;
     limit?: number;
     /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
@@ -63,11 +65,19 @@ export class ProductService {
       codparc: params.codparc,
       grupoDe: faixa?.de,
       grupoAte: faixa?.ate,
+      promocao: params.promocao,
       depoisDe: params.depoisDe,
       limit,
     });
 
-    const formatados = produtos.map((p) => this.format(p));
+    // Com preço, quem decide é o preço: promoção do grupo de desconto que não
+    // é o do cliente, ou que não ficou abaixo da tabela, sai. Sem preço
+    // (público) não há como conferir, e valem as promoções para todos.
+    const formatados = produtos
+      .map((p) => this.format(p))
+      .filter(
+        (p) => !params.promocao || codtab === null || p.preco_original !== null,
+      );
 
     // Uma consulta só para a página inteira, em vez de uma por produto.
     const capas = await this.imagens.capas(formatados.map((p) => p.codprod));

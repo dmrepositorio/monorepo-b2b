@@ -6,8 +6,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsInt,
   IsOptional,
   Matches,
@@ -54,6 +55,12 @@ class SearchProductsDto {
   @IsInt({ message: 'Categoria inválida' })
   @Min(1, { message: 'Categoria inválida' })
   codgrupoprod?: number;
+
+  /** Só os produtos em promoção vigente — a página de ofertas. */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  promocao?: boolean;
 
   @IsOptional()
   @Type(() => Number)
@@ -103,6 +110,7 @@ export class ProductController {
       // Conta de cliente vê só a própria tabela, mande o que mandar na URL.
       codparc: usuario.codparc ?? query.codparc,
       codgrupoprod: query.codgrupoprod,
+      promocao: query.promocao,
       depoisDe: query.depois_de,
       limit: query.limit,
     });
