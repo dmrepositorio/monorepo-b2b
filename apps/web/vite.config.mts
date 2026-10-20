@@ -23,7 +23,8 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), nxViteTsPaths()],
     server: {
       port: webPort,
-      host: 'localhost',
+      // Toda a rede, não só o PC: o painel é aberto também do notebook.
+      host: true,
       proxy: {
         '/api': {
           target: `http://127.0.0.1:${apiPort}`,

@@ -9,6 +9,9 @@ import {
   type ArquivoConfig,
   getSettingsTexts,
   saveSettingsTexts,
+  getAgenteConfig,
+  getAgenteModelos,
+  saveAgenteConfig,
   type SettingSlug,
   type SettingTexto,
 } from '../../lib/api';
@@ -27,6 +30,7 @@ import {
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
+  const [aba, setAba] = useState<'vitrine' | 'agente'>('vitrine');
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -58,6 +62,27 @@ export default function SettingsPage() {
           <p className="muted">Ajustes que valem para a vitrine inteira</p>
         </div>
       </header>
+
+      <div className="tabs">
+        <button
+          type="button"
+          className={aba === 'vitrine' ? 'tab active' : 'tab'}
+          onClick={() => setAba('vitrine')}
+        >
+          Vitrine
+        </button>
+        <button
+          type="button"
+          className={aba === 'agente' ? 'tab active' : 'tab'}
+          onClick={() => setAba('agente')}
+        >
+          Agente IA
+        </button>
+      </div>
+
+      {aba === 'agente' ? <CartaoAgente /> : null}
+      {aba === 'vitrine' ? (
+        <>
 
       {erro ? (
         <p className="card" style={{ color: '#E0343C' }}>
@@ -97,8 +122,133 @@ export default function SettingsPage() {
         }
       />
 
+      <CartaoLogo
+        titulo="Cabeçalho do orçamento"
+        descricao="Faixa no topo do Excel que o vendedor exporta no agente de orçamento. Use PNG ou JPEG, de preferência larga e baixa (ex.: 1200 × 130)."
+        fundo="claro"
+        arquivo={settings.data?.cabecalho_orcamento ?? null}
+        enviando={enviar.isPending}
+        removendo={remover.isPending}
+        slug="cabecalho-orcamento"
+        onEnviar={(arquivo) => enviar.mutate({ slug: 'cabecalho-orcamento', arquivo })}
+        onRemover={() => remover.mutate('cabecalho-orcamento')}
+        vazio="Sem cabeçalho: o Excel sai só com a tabela"
+      />
+
       <CartaoTextos />
+        </>
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * Agente de orçamento do vendedor: chave do OpenRouter e modelo.
+ *
+ * A chave nunca volta do servidor — só o final, para saber qual está gravada.
+ * Campo vazio ao salvar mantém a atual; só troca quem digita uma nova.
+ */
+function CartaoAgente() {
+  const qc = useQueryClient();
+  const [chave, setChave] = useState('');
+  const [modelo, setModelo] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvo, setSalvo] = useState(false);
+
+  const config = useQuery({ queryKey: ['agente-config'], queryFn: getAgenteConfig });
+  const modelos = useQuery({
+    queryKey: ['agente-modelos'],
+    queryFn: getAgenteModelos,
+    staleTime: 60 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (config.data) setModelo(config.data.modelo ?? '');
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () => saveAgenteConfig({ chave: chave.trim() || undefined, modelo }),
+    onSuccess: () => {
+      setErro(null);
+      setChave('');
+      setSalvo(true);
+      qc.invalidateQueries({ queryKey: ['agente-config'] });
+    },
+    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível salvar')),
+  });
+
+  const dados = config.data;
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Agente de orçamento</h2>
+      <p className="muted">
+        O vendedor cola o pedido do cliente (ou anexa a planilha) e o agente
+        devolve cada peça com o preço. O modelo só separa os itens do texto;
+        produto e preço saem da busca do catálogo.
+      </p>
+
+      <div className="form-grid">
+        <label>
+          Chave do OpenRouter
+          <input
+            type="password"
+            autoComplete="off"
+            value={chave}
+            placeholder={
+              dados?.chave_configurada
+                ? `Configurada (${dados.chave_final}). Digite para trocar.`
+                : 'sk-or-…'
+            }
+            onChange={(e) => {
+              setChave(e.target.value);
+              setSalvo(false);
+            }}
+          />
+        </label>
+
+        <label>
+          Modelo
+          <input
+            list="agente-modelos"
+            value={modelo}
+            required
+            placeholder="anthropic/claude-haiku-5.5"
+            onChange={(e) => {
+              setModelo(e.target.value);
+              setSalvo(false);
+            }}
+          />
+          <datalist id="agente-modelos">
+            {modelos.data?.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nome}
+              </option>
+            ))}
+          </datalist>
+        </label>
+      </div>
+
+      <p className="muted" style={{ margin: '8px 0 0' }}>
+        {modelos.isError
+          ? 'Não foi possível listar os modelos do OpenRouter; digite o id do modelo.'
+          : 'Digite para filtrar os modelos do OpenRouter. Prefira um modelo rápido e barato: a tarefa é só separar os itens.'}
+      </p>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : salvo ? 'Salvo' : 'Salvar'}
+        </button>
+      </div>
+    </form>
   );
 }
 

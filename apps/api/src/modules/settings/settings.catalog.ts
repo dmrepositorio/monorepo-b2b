@@ -26,6 +26,13 @@ export const ARQUIVOS = [
     nome: 'Logo do rodapé',
     fundo: 'escuro',
   },
+  {
+    /** Faixa no topo do Excel que o agente de orçamento exporta. */
+    slug: 'cabecalho-orcamento',
+    chave: 'cabecalho_orcamento',
+    nome: 'Cabeçalho do orçamento',
+    fundo: 'claro',
+  },
 ] as const;
 
 export type SlugDeArquivo = (typeof ARQUIVOS)[number]['slug'];

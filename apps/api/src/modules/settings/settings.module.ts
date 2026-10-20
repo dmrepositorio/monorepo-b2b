@@ -8,5 +8,7 @@ import { StorageService } from '../checkin/storage.service';
   // StorageService sem STORAGE_OPTIONS: bucket padrão (MINIO_BUCKET), que é o
   // único que a credencial desta API enxerga. Os arquivos ficam em `config/`.
   providers: [SettingsService, StorageService],
+  // O agente de orçamento lê a chave do OpenRouter por aqui.
+  exports: [SettingsService],
 })
 export class SettingsModule {}

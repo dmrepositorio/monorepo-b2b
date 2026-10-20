@@ -1,5 +1,6 @@
 import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ResponseWrapInterceptor } from './common/interceptors/response-wrap.interceptor';
@@ -12,7 +13,12 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 };
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+  });
+  // O padrão de 100 KB não cabe o pedido de orçamento colado no agente, que
+  // aceita até 2.000 linhas.
+  app.useBodyParser('json', { limit: '1mb' });
   const logger = new Logger('Bootstrap');
 
   app.setGlobalPrefix('api');

@@ -1,4 +1,4 @@
-import { IsObject } from 'class-validator';
+import { IsObject, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class SalvarTextosDto {
   /**
@@ -10,4 +10,18 @@ export class SalvarTextosDto {
    */
   @IsObject({ message: 'Envie os valores a salvar' })
   valores!: Record<string, string>;
+}
+
+export class SalvarAgenteDto {
+  /** Vazio ou ausente mantém a chave atual: o painel nunca a recebe de volta. */
+  @IsOptional()
+  @IsString({ message: 'Chave inválida' })
+  @MaxLength(200, { message: 'Chave muito longa' })
+  chave?: string;
+
+  /** Id do modelo no OpenRouter, ex.: `anthropic/claude-haiku-5.5`. */
+  @IsString({ message: 'Escolha o modelo' })
+  @MinLength(3, { message: 'Escolha o modelo' })
+  @MaxLength(120, { message: 'Modelo inválido' })
+  modelo!: string;
 }
