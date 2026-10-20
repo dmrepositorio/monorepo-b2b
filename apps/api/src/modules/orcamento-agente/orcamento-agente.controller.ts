@@ -83,10 +83,18 @@ export class OrcamentoAgenteController {
 
     return this.service.criar({
       dono: usuario.id,
+      nome: arquivo ? nomeDoArquivo(arquivo.originalname) : nomeDoTexto(),
       linhas,
       codemp: body.codemp,
       codparc: usuario.codparc ?? body.codparc,
     });
+  }
+
+  @Get()
+  @RequirePermission(PERMISSOES.ORCAMENTO_AGENTE_USAR)
+  @ApiOperation({ summary: 'Orçamentos do vendedor: os rodando e os salvos.' })
+  listar(@UsuarioLogado() usuario: Sessao) {
+    return this.service.listar(usuario.id);
   }
 
   // Antes de `:id`, senão `modelos` cai na consulta de orçamento.
@@ -106,4 +114,20 @@ export class OrcamentoAgenteController {
   ) {
     return this.service.consultar(id, usuario.id);
   }
+}
+
+/**
+ * O multer entrega o nome em latin1: "Cotação.xlsx" chegaria "CotaÃ§Ã£o.xlsx".
+ */
+function nomeDoArquivo(original: string): string {
+  return Buffer.from(original, 'latin1').toString('utf8').slice(0, 255);
+}
+
+function nomeDoTexto(): string {
+  const agora = new Date().toLocaleString('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+  return `Pedido colado em ${agora}`;
 }

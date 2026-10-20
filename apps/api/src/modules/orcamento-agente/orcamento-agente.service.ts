@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../../prisma/prisma.service';
 import { ProductService } from '../product/product.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { ItemPedido, OpenRouterClient } from './openrouter.client';
@@ -24,6 +25,9 @@ export type ItemOrcamento = ItemPedido & {
 type Trabalho = {
   id: string;
   dono: number;
+  /** Nome do arquivo (ou "Pedido colado"), para o vendedor achar depois. */
+  nome: string;
+  codparc: number | null;
   criadoEm: number;
   status: 'lendo' | 'buscando' | 'pronto' | 'erro';
   erro: string | null;
@@ -50,6 +54,7 @@ const OPCOES = 5;
  */
 const CANDIDATOS_POR_CODIGO = 40;
 const VALIDADE_MS = 60 * 60 * 1000;
+const LISTAS_NA_TELA = 30;
 
 /**
  * Agente de orçamento: o vendedor cola o pedido (ou a planilha) do cliente e
@@ -61,8 +66,9 @@ const VALIDADE_MS = 60 * 60 * 1000;
  * produto. Mais de um vira "dúvida", com as opções — o agente não escolhe.
  *
  * 500 itens levam minutos, então roda em segundo plano e a tela consulta o
- * progresso. Os trabalhos ficam em memória: duram o tempo de o vendedor ler o
- * resultado, e uma reinicialização da API só obriga a mandar de novo.
+ * progresso. O trabalho em andamento fica em memória (uma reinicialização da
+ * API só obriga a mandar de novo); pronto, vai para `orcamentos_agente`, e o
+ * vendedor reabre a lista para montar o pedido.
  */
 @Injectable()
 export class OrcamentoAgenteService {
@@ -73,10 +79,12 @@ export class OrcamentoAgenteService {
     private readonly modelo: OpenRouterClient,
     private readonly produtos: ProductService,
     private readonly repo: SankhyaRepository,
+    private readonly prisma: PrismaService,
   ) {}
 
   criar(params: {
     dono: number;
+    nome: string;
     linhas: string[];
     codemp: number;
     codparc?: number;
@@ -95,6 +103,8 @@ export class OrcamentoAgenteService {
     const trabalho: Trabalho = {
       id: randomUUID(),
       dono: params.dono,
+      nome: params.nome,
+      codparc: params.codparc ?? null,
       criadoEm: Date.now(),
       status: 'lendo',
       erro: null,
@@ -114,14 +124,86 @@ export class OrcamentoAgenteService {
     return { id: trabalho.id };
   }
 
-  consultar(id: string, dono: number) {
+  async consultar(id: string, dono: number) {
     const trabalho = this.trabalhos.get(id);
-    // Trabalho de outro vendedor responde igual a inexistente.
-    if (!trabalho || trabalho.dono !== dono) {
-      throw new NotFoundException('Orçamento não encontrado ou expirado.');
+    if (trabalho && trabalho.dono === dono) {
+      const { dono: _dono, criadoEm: _criadoEm, ...resto } = trabalho;
+      return resto;
     }
-    const { dono: _dono, criadoEm: _criadoEm, ...resto } = trabalho;
-    return resto;
+
+    // Trabalho de outro vendedor responde igual a inexistente.
+    const salvo = await this.prisma.orcamentos_agente.findFirst({
+      where: { id, user_id: BigInt(dono) },
+    });
+    if (!salvo) {
+      throw new NotFoundException('Orçamento não encontrado.');
+    }
+    const itens = salvo.itens as unknown as ItemOrcamento[];
+    return {
+      id: salvo.id,
+      nome: salvo.nome,
+      codparc: salvo.codparc,
+      status: 'pronto' as const,
+      erro: null,
+      total: itens.length,
+      feitos: itens.length,
+      itens,
+    };
+  }
+
+  /**
+   * Os orçamentos do vendedor, do mais novo ao mais velho: os que ainda estão
+   * rodando e os salvos. Só o resumo — os itens vêm ao abrir um.
+   */
+  async listar(dono: number) {
+    const rodando = [...this.trabalhos.values()]
+      .filter(
+        (t) => t.dono === dono && (t.status === 'lendo' || t.status === 'buscando'),
+      )
+      .sort((a, b) => b.criadoEm - a.criadoEm)
+      .map((t) => ({
+        id: t.id,
+        nome: t.nome,
+        codparc: t.codparc,
+        status: t.status,
+        criado_em: new Date(t.criadoEm),
+        itens: t.total,
+        encontrados: 0,
+      }));
+
+    // Conta no Postgres: trazer o JSON de 500 itens de cada lista só para
+    // contar pesaria mais que a lista inteira.
+    const salvos = await this.prisma.$queryRaw<
+      {
+        id: string;
+        nome: string;
+        codparc: number | null;
+        created_at: Date;
+        itens: number;
+        encontrados: number;
+      }[]
+    >`
+      select id::text, nome, codparc, created_at,
+             jsonb_array_length(itens)::int as itens,
+             (select count(*)::int from jsonb_array_elements(itens) i
+               where i->>'situacao' = 'encontrado') as encontrados
+        from orcamentos_agente
+       where user_id = ${BigInt(dono)}
+       order by created_at desc
+       limit ${LISTAS_NA_TELA}`;
+
+    return [
+      ...rodando,
+      ...salvos.map((s) => ({
+        id: s.id,
+        nome: s.nome,
+        codparc: s.codparc,
+        status: 'pronto' as const,
+        criado_em: s.created_at,
+        itens: s.itens,
+        encontrados: s.encontrados,
+      })),
+    ];
   }
 
   private async processar(
@@ -171,6 +253,15 @@ export class OrcamentoAgenteService {
       Array.from({ length: BUSCAS_SIMULTANEAS }, () => trabalhar()),
     );
 
+    await this.prisma.orcamentos_agente.create({
+      data: {
+        id: trabalho.id,
+        user_id: BigInt(trabalho.dono),
+        nome: trabalho.nome,
+        codparc: trabalho.codparc,
+        itens: trabalho.itens as any,
+      },
+    });
     trabalho.status = 'pronto';
   }
 

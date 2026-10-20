@@ -1,12 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { MagicWand, X } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { FileText, MagicWand, MagnifyingGlass, X } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
 import { formatBRL } from '@/lib/api/money';
 import type { Produto } from '@/lib/api/types';
 import { useSession } from '@/features/auth/session-provider';
+import { pode } from '@/features/auth/vendedor';
+import { useCart } from '@/features/cart/cart-provider';
 import { Price } from '@/components/ui/Price';
+import { QtyStepper } from '@/components/ui/QtyStepper';
 import { botaoPrimario, botaoSecundario, campo, Erro } from './ui';
 
 type Situacao = 'encontrado' | 'duvida' | 'nao_encontrado';
@@ -23,11 +27,24 @@ type Item = {
 
 type Trabalho = {
   id: string;
+  nome?: string;
+  codparc?: number | null;
   status: 'lendo' | 'buscando' | 'pronto' | 'erro';
   erro: string | null;
   total: number;
   feitos: number;
   itens: Item[];
+};
+
+/** Um orçamento na lista da tela inicial. */
+type Resumo = {
+  id: string;
+  nome: string;
+  codparc: number | null;
+  status: 'lendo' | 'buscando' | 'pronto';
+  criado_em: string;
+  itens: number;
+  encontrados: number;
 };
 
 const GRUPOS: { situacao: Situacao; titulo: string }[] = [
@@ -40,18 +57,25 @@ const GRUPOS: { situacao: Situacao; titulo: string }[] = [
  * Agente de orçamento: o vendedor cola o pedido do cliente (ou anexa a
  * planilha) e recebe cada peça com o preço do cliente em atendimento.
  *
- * Só consulta — não mexe no carrinho. Item com mais de um produto possível
- * fica como dúvida; o vendedor escolhe a opção e ela entra na lista e no
- * total só aqui na tela.
+ * Os orçamentos prontos ficam salvos e aparecem na tela inicial pelo nome do
+ * arquivo. Aberto um, o vendedor marca os itens, acerta a quantidade e manda
+ * os marcados para o carrinho. Item com mais de um produto possível fica como
+ * dúvida até ele escolher a opção.
  */
 export function AgenteOrcamento() {
   const { sessao } = useSession();
+  const cart = useCart();
+  const router = useRouter();
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState('');
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [trabalho, setTrabalho] = useState<Trabalho | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [lista, setLista] = useState<Resumo[] | null>(null);
   const [escolhas, setEscolhas] = useState<Record<number, Produto>>({});
+  const [marcados, setMarcados] = useState<Record<number, boolean>>({});
+  const [quantidades, setQuantidades] = useState<Record<number, number>>({});
+  const [busca, setBusca] = useState('');
   const [copiado, setCopiado] = useState(false);
   const arquivoRef = useRef<HTMLInputElement>(null);
 
@@ -72,12 +96,39 @@ export function AgenteOrcamento() {
     return () => clearTimeout(t);
   }, [trabalho, rodando]);
 
+  // A lista da tela inicial: recarrega toda vez que o vendedor volta a ela.
+  useEffect(() => {
+    if (!aberto || trabalho) return;
+    apiClient<Resumo[]>('/orcamento-agente')
+      .then(setLista)
+      .catch((e) => setErro(mensagem(e)));
+  }, [aberto, trabalho]);
+
+  const itens = useMemo(() => trabalho?.itens ?? [], [trabalho]);
+  const produtoDe = (i: Item) => escolhas[i.linha] ?? i.produto;
+  // Encontrado vem marcado; dúvida, só depois de escolher a opção.
+  const marcado = (i: Item) => !!produtoDe(i) && (marcados[i.linha] ?? i.situacao === 'encontrado');
+  const quantidadeDe = (i: Item) => quantidades[i.linha] ?? i.quantidade;
+
+  const escolhidos = itens.filter(marcado);
+  const total = escolhidos.reduce(
+    (soma, i) => soma + (produtoDe(i)?.preco ?? 0) * quantidadeDe(i),
+    0,
+  );
+
   if (!sessao) return null;
+
+  function limparEscolhas() {
+    setEscolhas({});
+    setMarcados({});
+    setQuantidades({});
+    setBusca('');
+    setCopiado(false);
+  }
 
   async function processar() {
     setErro(null);
-    setEscolhas({});
-    setCopiado(false);
+    limparEscolhas();
     try {
       let body: FormData | Record<string, unknown>;
       if (arquivo) {
@@ -96,41 +147,60 @@ export function AgenteOrcamento() {
         method: 'POST',
         body,
       });
-      setTrabalho({ id, status: 'lendo', erro: null, total: 0, feitos: 0, itens: [] });
+      setTrabalho({
+        id,
+        nome: arquivo?.name,
+        codparc: cliente?.codparc ?? null,
+        status: 'lendo',
+        erro: null,
+        total: 0,
+        feitos: 0,
+        itens: [],
+      });
     } catch (e) {
       setErro(mensagem(e));
     }
   }
 
-  function novo() {
+  async function abrir(id: string) {
+    setErro(null);
+    limparEscolhas();
+    try {
+      setTrabalho(await apiClient<Trabalho>(`/orcamento-agente/${id}`));
+    } catch (e) {
+      setErro(mensagem(e));
+    }
+  }
+
+  function voltar() {
     setTrabalho(null);
     setTexto('');
     setArquivo(null);
-    setEscolhas({});
+    limparEscolhas();
     if (arquivoRef.current) arquivoRef.current.value = '';
   }
 
-  const itens = trabalho?.itens ?? [];
-  const produtoDe = (i: Item) => escolhas[i.linha] ?? i.produto;
-  const total = itens.reduce((soma, i) => {
-    const p = produtoDe(i);
-    return soma + (p?.preco ?? 0) * i.quantidade;
-  }, 0);
+  /** Os marcados vão para o carrinho; o vendedor fecha o pedido de lá. */
+  function criarPedido() {
+    for (const i of escolhidos) cart.add(produtoDe(i)!, quantidadeDe(i));
+    setAberto(false);
+    router.push(pode(sessao, 'pedidos.criar') ? '/vendedor/pdv' : '/carrinho');
+  }
 
   async function copiar() {
     const linhas = [
-      ['Pedido', 'Código', 'Produto', 'Referência', 'Marca', 'Qtd', 'Preço', 'Subtotal'].join('\t'),
-      ...itens.map((i) => {
-        const p = produtoDe(i);
+      ['Pedido', 'Código', 'Produto', 'Referência', 'Marca', 'Qtd', 'Unitário', 'Subtotal'].join('\t'),
+      ...escolhidos.map((i) => {
+        const p = produtoDe(i)!;
         return [
           i.codigo ?? i.descricao ?? '',
-          p?.codprod ?? '',
-          p?.descrprod ?? (i.situacao === 'duvida' ? 'DÚVIDA' : 'NÃO ENCONTRADO'),
-          p?.referencia ?? '',
-          p?.marca ?? '',
-          i.quantidade,
-          p?.preco != null ? formatBRL(p.preco) : '',
-          p?.preco != null ? formatBRL(p.preco * i.quantidade) : '',
+          p.codprod,
+          p.descrprod ?? '',
+          p.referencia ?? '',
+          p.marca ?? '',
+          quantidadeDe(i),
+          p.preco != null ? formatBRL(p.preco) : '',
+          p.preco != null ? formatBRL(p.preco * quantidadeDe(i)) : '',
         ].join('\t');
       }),
       `\t\t\t\t\t\tTotal\t${formatBRL(total)}`,
@@ -138,6 +208,10 @@ export function AgenteOrcamento() {
     await navigator.clipboard.writeText(linhas.join('\n'));
     setCopiado(true);
   }
+
+  // Preço é o do cliente do orçamento; avisa quando o atendimento é outro.
+  const outroCliente =
+    trabalho?.codparc !== undefined && (trabalho.codparc ?? null) !== (cliente?.codparc ?? null);
 
   return (
     <>
@@ -162,11 +236,14 @@ export function AgenteOrcamento() {
             className="flex h-full w-full max-w-[760px] flex-col bg-white shadow-float"
             onClick={(e) => e.stopPropagation()}
           >
-            <header className="flex items-center justify-between border-b border-line px-5 py-4">
-              <div>
+            <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+              <div className="min-w-0">
                 <p className="font-mono text-[11px] font-semibold tracking-[.22em] text-accent">
                   AGENTE DE ORÇAMENTO
                 </p>
+                {trabalho?.nome ? (
+                  <p className="mt-1 break-words text-[14px] font-bold text-ink">{trabalho.nome}</p>
+                ) : null}
                 <p className="mt-1 text-[13px] text-ink-2">
                   {cliente ? (
                     <>
@@ -182,7 +259,7 @@ export function AgenteOrcamento() {
                 type="button"
                 onClick={() => setAberto(false)}
                 aria-label="Fechar"
-                className="rounded-control p-2 text-ink-2 hover:bg-warm-2"
+                className="shrink-0 rounded-control p-2 text-ink-2 hover:bg-warm-2"
               >
                 <X size={20} />
               </button>
@@ -190,45 +267,59 @@ export function AgenteOrcamento() {
 
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {!trabalho ? (
-                <div className="grid gap-3">
-                  <label className="grid gap-1.5 text-[13px] font-bold text-ink-2">
-                    Cole o pedido do cliente
-                    <textarea
-                      value={texto}
-                      onChange={(e) => setTexto(e.target.value)}
-                      disabled={!!arquivo}
-                      rows={12}
-                      placeholder={'2 pastilha freio gol g5\nF000ZS0210 - 1 un\n...'}
-                      className={`${campo} h-auto py-2 font-mono text-[13px]`}
-                    />
-                  </label>
-                  <label className="grid gap-1.5 text-[13px] font-bold text-ink-2">
-                    ou anexe a planilha (.xlsx ou .csv)
-                    <input
-                      ref={arquivoRef}
-                      type="file"
-                      accept=".xlsx,.csv"
-                      onChange={(e) => setArquivo(e.target.files?.[0] ?? null)}
-                      className="text-[13px] font-normal"
-                    />
-                  </label>
-                  {erro ? <Erro>{erro}</Erro> : null}
-                  <div>
-                    <button
-                      type="button"
-                      className={botaoPrimario}
-                      disabled={!arquivo && texto.trim().length === 0}
-                      onClick={processar}
-                    >
-                      Montar orçamento
-                    </button>
+                <div className="grid gap-6">
+                  <div className="grid gap-3">
+                    <label className="grid gap-1.5 text-[13px] font-bold text-ink-2">
+                      Cole o pedido do cliente
+                      <textarea
+                        value={texto}
+                        onChange={(e) => setTexto(e.target.value)}
+                        disabled={!!arquivo}
+                        rows={8}
+                        placeholder={'2 pastilha freio gol g5\nF000ZS0210 - 1 un\n...'}
+                        className={`${campo} h-auto py-2 font-mono text-[13px]`}
+                      />
+                    </label>
+                    <label className="grid gap-1.5 text-[13px] font-bold text-ink-2">
+                      ou anexe a planilha (.xlsx ou .csv)
+                      <input
+                        ref={arquivoRef}
+                        type="file"
+                        accept=".xlsx,.csv"
+                        onChange={(e) => setArquivo(e.target.files?.[0] ?? null)}
+                        className="text-[13px] font-normal"
+                      />
+                    </label>
+                    {erro ? <Erro>{erro}</Erro> : null}
+                    <div>
+                      <button
+                        type="button"
+                        className={botaoPrimario}
+                        disabled={!arquivo && texto.trim().length === 0}
+                        onClick={processar}
+                      >
+                        Montar orçamento
+                      </button>
+                    </div>
                   </div>
+
+                  <ListaOrcamentos lista={lista} onAbrir={abrir} />
                 </div>
               ) : (
                 <Resultado
                   trabalho={trabalho}
+                  outroCliente={outroCliente}
+                  busca={busca}
+                  onBusca={setBusca}
                   escolhas={escolhas}
-                  onEscolher={(linha, p) => setEscolhas((e) => ({ ...e, [linha]: p }))}
+                  marcado={marcado}
+                  quantidadeDe={quantidadeDe}
+                  onEscolher={(linha, p) => {
+                    setEscolhas((e) => ({ ...e, [linha]: p }));
+                    setMarcados((m) => ({ ...m, [linha]: true }));
+                  }}
+                  onMarcar={(linha, v) => setMarcados((m) => ({ ...m, [linha]: v }))}
+                  onQuantidade={(linha, q) => setQuantidades((s) => ({ ...s, [linha]: q }))}
                 />
               )}
             </div>
@@ -236,19 +327,28 @@ export function AgenteOrcamento() {
             {trabalho ? (
               <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
                 <span className="text-[14px] text-ink-2">
-                  Total <strong className="text-[18px] text-ink">{formatBRL(total)}</strong>
+                  {escolhidos.length} {escolhidos.length === 1 ? 'item' : 'itens'} · Total{' '}
+                  <strong className="text-[18px] text-ink">{formatBRL(total)}</strong>
                 </span>
-                <div className="flex gap-2">
-                  <button type="button" className={botaoSecundario} onClick={novo}>
-                    Novo pedido
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={botaoSecundario} onClick={voltar}>
+                    Voltar
+                  </button>
+                  <button
+                    type="button"
+                    className={botaoSecundario}
+                    disabled={trabalho.status !== 'pronto' || escolhidos.length === 0}
+                    onClick={copiar}
+                  >
+                    {copiado ? 'Copiado' : 'Copiar lista'}
                   </button>
                   <button
                     type="button"
                     className={botaoPrimario}
-                    disabled={trabalho.status !== 'pronto'}
-                    onClick={copiar}
+                    disabled={trabalho.status !== 'pronto' || escolhidos.length === 0}
+                    onClick={criarPedido}
                   >
-                    {copiado ? 'Copiado' : 'Copiar lista'}
+                    Criar pedido
                   </button>
                 </div>
               </footer>
@@ -260,21 +360,84 @@ export function AgenteOrcamento() {
   );
 }
 
+function ListaOrcamentos({
+  lista,
+  onAbrir,
+}: {
+  lista: Resumo[] | null;
+  onAbrir: (id: string) => void;
+}) {
+  if (!lista || lista.length === 0) return null;
+
+  return (
+    <section className="grid gap-2">
+      <h3 className="text-[14px] font-extrabold text-ink">Orçamentos</h3>
+      <ul className="grid divide-y divide-line rounded-control border border-line">
+        {lista.map((o) => (
+          <li key={o.id}>
+            <button
+              type="button"
+              onClick={() => onAbrir(o.id)}
+              className="flex w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-warm-2"
+            >
+              <FileText size={20} className="mt-0.5 shrink-0 text-ink-2" />
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-[13.5px] font-bold text-ink">{o.nome}</span>
+                <span className="block font-mono text-[11.5px] text-muted">
+                  {new Date(o.criado_em).toLocaleString('pt-BR', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}
+                  {o.codparc ? ` · cliente #${o.codparc}` : ' · tabela base'}
+                  {o.status === 'pronto'
+                    ? ` · ${o.itens} itens · ${o.encontrados} encontrados`
+                    : ' · processando…'}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Resultado({
   trabalho,
+  outroCliente,
+  busca,
+  onBusca,
   escolhas,
+  marcado,
+  quantidadeDe,
   onEscolher,
+  onMarcar,
+  onQuantidade,
 }: {
   trabalho: Trabalho;
+  outroCliente: boolean;
+  busca: string;
+  onBusca: (v: string) => void;
   escolhas: Record<number, Produto>;
+  marcado: (i: Item) => boolean;
+  quantidadeDe: (i: Item) => number;
   onEscolher: (linha: number, produto: Produto) => void;
+  onMarcar: (linha: number, v: boolean) => void;
+  onQuantidade: (linha: number, q: number) => void;
 }) {
   if (trabalho.status === 'erro') {
     return <Erro>{trabalho.erro ?? 'O agente falhou.'}</Erro>;
   }
 
+  const termo = normalizar(busca);
+  const itens = termo
+    ? trabalho.itens.filter((i) => textoDoItem(i).includes(termo))
+    : trabalho.itens;
+
+  // grid-cols-1 (minmax(0,1fr)): sem ele a descrição longa estica a coluna
+  // para fora do painel.
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-1 gap-5">
       {trabalho.status !== 'pronto' ? (
         <div className="grid gap-2">
           <p className="text-[13px] text-ink-2">
@@ -293,27 +456,58 @@ function Resultado({
         </div>
       ) : null}
 
+      {outroCliente ? (
+        <p className="rounded-control bg-warm-2 px-3 py-2 text-[12.5px] text-ink-2">
+          Orçado com o preço {trabalho.codparc ? `do cliente #${trabalho.codparc}` : 'da tabela base'},
+          não o do cliente em atendimento.
+        </p>
+      ) : null}
+
+      {trabalho.itens.length > 0 ? (
+        <label className="relative block">
+          <MagnifyingGlass
+            size={16}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+          />
+          <input
+            type="search"
+            value={busca}
+            onChange={(e) => onBusca(e.target.value)}
+            placeholder="Procurar no pedido: código, peça, marca…"
+            className={`${campo} pl-9`}
+          />
+        </label>
+      ) : null}
+
       {GRUPOS.map(({ situacao, titulo }) => {
-        const doGrupo = trabalho.itens.filter((i) => i.situacao === situacao);
+        const doGrupo = itens.filter((i) => i.situacao === situacao);
         if (doGrupo.length === 0) return null;
         return (
-          <section key={situacao} className="grid gap-2">
+          <section key={situacao} className="grid grid-cols-1 gap-2">
             <h3 className="text-[14px] font-extrabold text-ink">
               {titulo} <span className="font-mono text-muted">({doGrupo.length})</span>
             </h3>
-            <ul className="grid divide-y divide-line rounded-control border border-line">
+            <ul className="grid grid-cols-1 divide-y divide-line rounded-control border border-line">
               {doGrupo.map((i) => (
                 <LinhaItem
                   key={i.linha}
                   item={i}
                   escolhido={escolhas[i.linha] ?? null}
+                  marcado={marcado(i)}
+                  quantidade={quantidadeDe(i)}
                   onEscolher={(p) => onEscolher(i.linha, p)}
+                  onMarcar={(v) => onMarcar(i.linha, v)}
+                  onQuantidade={(q) => onQuantidade(i.linha, q)}
                 />
               ))}
             </ul>
           </section>
         );
       })}
+
+      {termo && itens.length === 0 ? (
+        <p className="text-[13px] text-muted">Nenhum item do pedido bate com “{busca}”.</p>
+      ) : null}
     </div>
   );
 }
@@ -321,34 +515,67 @@ function Resultado({
 function LinhaItem({
   item,
   escolhido,
+  marcado,
+  quantidade,
   onEscolher,
+  onMarcar,
+  onQuantidade,
 }: {
   item: Item;
   escolhido: Produto | null;
+  marcado: boolean;
+  quantidade: number;
   onEscolher: (p: Produto) => void;
+  onMarcar: (v: boolean) => void;
+  onQuantidade: (q: number) => void;
 }) {
   const produto = escolhido ?? item.produto;
   const pedido = [item.codigo, item.descricao].filter(Boolean).join(' · ');
 
   return (
-    <li className="grid gap-2 px-3 py-2.5 text-[13px]">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+    <li className={`grid gap-2 px-3 py-2.5 text-[13px] ${produto && !marcado ? 'opacity-60' : ''}`}>
+      <div className="flex items-start gap-3">
+        {produto ? (
+          <input
+            type="checkbox"
+            checked={marcado}
+            onChange={(e) => onMarcar(e.target.checked)}
+            aria-label="Levar este item para o pedido"
+            className="mt-1 size-4 shrink-0 accent-accent"
+          />
+        ) : (
+          <span className="size-4 shrink-0" />
+        )}
+        <div className="min-w-0 flex-1">
           <p className="font-mono text-[11.5px] text-muted">
             L{item.linha} · {item.quantidade}× {pedido}
           </p>
           {produto ? <ResumoProduto produto={produto} /> : null}
         </div>
-        {produto?.preco != null ? (
-          <div className="shrink-0 text-right">
-            <Price value={produto.preco} original={produto.preco_original} />
-            <p className="text-[11.5px] text-muted">{formatBRL(produto.preco * item.quantidade)}</p>
+        {produto ? (
+          <div className="grid shrink-0 justify-items-end gap-1">
+            <QtyStepper
+              value={quantidade}
+              onChange={onQuantidade}
+              agrupamentoMinimo={produto.agrupamento_minimo}
+              size="row"
+              editavel
+            />
+            {produto.preco != null ? (
+              <span className="text-right text-[11.5px] text-muted">
+                Unit. <Price value={produto.preco} original={produto.preco_original} className="text-[13px]" />
+                <br />
+                Subtotal <strong className="text-ink">{formatBRL(produto.preco * quantidade)}</strong>
+              </span>
+            ) : (
+              <span className="text-[11.5px] text-muted">Sem preço</span>
+            )}
           </div>
         ) : null}
       </div>
 
       {item.situacao === 'duvida' ? (
-        <div className="grid gap-1">
+        <div className="grid gap-1 pl-7">
           {item.opcoes.map((o) => (
             <button
               key={o.codprod}
@@ -360,7 +587,10 @@ function LinhaItem({
             >
               <ResumoProduto produto={o} />
               {o.preco != null ? (
-                <span className="shrink-0 font-bold text-ink">{formatBRL(o.preco)}</span>
+                <span className="shrink-0 text-right">
+                  <Price value={o.preco} original={o.preco_original} />
+                  <span className="block text-[11px] text-muted">unitário</span>
+                </span>
               ) : null}
             </button>
           ))}
@@ -379,6 +609,25 @@ function ResumoProduto({ produto }: { produto: Produto }) {
         {produto.disponivel}
       </span>
     </span>
+  );
+}
+
+/** Minúsculas e sem acento, para "valvula" achar "VÁLVULA". */
+function normalizar(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+
+/** Tudo o que a busca do pedido olha: o que o cliente pediu e os produtos. */
+function textoDoItem(i: Item): string {
+  const produtos = [i.produto, ...i.opcoes].filter((p): p is Produto => !!p);
+  return normalizar(
+    [
+      i.codigo,
+      i.descricao,
+      ...produtos.flatMap((p) => [String(p.codprod), p.descrprod, p.referencia, p.marca]),
+    ]
+      .filter(Boolean)
+      .join(' '),
   );
 }
 
