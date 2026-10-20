@@ -230,6 +230,13 @@ export async function listBanners(slot?: string) {
   return unwrap(res).banners;
 }
 
+/**
+ * Para envio de arquivo. O `http` tem `Content-Type: application/json` fixo, e
+ * com ele o axios converte o FormData em JSON: o arquivo vira `{}` e a API
+ * responde "Envie o arquivo.". Com multipart, o axios monta o boundary.
+ */
+const MULTIPART = { headers: { 'Content-Type': 'multipart/form-data' } };
+
 export async function createBanner(payload: {
   slot: string;
   imagem: File;
@@ -242,7 +249,7 @@ export async function createBanner(payload: {
   if (payload.titulo) form.append('titulo', payload.titulo);
   if (payload.link) form.append('link', payload.link);
 
-  const res = await http.post<ApiSuccess<Banner>>('/banners', form);
+  const res = await http.post<ApiSuccess<Banner>>('/banners', form, MULTIPART);
   return unwrap(res);
 }
 
@@ -306,7 +313,7 @@ export async function getSettings() {
 export async function uploadSettingFile(slug: SettingSlug, arquivo: File) {
   const form = new FormData();
   form.append('arquivo', arquivo);
-  const res = await http.put<ApiSuccess<Settings>>(`/settings/${slug}`, form);
+  const res = await http.put<ApiSuccess<Settings>>(`/settings/${slug}`, form, MULTIPART);
   return unwrap(res);
 }
 
