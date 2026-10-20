@@ -122,6 +122,19 @@ export default function SettingsPage() {
         }
       />
 
+      <CartaoLogo
+        titulo="Cabeçalho do orçamento"
+        descricao="Faixa no topo do Excel que o vendedor exporta no agente de orçamento. Use PNG ou JPEG, de preferência larga e baixa (ex.: 1200 × 130)."
+        fundo="claro"
+        arquivo={settings.data?.cabecalho_orcamento ?? null}
+        enviando={enviar.isPending}
+        removendo={remover.isPending}
+        slug="cabecalho-orcamento"
+        onEnviar={(arquivo) => enviar.mutate({ slug: 'cabecalho-orcamento', arquivo })}
+        onRemover={() => remover.mutate('cabecalho-orcamento')}
+        vazio="Sem cabeçalho: o Excel sai só com a tabela"
+      />
+
       <CartaoTextos />
         </>
       ) : null}

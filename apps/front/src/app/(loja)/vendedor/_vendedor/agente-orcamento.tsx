@@ -661,19 +661,46 @@ function textoDoItem(i: Item): string {
  * Dúvida sem opção escolhida não entra — não está marcada. O exceljs só
  * carrega no clique: são centenas de KB que a área do vendedor não precisa
  * no resto do tempo.
+ *
+ * Com o "Cabeçalho do orçamento" cadastrado no admin, a imagem ocupa a
+ * primeira linha, na largura da tabela.
  */
 async function planilhaDoOrcamento(produtos: Produto[]): Promise<Blob> {
   const { default: ExcelJS } = await import('exceljs');
   const livro = new ExcelJS.Workbook();
-  const aba = livro.addWorksheet('Orçamento', { views: [{ state: 'frozen', ySplit: 1 }] });
+  const aba = livro.addWorksheet('Orçamento');
 
   aba.columns = [
-    { header: 'Código', key: 'codigo', width: 12 },
-    { header: 'Descrição', key: 'descricao', width: 60 },
-    { header: 'Marca', key: 'marca', width: 22 },
-    { header: 'Preço', key: 'preco', width: 14, style: { numFmt: '"R$" #,##0.00' } },
+    { key: 'codigo', width: 12 },
+    { key: 'descricao', width: 60 },
+    { key: 'marca', width: 22 },
+    { key: 'preco', width: 14, style: { numFmt: '"R$" #,##0.00' } },
   ];
-  aba.getRow(1).font = { bold: true };
+
+  const cabecalho = await imagemDoCabecalho();
+  if (cabecalho) {
+    // Largura das 4 colunas em px (~7 px por unidade de largura do Excel).
+    const largura = (12 + 60 + 22 + 14) * 7;
+    const altura = Math.round((largura * cabecalho.altura) / cabecalho.largura);
+    const id = livro.addImage({ buffer: cabecalho.bytes, extension: cabecalho.extensao });
+    aba.addRow([]).height = altura * 0.75; // altura de linha é em pontos
+    aba.addImage(id, { tl: { col: 0, row: 0 }, ext: { width: largura, height: altura } });
+    aba.addRow([]);
+  }
+
+  const titulo = aba.addRow(['Código', 'Descrição', 'Marca', 'Preço']);
+  titulo.font = { bold: true };
+  aba.views = [{ state: 'frozen', ySplit: titulo.number }];
+  // Impresso: as 4 colunas numa página de largura, e a imagem com os títulos
+  // repetidos no topo de cada folha.
+  aba.pageSetup = {
+    paperSize: 9, // A4
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    printTitlesRow: `1:${titulo.number}`,
+  };
+
   for (const p of produtos) {
     aba.addRow({
       codigo: p.codprod,
@@ -687,6 +714,30 @@ async function planilhaDoOrcamento(produtos: Produto[]): Promise<Blob> {
   return new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
+}
+
+/**
+ * A imagem do admin, pelo proxy do site: ele segue o redirecionamento para o
+ * bucket no servidor, então não esbarra em CORS. Nulo sem imagem cadastrada
+ * ou num formato que o Excel não aceita (o exceljs só embute PNG e JPEG).
+ */
+async function imagemDoCabecalho(): Promise<{
+  bytes: ArrayBuffer;
+  extensao: 'png' | 'jpeg';
+  largura: number;
+  altura: number;
+} | null> {
+  try {
+    const r = await fetch('/api/settings/cabecalho-orcamento', { cache: 'no-store' });
+    const tipo = r.headers.get('content-type') ?? '';
+    const extensao = tipo.includes('png') ? 'png' : tipo.includes('jpeg') ? 'jpeg' : null;
+    if (!r.ok || !extensao) return null;
+    const blob = await r.blob();
+    const { width, height } = await createImageBitmap(blob);
+    return { bytes: await blob.arrayBuffer(), extensao, largura: width, altura: height };
+  } catch {
+    return null;
+  }
 }
 
 function mensagem(e: unknown): string {

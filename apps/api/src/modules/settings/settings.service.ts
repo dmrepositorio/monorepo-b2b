@@ -71,6 +71,10 @@ export class SettingsService {
       logo_rodape: rodape,
       /** O que o rodapé deve usar de fato, já resolvido. */
       logo_rodape_efetivo: rodape ?? cabecalho,
+      cabecalho_orcamento: this.formatar(
+        por.get('cabecalho_orcamento'),
+        'cabecalho-orcamento',
+      ),
 
       contato: Object.fromEntries(
         CONTATO.map((c) => [c.chave, texto(c.chave)]),

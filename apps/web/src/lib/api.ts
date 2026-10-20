@@ -291,10 +291,12 @@ export type Settings = {
   logo_rodape: ArquivoConfig;
   /** O que o rodapé usa de fato, com o fallback já resolvido pela API. */
   logo_rodape_efetivo: ArquivoConfig;
+  /** Faixa no topo do Excel do agente de orçamento. */
+  cabecalho_orcamento: ArquivoConfig;
 };
 
 /** Slug de cada arquivo configurável — bate com `settings.catalog.ts` na API. */
-export type SettingSlug = 'logo' | 'logo-rodape';
+export type SettingSlug = 'logo' | 'logo-rodape' | 'cabecalho-orcamento';
 
 export async function getSettings() {
   const res = await http.get<ApiSuccess<Settings>>('/settings');
