@@ -183,16 +183,10 @@ export function AgenteOrcamento() {
     if (arquivoRef.current) arquivoRef.current.value = '';
   }
 
-  /** A lista inteira, como está na tela: escolhas, quantidades e marcados. */
+  /** Os itens marcados, como estão na tela. */
   async function exportarExcel() {
     if (!trabalho) return;
-    const blob = await planilhaDoOrcamento({
-      trabalho,
-      cliente: trabalho.codparc ? `#${trabalho.codparc}` : 'tabela base',
-      produtoDe,
-      marcado,
-      quantidadeDe,
-    });
+    const blob = await planilhaDoOrcamento(escolhidos.map((i) => produtoDe(i)!));
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -366,7 +360,7 @@ export function AgenteOrcamento() {
                   <button
                     type="button"
                     className={botaoSecundario}
-                    disabled={trabalho.status !== 'pronto'}
+                    disabled={trabalho.status !== 'pronto' || escolhidos.length === 0}
                     onClick={exportarExcel}
                   >
                     <FileXls size={16} />
@@ -662,84 +656,32 @@ function textoDoItem(i: Item): string {
   );
 }
 
-const SITUACAO: Record<Situacao, string> = {
-  encontrado: 'Encontrado',
-  duvida: 'Dúvida',
-  nao_encontrado: 'Não encontrado',
-};
-
 /**
- * O orçamento em .xlsx, uma linha por item do pedido — os não encontrados e
- * as dúvidas também, com as opções. O exceljs só carrega no clique: são
- * centenas de KB que a área do vendedor não precisa no resto do tempo.
+ * O orçamento em .xlsx: só os itens marcados, com o produto escolhido.
+ * Dúvida sem opção escolhida não entra — não está marcada. O exceljs só
+ * carrega no clique: são centenas de KB que a área do vendedor não precisa
+ * no resto do tempo.
  */
-async function planilhaDoOrcamento(p: {
-  trabalho: Trabalho;
-  cliente: string;
-  produtoDe: (i: Item) => Produto | null;
-  marcado: (i: Item) => boolean;
-  quantidadeDe: (i: Item) => number;
-}): Promise<Blob> {
+async function planilhaDoOrcamento(produtos: Produto[]): Promise<Blob> {
   const { default: ExcelJS } = await import('exceljs');
   const livro = new ExcelJS.Workbook();
   const aba = livro.addWorksheet('Orçamento', { views: [{ state: 'frozen', ySplit: 1 }] });
-  const moeda = '"R$" #,##0.00';
 
   aba.columns = [
-    { header: 'Linha', key: 'linha', width: 7 },
-    { header: 'Código pedido', key: 'codigo', width: 18 },
-    { header: 'Descrição pedida', key: 'descricao', width: 34 },
-    { header: 'Marca pedida', key: 'marcaPedida', width: 14 },
-    { header: 'Situação', key: 'situacao', width: 15 },
-    { header: 'Nota', key: 'nota', width: 34 },
-    { header: 'No pedido', key: 'marcado', width: 10 },
-    { header: 'Qtd', key: 'qtd', width: 7 },
-    { header: 'Cód. produto', key: 'codprod', width: 12 },
-    { header: 'Produto', key: 'produto', width: 50 },
-    { header: 'Referência', key: 'referencia', width: 18 },
-    { header: 'Marca', key: 'marca', width: 18 },
-    { header: 'Estoque', key: 'estoque', width: 9 },
-    { header: 'Unitário', key: 'unitario', width: 13, style: { numFmt: moeda } },
-    { header: 'Subtotal', key: 'subtotal', width: 14, style: { numFmt: moeda } },
-    { header: 'Opções (dúvida)', key: 'opcoes', width: 70 },
+    { header: 'Código', key: 'codigo', width: 12 },
+    { header: 'Descrição', key: 'descricao', width: 60 },
+    { header: 'Marca', key: 'marca', width: 22 },
+    { header: 'Preço', key: 'preco', width: 14, style: { numFmt: '"R$" #,##0.00' } },
   ];
   aba.getRow(1).font = { bold: true };
-
-  let total = 0;
-  for (const i of p.trabalho.itens) {
-    const produto = p.produtoDe(i);
-    const qtd = p.quantidadeDe(i);
-    const noPedido = p.marcado(i);
-    const subtotal = produto?.preco != null ? produto.preco * qtd : null;
-    if (noPedido && subtotal != null) total += subtotal;
+  for (const p of produtos) {
     aba.addRow({
-      linha: i.linha,
-      codigo: i.codigo ?? '',
-      descricao: i.descricao ?? '',
-      marcaPedida: i.marca ?? '',
-      situacao: SITUACAO[i.situacao],
-      nota: i.nota ?? '',
-      marcado: noPedido ? 'Sim' : 'Não',
-      qtd,
-      codprod: produto?.codprod ?? '',
-      produto: produto?.descrprod ?? '',
-      referencia: produto?.referencia ?? '',
-      marca: produto?.marca ?? '',
-      estoque: produto?.disponivel ?? '',
-      unitario: produto?.preco ?? null,
-      subtotal,
-      opcoes: i.situacao === 'duvida'
-        ? i.opcoes
-            .map((o) => `#${o.codprod} ${o.descrprod ?? ''} [${o.marca ?? '—'}] ${o.preco != null ? formatBRL(o.preco) : 'sem preço'}`)
-            .join(' | ')
-        : '',
+      codigo: p.codprod,
+      descricao: p.descrprod ?? '',
+      marca: p.marca ?? '',
+      preco: p.preco ?? null,
     });
   }
-
-  aba.addRow([]);
-  const linhaTotal = aba.addRow({ produto: `Total dos itens no pedido · preço ${p.cliente}`, subtotal: Math.round(total * 100) / 100 });
-  linhaTotal.font = { bold: true };
-  aba.autoFilter = { from: 'A1', to: 'P1' };
 
   const buffer = await livro.xlsx.writeBuffer();
   return new Blob([buffer], {
