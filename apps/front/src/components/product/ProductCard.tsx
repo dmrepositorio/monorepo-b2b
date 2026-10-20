@@ -59,7 +59,11 @@ export function ProductCard({ produto, className }: ProductCardProps) {
         </p>
         <div className="mt-1 min-h-[28px]">
           {temSessao && produto.preco != null ? (
-            <Price value={produto.preco} className="text-[22px] font-extrabold" />
+            <Price
+              value={produto.preco}
+              original={produto.preco_original}
+              className="text-[22px] font-extrabold"
+            />
           ) : (
             <span className="text-[15px] font-bold text-ink-2">Entrar para ver preço</span>
           )}

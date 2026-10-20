@@ -10,6 +10,7 @@ import { Type } from 'class-transformer';
 import {
   IsInt,
   IsOptional,
+  Matches,
   IsString,
   Max,
   MaxLength,
@@ -75,6 +76,12 @@ class ProductDetailDto {
   codparc?: number;
 }
 
+class PromocoesDto extends ProductDetailDto {
+  /** Códigos separados por vírgula — a página que a tela já tem. */
+  @Matches(/^\d+(,\d+){0,99}$/, { message: 'Produtos inválidos' })
+  codprods!: string;
+}
+
 @ApiTags('products')
 @RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('products')
@@ -98,6 +105,22 @@ export class ProductController {
       codgrupoprod: query.codgrupoprod,
       depoisDe: query.depois_de,
       limit: query.limit,
+    });
+  }
+
+  @Get('promocoes')
+  @ApiOperation({
+    summary:
+      'Dos produtos informados, os que estão em promoção para o cliente, com o preço de tabela.',
+  })
+  async promocoes(
+    @Query() query: PromocoesDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.productService.promocoes({
+      codprods: query.codprods.split(',').map(Number),
+      codemp: query.codemp,
+      codparc: usuario.codparc ?? query.codparc,
     });
   }
 

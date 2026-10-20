@@ -19,12 +19,14 @@ export function CardCompra({
   produto,
   logado,
   preco,
+  precoOriginal,
   estoqueFilial,
   complemento,
 }: {
   produto: Produto;
   logado: boolean;
   preco?: number | null;
+  precoOriginal?: number | null;
   estoqueFilial: string | null;
   complemento?: string | null;
 }) {
@@ -63,7 +65,12 @@ export function CardCompra({
 
       <div className="mt-4 min-h-[36px]">
         {logado && preco != null ? (
-          <Price value={preco} suffix={`/${unidade}`} className="text-[28px]" />
+          <Price
+            value={preco}
+            original={precoOriginal}
+            suffix={`/${unidade}`}
+            className="text-[28px]"
+          />
         ) : (
           <span className="text-[16px] font-bold text-ink-2">
             Entrar para ver o preço da tabela

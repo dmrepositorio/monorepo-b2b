@@ -93,7 +93,11 @@ function SimilarCard({ produto }: { produto: Produto }) {
           {produto.descrprod ?? '—'}
         </p>
         {logado ? (
-          <Price value={produto.preco} className="text-[13px]" />
+          <Price
+            value={produto.preco}
+            original={produto.preco_original}
+            className="text-[13px]"
+          />
         ) : (
           <p className="text-[11px] text-muted">Entrar para ver preço</p>
         )}

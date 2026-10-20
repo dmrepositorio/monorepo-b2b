@@ -18,7 +18,11 @@ import {
   SellerCustomersDto,
   UpdateCustomerDto,
 } from './dto/customer.dto';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import {
+  RequirePermission,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 
 @ApiTags('customers')
@@ -31,8 +35,11 @@ export class CustomerController {
   @ApiOperation({
     summary: 'Busca clientes por código, CNPJ/CPF ou razão social.',
   })
-  async search(@Query() query: SearchCustomersDto) {
-    return this.customerService.search(query.search);
+  async search(
+    @Query() query: SearchCustomersDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.customerService.search(query.search, usuario.codvend);
   }
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
@@ -44,8 +51,13 @@ export class CustomerController {
   async bySeller(
     @Param('codvend', ParseIntPipe) codvend: number,
     @Query() query: SellerCustomersDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.customerService.findBySeller(codvend, query.limit);
+    // Vendedor só lista a própria carteira, seja qual for o código na URL.
+    return this.customerService.findBySeller(
+      usuario.codvend ?? codvend,
+      query.limit,
+    );
   }
 
   // Sem permissão de propósito: quem usa isto é o formulário de cadastro PJ,
@@ -68,8 +80,11 @@ export class CustomerController {
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get(':codparc')
   @ApiOperation({ summary: 'Um cliente pelo código.' })
-  async findByCode(@Param('codparc', ParseIntPipe) codparc: number) {
-    return this.customerService.findByCode(codparc);
+  async findByCode(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.customerService.findByCode(codparc, usuario.codvend);
   }
 
   // 200 em vez do 201 padrão do Nest: o app trata != 200 como erro.
@@ -77,7 +92,13 @@ export class CustomerController {
   @Post()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cadastra um cliente no ERP.' })
-  async create(@Body() dto: CreateCustomerDto) {
+  async create(
+    @Body() dto: CreateCustomerDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    // Cliente cadastrado por vendedor entra na carteira dele; senão some
+    // da busca, que é restrita à carteira.
+    if (usuario.codvend) dto.seller_id = usuario.codvend;
     return this.customerService.create(dto);
   }
 
@@ -90,7 +111,8 @@ export class CustomerController {
   async update(
     @Param('codparc', ParseIntPipe) codparc: number,
     @Body() dto: UpdateCustomerDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.customerService.update(codparc, dto);
+    return this.customerService.update(codparc, dto, usuario.codvend);
   }
 }

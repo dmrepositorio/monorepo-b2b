@@ -63,8 +63,10 @@ export class PublicCatalogService {
   }
 
   /** Tira o campo em vez de zerá-lo: nulo ainda seria um preço no contrato. */
-  private semPreco<T extends { preco?: number | null }>(produto: T) {
-    const { preco: _preco, ...resto } = produto;
+  private semPreco<
+    T extends { preco?: number | null; preco_original?: number | null },
+  >(produto: T) {
+    const { preco: _preco, preco_original: _original, ...resto } = produto;
     return resto;
   }
 }

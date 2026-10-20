@@ -60,6 +60,7 @@ export class ProductService {
       termo: params.termo,
       codemp: params.codemp,
       codtab,
+      codparc: params.codparc,
       grupoDe: faixa?.de,
       grupoAte: faixa?.ate,
       depoisDe: params.depoisDe,
@@ -103,6 +104,7 @@ export class ProductService {
       params.codprod,
       params.codemp,
       codtab,
+      params.codparc,
     );
 
     if (!produto) throw new NotFoundException('Produto não encontrado');
@@ -166,6 +168,7 @@ export class ProductService {
       codprod: params.codprod,
       codemp: params.codemp,
       codtab,
+      codparc: params.codparc,
     });
 
     const formatados = itens.map((p) => this.format(p));
@@ -179,6 +182,25 @@ export class ProductService {
     };
   }
 
+  /**
+   * Só o preço, para quem já tem a lista de outro lugar: o app monta o pedido
+   * com o catálogo baixado no aparelho, que não sabe de promoção. Devolve só
+   * os que estão em promoção, com o mesmo `preco`/`preco_original` da busca.
+   */
+  async promocoes(params: {
+    codprods: number[];
+    codemp: number;
+    codparc?: number;
+  }) {
+    const codtab = await this.repo.findCodtabDoCliente(params.codparc);
+    const linhas = await this.repo.findPrecosPromocao({ ...params, codtab });
+
+    return {
+      produtos: linhas
+        .map((l) => ({ codprod: Number(l.codprod), ...this.precos(l) }))
+        .filter((p) => p.preco_original !== null),
+    };
+  }
 
   private format(p: ProdutoBusca | ProdutoDetalhe) {
     const agrupamento = Number(p.agrupmin ?? 1);
@@ -190,9 +212,7 @@ export class ProductService {
       marca: p.marca?.trim() || null,
       unidade: p.codvol?.trim() || null,
       disponivel: Number(p.disponivel ?? 0),
-      // Sem preço de tabela o ERP recusaria o item; devolver 0 faria a tela
-      // mostrar "R$ 0,00" como se fosse de graça.
-      preco: Number(p.preco ?? 0) || null,
+      ...this.precos(p),
       /**
        * Quantidade mínima e o salto entre quantidades. O ERP recusa o pedido
        * inteiro com "deve ser negociado em múltiplos de X" — a tela precisa
@@ -201,6 +221,25 @@ export class ProductService {
        */
       agrupamento_minimo:
         p.impoe_agrup === 'S' && agrupamento > 1 ? agrupamento : null,
+    };
+  }
+
+  private precos(p: Pick<ProdutoBusca, 'preco' | 'preco_promo'>) {
+    // Sem preço de tabela o ERP recusaria o item; devolver 0 faria a tela
+    // mostrar "R$ 0,00" como se fosse de graça.
+    const tabela = Number(p.preco ?? 0) || null;
+    const promo = Number(p.preco_promo ?? 0);
+    // Promoção sem valor devolve o próprio preço de tabela; só conta abaixo.
+    const emPromocao = tabela !== null && promo > 0 && promo < tabela;
+
+    return {
+      /**
+       * O que o ERP vai cobrar: na promoção vigente, o preço promocional — o
+       * pedido entra com o desconto dela (IGNOREDESCPROMOQTD 'False').
+       */
+      preco: emPromocao ? promo : tabela,
+      /** Preço de tabela, para a tela riscar. Nulo fora de promoção. */
+      preco_original: emPromocao ? tabela : null,
     };
   }
 

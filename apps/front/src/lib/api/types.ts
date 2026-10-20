@@ -28,8 +28,10 @@ export type Produto = {
   agrupamento_minimo: number | null;
   /** Nulo em ~66% dos produtos — é o caso comum, não o erro. */
   imagem: string | null;
-  /** Ausente no catálogo público. Não mockar. */
+  /** Ausente no catálogo público. Não mockar. Na promoção, já é o promocional. */
   preco?: number | null;
+  /** Preço de tabela quando há promoção (para riscar); nulo fora dela. */
+  preco_original?: number | null;
   codtab?: number | null;
 };
 

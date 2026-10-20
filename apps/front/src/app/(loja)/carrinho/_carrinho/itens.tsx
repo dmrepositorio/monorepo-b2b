@@ -106,7 +106,12 @@ export function EtapaItens({
                   </p>
                 </div>
                 <div className="px-2 py-3">
-                  <Price value={it.preco} suffix="/un" className="text-[14px]" />
+                  <Price
+                    value={it.preco}
+                    original={it.preco_original}
+                    suffix="/un"
+                    className="text-[14px]"
+                  />
                 </div>
                 <div className="px-2 py-3">
                   <QtyStepper
