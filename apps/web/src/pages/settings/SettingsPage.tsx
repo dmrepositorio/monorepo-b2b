@@ -63,7 +63,8 @@ export default function SettingsPage() {
         </div>
       </header>
 
-      <div className="tabs">
+      <div className="admin-layout">
+      <nav className="tabs" aria-label="Seções">
         <button
           type="button"
           className={aba === 'vitrine' ? 'tab active' : 'tab'}
@@ -78,8 +79,9 @@ export default function SettingsPage() {
         >
           Agente IA
         </button>
-      </div>
+      </nav>
 
+      <div className="admin-content">
       {aba === 'agente' ? <CartaoAgente /> : null}
       {aba === 'vitrine' ? (
         <>
@@ -138,6 +140,8 @@ export default function SettingsPage() {
       <CartaoTextos />
         </>
       ) : null}
+      </div>
+      </div>
     </div>
   );
 }

@@ -94,7 +94,8 @@ export default function UserDetailPage() {
         <p className="muted">{user.email}</p>
       </header>
 
-      <div className="tabs">
+      <div className="admin-layout">
+      <nav className="tabs" aria-label="Seções">
         <button
           type="button"
           className={tab === 'dados' ? 'tab active' : 'tab'}
@@ -109,8 +110,9 @@ export default function UserDetailPage() {
         >
           Permissões
         </button>
-      </div>
+      </nav>
 
+      <div className="admin-content">
       {tab === 'dados' ? (
         <form className="form-card card" onSubmit={onAccountSubmit}>
           <div className="form-grid">
@@ -240,6 +242,8 @@ export default function UserDetailPage() {
           ) : null}
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 }
