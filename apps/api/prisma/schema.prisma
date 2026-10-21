@@ -379,7 +379,13 @@ model orcamentos_agente {
   /// Cliente cujo preço foi usado; nulo é a tabela base.
   codparc Int?
   /// Resultado da busca como saiu: produto, preço e opções das dúvidas.
-  itens      Json
+  itens      Json     @default("[]")
+  /// processando · pronto · erro
+  status     String   @default("pronto") @db.VarChar(20)
+  erro       String?
+  /// Linhas do pedido, para retomar depois de reiniciar. Limpa ao terminar.
+  linhas     Json?
+  codemp     Int?
   created_at DateTime @default(now()) @db.Timestamp(0)
 
   @@index([user_id, created_at(sort: Desc)], map: "orcamentos_agente_user_id_created_at_index")

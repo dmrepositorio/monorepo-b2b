@@ -3,8 +3,10 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProductService } from '../product/product.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
@@ -68,12 +70,12 @@ const LISTAS_NA_TELA = 30;
  * produto. Mais de um vira "dúvida", com as opções — o agente não escolhe.
  *
  * 500 itens levam minutos, então roda em segundo plano e a tela consulta o
- * progresso. O trabalho em andamento fica em memória (uma reinicialização da
- * API só obriga a mandar de novo); pronto, vai para `orcamentos_agente`, e o
- * vendedor reabre a lista para montar o pedido.
+ * progresso. O orçamento vai para `orcamentos_agente` assim que começa: o
+ * vendedor pode sair da tela, e ele aparece na lista quando ficar pronto. O
+ * progresso fica em memória; se a API reiniciar no meio, retoma na subida.
  */
 @Injectable()
-export class OrcamentoAgenteService {
+export class OrcamentoAgenteService implements OnApplicationBootstrap {
   private readonly logger = new Logger(OrcamentoAgenteService.name);
   private readonly trabalhos = new Map<string, Trabalho>();
 
@@ -84,13 +86,13 @@ export class OrcamentoAgenteService {
     private readonly prisma: PrismaService,
   ) {}
 
-  criar(params: {
+  async criar(params: {
     dono: number;
     nome: string;
     linhas: string[];
     codemp: number;
     codparc?: number;
-  }): { id: string } {
+  }): Promise<{ id: string }> {
     if (params.linhas.length === 0) {
       throw new BadRequestException('Cole o pedido ou anexe a planilha.');
     }
@@ -102,12 +104,57 @@ export class OrcamentoAgenteService {
 
     this.limparVencidos();
 
+    const id = randomUUID();
+    await this.prisma.orcamentos_agente.create({
+      data: {
+        id,
+        user_id: BigInt(params.dono),
+        nome: params.nome,
+        codparc: params.codparc ?? null,
+        codemp: params.codemp,
+        linhas: params.linhas,
+        status: 'processando',
+      },
+    });
+
+    this.iniciar({ id, criadoEm: Date.now(), ...params });
+    return { id };
+  }
+
+  /** Retoma os que estavam rodando quando a API parou. */
+  async onApplicationBootstrap() {
+    const pendentes = await this.prisma.orcamentos_agente.findMany({
+      where: { status: 'processando' },
+    });
+    for (const o of pendentes) {
+      this.logger.log(`Retomando o orçamento ${o.id}.`);
+      this.iniciar({
+        id: o.id,
+        criadoEm: o.created_at.getTime(),
+        dono: Number(o.user_id),
+        nome: o.nome,
+        linhas: (o.linhas as string[] | null) ?? [],
+        codemp: o.codemp ?? 1,
+        codparc: o.codparc ?? undefined,
+      });
+    }
+  }
+
+  private iniciar(params: {
+    id: string;
+    criadoEm: number;
+    dono: number;
+    nome: string;
+    linhas: string[];
+    codemp: number;
+    codparc?: number;
+  }) {
     const trabalho: Trabalho = {
-      id: randomUUID(),
+      id: params.id,
       dono: params.dono,
       nome: params.nome,
       codparc: params.codparc ?? null,
-      criadoEm: Date.now(),
+      criadoEm: params.criadoEm,
       status: 'lendo',
       erro: null,
       total: 0,
@@ -116,14 +163,19 @@ export class OrcamentoAgenteService {
     };
     this.trabalhos.set(trabalho.id, trabalho);
 
-    void this.processar(trabalho, params).catch((erro) => {
+    void this.processar(trabalho, params).catch(async (erro) => {
       trabalho.status = 'erro';
-      trabalho.erro =
-        erro?.response?.message ?? erro?.message ?? 'Falha no agente.';
+      trabalho.erro = String(
+        erro?.response?.message ?? erro?.message ?? 'Falha no agente.',
+      );
       this.logger.error(`Orçamento ${trabalho.id} falhou: ${trabalho.erro}`);
+      await this.prisma.orcamentos_agente
+        .update({
+          where: { id: trabalho.id },
+          data: { status: 'erro', erro: trabalho.erro, linhas: Prisma.DbNull },
+        })
+        .catch((e) => this.logger.error(`Sem gravar a falha: ${e?.message}`));
     });
-
-    return { id: trabalho.id };
   }
 
   async consultar(id: string, dono: number) {
@@ -141,12 +193,15 @@ export class OrcamentoAgenteService {
       throw new NotFoundException('Orçamento não encontrado.');
     }
     const itens = salvo.itens as unknown as ItemOrcamento[];
+    // `processando` sem trabalho em memória: a API acabou de subir e vai retomar.
+    const status =
+      salvo.status === 'processando' ? ('lendo' as const) : (salvo.status as 'pronto' | 'erro');
     return {
       id: salvo.id,
       nome: salvo.nome,
       codparc: salvo.codparc,
-      status: 'pronto' as const,
-      erro: null,
+      status,
+      erro: salvo.erro,
       total: itens.length,
       feitos: itens.length,
       itens,
@@ -154,25 +209,10 @@ export class OrcamentoAgenteService {
   }
 
   /**
-   * Os orçamentos do vendedor, do mais novo ao mais velho: os que ainda estão
-   * rodando e os salvos. Só o resumo — os itens vêm ao abrir um.
+   * Os orçamentos do vendedor, do mais novo ao mais velho, inclusive os que
+   * ainda estão rodando e os que falharam. Só o resumo — os itens vêm ao abrir.
    */
   async listar(dono: number) {
-    const rodando = [...this.trabalhos.values()]
-      .filter(
-        (t) => t.dono === dono && (t.status === 'lendo' || t.status === 'buscando'),
-      )
-      .sort((a, b) => b.criadoEm - a.criadoEm)
-      .map((t) => ({
-        id: t.id,
-        nome: t.nome,
-        codparc: t.codparc,
-        status: t.status,
-        criado_em: new Date(t.criadoEm),
-        itens: t.total,
-        encontrados: 0,
-      }));
-
     // Conta no Postgres: trazer o JSON de 500 itens de cada lista só para
     // contar pesaria mais que a lista inteira.
     const salvos = await this.prisma.$queryRaw<
@@ -180,12 +220,13 @@ export class OrcamentoAgenteService {
         id: string;
         nome: string;
         codparc: number | null;
+        status: string;
         created_at: Date;
         itens: number;
         encontrados: number;
       }[]
     >`
-      select id::text, nome, codparc, created_at,
+      select id::text, nome, codparc, status, created_at,
              jsonb_array_length(itens)::int as itens,
              (select count(*)::int from jsonb_array_elements(itens) i
                where i->>'situacao' = 'encontrado') as encontrados
@@ -194,18 +235,21 @@ export class OrcamentoAgenteService {
        order by created_at desc
        limit ${LISTAS_NA_TELA}`;
 
-    return [
-      ...rodando,
-      ...salvos.map((s) => ({
+    return salvos.map((s) => {
+      const rodando = s.status === 'processando' ? this.trabalhos.get(s.id) : undefined;
+      return {
         id: s.id,
         nome: s.nome,
         codparc: s.codparc,
-        status: 'pronto' as const,
+        status:
+          s.status === 'processando'
+            ? (rodando?.status ?? 'lendo')
+            : (s.status as 'pronto' | 'erro'),
         criado_em: s.created_at,
         itens: s.itens,
         encontrados: s.encontrados,
-      })),
-    ];
+      };
+    });
   }
 
   private async processar(
@@ -255,13 +299,12 @@ export class OrcamentoAgenteService {
       Array.from({ length: BUSCAS_SIMULTANEAS }, () => trabalhar()),
     );
 
-    await this.prisma.orcamentos_agente.create({
+    await this.prisma.orcamentos_agente.update({
+      where: { id: trabalho.id },
       data: {
-        id: trabalho.id,
-        user_id: BigInt(trabalho.dono),
-        nome: trabalho.nome,
-        codparc: trabalho.codparc,
         itens: trabalho.itens as any,
+        status: 'pronto',
+        linhas: Prisma.DbNull,
       },
     });
     trabalho.status = 'pronto';

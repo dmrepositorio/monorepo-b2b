@@ -44,7 +44,7 @@ type Resumo = {
   id: string;
   nome: string;
   codparc: number | null;
-  status: 'lendo' | 'buscando' | 'pronto';
+  status: 'lendo' | 'buscando' | 'pronto' | 'erro';
   criado_em: string;
   itens: number;
   encontrados: number;
@@ -106,6 +106,18 @@ export function AgenteOrcamento() {
       .then(setLista)
       .catch((e) => setErro(mensagem(e)));
   }, [aberto, trabalho]);
+
+  // Com orçamento rodando em segundo plano, a lista se atualiza até ele ficar pronto.
+  const listaRodando = lista?.some((o) => o.status === 'lendo' || o.status === 'buscando');
+  useEffect(() => {
+    if (!aberto || trabalho || !listaRodando) return;
+    const t = setTimeout(() => {
+      apiClient<Resumo[]>('/orcamento-agente')
+        .then(setLista)
+        .catch(() => undefined);
+    }, 5000);
+    return () => clearTimeout(t);
+  }, [aberto, trabalho, listaRodando, lista]);
 
   const itens = useMemo(() => trabalho?.itens ?? [], [trabalho]);
   const produtoDe = (i: Item) => escolhas[i.linha] ?? i.produto;
@@ -415,7 +427,9 @@ function ListaOrcamentos({
                   {o.codparc ? ` · cliente #${o.codparc}` : ' · tabela base'}
                   {o.status === 'pronto'
                     ? ` · ${o.itens} itens · ${o.encontrados} encontrados`
-                    : ' · processando…'}
+                    : o.status === 'erro'
+                      ? ' · falhou'
+                      : ' · processando…'}
                 </span>
               </span>
             </button>
@@ -477,6 +491,9 @@ function Resultado({
               }}
             />
           </div>
+          <p className="text-[12px] text-muted">
+            Pode sair desta tela: o orçamento continua e aparece na lista quando ficar pronto.
+          </p>
         </div>
       ) : null}
 
