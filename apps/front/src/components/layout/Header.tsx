@@ -24,6 +24,7 @@ const NAV_VENDEDOR = [
   { href: '/vendedor/pdv', label: 'Novo pedido', privado: true },
   { href: '/vendedor/clientes', label: 'Clientes', privado: true },
   { href: '/busca', label: 'Catálogo', privado: false },
+  { href: '/campanhas', label: 'Ofertas', privado: false },
   { href: '/vendedor/pedidos', label: 'Pedidos', privado: true },
 ] as const;
 
@@ -39,6 +40,7 @@ const CONTA_VENDEDOR = [
   { href: '/vendedor/pdv', label: 'Novo pedido' },
   { href: '/vendedor/clientes', label: 'Clientes' },
   { href: '/vendedor/pedidos', label: 'Pedidos' },
+  { href: '/campanhas', label: 'Ofertas' },
   { href: '/carrinho', label: 'Carrinho' },
   { href: '/vendedor/perfil', label: 'Meu perfil' },
 ];
