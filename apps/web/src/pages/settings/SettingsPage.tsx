@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiErrorMessage,
@@ -92,48 +92,48 @@ export default function SettingsPage() {
 
       {settings.isLoading ? <p className="muted">Carregando…</p> : null}
 
-      <CartaoLogo
-        titulo="Logo do cabeçalho"
-        descricao="Aparece no topo de todas as páginas do front, sobre fundo claro."
-        fundo="claro"
-        arquivo={settings.data?.logo ?? null}
-        enviando={enviar.isPending}
-        removendo={remover.isPending}
-        slug="logo"
-        onEnviar={(arquivo) => enviar.mutate({ slug: 'logo', arquivo })}
-        onRemover={() => remover.mutate('logo')}
-        vazio="Usando a marca padrão do layout"
-      />
+      <section className="card">
+        <h2 style={{ marginTop: 0 }}>Imagens</h2>
+        <p className="muted">
+          PNG, SVG, WebP ou JPEG, até 2 MB. Prefira fundo transparente. A
+          imagem sobe assim que é escolhida.
+        </p>
 
-      <CartaoLogo
-        titulo="Logo do rodapé"
-        descricao="Aparece no rodapé, sobre fundo escuro. Deixe vazio para usar o mesmo do cabeçalho."
-        fundo="escuro"
-        arquivo={settings.data?.logo_rodape ?? null}
-        enviando={enviar.isPending}
-        removendo={remover.isPending}
-        slug="logo-rodape"
-        onEnviar={(arquivo) => enviar.mutate({ slug: 'logo-rodape', arquivo })}
-        onRemover={() => remover.mutate('logo-rodape')}
-        vazio={
-          settings.data?.logo
-            ? 'Herdando o logo do cabeçalho'
-            : 'Usando a marca padrão do layout'
-        }
-      />
-
-      <CartaoLogo
-        titulo="Cabeçalho do orçamento"
-        descricao="Faixa no topo do Excel que o vendedor exporta no agente de orçamento. Use PNG ou JPEG, de preferência larga e baixa (ex.: 1200 × 130)."
-        fundo="claro"
-        arquivo={settings.data?.cabecalho_orcamento ?? null}
-        enviando={enviar.isPending}
-        removendo={remover.isPending}
-        slug="cabecalho-orcamento"
-        onEnviar={(arquivo) => enviar.mutate({ slug: 'cabecalho-orcamento', arquivo })}
-        onRemover={() => remover.mutate('cabecalho-orcamento')}
-        vazio="Sem cabeçalho: o Excel sai só com a tabela"
-      />
+        <LinhaImagem
+          titulo="Logo do cabeçalho"
+          ajuda="Topo de todas as páginas do site, sobre fundo claro — escolha uma marca escura."
+          fundo="claro"
+          slug="logo"
+          arquivo={settings.data?.logo ?? null}
+          ocupado={enviar.isPending || remover.isPending}
+          onEnviar={(arquivo) => enviar.mutate({ slug: 'logo', arquivo })}
+          onRemover={() => remover.mutate('logo')}
+          vazio="marca padrão"
+        />
+        <LinhaImagem
+          titulo="Logo do rodapé"
+          ajuda="Rodapé, sobre fundo escuro — escolha uma marca clara. Vazio, usa o do cabeçalho."
+          fundo="escuro"
+          slug="logo-rodape"
+          arquivo={settings.data?.logo_rodape ?? null}
+          ocupado={enviar.isPending || remover.isPending}
+          onEnviar={(arquivo) => enviar.mutate({ slug: 'logo-rodape', arquivo })}
+          onRemover={() => remover.mutate('logo-rodape')}
+          vazio={settings.data?.logo ? 'usa o do cabeçalho' : 'marca padrão'}
+        />
+        <LinhaImagem
+          titulo="Cabeçalho do orçamento"
+          ajuda="Faixa no topo do Excel do agente de orçamento. Só PNG ou JPEG entram no Excel; de preferência larga e baixa (ex.: 1200 × 130)."
+          fundo="claro"
+          slug="cabecalho-orcamento"
+          arquivo={settings.data?.cabecalho_orcamento ?? null}
+          ocupado={enviar.isPending || remover.isPending}
+          onEnviar={(arquivo) => enviar.mutate({ slug: 'cabecalho-orcamento', arquivo })}
+          onRemover={() => remover.mutate('cabecalho-orcamento')}
+          vazio="Excel sem cabeçalho"
+          larga
+        />
+      </section>
 
       <CartaoTextos />
         </>
@@ -361,96 +361,79 @@ function CartaoTextos() {
   );
 }
 
-function CartaoLogo({
+/**
+ * Uma imagem da vitrine, no formato da tela de marca do 00board: prévia no
+ * fundo onde ela vai aparecer e, ao lado, título, ajuda e as ações. Escolher
+ * o arquivo já envia — não há "Salvar" separado.
+ */
+function LinhaImagem({
   titulo,
-  slug,
-  descricao,
+  ajuda,
   fundo,
+  slug,
   arquivo,
-  enviando,
-  removendo,
+  ocupado,
   onEnviar,
   onRemover,
   vazio,
+  larga = false,
 }: {
   titulo: string;
-  slug: SettingSlug;
-  descricao: string;
+  ajuda: string;
   fundo: 'claro' | 'escuro';
+  slug: SettingSlug;
   arquivo: ArquivoConfig;
-  enviando: boolean;
-  removendo: boolean;
+  ocupado: boolean;
   onEnviar: (arquivo: File) => void;
   onRemover: () => void;
   vazio: string;
+  /** Prévia mais larga, para faixa (o cabeçalho do Excel). */
+  larga?: boolean;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
   const base = (http.defaults.baseURL ?? '').replace(/\/$/, '');
   // Montado a partir do slug, e não do `url` da API: aquele campo é o
   // caminho do proxy do front, que não é o mesmo deste painel.
-  // O `v` evita o browser continuar mostrando o logo antigo depois da troca.
+  // O `v` evita o browser continuar mostrando a imagem antiga depois da troca.
   const src = arquivo ? `${base}/settings/${slug}?v=${arquivo.versao}` : null;
 
   return (
-    <section className="card">
-      <h2 style={{ marginTop: 0 }}>{titulo}</h2>
-      <p className="muted">{descricao}</p>
-
-      <div className="logo-preview-linha">
-        <div
-          className={`logo-preview ${
-            fundo === 'claro' ? 'logo-preview-claro' : 'logo-preview-escuro'
-          }`}
-        >
-          {src ? (
-            <img src={src} alt={titulo} />
-          ) : (
-            <span className="muted">{vazio}</span>
-          )}
-        </div>
-
-        {arquivo ? (
-          <button
-            type="button"
-            className="btn btn-danger"
-            disabled={removendo}
-            onClick={() => {
-              if (confirm(`Remover o ${titulo.toLowerCase()}?`)) onRemover();
-            }}
-          >
-            Remover
-          </button>
-        ) : null}
-      </div>
-
-      <form
-        className="toolbar"
-        style={{ marginTop: 16 }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const escolhido = ref.current?.files?.[0];
-          if (!escolhido) return;
-          onEnviar(escolhido);
-          if (ref.current) ref.current.value = '';
-        }}
+    <div className="imagem-linha">
+      <div
+        className={`imagem-previa imagem-previa-${fundo}${larga ? ' imagem-previa-larga' : ''}`}
       >
-        <label>
-          Arquivo
-          <input
-            ref={ref}
-            type="file"
-            accept="image/png,image/svg+xml,image/webp,image/jpeg"
-            required
-          />
-        </label>
-        <button type="submit" className="btn btn-primary" disabled={enviando}>
-          {enviando ? 'Enviando…' : 'Salvar'}
-        </button>
-      </form>
-
-      <p className="muted" style={{ margin: '8px 0 0' }}>
-        PNG, SVG, WebP ou JPEG, até 2 MB. Prefira fundo transparente.
-      </p>
-    </section>
+        {src ? <img src={src} alt={titulo} /> : <span>{vazio}</span>}
+      </div>
+      <div className="imagem-acoes">
+        <strong>{titulo}</strong>
+        <small>{ajuda}</small>
+        <div className="imagem-botoes">
+          <label className={`btn${ocupado ? ' is-disabled' : ''}`}>
+            {arquivo ? 'Trocar' : 'Enviar'}
+            <input
+              type="file"
+              accept="image/png,image/svg+xml,image/webp,image/jpeg"
+              disabled={ocupado}
+              onChange={(e) => {
+                const escolhido = e.target.files?.[0];
+                if (escolhido) onEnviar(escolhido);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {arquivo ? (
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={ocupado}
+              onClick={() => {
+                if (confirm(`Remover ${titulo.toLowerCase()}?`)) onRemover();
+              }}
+            >
+              Remover
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
   );
 }

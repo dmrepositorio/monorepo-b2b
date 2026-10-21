@@ -479,40 +479,92 @@ select {
 }
 
 /* ── Configurações ────────────────────────────────────────────────────
-   Dois quadros de preview porque o mesmo logo vai no cabeçalho (fundo claro)
-   e no rodapé (fundo escuro): um PNG com borda branca some no claro, e um
-   logo escuro some no rodapé. Ver os dois evita subir arte que quebra num. */
+   Imagens no formato da tela de marca do 00board: uma por linha, prévia à
+   esquerda no fundo onde ela vai aparecer (logo do cabeçalho no claro, do
+   rodapé no escuro), e título, ajuda e ações ao lado. */
 
-.logo-preview-linha {
+.imagem-linha {
   display: flex;
-  gap: 12px;
-  align-items: center;
   flex-wrap: wrap;
-  margin-top: 12px;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
 }
 
-.logo-preview {
+.imagem-linha:first-of-type {
+  border-top: 0;
+}
+
+.imagem-previa {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 220px;
-  height: 76px;
-  border-radius: 10px;
-  border: 1px solid #e7e4dd;
-  padding: 10px;
+  width: 150px;
+  height: 74px;
+  padding: 9px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
 }
 
-.logo-preview img {
+.imagem-previa-larga {
+  width: 300px;
+}
+
+.imagem-previa img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
 }
 
-.logo-preview-claro {
+.imagem-previa span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.imagem-previa-claro {
   background: #ffffff;
 }
 
-.logo-preview-escuro {
+.imagem-previa-escuro {
   background: #15181d;
   border-color: rgba(255, 255, 255, 0.14);
+}
+
+.imagem-acoes {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.imagem-acoes strong {
+  font-size: 13px;
+}
+
+.imagem-acoes small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.imagem-botoes {
+  display: flex;
+  gap: 9px;
+  margin-top: 4px;
+}
+
+.imagem-botoes label.btn {
+  cursor: pointer;
+}
+
+.imagem-botoes label.btn.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.imagem-botoes label.btn input {
+  display: none;
 }
