@@ -7,8 +7,11 @@ import { PrismaService } from '../../prisma/prisma.service';
  *
  * Cada chamada custa saldo real (R$ 0,10 na contratação atual), então o
  * resultado fica salvo em `plate_lookups`: placa já consultada não é cobrada
- * de novo, nem depois de deploy ou restart.
+ * de novo, nem depois de deploy ou restart. "Não encontrada" também fica,
+ * por NAO_ENCONTRADA_MS — a placa pode entrar na base da APIBrasil depois.
  */
+const NAO_ENCONTRADA_MS = 7 * 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class PlateService {
   private readonly logger = new Logger(PlateService.name);
@@ -37,7 +40,11 @@ export class PlateService {
     const salva = await this.prisma.plate_lookups.findUnique({
       where: { placa: limpa },
     });
-    if (salva) {
+    if (salva?.erro) {
+      if (Date.now() - salva.created_at.getTime() < NAO_ENCONTRADA_MS) {
+        throw new HttpException(salva.erro, 404);
+      }
+    } else if (salva) {
       return { ...this.format(limpa, salva.payload), cache: true };
     }
 
@@ -49,7 +56,7 @@ export class PlateService {
     await this.prisma.plate_lookups.upsert({
       where: { placa: limpa },
       create: { placa: limpa, payload: bruto },
-      update: { payload: bruto },
+      update: { payload: bruto, erro: null, created_at: new Date() },
     });
 
     return this.format(limpa, bruto);
@@ -67,9 +74,21 @@ export class PlateService {
       this.logger.error(
         `APIBrasil falhou para ${placa}: ${JSON.stringify(detalhe ?? error?.message).slice(0, 300)}`,
       );
+
+      if (error?.response?.status === 404) {
+        const mensagem = String(detalhe?.message ?? 'Placa não encontrada.').slice(0, 255);
+        const agora = new Date();
+        await this.prisma.plate_lookups.upsert({
+          where: { placa },
+          create: { placa, payload: detalhe ?? {}, erro: mensagem },
+          update: { payload: detalhe ?? {}, erro: mensagem, created_at: agora },
+        });
+        throw new HttpException(mensagem, 404);
+      }
+
       throw new HttpException(
         detalhe?.message ?? 'Não foi possível consultar a placa.',
-        error?.response?.status === 404 ? 404 : 502,
+        502,
       );
     }
   }
