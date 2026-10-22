@@ -202,7 +202,7 @@ export function AgenteOrcamento() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Orçamento - ${(trabalho.nome ?? 'pedido colado').replace(/\.(xlsx|csv)$/i, '')}.xlsx`;
+    a.download = `Orçamento - ${(trabalho.nome ?? 'pedido colado').replace(/\.(xlsx|csv|docx)$/i, '')}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -308,11 +308,11 @@ export function AgenteOrcamento() {
                       />
                     </label>
                     <label className="grid gap-1.5 text-[13px] font-bold text-ink-2">
-                      ou anexe a planilha (.xlsx ou .csv)
+                      ou anexe a planilha (.xlsx ou .csv) ou o Word (.docx)
                       <input
                         ref={arquivoRef}
                         type="file"
-                        accept=".xlsx,.csv"
+                        accept=".xlsx,.csv,.docx"
                         onChange={(e) => setArquivo(e.target.files?.[0] ?? null)}
                         className="text-[13px] font-normal"
                       />

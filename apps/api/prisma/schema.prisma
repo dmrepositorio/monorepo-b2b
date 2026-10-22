@@ -365,6 +365,8 @@ model plate_lookups {
   placa      String   @id @db.VarChar(7)
   /// Resposta crua: corrigir o mapeamento não gasta consulta de novo.
   payload    Json
+  /// Placa não encontrada na APIBrasil: a mensagem, guardada por 7 dias.
+  erro       String?  @db.VarChar(255)
   created_at DateTime @default(now()) @db.Timestamp(0)
 }
 
