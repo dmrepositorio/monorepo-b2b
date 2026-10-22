@@ -321,6 +321,9 @@ export class OrcamentoAgenteService implements OnApplicationBootstrap {
    * - a descrição mais curta (ver encurtadas): o modelo às vezes descreve
    *   demais ("RETENTOR MOTOR FIRE 1.4 8V") e cada palavra tem de bater.
    *   Também é sempre dúvida — é um match mais solto.
+   * - com marca, a peça (uma ou duas palavras) e a marca: "PALHETA PARABRISA
+   *   TIGER" não acha "PALHETA LIMPADOR (15 POLEGADAS)", mas "PALHETA TIGER"
+   *   acha as da TIGERAUTO. Dúvida, com as opções da marca.
    * Nada achado e com código, confere se ele existe inativo no cadastro.
    */
   private async resolver(
@@ -357,6 +360,15 @@ export class OrcamentoAgenteService implements OnApplicationBootstrap {
           const r2 = await this.classificar(item, curta, params, false);
           if (r2.situacao !== 'nao_encontrado') {
             return this.comoDuvida(r2, `Parecidos com "${curta}"; confira o modelo.`);
+          }
+        }
+
+        if (item.marca) {
+          for (const peca of pecaDaMarca(descricao)) {
+            const r2 = await this.classificar(item, `${peca} ${item.marca}`, params, false);
+            if (r2.situacao !== 'nao_encontrado') {
+              return this.comoDuvida(r2, `${peca} da ${item.marca}; confira o modelo.`);
+            }
           }
         }
       }
@@ -476,4 +488,15 @@ export function encurtadas(descricao: string): string[] {
   for (let n = p.length - 1; n >= 3; n--) versoes.push([...p.slice(0, n - 1), ultima].join(' '));
   for (let n = p.length - 1; n >= 4; n--) versoes.push(p.slice(0, n).join(' '));
   return [...new Set(versoes)].filter((v) => v !== descricao);
+}
+
+/**
+ * A peça, para buscar só com a marca: as duas primeiras palavras e, depois,
+ * a primeira. "PALHETA PARABRISA" não está no cadastro; "PALHETA", sim.
+ */
+export function pecaDaMarca(descricao: string): string[] {
+  const p = descricao.split(' ').filter(Boolean);
+  const versoes = [p.slice(0, 2).join(' '), p[0] ?? ''];
+  // A descrição inteira com a marca já foi tentada antes.
+  return [...new Set(versoes)].filter((v) => v.length > 1 && v !== descricao);
 }
