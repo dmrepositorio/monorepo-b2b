@@ -257,11 +257,11 @@ export class OrderService {
     // cliente escolheu outra, ela vale nos dois campos — e vai aqui, depois
     // do incluirNota, porque ele preenche a do cadastro por cima. Sem
     // escolha e sem transportadora na nota, vale a Social do parceiro.
+    const transporte = await this.repo.findTransporteByNunota(nunota);
     if (dto.codparctransp) {
       campos.CODPARCTRANSP = dto.codparctransp;
       campos.AD_CODPARCREDESPACHO = dto.codparctransp;
     } else {
-      const transporte = await this.repo.findTransporteByNunota(nunota);
       const naNota = Number(transporte?.codparctransp ?? 0);
       const transp =
         naNota > 0 ? naNota : await this.repo.findTranspSocial(dto.codparc);
@@ -269,6 +269,13 @@ export class OrderService {
       if (transp > 0 && !Number(transporte?.redespacho ?? 0)) {
         campos.AD_CODPARCREDESPACHO = transp;
       }
+    }
+
+    // Cidade de destino: o CACSP deixa vazia, e os pedidos do ERP levam a do
+    // cliente. A view do frete cai na do parceiro, mas a conferência não.
+    const cidade = Number(transporte?.cidade_parceiro ?? 0);
+    if (!Number(transporte?.cidade ?? 0) && cidade > 0) {
+      campos.AD_CODCIDREDESPACHO = cidade;
     }
 
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });

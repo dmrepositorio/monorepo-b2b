@@ -698,14 +698,25 @@ export class SankhyaRepository {
     return Number(row?.transp ?? 0);
   }
 
-  async findTransporteByNunota(
-    nunota: number,
-  ): Promise<{ codparctransp: number; redespacho: number } | null> {
+  /**
+   * Também a cidade de destino (AD_CODCIDREDESPACHO) e a do parceiro: o CACSP
+   * não preenche a de destino, e a conferência (AD_PKG_CONFERENCIA_SOCIAL)
+   * procura o frete por ela.
+   */
+  async findTransporteByNunota(nunota: number): Promise<{
+    codparctransp: number;
+    redespacho: number;
+    cidade: number;
+    cidade_parceiro: number;
+  } | null> {
     return this.sankhya.queryFirst(
-      `select nvl(CODPARCTRANSP, 0) as codparctransp,
-              nvl(AD_CODPARCREDESPACHO, 0) as redespacho
-         from TGFCAB
-        where NUNOTA = ${sqlInt(nunota)}`,
+      `select nvl(c.CODPARCTRANSP, 0) as codparctransp,
+              nvl(c.AD_CODPARCREDESPACHO, 0) as redespacho,
+              nvl(c.AD_CODCIDREDESPACHO, 0) as cidade,
+              nvl(p.CODCID, 0) as cidade_parceiro
+         from TGFCAB c
+         join TGFPAR p on p.CODPARC = c.CODPARC
+        where c.NUNOTA = ${sqlInt(nunota)}`,
     );
   }
 
