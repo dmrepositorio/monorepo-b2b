@@ -1,9 +1,10 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ApiKeyGuard } from './common/guards/api-key.guard';
 import { SessionGuard } from './common/auth/session.guard';
+import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { SessionModule } from './common/auth/session.module';
 import { HealthModule } from './modules/health/health.module';
 import { DemoModule } from './modules/demo/demo.module';
@@ -90,6 +91,11 @@ import { OrcamentoAgenteModule } from './modules/orcamento-agente/orcamento-agen
     {
       provide: APP_GUARD,
       useClass: SessionGuard,
+    },
+    // Operação de quem está logado vai para `audit_log` com o usuário real.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AuditInterceptor,
     },
   ],
 })

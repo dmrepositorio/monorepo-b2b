@@ -104,6 +104,38 @@ export class SankhyaService {
     }
   }
 
+  /**
+   * Encerra no ERP a sessão de um usuário real, liberando a licença.
+   *
+   * O login do vendedor só serve para validar a senha: a sessão dele não é
+   * usada para mais nada (tudo vai pelo usuário técnico), mas fica aberta
+   * segurando licença até o ERP derrubar. Roda em segundo plano para não
+   * atrasar o login, com novas tentativas; se todas falharem, fica o log.
+   */
+  liberarLicenca(session: string, usuario: string): void {
+    const esperas = [0, 2_000, 10_000, 30_000];
+
+    void (async () => {
+      let ultimoErro = '';
+      for (const espera of esperas) {
+        if (espera) await new Promise((r) => setTimeout(r, espera));
+        try {
+          const envelope = await this.post('MobileLoginSP.logout', {}, session);
+          if (envelope?.status === '1') return;
+          ultimoErro = envelope?.statusMessage
+            ? this.decode(envelope.statusMessage)
+            : `status ${envelope?.status}`;
+        } catch (err) {
+          ultimoErro = err instanceof Error ? err.message : String(err);
+        }
+      }
+      this.logger.error(
+        `Logout de ${usuario} no ERP falhou após ${esperas.length} tentativas ` +
+          `(licença pode ter ficado presa): ${ultimoErro}`,
+      );
+    })();
+  }
+
   /** Sessão de serviço (usuário técnico do .env), resolvida sob demanda. */
   private async session_(force = false): Promise<string> {
     if (this.session && !force) return this.session;
@@ -173,8 +205,6 @@ export class SankhyaService {
     fields: Record<string, string | number | null>,
     key?: Record<string, string | number>,
   ): Promise<Record<string, any>> {
-    const token = await this.session_();
-
     const localFields: Record<string, { $: string }> = {};
     for (const [name, value] of Object.entries(fields)) {
       if (value === null || value === undefined) continue;
@@ -191,36 +221,20 @@ export class SankhyaService {
       dataRow.key = parsedKey;
     }
 
-    const payload = {
-      serviceName: 'CRUDServiceProvider.saveRecord',
-      requestBody: {
-        dataSet: {
-          rootEntity: entity,
-          includePresentationFields: 'N',
-          dataRow,
-          entity: {
-            fieldset: { list: Object.keys(localFields).join(',') },
-          },
+    const requestBody = {
+      dataSet: {
+        rootEntity: entity,
+        includePresentationFields: 'N',
+        dataRow,
+        entity: {
+          fieldset: { list: Object.keys(localFields).join(',') },
         },
       },
     };
 
-    const { data } = await this.http.request<SankhyaEnvelope>({
-      method: 'POST',
-      url: this.url,
-      params: {
-        serviceName: 'CRUDServiceProvider.saveRecord',
-        outputType: 'json',
-        sessionId: token,
-      },
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        Cookie: `JSESSIONID=${token}`,
-        JSESSIONID: token,
-      },
-      data: payload,
-      validateStatus: () => true,
-    });
+    const data = await this.comReconexao((token) =>
+      this.post('CRUDServiceProvider.saveRecord', requestBody, token),
+    );
 
     if (data?.status !== '1') {
       const message = data?.statusMessage
@@ -337,6 +351,15 @@ export class SankhyaService {
     }
   }
 
+  /** Chama com a sessão técnica; se ela caiu no ERP, refaz o login e repete uma vez. */
+  private async comReconexao(
+    chamar: (token: string) => Promise<SankhyaEnvelope>,
+  ): Promise<SankhyaEnvelope> {
+    const envelope = await chamar(await this.session_());
+    if (!this.isSessionError(envelope)) return envelope;
+    return chamar(await this.session_(true));
+  }
+
   private async post(
     serviceName: string,
     requestBody: Record<string, any>,
@@ -390,27 +413,9 @@ export class SankhyaService {
    * `codend = 0` é resposta legítima: aponta o TSIEND "SEM ENDERECO".
    */
   async lookupCep(cep: string): Promise<CepResult[]> {
-    const token = await this.session_();
-
-    const { data } = await this.http.request<SankhyaEnvelope>({
-      method: 'POST',
-      url: this.url,
-      params: {
-        serviceName: 'PesquisaCepSP.obterDadosDoCep',
-        outputType: 'json',
-        sessionId: token,
-      },
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        Cookie: `JSESSIONID=${token}`,
-        JSESSIONID: token,
-      },
-      data: {
-        serviceName: 'PesquisaCepSP.obterDadosDoCep',
-        requestBody: { cep: { $: cep } },
-      },
-      validateStatus: () => true,
-    });
+    const data = await this.comReconexao((token) =>
+      this.post('PesquisaCepSP.obterDadosDoCep', { cep: { $: cep } }, token),
+    );
 
     if (data?.status !== '1') {
       const message = data?.statusMessage

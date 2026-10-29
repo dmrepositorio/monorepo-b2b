@@ -46,6 +46,7 @@ export class TokenService {
         user_id: BigInt(payload.sub),
         created_at: agora,
         last_used_at: agora,
+        codvend: payload.codvend,
       },
     });
     return this.jwt.sign({ ...payload, sid: sessao.id });
@@ -56,29 +57,37 @@ export class TokenService {
   }
 
   /**
-   * Renova a sessão se ela ainda vale. Falso = expirada, encerrada ou
-   * inexistente.
+   * Renova a sessão se ela ainda vale e devolve o que foi guardado no login.
+   * Nulo = expirada, encerrada ou inexistente.
    *
    * Conferir e renovar no mesmo UPDATE: duas requisições juntas não
    * ressuscitam uma sessão que acabou de vencer.
    */
-  async renovar(sid: string | undefined): Promise<boolean> {
-    // Token de antes das sessões no banco não tem `sid`. Com `id: undefined`
-    // o Prisma ignora o filtro e o UPDATE pegaria a tabela inteira.
-    if (!sid) return false;
+  async renovar(
+    sid: string | undefined,
+  ): Promise<{ codvend: number | null } | null> {
+    // Token de antes das sessões no banco não tem `sid`; sem ele não há linha
+    // a conferir.
+    if (!sid) return null;
 
     const agora = Date.now();
     const { inatividade, maxima } = limitesSessao();
-    const { count } = await this.prisma.user_sessions.updateMany({
-      where: {
-        id: sid,
-        ended_at: null,
-        last_used_at: { gt: new Date(agora - inatividade) },
-        created_at: { gt: new Date(agora - maxima) },
-      },
-      data: { last_used_at: new Date(agora) },
-    });
-    return count > 0;
+    try {
+      return await this.prisma.user_sessions.update({
+        where: {
+          id: sid,
+          ended_at: null,
+          last_used_at: { gt: new Date(agora - inatividade) },
+          created_at: { gt: new Date(agora - maxima) },
+        },
+        data: { last_used_at: new Date(agora) },
+        select: { codvend: true },
+      });
+    } catch (err) {
+      // P2025 = nenhuma linha passou nos filtros: a sessão não vale mais.
+      if ((err as { code?: string })?.code === 'P2025') return null;
+      throw err;
+    }
   }
 
   async encerrar(sid: string): Promise<void> {

@@ -41,6 +41,11 @@ export type Sessao = {
   nome: string;
   email: string;
   perfil: Perfil;
+  /**
+   * Vendedor fixado no login (vínculo do vendedor, ou o de atendimento do
+   * cliente PJ). É o CODVEND do pedido — o do app não vale.
+   */
+  codvendSessao: number | null;
   /** CODVEND do vínculo de vendedor; nulo para empresa e admin sem vínculo. */
   codvend: number | null;
   /**

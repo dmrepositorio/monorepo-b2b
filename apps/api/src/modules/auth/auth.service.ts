@@ -67,6 +67,10 @@ export class AuthService {
       return { autorizado: false, motivo: 'Login não autorizado' };
     }
 
+    // A senha está validada; daqui em diante tudo vai pelo usuário técnico.
+    // A sessão do vendedor no ERP só seguraria licença.
+    this.sankhya.liberarLicenca(session, username);
+
     const integration =
       (await this.prisma.user_integrations.findFirst({
         where: {

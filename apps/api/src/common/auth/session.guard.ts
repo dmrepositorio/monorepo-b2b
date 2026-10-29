@@ -112,9 +112,10 @@ export class SessionGuard implements CanActivate {
       throw expirada;
     }
 
-    if (!(await this.tokens.renovar(payload.sid))) throw expirada;
+    const sessao = await this.tokens.renovar(payload.sid);
+    if (!sessao) throw expirada;
 
-    return payload;
+    return { ...payload, codvendSessao: sessao.codvend };
   }
 
   private async carregarSessao(token: string): Promise<Sessao> {
@@ -122,7 +123,7 @@ export class SessionGuard implements CanActivate {
       throw new UnauthorizedException('Faça login para continuar.');
     }
 
-    const { sub, sid } = await this.validarToken(token);
+    const { sub, sid, codvendSessao } = await this.validarToken(token);
 
     const usuario = await this.prisma.users.findUnique({
       where: { id: sub },
@@ -151,6 +152,7 @@ export class SessionGuard implements CanActivate {
     return {
       id: Number(usuario.id),
       sid,
+      codvendSessao,
       nome: usuario.name,
       email: usuario.email,
       perfil: usuario.role as Perfil,

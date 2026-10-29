@@ -123,6 +123,14 @@ export class OrderController {
       body.codparc = usuario.codparc;
       body.origem = 'empresa';
     }
+
+    // O pedido entra no ERP pelo usuário técnico, então o vendedor é o que o
+    // login fixou na sessão — não o que o app manda.
+    if (!usuario.codvendSessao) {
+      throw new BadRequestException('Sua conta não tem vendedor vinculado para fazer pedidos.');
+    }
+    body.codvend = usuario.codvendSessao;
+
     return this.orderService.create(body);
   }
 

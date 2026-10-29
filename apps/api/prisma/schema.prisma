@@ -43,6 +43,7 @@ model users {
   permissions       user_permissions[]
   product_favorites product_favorites[]
   sessions          user_sessions[]
+  audit_log         audit_log[]
 
   @@index([role], map: "users_role_index")
 }
@@ -57,6 +58,8 @@ model user_sessions {
   created_at   DateTime  @default(now()) @db.Timestamp(0)
   last_used_at DateTime  @default(now()) @db.Timestamp(0)
   ended_at     DateTime? @db.Timestamp(0)
+  /// Vendedor fixado no login; é o CODVEND dos pedidos desta sessão.
+  codvend      Int?
   users        users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id], map: "user_sessions_user_id_index")
@@ -407,4 +410,28 @@ model orcamentos_agente {
   created_at DateTime @default(now()) @db.Timestamp(0)
 
   @@index([user_id, created_at(sort: Desc)], map: "orcamentos_agente_user_id_created_at_index")
+}
+
+/// Operação feita no portal, com o usuário real.
+///
+/// No ERP tudo entra pelo usuário técnico; é aqui que fica quem fez. Só
+/// POST/PUT/PATCH/DELETE com sessão — consulta não entra.
+model audit_log {
+  id         BigInt   @id @default(autoincrement())
+  user_id    BigInt
+  sid        String?  @db.Uuid
+  perfil     String   @db.VarChar(20)
+  /// Vendedor da sessão (o CODVEND que vai nos pedidos).
+  codvend    Int?
+  /// Conta de cliente PJ; nulo para vendedor.
+  codparc    Int?
+  metodo     String   @db.VarChar(10)
+  rota       String   @db.VarChar(255)
+  /// Status HTTP da resposta — erro também é registrado.
+  status     Int
+  nunota     Int?
+  created_at DateTime @default(now()) @db.Timestamp(0)
+  users      users    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, created_at(sort: Desc)], map: "audit_log_user_id_created_at_index")
 }
