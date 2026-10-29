@@ -56,6 +56,12 @@ export async function login(cgcCpf: string, password: string): Promise<LoginResu
 
 export async function logout(): Promise<void> {
   const store = await cookies();
+  const token = parseSessionCookie(store.get(COOKIE_SESSAO)?.value)?.token;
+  // Encerra no servidor: o mesmo token passa a dar 401 mesmo se alguém
+  // tiver copiado o cookie. Falha aqui não impede de sair.
+  if (token) {
+    await apiServer('/gateway/logout', { method: 'POST', token }).catch(() => {});
+  }
   store.delete(COOKIE_SESSAO);
   revalidatePath('/', 'layout');
 }

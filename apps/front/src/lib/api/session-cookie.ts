@@ -3,6 +3,9 @@ import type { UsuarioSessao } from './types';
 /** Nome do cookie httpOnly. O JS do browser não lê. */
 export const COOKIE_SESSAO = 'b2b_session';
 
+/** Cabeçalho do proxy `/api` quando a API recusou o token do cookie. */
+export const SESSAO_EXPIRADA = 'x-sessao-expirada';
+
 export const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 
 export type SessionCookie = {

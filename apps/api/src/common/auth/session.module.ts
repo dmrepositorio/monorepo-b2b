@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
-import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
-import { TokenService } from './token.service';
+import { JwtModule } from '@nestjs/jwt';
+import { TokenService, limitesSessao } from './token.service';
 import { SessionGuard } from './session.guard';
 
 /**
@@ -26,11 +26,9 @@ import { SessionGuard } from './session.guard';
           );
         }
 
-        // O tipo de `expiresIn` é o literal do `ms` ('30d', '12h', ...), que
-        // uma string de variável de ambiente não satisfaz em tempo de
-        // compilação. Valor inválido o próprio jsonwebtoken recusa no boot.
-        const expiresIn = (process.env.JWT_EXPIRES_IN?.trim() ||
-          '30d') as JwtSignOptions['expiresIn'];
+        // Quem manda no prazo é a linha de `user_sessions`; a validade do JWT
+        // é o mesmo teto, só para o token não sobreviver à tabela.
+        const expiresIn = Math.floor(limitesSessao().maxima / 1000);
 
         return { secret, signOptions: { expiresIn } };
       },

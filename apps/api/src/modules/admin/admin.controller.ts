@@ -17,6 +17,7 @@ import { AdminUserService } from './admin-user.service';
 import { AdminPanelService } from './admin-panel.service';
 import {
   Autenticado,
+  IgnoraSessao,
   RequirePermission,
   Sessao,
   UsuarioLogado,
@@ -45,6 +46,7 @@ export class AdminAuthController {
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
+  @IgnoraSessao()
   // O painel manda em permissão de todo mundo: força bruta aqui vale mais a
   // pena para o atacante do que em qualquer outra rota.
   @Throttle({ default: { limit: 10, ttl: 60_000 } })

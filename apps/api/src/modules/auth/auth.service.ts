@@ -38,7 +38,7 @@ export class AuthService {
     const perfil = (conta?.role ?? 'vendedor') as Perfil;
 
     return {
-      token: this.tokens.assinar({ sub: Number(userId), perfil, codvend }),
+      token: await this.tokens.assinar({ sub: Number(userId), perfil, codvend }),
       perfil,
       permissoes: conta?.permissions.map((p) => p.permission) ?? [],
     };

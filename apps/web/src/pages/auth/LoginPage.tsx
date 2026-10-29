@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Zap } from 'lucide-react';
 import { SocialLogo } from '@/components/brand/social-logo';
 import { ArcRevealHero } from '@/components/ui/arc-reveal-hero';
 import { AuthSlidePanel } from '@/components/auth/auth-slide-panel';
 import { adminLogin, apiErrorMessage, gatewayLogin } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
+import { destinoAposLogin } from '../../components/layout/AuthGuard';
 import { cn } from '@/lib/utils';
 
 const INTRO_KEY = 'social-b2b-intro-v1';
@@ -31,6 +32,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const login = useAuthStore((s) => s.login);
   const navigate = useNavigate();
+  const { search } = useLocation();
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -44,7 +46,7 @@ export default function LoginPage() {
       if (adminMode) {
         const email = String(fd.get('email') ?? '').trim();
         await login(email, password);
-        navigate('/painel');
+        navigate(destinoAposLogin(search));
         return;
       }
 

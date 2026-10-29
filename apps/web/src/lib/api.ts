@@ -31,6 +31,22 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
+let aoExpirarSessao: () => void = () => {};
+
+/** Quem limpa o login quando a API recusa o token (o store). */
+export function onSessaoExpirada(fn: () => void) {
+  aoExpirarSessao = fn;
+}
+
+// 401 numa chamada que levou token = sessão vencida ou encerrada no servidor.
+// Sem token é o login recusando a senha, que a própria tela mostra.
+http.interceptors.response.use(undefined, (err: AxiosError) => {
+  if (err.response?.status === 401 && err.config?.headers?.Authorization) {
+    aoExpirarSessao();
+  }
+  return Promise.reject(err);
+});
+
 export function unwrap<T>(response: { data: ApiSuccess<T> }): T {
   return response.data.data;
 }
@@ -84,6 +100,18 @@ export async function gatewayLogin(
     body,
   );
   return unwrap(res);
+}
+
+/**
+ * Encerra a sessão no servidor; o token deixa de valer na hora.
+ *
+ * O token vai explícito: o interceptor roda depois, quando o logout local já
+ * limpou o `authToken`.
+ */
+export async function adminLogout(token: string) {
+  await http.post('/gateway/logout', null, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
 }
 
 export async function adminMe() {

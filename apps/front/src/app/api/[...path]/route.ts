@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   COOKIE_SESSAO,
+  SESSAO_EXPIRADA,
   cookieOptions,
   parseSessionCookie,
   serializeSession,
@@ -75,6 +76,13 @@ async function proxy(req: NextRequest, path: string[]) {
     status: upstream.status,
     headers: outHeaders,
   });
+
+  // Token recusado = sessão vencida no servidor. Apaga o cookie e avisa o
+  // `apiClient`, que leva para o login. Sem cookie, o 401 é outra coisa.
+  if (upstream.status === 401 && sessao?.token) {
+    out.cookies.delete(COOKIE_SESSAO);
+    out.headers.set(SESSAO_EXPIRADA, '1');
+  }
 
   // Login pelo proxy também grava o cookie e tira o JWT do JSON.
   // Sem isso, um POST via apiClient deixaria o token no response do browser.

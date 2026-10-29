@@ -1,4 +1,5 @@
 import { normalizeError, unwrap } from './unwrap';
+import { SESSAO_EXPIRADA } from './session-cookie';
 
 type ClientFetchInit = Omit<RequestInit, 'body'> & {
   body?: unknown;
@@ -34,6 +35,12 @@ export async function apiClient<T>(path: string, init: ClientFetchInit = {}): Pr
     credentials: 'same-origin',
     signal: init.signal,
   });
+
+  // O proxy já apagou o cookie: volta para esta mesma tela depois do login.
+  if (res.headers.get(SESSAO_EXPIRADA)) {
+    const aqui = window.location.pathname + window.location.search;
+    window.location.assign(`/entrar?next=${encodeURIComponent(aqui)}`);
+  }
 
   const json: unknown = await res.json().catch(() => null);
 

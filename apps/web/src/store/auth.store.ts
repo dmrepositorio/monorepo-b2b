@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
   adminLogin,
+  adminLogout,
   adminMe,
+  onSessaoExpirada,
   setAuthToken,
   type AdminUser,
 } from '../lib/api';
@@ -30,6 +32,9 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout() {
+        // Sem esperar a API: sair não pode travar se ela estiver fora.
+        const token = get().token;
+        if (token) void adminLogout(token).catch(() => {});
         setAuthToken(null);
         set({ token: null, user: null });
       },
@@ -59,3 +64,8 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 );
+
+onSessaoExpirada(() => {
+  setAuthToken(null);
+  useAuthStore.setState({ token: null, user: null });
+});
