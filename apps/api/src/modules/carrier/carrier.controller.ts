@@ -9,6 +9,7 @@ import {
   UsuarioLogado,
 } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 class ListCarriersDto {
   @IsOptional()
@@ -48,7 +49,10 @@ class OpcoesFreteDto {
 @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
 @Controller('carriers')
 export class CarrierController {
-  constructor(private readonly repo: SankhyaRepository) {}
+  constructor(
+    private readonly repo: SankhyaRepository,
+    private readonly acesso: AcessoService,
+  ) {}
 
   /**
    * As opções de entrega do cliente, como o ERP mostra: só as que atendem a
@@ -61,7 +65,7 @@ export class CarrierController {
   })
   async opcoes(@Query() query: OpcoesFreteDto, @UsuarioLogado() usuario: Sessao) {
     const linhas = await this.repo.findOpcoesFrete(
-      usuario.codparc ?? query.codparc,
+      await this.acesso.cliente(usuario, query.codparc),
       query.total ?? 0,
     );
 

@@ -4,43 +4,38 @@ import {
   Injectable,
   Logger,
   NestInterceptor,
+  NestMiddleware,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { Sessao } from '../auth/session.decorator';
 
 /**
- * Grava em `audit_log` cada operação (POST/PUT/PATCH/DELETE) de quem está
- * logado — no ERP tudo aparece como o usuário técnico, então é aqui que fica
- * quem fez.
+ * Grava em `audit_log`, com o usuário real:
+ *  - cada operação (POST/PUT/PATCH/DELETE) de quem está logado — no ERP tudo
+ *    aparece como o usuário técnico, então é aqui que fica quem fez;
+ *  - toda tentativa negada (403), inclusive consulta, com o IP de origem.
  *
- * Grava no `finish` da resposta para pegar o status final, inclusive de erro
- * (o filtro de exceção responde depois do interceptor). Falha ao gravar o log
- * não derruba a operação: só vai para o log do servidor.
+ * É middleware, e não interceptor, porque o 403 de permissão sai do guard,
+ * antes de qualquer interceptor rodar. Grava no `finish` da resposta, quando
+ * o guard já identificou o usuário e o status final é conhecido. Falha ao
+ * gravar não derruba a operação: só vai para o log do servidor.
  */
 @Injectable()
-export class AuditInterceptor implements NestInterceptor {
-  private readonly logger = new Logger(AuditInterceptor.name);
+export class AuditMiddleware implements NestMiddleware {
+  private readonly logger = new Logger('Auditoria');
 
   constructor(private readonly prisma: PrismaService) {}
 
-  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const http = context.switchToHttp();
-    const req = http.getRequest<Request>();
-    const res = http.getResponse<Response>();
-    // O SessionGuard roda antes e só preenche `usuario` em rota com sessão.
-    const usuario = (req as any).usuario as Sessao | undefined;
-
-    if (!usuario || req.method === 'GET' || req.method === 'HEAD') {
-      return next.handle();
-    }
-
-    // Criar pedido não tem :nunota na rota; o número vem na resposta.
-    let nunota = Number(req.params?.nunota) || null;
-
+  use(req: Request, res: Response, next: NextFunction) {
     res.once('finish', () => {
+      // O SessionGuard só preenche `usuario` em rota com sessão.
+      const usuario = (req as any).usuario as Sessao | undefined;
+      const consulta = req.method === 'GET' || req.method === 'HEAD';
+      if (!usuario || (consulta && res.statusCode !== 403)) return;
+
       this.prisma.audit_log
         .create({
           data: {
@@ -50,9 +45,10 @@ export class AuditInterceptor implements NestInterceptor {
             codvend: usuario.codvendSessao,
             codparc: usuario.codparc,
             metodo: req.method,
-            rota: (req.originalUrl ?? req.url).slice(0, 255),
+            rota: req.originalUrl.slice(0, 255),
             status: res.statusCode,
-            nunota,
+            nunota: (req as any).auditoriaNunota ?? null,
+            ip: ipDe(req),
           },
         })
         .catch((err) =>
@@ -61,11 +57,30 @@ export class AuditInterceptor implements NestInterceptor {
           ),
         );
     });
+    next();
+  }
+}
+
+/**
+ * Anota o NUNOTA da operação para o middleware: vem da rota (`:nunota`) ou,
+ * na criação do pedido, da resposta.
+ */
+@Injectable()
+export class AuditInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const req = context.switchToHttp().getRequest<Request>();
+    (req as any).auditoriaNunota = Number(req.params?.nunota) || null;
 
     return next.handle().pipe(
       tap((resultado) => {
-        nunota ??= Number((resultado as any)?.nunota) || null;
+        (req as any).auditoriaNunota ??= Number((resultado as any)?.nunota) || null;
       }),
     );
   }
+}
+
+/** Atrás do proxy do Dokploy o IP real vem no X-Forwarded-For. */
+function ipDe(req: Request): string | null {
+  const encaminhado = req.header('x-forwarded-for')?.split(',')[0]?.trim();
+  return (encaminhado || req.socket?.remoteAddress || '').slice(0, 64) || null;
 }

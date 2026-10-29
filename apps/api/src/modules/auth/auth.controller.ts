@@ -66,6 +66,19 @@ export class AuthController {
     return usuario;
   }
 
+  /**
+   * O retorno do login guardado na sessão, com o cliente que o vendedor está
+   * atendendo. É o que a loja guardava no cookie; agora o browser só tem o
+   * token, e estes dados vêm daqui.
+   */
+  @Get('sessao')
+  @Autenticado()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Dados do login da sessão atual.' })
+  async sessao(@UsuarioLogado() usuario: Sessao) {
+    return (await this.tokens.dados(usuario.sid)) ?? {};
+  }
+
   /** Encerra a sessão no servidor: o mesmo token passa a responder 401. */
   @Post('logout')
   @HttpCode(HttpStatus.OK)

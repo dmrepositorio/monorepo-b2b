@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { COOKIE_SESSAO, parseSessionCookie } from '@/lib/api/session-cookie';
+import { COOKIE_SESSAO, tokenDoCookie } from '@/lib/api/session-cookie';
 
 /**
  * Confere a sessão na API a cada navegação de quem tem cookie.
@@ -11,8 +11,8 @@ import { COOKIE_SESSAO, parseSessionCookie } from '@/lib/api/session-cookie';
  * a rota em `next`.
  */
 export async function middleware(req: NextRequest) {
-  const sessao = parseSessionCookie(req.cookies.get(COOKIE_SESSAO)?.value);
-  if (!sessao) return NextResponse.next();
+  const token = tokenDoCookie(req.cookies.get(COOKIE_SESSAO)?.value);
+  if (!token) return NextResponse.next();
 
   // Prefetch de <Link> não é o usuário navegando: não renova nem derruba.
   if (req.headers.get('next-router-prefetch')) return NextResponse.next();
@@ -24,7 +24,7 @@ export async function middleware(req: NextRequest) {
   let status: number;
   try {
     const res = await fetch(`${base}/gateway/me`, {
-      headers: { 'X-API-KEY': key, Authorization: `Bearer ${sessao.token}` },
+      headers: { 'X-API-KEY': key, Authorization: `Bearer ${token}` },
       cache: 'no-store',
     });
     status = res.status;

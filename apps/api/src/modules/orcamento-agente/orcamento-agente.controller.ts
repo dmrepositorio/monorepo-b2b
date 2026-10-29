@@ -28,6 +28,7 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 import { OpenRouterClient } from './openrouter.client';
 import { OrcamentoAgenteService } from './orcamento-agente.service';
 import { linhasDaPlanilha, linhasDoTexto } from './planilha';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 const TAMANHO_MAXIMO = 5 * 1024 * 1024;
 
@@ -58,6 +59,7 @@ export class OrcamentoAgenteController {
   constructor(
     private readonly service: OrcamentoAgenteService,
     private readonly modelo: OpenRouterClient,
+    private readonly acesso: AcessoService,
   ) {}
 
   @Post()
@@ -86,7 +88,7 @@ export class OrcamentoAgenteController {
       nome: arquivo ? nomeDoArquivo(arquivo.originalname) : nomeDoTexto(),
       linhas,
       codemp: body.codemp,
-      codparc: usuario.codparc ?? body.codparc,
+      codparc: await this.acesso.clienteOpcional(usuario, body.codparc),
     });
   }
 

@@ -74,6 +74,15 @@ export class VisitService {
     return { deleted: true };
   }
 
+  /** CODVEND da agenda onde a visita está; nulo se a visita não existe. */
+  async vendedorDa(id: number): Promise<number | null> {
+    const visit = await this.prisma.visits.findUnique({
+      where: { id },
+      select: { seller_code: true },
+    });
+    return visit ? Number(visit.seller_code) : null;
+  }
+
   private async findOrFail(id: number) {
     const visit = await this.prisma.visits.findUnique({ where: { id } });
 

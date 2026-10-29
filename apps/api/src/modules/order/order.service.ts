@@ -106,7 +106,7 @@ export class OrderService {
    * Não confirma a nota: nasce em aberto e marcado como rascunho. Quem confirma
    * é o `confirmar()`, quando o vendedor decide enviar de verdade.
    */
-  async create(dto: CreateOrderDto) {
+  async create(dto: CreateOrderDto, exigirDono: (nunota: number) => Promise<void>) {
     if (!dto.uuid) {
       const { nunota, avisos, bloqueado } = await this.gravar(dto);
       return {
@@ -124,6 +124,8 @@ export class OrderService {
     // pedido é refeito — é a única via que deixa o ERP precificar (ver
     // alterarQuantidade para o porquê de não dar para editar item a item).
     if (anterior?.nunota) {
+      await exigirDono(anterior.nunota);
+
       if (revisao <= anterior.revisao) {
         return this.montarResposta(anterior.nunota, true);
       }

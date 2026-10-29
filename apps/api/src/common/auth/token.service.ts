@@ -1,17 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { Perfil } from '../../modules/admin/permissions.catalog';
-
-/** O que viaja dentro do token. */
-export type TokenPayload = {
-  sub: number;
-  /** Linha de `user_sessions`. É ela que diz se o token ainda vale. */
-  sid: string;
-  perfil: Perfil;
-  codvend: number | null;
-};
 
 /** Prazos da sessão, em ms. Valor inválido no .env cai no padrão. */
 export function limitesSessao() {
@@ -20,69 +10,78 @@ export function limitesSessao() {
   return { inatividade: minutos * 60_000, maxima: horas * 3_600_000 };
 }
 
+/** O que a sessão viva devolve a cada requisição. */
+export type SessaoValida = {
+  sid: string;
+  userId: number;
+  /** Vendedor fixado no login; é o CODVEND dos pedidos desta sessão. */
+  codvend: number | null;
+};
+
+function hash(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
 @Injectable()
 export class TokenService {
-  constructor(
-    private readonly jwt: JwtService,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
    * Abre a sessão no banco e devolve o token dela.
    *
-   * O token leva só a identidade — nada de permissões dentro.
+   * O token é só um identificador aleatório (256 bits): não carrega perfil,
+   * vendedor nem permissão — tudo isso fica na linha de `user_sessions` e o
+   * guard relê a cada requisição. No banco vai só o hash.
    *
-   * Permissão gravada no token só mudaria no login seguinte: o gestor
-   * desmarcaria um item no painel e o vendedor continuaria entrando na tela
-   * por dias. Quem confere é o guard, lendo o banco a cada requisição.
+   * `dados` é o retorno do login, que a loja lê de volta em /gateway/sessao.
    */
-  async assinar(payload: Omit<TokenPayload, 'sid'>): Promise<string> {
+  async assinar(
+    userId: number | bigint,
+    codvend: number | null,
+    dados?: Record<string, unknown>,
+  ): Promise<string> {
+    const token = randomBytes(32).toString('base64url');
     const agora = new Date();
-    const sessao = await this.prisma.user_sessions.create({
+    await this.prisma.user_sessions.create({
       // Datas vindas daqui e não do DEFAULT NOW(): o guard compara com o
       // relógio da API, e o fuso do Postgres pode ser outro.
       data: {
         id: randomUUID(),
-        user_id: BigInt(payload.sub),
+        user_id: BigInt(userId),
         created_at: agora,
         last_used_at: agora,
-        codvend: payload.codvend,
+        codvend,
+        token_hash: hash(token),
+        dados: dados ? (dados as Prisma.InputJsonValue) : Prisma.JsonNull,
       },
     });
-    return this.jwt.sign({ ...payload, sid: sessao.id });
-  }
-
-  verificar(token: string): TokenPayload {
-    return this.jwt.verify<TokenPayload>(token);
+    return token;
   }
 
   /**
-   * Renova a sessão se ela ainda vale e devolve o que foi guardado no login.
-   * Nulo = expirada, encerrada ou inexistente.
+   * Renova a sessão se ela ainda vale. Nulo = token desconhecido, expirado ou
+   * encerrado.
    *
    * Conferir e renovar no mesmo UPDATE: duas requisições juntas não
    * ressuscitam uma sessão que acabou de vencer.
    */
-  async renovar(
-    sid: string | undefined,
-  ): Promise<{ codvend: number | null } | null> {
-    // Token de antes das sessões no banco não tem `sid`; sem ele não há linha
-    // a conferir.
-    if (!sid) return null;
+  async renovar(token: string): Promise<SessaoValida | null> {
+    if (!token) return null;
 
     const agora = Date.now();
     const { inatividade, maxima } = limitesSessao();
     try {
-      return await this.prisma.user_sessions.update({
+      const linha = await this.prisma.user_sessions.update({
         where: {
-          id: sid,
+          token_hash: hash(token),
           ended_at: null,
           last_used_at: { gt: new Date(agora - inatividade) },
           created_at: { gt: new Date(agora - maxima) },
         },
         data: { last_used_at: new Date(agora) },
-        select: { codvend: true },
+        select: { id: true, user_id: true, codvend: true },
       });
+      return { sid: linha.id, userId: Number(linha.user_id), codvend: linha.codvend };
     } catch (err) {
       // P2025 = nenhuma linha passou nos filtros: a sessão não vale mais.
       if ((err as { code?: string })?.code === 'P2025') return null;
@@ -96,5 +95,28 @@ export class TokenService {
       where: { id: sid, ended_at: null },
       data: { ended_at: new Date() },
     });
+  }
+
+  /** O retorno do login guardado na sessão (o que a loja mostra). */
+  async dados(sid: string): Promise<Record<string, any> | null> {
+    const linha = await this.prisma.user_sessions.findUnique({
+      where: { id: sid },
+      select: { dados: true },
+    });
+    return (linha?.dados as Record<string, any> | null) ?? null;
+  }
+
+  /** Troca um campo de `dados` (ex.: o cliente que o vendedor atende). */
+  async gravarDados(
+    sid: string,
+    campo: string,
+    valor: unknown,
+  ): Promise<Record<string, any>> {
+    const novos = { ...((await this.dados(sid)) ?? {}), [campo]: valor };
+    await this.prisma.user_sessions.update({
+      where: { id: sid },
+      data: { dados: novos as Prisma.InputJsonValue },
+    });
+    return novos;
   }
 }

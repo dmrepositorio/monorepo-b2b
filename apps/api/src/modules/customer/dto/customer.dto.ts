@@ -166,3 +166,13 @@ export class UpdateCustomerDto {
   @MaxLength(200)
   reference?: string;
 }
+
+/** Cliente que o vendedor passa a atender; nulo encerra o atendimento. */
+export class AtenderClienteDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc?: number | null;
+}

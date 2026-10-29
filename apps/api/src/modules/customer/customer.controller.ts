@@ -13,6 +13,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CustomerService } from './customer.service';
 import {
+  AtenderClienteDto,
   CreateCustomerDto,
   SearchCustomersDto,
   SellerCustomersDto,
@@ -24,11 +25,17 @@ import {
   UsuarioLogado,
 } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
+import { TokenService } from '../../common/auth/token.service';
 
 @ApiTags('customers')
 @Controller('customers')
 export class CustomerController {
-  constructor(private readonly customerService: CustomerService) {}
+  constructor(
+    private readonly customerService: CustomerService,
+    private readonly acesso: AcessoService,
+    private readonly tokens: TokenService,
+  ) {}
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get()
@@ -39,7 +46,9 @@ export class CustomerController {
     @Query() query: SearchCustomersDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.customerService.search(query.search, usuario.codvend);
+    // Vendedor busca só na carteira; empresa não busca cliente nenhum.
+    const codvend = this.acesso.backOffice(usuario) ? null : this.acesso.vendedor(usuario);
+    return this.customerService.search(query.search, codvend);
   }
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
@@ -55,7 +64,7 @@ export class CustomerController {
   ) {
     // Vendedor só lista a própria carteira, seja qual for o código na URL.
     return this.customerService.findBySeller(
-      usuario.codvend ?? codvend,
+      this.acesso.vendedor(usuario, codvend),
       query.limit,
     );
   }
@@ -84,7 +93,8 @@ export class CustomerController {
     @Param('codparc', ParseIntPipe) codparc: number,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.customerService.findByCode(codparc, usuario.codvend);
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.customerService.findByCode(codparc);
   }
 
   // 200 em vez do 201 padrão do Nest: o app trata != 200 como erro.
@@ -98,8 +108,29 @@ export class CustomerController {
   ) {
     // Cliente cadastrado por vendedor entra na carteira dele; senão some
     // da busca, que é restrita à carteira.
-    if (usuario.codvend) dto.seller_id = usuario.codvend;
+    if (!this.acesso.backOffice(usuario)) dto.seller_id = this.acesso.vendedor(usuario);
     return this.customerService.create(dto);
+  }
+
+  /**
+   * Vendedor passa a atender um cliente da carteira (ou para, com `codparc`
+   * nulo). Fica na sessão do servidor: preço, frete e pedidos da loja usam
+   * esse cliente — o browser não escolhe por conta própria.
+   */
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Put('atendimento')
+  @ApiOperation({ summary: 'Escolhe o cliente que o vendedor está atendendo.' })
+  async atender(
+    @Body() dto: AtenderClienteDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    let cliente = null;
+    if (dto.codparc) {
+      this.acesso.vendedor(usuario);
+      await this.acesso.exigirCliente(usuario, dto.codparc);
+      cliente = await this.customerService.findByCode(dto.codparc);
+    }
+    return this.tokens.gravarDados(usuario.sid, 'customer', cliente);
   }
 
   @RequirePermission(PERMISSOES.CLIENTES_EDITAR)
@@ -113,6 +144,7 @@ export class CustomerController {
     @Body() dto: UpdateCustomerDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.customerService.update(codparc, dto, usuario.codvend);
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.customerService.update(codparc, dto);
   }
 }

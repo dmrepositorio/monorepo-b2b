@@ -16,8 +16,13 @@ import {
   CreateVisitRegistrationDto,
   ListVisitRegistrationsDto,
 } from './dto/visit-registration.dto';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import {
+  RequirePermission,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 /**
  * Cadastro de cliente levantado em visita — o que era o Google Forms
@@ -29,13 +34,22 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 @ApiTags('visit-registrations')
 @Controller('visit-registrations')
 export class VisitRegistrationController {
-  constructor(private readonly service: VisitRegistrationService) {}
+  constructor(
+    private readonly service: VisitRegistrationService,
+    private readonly acesso: AcessoService,
+  ) {}
 
   @Get()
   @RequirePermission(PERMISSOES.CADASTRO_VISITA_VER)
   @ApiOperation({ summary: 'Cadastros que o vendedor já enviou.' })
-  async listar(@Query() query: ListVisitRegistrationsDto) {
-    return this.service.doVendedor(query.seller_code, query.limit);
+  async listar(
+    @Query() query: ListVisitRegistrationsDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.service.doVendedor(
+      this.acesso.vendedor(usuario, query.seller_code),
+      query.limit,
+    );
   }
 
   @Post()
@@ -50,7 +64,13 @@ export class VisitRegistrationController {
   async criar(
     @Body() body: CreateVisitRegistrationDto,
     @UploadedFiles() fotos: Express.Multer.File[],
+    @UsuarioLogado() usuario: Sessao,
   ) {
+    // A ficha é de quem está logado, não de quem o app diz que é.
+    if (!this.acesso.backOffice(usuario)) {
+      body.seller_code = this.acesso.vendedor(usuario);
+      body.seller_name = usuario.nome;
+    }
     return this.service.criar(body, fotos);
   }
 }

@@ -18,8 +18,13 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator';
 import { CheckinService } from './checkin.service';
 import { CheckinFotoService } from './checkin-foto.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import {
+  RequirePermission,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 class ListCheckinsDto {
   @IsOptional()
@@ -42,6 +47,7 @@ export class CheckinController {
   constructor(
     private readonly checkinService: CheckinService,
     private readonly fotoService: CheckinFotoService,
+    private readonly acesso: AcessoService,
   ) {}
 
   @Post()
@@ -61,7 +67,11 @@ export class CheckinController {
   async registrar(
     @Body() body: CreateCheckinDto,
     @UploadedFile() foto: Express.Multer.File,
+    @UsuarioLogado() usuario: Sessao,
   ) {
+    // Check-in é de quem está logado, num cliente da carteira dele.
+    body.codvend = this.acesso.vendedor(usuario, body.codvend);
+    await this.acesso.exigirCliente(usuario, body.codparc);
     return this.checkinService.registrar(body, foto);
   }
 
@@ -73,8 +83,9 @@ export class CheckinController {
   async fotos(
     @Param('codvend', ParseIntPipe) codvend: number,
     @Query() query: ListCheckinsDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.fotoService.doVendedor(codvend, query.limit);
+    return this.fotoService.doVendedor(this.acesso.vendedor(usuario, codvend), query.limit);
   }
 
   @Get('seller/:codvend')
@@ -83,8 +94,9 @@ export class CheckinController {
   async doVendedor(
     @Param('codvend', ParseIntPipe) codvend: number,
     @Query() query: ListCheckinsDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.checkinService.doVendedor(codvend, query.limit);
+    return this.checkinService.doVendedor(this.acesso.vendedor(usuario, codvend), query.limit);
   }
 
   @Get('seller/:codvend/ultimos')
@@ -92,7 +104,10 @@ export class CheckinController {
   @ApiOperation({
     summary: 'Último check-in de cada cliente da carteira, para a lista.',
   })
-  async ultimos(@Param('codvend', ParseIntPipe) codvend: number) {
-    return this.checkinService.ultimoPorCliente(codvend);
+  async ultimos(
+    @Param('codvend', ParseIntPipe) codvend: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.checkinService.ultimoPorCliente(this.acesso.vendedor(usuario, codvend));
   }
 }

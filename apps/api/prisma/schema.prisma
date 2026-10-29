@@ -60,6 +60,10 @@ model user_sessions {
   ended_at     DateTime? @db.Timestamp(0)
   /// Vendedor fixado no login; é o CODVEND dos pedidos desta sessão.
   codvend      Int?
+  /// SHA-256 do token opaco. O token em si só existe no cliente.
+  token_hash   String?   @unique(map: "user_sessions_token_hash_unique") @db.Char(64)
+  /// Retorno do login e o cliente atendido pelo vendedor (era o cookie da loja).
+  dados        Json?
   users        users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id], map: "user_sessions_user_id_index")
@@ -430,6 +434,8 @@ model audit_log {
   /// Status HTTP da resposta — erro também é registrado.
   status     Int
   nunota     Int?
+  /// IP de origem; registrado sobretudo nas tentativas negadas (403).
+  ip         String?  @db.VarChar(64)
   created_at DateTime @default(now()) @db.Timestamp(0)
   users      users    @relation(fields: [user_id], references: [id], onDelete: Cascade)
 

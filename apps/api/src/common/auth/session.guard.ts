@@ -98,24 +98,16 @@ export class SessionGuard implements CanActivate {
     return cabecalho.startsWith('Bearer ') ? cabecalho.slice(7).trim() : '';
   }
 
-  /** Confere assinatura e sessão no banco, e renova a inatividade. */
+  /** Confere a sessão no banco e renova a inatividade. */
   private async validarToken(token: string) {
-    // Expirado, adulterado, encerrado no logout ou vencido por inatividade dão
-    // a mesma resposta: o app trata todos mandando o usuário para o login, e
+    // Desconhecido, encerrado no logout ou vencido por inatividade dão a
+    // mesma resposta: o app trata todos mandando o usuário para o login, e
     // detalhar ajudaria só quem testa token na mão.
-    const expirada = new UnauthorizedException('Sessão expirada. Faça login de novo.');
-
-    let payload: ReturnType<TokenService['verificar']>;
-    try {
-      payload = this.tokens.verificar(token);
-    } catch {
-      throw expirada;
+    const sessao = await this.tokens.renovar(token);
+    if (!sessao) {
+      throw new UnauthorizedException('Sessão expirada. Faça login de novo.');
     }
-
-    const sessao = await this.tokens.renovar(payload.sid);
-    if (!sessao) throw expirada;
-
-    return { ...payload, codvendSessao: sessao.codvend };
+    return sessao;
   }
 
   private async carregarSessao(token: string): Promise<Sessao> {
@@ -123,10 +115,10 @@ export class SessionGuard implements CanActivate {
       throw new UnauthorizedException('Faça login para continuar.');
     }
 
-    const { sub, sid, codvendSessao } = await this.validarToken(token);
+    const { sid, userId, codvend: codvendSessao } = await this.validarToken(token);
 
     const usuario = await this.prisma.users.findUnique({
-      where: { id: sub },
+      where: { id: userId },
       select: {
         id: true,
         name: true,

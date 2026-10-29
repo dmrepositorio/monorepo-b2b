@@ -29,18 +29,25 @@ export class AuthService {
    * segunda chamada; quem realmente bloqueia é o guard, que relê o banco a
    * cada requisição.
    */
-  private async abrirSessao(userId: bigint, codvend: number | null) {
+  private async abrirSessao(
+    userId: bigint,
+    codvend: number | null,
+    usuario: Record<string, any>,
+  ) {
     const conta = await this.prisma.users.findUnique({
       where: { id: userId },
       select: { role: true, permissions: { select: { permission: true } } },
     });
 
     const perfil = (conta?.role ?? 'vendedor') as Perfil;
+    const permissoes = conta?.permissions.map((p) => p.permission) ?? [];
+    const completo = { ...usuario, perfil_acesso: perfil, permissoes };
 
+    // O retorno do login fica na sessão: a loja lê de /gateway/sessao em vez
+    // de guardar no cookie.
     return {
-      token: await this.tokens.assinar({ sub: Number(userId), perfil, codvend }),
-      perfil,
-      permissoes: conta?.permissions.map((p) => p.permission) ?? [],
+      token: await this.tokens.assinar(userId, codvend, completo),
+      usuario: completo,
     };
   }
 
@@ -109,17 +116,10 @@ export class AuthService {
     const sessao = await this.abrirSessao(
       integration.user_id,
       integration.seller_code ?? null,
+      usuario,
     );
 
-    return {
-      autorizado: true,
-      token: sessao.token,
-      usuario: {
-        ...usuario,
-        perfil_acesso: sessao.perfil,
-        permissoes: sessao.permissoes,
-      },
-    };
+    return { autorizado: true, token: sessao.token, usuario: sessao.usuario };
   }
 
   /**
@@ -284,17 +284,9 @@ export class AuthService {
     usuario.email = parceiro?.email ?? user.email;
     usuario.customer = this.payload.formatCustomer(parceiro);
 
-    const sessao = await this.abrirSessao(integration.user_id, codvend);
+    const sessao = await this.abrirSessao(integration.user_id, codvend, usuario);
 
-    return {
-      autorizado: true,
-      token: sessao.token,
-      usuario: {
-        ...usuario,
-        perfil_acesso: sessao.perfil,
-        permissoes: sessao.permissoes,
-      },
-    };
+    return { autorizado: true, token: sessao.token, usuario: sessao.usuario };
   }
 }
 

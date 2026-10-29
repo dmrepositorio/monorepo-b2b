@@ -32,6 +32,7 @@ import {
   UsuarioLogado,
 } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 class ListOrdersDto {
   /** Um dos dois: pedidos do vendedor ou pedidos da empresa (B2B). */
@@ -77,12 +78,26 @@ class ListOrdersDto {
 @ApiTags('orders')
 @Controller('orders')
 export class OrderController {
-  constructor(private readonly orderService: OrderService) {}
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly acesso: AcessoService,
+  ) {}
 
   @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get()
   @ApiOperation({ summary: 'Pedidos do vendedor (TGFCAB, TIPMOV=P).' })
-  async list(@Query() query: ListOrdersDto) {
+  async list(@Query() query: ListOrdersDto, @UsuarioLogado() usuario: Sessao) {
+    // Vendedor e cliente da query não valem por si: a empresa vê só os dela,
+    // o vendedor só os dele ou de cliente da carteira.
+    if (!this.acesso.backOffice(usuario)) {
+      if (query.customer_id || usuario.codparc) {
+        query.customer_id = await this.acesso.cliente(usuario, query.customer_id);
+        query.seller_id = undefined;
+      } else {
+        query.seller_id = this.acesso.vendedor(usuario);
+      }
+    }
+
     if (!query.customer_id && !query.seller_id) {
       // BadRequestException com mapa de campos: é o que o filtro converte em
       // 412 com `{campo: [mensagens]}`, o formato que o app já entende.
@@ -130,14 +145,23 @@ export class OrderController {
       throw new BadRequestException('Sua conta não tem vendedor vinculado para fazer pedidos.');
     }
     body.codvend = usuario.codvendSessao;
+    body.codparc = await this.acesso.cliente(usuario, body.codparc);
 
-    return this.orderService.create(body);
+    // O uuid pode já ter pedido: só devolve ou refaz se o pedido for deste
+    // usuário — senão um uuid vazado abriria (ou apagaria) o pedido alheio.
+    return this.orderService.create(body, (nunota) =>
+      this.acesso.exigirPedido(usuario, nunota),
+    );
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get(':nunota')
   @ApiOperation({ summary: 'Um pedido com seus itens.' })
-  async findOne(@Param('nunota', ParseIntPipe) nunota: number) {
+  async findOne(
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.findByNunota(nunota);
   }
 
@@ -150,7 +174,9 @@ export class OrderController {
   async alterarQuantidade(
     @Param('nunota', ParseIntPipe) nunota: number,
     @Body() body: SaveOrderItemDto,
+    @UsuarioLogado() usuario: Sessao,
   ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.alterarQuantidade(nunota, body);
   }
 
@@ -160,14 +186,20 @@ export class OrderController {
   async removerItem(
     @Param('nunota', ParseIntPipe) nunota: number,
     @Param('sequencia', ParseIntPipe) sequencia: number,
+    @UsuarioLogado() usuario: Sessao,
   ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.removerItem(nunota, sequencia);
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Delete(':nunota')
   @ApiOperation({ summary: 'Descarta o rascunho. Recusa pedido já enviado.' })
-  async descartar(@Param('nunota', ParseIntPipe) nunota: number) {
+  async descartar(
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.descartar(nunota);
   }
 
@@ -178,7 +210,11 @@ export class OrderController {
     summary:
       'Envia o pedido. TOP 1008 (vendedor) fica só incluído, sem confirmar; TOP 1000 (CNPJ) confirma a nota no ERP.',
   })
-  async confirmar(@Param('nunota', ParseIntPipe) nunota: number) {
+  async confirmar(
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.confirmar(nunota);
   }
 
@@ -187,14 +223,22 @@ export class OrderController {
   @ApiOperation({
     summary: 'Gera (ou devolve a vigente) a cobrança Pix. Na TOP 1008 só sai após confirmar: antes disso devolve situacao aguardando_confirmacao.',
   })
-  async gerarPix(@Param('nunota', ParseIntPipe) nunota: number) {
+  async gerarPix(
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.gerarPix(nunota);
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get(':nunota/pix')
   @ApiOperation({ summary: 'Situação da cobrança Pix do pedido.' })
-  async consultarPix(@Param('nunota', ParseIntPipe) nunota: number) {
+  async consultarPix(
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirPedido(usuario, nunota);
     return this.orderService.consultarPix(nunota);
   }
 }
