@@ -202,6 +202,15 @@ export type EnderecoSessao = {
   complemento: string | null;
 };
 
+/** O que o vendedor vê ao escolher o cliente (`/customers/:codparc/situacao`). */
+export type SituacaoCliente = {
+  situacao: string | null;
+  /** Situação diferente de NORMAL. Só aviso: o pedido segue. */
+  bloqueado: boolean;
+  credito: number;
+  cidade_uf: string | null;
+};
+
 export type ClienteSessao = {
   codparc: number;
   nomeparc: string | null;
@@ -218,6 +227,8 @@ export type ClienteSessao = {
   codtab: number | null;
   codreg?: number | null;
   endereco?: EnderecoSessao;
+  /** Vem junto quando o vendedor escolhe o cliente (atendimento). */
+  situacao?: SituacaoCliente;
 };
 
 export type EmpresaSessao = {

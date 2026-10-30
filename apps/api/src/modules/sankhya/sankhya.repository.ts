@@ -24,6 +24,13 @@ export type Parceiro = {
   identinscestad: string | null;
 };
 
+export type SituacaoParceiro = {
+  cidade_uf: string | null;
+  /** Rótulo do AD_STATUSPARCEIRO (NORMAL, INATIVO, PROTESTADO...). */
+  situacao: string | null;
+  credito: number | null;
+};
+
 export type ErpVendorData = {
   codusu: number | null;
   nomeusu: string | null;
@@ -400,6 +407,45 @@ export class SankhyaRepository {
     return this.sankhya.queryFirst<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
         where codparc = ${sqlInt(codparc)} and ativo = 'S'`,
+    );
+  }
+
+  /**
+   * O que o vendedor vê ao escolher o cliente: cidade–UF, situação da Social
+   * (AD_STATUSPARCEIRO, pelo rótulo da opção) e o crédito de devolução que o
+   * cliente tem a compensar. Consultas passadas pelo financeiro da Social.
+   *
+   * Crédito: títulos do tipo TIPTITCREDCLI em aberto na empresa 1; se o saldo
+   * é a favor da Social, ou há título dos dois lados, não há crédito.
+   */
+  async findSituacaoParceiro(codparc: number): Promise<SituacaoParceiro | null> {
+    const p = sqlInt(codparc);
+    return this.sankhya.queryFirst<SituacaoParceiro>(
+      `select
+          (select c.NOMECID || ' – ' || u.UF
+             from TGFPAR par, TSICID c, TSIUFS u
+            where c.CODCID = par.CODCID and u.CODUF = c.UF
+              and par.CODPARC = ${p}) as cidade_uf,
+          (select OPTION_LABEL('TGFPAR', 'AD_STATUSPARCEIRO', par.AD_STATUSPARCEIRO)
+             from TGFPAR par where par.CODPARC = ${p}) as situacao,
+          (select case when RECEITA > 0 and DESPESA > 0 then 0
+                       when (RECEITA - DESPESA) > 0 then 0
+                       else abs(RECEITA - DESPESA) end
+             from (select nvl(sum(case when FIN.RECDESP = -1 then FIN.VLRLIQUIDO end), 0) DESPESA,
+                          nvl(sum(case when FIN.RECDESP =  1 then FIN.VLRLIQUIDO end), 0) RECEITA
+                     from VGFFIN FIN
+                    where FIN.CODPARC = ${p}
+                      and FIN.RECDESP <> 0
+                      and FIN.CODTIPTIT = (select INTEIRO from TSIPAR where CHAVE = 'TIPTITCREDCLI')
+                      and FIN.DHBAIXA is null and FIN.PROVISAO = 'N'
+                      and (FIN.ORIGEM <> 'E' or exists (
+                            select 1 from TGFCAB CAB, TGFTOP TPO, TGFEMP EMP
+                             where CAB.NUNOTA = FIN.NUNOTA and EMP.CODEMP = CAB.CODEMP
+                               and TPO.CODTIPOPER = CAB.CODTIPOPER and TPO.DHALTER = CAB.DHTIPOPER
+                               and (nvl(CAB.STATUSNFE, '.') = 'A' or not (TPO.NFE in ('N','C','A','D') and TPO.CODMODDOC in (55, 65) and EMP.NFE <> 0))
+                               and (nvl(CAB.STATUSNFSE, '.') = 'A' or not (nvl(TPO.NFSE, '.') = 'N' and EMP.NFSE in (1, 2)))))
+                      and FIN.CODEMP = 1)) as credito
+         from dual`,
     );
   }
 

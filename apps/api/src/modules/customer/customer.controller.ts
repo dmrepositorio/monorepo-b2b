@@ -85,6 +85,19 @@ export class CustomerController {
     return this.customerService.findAddress(cep);
   }
 
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Get(':codparc/situacao')
+  @ApiOperation({
+    summary: 'Situação (com aviso de bloqueio), crédito de devolução e cidade–UF do cliente.',
+  })
+  async situacao(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.customerService.situacao(codparc);
+  }
+
   // Depois de cep/ e seller/, que são rotas de dois segmentos.
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get(':codparc')
@@ -124,11 +137,16 @@ export class CustomerController {
     @Body() dto: AtenderClienteDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    let cliente = null;
+    let cliente: Record<string, unknown> | null = null;
     if (dto.codparc) {
       this.acesso.vendedor(usuario);
       await this.acesso.exigirCliente(usuario, dto.codparc);
-      cliente = await this.customerService.findByCode(dto.codparc);
+      // A situação vai junto: a loja mostra logo depois de escolher o cliente.
+      const [dados, situacao] = await Promise.all([
+        this.customerService.findByCode(dto.codparc),
+        this.customerService.situacao(dto.codparc),
+      ]);
+      cliente = { ...dados, situacao };
     }
     return this.tokens.gravarDados(usuario.sid, 'customer', cliente);
   }

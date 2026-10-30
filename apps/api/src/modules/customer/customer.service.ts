@@ -42,6 +42,24 @@ export class CustomerService {
   }
 
   /**
+   * Situação, crédito e cidade do cliente, para o vendedor ver ao escolher.
+   *
+   * `bloqueado` é só aviso: situação diferente de NORMAL (inclusive vazia)
+   * não impede o pedido de ir ao ERP.
+   */
+  async situacao(codparc: number) {
+    const dados = await this.repo.findSituacaoParceiro(codparc);
+    const situacao = dados?.situacao?.trim() || null;
+    return {
+      codparc,
+      situacao,
+      bloqueado: situacao?.toUpperCase() !== 'NORMAL',
+      credito: Number(dados?.credito ?? 0),
+      cidade_uf: dados?.cidade_uf?.trim() || null,
+    };
+  }
+
+  /**
    * O format() devolve o endereço só por chave, que é o que o login precisa.
    * Na tela de detalhe isso não serve — aqui os nomes vão junto.
    */

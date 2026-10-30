@@ -9,6 +9,7 @@ import { atenderCliente, pararAtendimento } from '@/features/auth/actions';
 import { useCart } from '@/features/cart/cart-provider';
 import { documentoFormatado } from '../../_vendedor/ui';
 import { Combo } from './combo';
+import { SituacaoCliente } from '../../_vendedor/situacao-cliente';
 
 /**
  * Cliente do pedido. Vazio, lista a carteira; digitando, busca na base toda
@@ -122,6 +123,7 @@ export function ClientePdv({
           </>
         )}
       />
+      <SituacaoCliente situacao={cliente?.situacao} />
       {erro ? <p className="mt-2 text-[12.5px] font-semibold text-danger">{erro}</p> : null}
     </section>
   );
