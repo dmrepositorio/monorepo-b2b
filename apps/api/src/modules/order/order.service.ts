@@ -178,8 +178,49 @@ export class OrderService {
       .catch(() => undefined);
   }
 
+  /**
+   * Endereço de entrega do cliente, conferido antes de gravar: precisa ser
+   * contato dele, com endereço, na UF do cadastro.
+   */
+  private async enderecoEntrega(codparc: number, codcontato: number) {
+    const [endereco] = await this.repo.findEnderecosEntrega(codparc, codcontato);
+    if (!endereco) {
+      throw new BadRequestException('Endereço de entrega não encontrado para este cliente.');
+    }
+    const local = await this.repo.findUfDoParceiro(codparc);
+    if (!local || endereco.uf !== local.uf) {
+      throw new BadRequestException(
+        `A entrega precisa ser em ${local?.uf ?? 'mesma UF do cliente'}, a UF do cliente.`,
+      );
+    }
+    // Contato salvo pelo pessoal do ERP pode não ter documento, e o gatilho do
+    // pedido recusaria com o pedido já criado. Completa com o do parceiro.
+    if (!endereco.cnpj?.trim() && !endereco.cpf?.trim()) {
+      await this.sankhya.saveRecord(
+        'Contato',
+        await this.repo.documentoParaContato(codparc),
+        { CODPARC: codparc, CODCONTATO: codcontato },
+      );
+    }
+
+    return { codcid: Number(endereco.codcid), coduf: local.coduf };
+  }
+
   /** Grava cabeçalho + itens no ERP e devolve o NUNOTA. */
   private async gravar(dto: CreateOrderDto) {
+    // Antes do incluirNota: endereço inválido não pode deixar pedido no ERP.
+    // Entrega em endereço salvo exige a transportadora escolhida para aquela
+    // cidade: a do cadastro do cliente pode nem atender, e o frete sairia
+    // "Tabela não encontrada".
+    if (dto.codcontato_entrega && !dto.codparctransp) {
+      throw new BadRequestException(
+        'Escolha a transportadora para a cidade do endereço de entrega.',
+      );
+    }
+    const entrega = dto.codcontato_entrega
+      ? await this.enderecoEntrega(dto.codparc, dto.codcontato_entrega)
+      : null;
+
     const codtipoper = TOP[dto.origem ?? 'vendedor'];
     const top = await this.repo.findTopVigente(codtipoper);
 
@@ -273,11 +314,21 @@ export class OrderService {
       }
     }
 
-    // Cidade de destino: o CACSP deixa vazia, e os pedidos do ERP levam a do
-    // cliente. A view do frete cai na do parceiro, mas a conferência não.
-    const cidade = Number(transporte?.cidade_parceiro ?? 0);
-    if (!Number(transporte?.cidade ?? 0) && cidade > 0) {
-      campos.AD_CODCIDREDESPACHO = cidade;
+    // Endereço de entrega salvo (outra cidade, mesma UF): o pedido aponta o
+    // contato, e a cidade dele vira a de destino — é a AD_CODCIDREDESPACHO que
+    // a view FRETE_SOCIAL usa para calcular o frete.
+    if (entrega) {
+      campos.CODCONTATOENTREGA = dto.codcontato_entrega!;
+      campos.AD_CODCIDREDESPACHO = entrega.codcid;
+      campos.CODCIDDESTINO = entrega.codcid;
+      campos.CODUFDESTINO = entrega.coduf;
+    } else {
+      // Cidade de destino: o CACSP deixa vazia, e os pedidos do ERP levam a do
+      // cliente. A view do frete cai na do parceiro, mas a conferência não.
+      const cidade = Number(transporte?.cidade_parceiro ?? 0);
+      if (!Number(transporte?.cidade ?? 0) && cidade > 0) {
+        campos.AD_CODCIDREDESPACHO = cidade;
+      }
     }
 
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });

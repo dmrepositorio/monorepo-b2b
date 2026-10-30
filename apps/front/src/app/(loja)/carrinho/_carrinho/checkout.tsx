@@ -8,16 +8,19 @@ import { ApiRequestError } from '@/lib/api/unwrap';
 import { quantidadeValida } from '@/lib/api/qty';
 import type {
   CobrancaPix,
+  EnderecoEntrega,
   Negociacao,
   Pedido,
   OpcaoEntrega,
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
+import { cn } from '@/lib/cn';
 import { ehVendedor } from '@/features/auth/vendedor';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
+import { EnderecoEntregaPicker } from './endereco-entrega';
 import { EtapaPagamento } from './pagamento';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
@@ -27,6 +30,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [etapa, setEtapa] = useState<EtapaCheckout>('itens');
   const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
   const [transpEnviada, setTranspEnviada] = useState<number | null>(null);
+  const [endereco, setEndereco] = useState<EnderecoEntrega | null>(null);
+  const [contatoEnviado, setContatoEnviado] = useState<number | null>(null);
   const [codtipvenda, setCodtipvenda] = useState<number | null>(null);
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
   const [erroNegociacoes, setErroNegociacoes] = useState<string | null>(null);
@@ -83,11 +88,13 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     revisao: number,
     pagamento: number,
     transp: number | null,
+    contato: number | null,
   ) {
     setNunota(pedido.nunota);
     setRevisaoEnviada(revisao);
     setCodtipvendaEnviado(pagamento);
     setTranspEnviada(transp);
+    setContatoEnviado(contato);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
     setSeqPorProd(map);
@@ -137,10 +144,32 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       return;
     }
     if (etapa === 'transporte') {
+      const falta = faltaNaEntrega();
+      if (falta) {
+        setErro(falta);
+        return;
+      }
       setEtapa('pagamento');
       return;
     }
     void enviar();
+  }
+
+  // Endereço salvo (codcontato) vai com transportadora escolhida para a
+  // cidade dele; a API recusa sem. O do cadastro segue como sempre foi.
+  function faltaNaEntrega(): string | null {
+    if (!endereco) return 'Defina a cidade e o endereço de entrega.';
+    if (endereco.codcontato != null && !entrega) {
+      return 'Escolha a transportadora para a cidade do endereço de entrega.';
+    }
+    return null;
+  }
+
+  // Trocar cidade/endereço muda as transportadoras que atendem: a escolhida
+  // deixa de valer.
+  function escolherEndereco(novo: EnderecoEntrega | null) {
+    setEndereco(novo);
+    setEntrega(null);
   }
 
   async function enviar() {
@@ -165,6 +194,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       );
       return;
     }
+    const faltaEntrega = faltaNaEntrega();
+    if (faltaEntrega) {
+      setErro(faltaEntrega);
+      return;
+    }
 
     setEnviando(true);
     setErro(null);
@@ -179,9 +213,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // mudou depois do rascunho, mandamos revisão > da última, porque o
       // provider só incrementa revisão em add/remove/setQty.
       const codparctransp = entrega?.codparc ?? null;
+      const codcontato = endereco?.codcontato ?? null;
       const headerMudou =
         codtipvenda !== codtipvendaEnviado ||
-        codparctransp !== transpEnviada;
+        codparctransp !== transpEnviada ||
+        codcontato !== contatoEnviado;
       const precisaGravar =
         nunota == null || revisaoEnviada !== cart.revisao || headerMudou;
 
@@ -204,6 +240,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             // vai só como estimativa — a API grava o frete calculado.
             tipfrete: 'S',
             codparctransp: codparctransp ?? undefined,
+            // Só endereço salvo; o do cadastro o ERP já usa sozinho.
+            codcontato_entrega: codcontato ?? undefined,
             vlrfrete: entrega?.vlrfrete || undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
@@ -211,7 +249,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             })),
           },
         });
-        lembrarRascunho(pedido, revisao, codtipvenda, codparctransp);
+        lembrarRascunho(pedido, revisao, codtipvenda, codparctransp, codcontato);
       } else {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
       }
@@ -331,13 +369,41 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
               onRemove={(codprod) => void onRemove(codprod)}
             />
           ) : null}
-          {etapa === 'transporte' ? (
-            <EtapaTransporte
+          {/* Fica montado fora da etapa (só escondido): carrega o endereço do
+              cadastro já de início, então pular direto para o pagamento
+              continua enviando como antes. */}
+          <section
+            className={cn(
+              'mb-4 rounded-card border border-line bg-card p-5 shadow-card',
+              etapa !== 'transporte' && 'hidden',
+            )}
+          >
+            <h2 className="mb-3 text-[15px] font-extrabold text-ink">Entrega</h2>
+            <EnderecoEntregaPicker
               codparc={codparc}
-              total={cart.subtotal}
-              valor={entrega}
-              onChange={setEntrega}
+              valor={endereco}
+              onChange={escolherEndereco}
             />
+          </section>
+          {etapa === 'transporte' ? (
+            <div className="grid gap-4">
+              {/* `key` pela cidade: a lista da cidade anterior não pode ficar
+                  clicável enquanto a nova carrega. */}
+              <EtapaTransporte
+                key={endereco?.codcid ?? 'sem-cidade'}
+                codparc={codparc}
+                codcid={endereco?.codcontato != null ? endereco.codcid : null}
+                bloqueio={
+                  endereco
+                    ? null
+                    : 'Defina a cidade e o endereço de entrega para ver as transportadoras.'
+                }
+                exigeEscolha={endereco?.codcontato != null}
+                total={cart.subtotal}
+                valor={entrega}
+                onChange={setEntrega}
+              />
+            </div>
           ) : null}
           {etapa === 'pagamento' ? (
             <EtapaPagamento

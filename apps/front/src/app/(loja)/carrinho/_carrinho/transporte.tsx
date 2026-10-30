@@ -15,11 +15,20 @@ import { cn } from '@/lib/cn';
  */
 export function EtapaTransporte({
   codparc,
+  codcid,
+  bloqueio,
+  exigeEscolha,
   total,
   valor,
   onChange,
 }: {
   codparc: number | null;
+  /** Cidade do endereço de entrega; omitida = a do cadastro do cliente. */
+  codcid?: number | null;
+  /** Explica por que ainda não dá para escolher (sem cidade/endereço). */
+  bloqueio?: string | null;
+  /** Endereço salvo: a API exige transportadora, não vale a do cadastro. */
+  exigeEscolha?: boolean;
   total: number;
   /** Nula = a do cadastro do cliente, que o ERP preenche sozinho. */
   valor: OpcaoEntrega | null;
@@ -30,12 +39,13 @@ export function EtapaTransporte({
 
   // CIF/FOB e o valor dependem do total: refaz quando o carrinho muda.
   useEffect(() => {
-    if (!codparc) return;
+    if (!codparc || bloqueio) return;
     let ativo = true;
     const id = setTimeout(async () => {
       try {
+        const cid = codcid ? `&codcid=${codcid}` : '';
         const lista = await apiClient<OpcaoEntrega[]>(
-          `/carriers/opcoes?codparc=${codparc}&total=${total.toFixed(2)}`,
+          `/carriers/opcoes?codparc=${codparc}&total=${total.toFixed(2)}${cid}`,
         );
         if (!ativo) return;
         setOpcoes(lista);
@@ -57,14 +67,23 @@ export function EtapaTransporte({
     };
     // `valor`/`onChange` ficam fora: escolher uma opção não deve recarregar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codparc, total]);
+  }, [codparc, codcid, bloqueio, total]);
+
+  if (bloqueio) {
+    return (
+      <section className="rounded-card border border-line bg-card p-5 shadow-card opacity-70">
+        <h2 className="text-[15px] font-extrabold text-ink">Transportadora</h2>
+        <p className="mt-1 text-[13px] text-muted">{bloqueio}</p>
+      </section>
+    );
+  }
 
   return (
     <section className="rounded-card border border-line bg-card p-5 shadow-card">
-      <h2 className="text-[15px] font-extrabold text-ink">Entrega</h2>
+      <h2 className="text-[15px] font-extrabold text-ink">Transportadora</h2>
       <p className="mt-1 text-[13px] text-muted">
-        Transportadoras que atendem a sua cidade, com o frete calculado para
-        este pedido. O valor final é confirmado pelo ERP ao enviar.
+        Transportadoras que atendem a cidade de entrega, com o frete calculado
+        para este pedido. O valor final é confirmado pelo ERP ao enviar.
       </p>
 
       {erro ? <p className="mt-4 text-[13px] text-danger">{erro}</p> : null}
@@ -75,8 +94,9 @@ export function EtapaTransporte({
 
       {opcoes !== null && opcoes.length === 0 ? (
         <p className="mt-4 text-[13px] text-muted">
-          Nenhuma transportadora cadastrada para a sua cidade. Vale a do seu
-          cadastro.
+          {exigeEscolha
+            ? 'Nenhuma transportadora atende esta cidade. Escolha outro endereço.'
+            : 'Nenhuma transportadora cadastrada para a sua cidade. Vale a do seu cadastro.'}
         </p>
       ) : null}
 
@@ -123,7 +143,7 @@ export function EtapaTransporte({
         })}
       </ul>
 
-      {valor ? (
+      {valor && !exigeEscolha ? (
         <button
           type="button"
           onClick={() => onChange(null)}

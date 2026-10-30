@@ -308,6 +308,30 @@ export type EnderecoCep = {
   uf: string | null;
 };
 
+/**
+ * Endereço de entrega do parceiro (`/customers/:codparc/enderecos`). O
+ * primeiro é sempre o do cadastro (`codcontato` nulo); os demais são os
+ * salvos para entrega, todos na UF do parceiro.
+ */
+export type EnderecoEntrega = {
+  codcontato: number | null;
+  descricao: string | null;
+  cep: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  bairro: string | null;
+  codcid: number | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+/** Cidades da UF do parceiro (`/customers/:codparc/cidades`). */
+export type CidadesUf = {
+  uf: string;
+  cidades: { codcid: number; nome: string }[];
+};
+
 export type MetaVendedor = {
   tem_meta: boolean;
   meta_mes: number | null;

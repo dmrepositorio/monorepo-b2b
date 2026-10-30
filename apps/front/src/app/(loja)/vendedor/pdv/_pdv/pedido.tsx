@@ -9,6 +9,7 @@ import { quantidadeValida } from '@/lib/api/qty';
 import type {
   ClienteSessao,
   CobrancaPix,
+  EnderecoEntrega,
   Negociacao,
   OpcaoEntrega,
   Pedido,
@@ -17,6 +18,7 @@ import type {
 import { useCart } from '@/features/cart/cart-provider';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 import { quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
+import { EnderecoEntregaPicker } from '@/app/(loja)/carrinho/_carrinho/endereco-entrega';
 import { Combo } from './combo';
 
 export type Enviado = { pedido: Pedido; pix: CobrancaPix | null };
@@ -42,6 +44,7 @@ export function PedidoPdv({
   const [opcoes, setOpcoes] = useState<OpcaoEntrega[]>([]);
   const [carregandoFrete, setCarregandoFrete] = useState(false);
   const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
+  const [endereco, setEndereco] = useState<EnderecoEntrega | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [ultimo, setUltimo] = useState<{ revisao: number; cab: string } | null>(null);
@@ -52,20 +55,31 @@ export function PedidoPdv({
       .catch((err) => setErro(err instanceof Error ? err.message : 'Falha ao carregar pagamentos.'));
   }, [sessao.codvend]);
 
-  // Frete depende da cidade do cliente e do total: refaz quando mudam.
+  // Frete depende da cidade de entrega e do total: refaz quando mudam.
+  // Endereço do cadastro não manda cidade — a API usa a do cliente.
   const subtotal = cart.subtotal;
+  const temEndereco = endereco != null;
+  const codcidEntrega = endereco?.codcontato != null ? endereco.codcid : null;
   useEffect(() => {
     setEntrega(null);
     setOpcoes([]);
+    setEndereco(null);
   }, [codparc]);
+  // Trocar cidade/endereço muda quem atende: a escolhida deixa de valer.
+  function escolherEndereco(novo: EnderecoEntrega | null) {
+    setEndereco(novo);
+    setEntrega(null);
+    setOpcoes([]);
+  }
   useEffect(() => {
-    if (!codparc) return;
+    if (!codparc || !temEndereco) return;
     let ativo = true;
     const id = setTimeout(async () => {
       setCarregandoFrete(true);
       try {
+        const cid = codcidEntrega ? `&codcid=${codcidEntrega}` : '';
         const lista = await apiClient<OpcaoEntrega[]>(
-          `/carriers/opcoes?codparc=${codparc}&total=${subtotal.toFixed(2)}`,
+          `/carriers/opcoes?codparc=${codparc}&total=${subtotal.toFixed(2)}${cid}`,
         );
         if (!ativo) return;
         setOpcoes(lista);
@@ -81,7 +95,7 @@ export function PedidoPdv({
       ativo = false;
       clearTimeout(id);
     };
-  }, [codparc, subtotal]);
+  }, [codparc, temEndereco, codcidEntrega, subtotal]);
 
   const pagamento = negociacoes.find((n) => n.codtipvenda === codtipvenda) ?? null;
   // Frete só soma quando o cliente paga (FOB); CIF e retirada não.
@@ -95,12 +109,17 @@ export function PedidoPdv({
     if (cart.itens.length === 0) return setErro('Adicione ao menos um produto.');
     if (invalidos.length) return setErro('Há quantidade fora do agrupamento mínimo.');
     if (!codtipvenda) return setErro('Escolha a forma de pagamento.');
+    if (!endereco) return setErro('Defina a cidade e o endereço de entrega.');
+    // Endereço salvo: a API exige transportadora escolhida para a cidade dele.
+    if (endereco.codcontato != null && !entrega) {
+      return setErro('Escolha a transportadora para a cidade do endereço de entrega.');
+    }
 
     setEnviando(true);
     try {
       // Mesma revisão com outro cabeçalho devolveria o rascunho antigo:
       // pagamento ou entrega mudou depois de uma tentativa, sobe a revisão.
-      const cab = `${codtipvenda}:${entrega?.codparc ?? ''}`;
+      const cab = `${codtipvenda}:${entrega?.codparc ?? ''}:${endereco.codcontato ?? ''}`;
       let revisao = cart.revisao;
       if (ultimo && revisao <= ultimo.revisao && ultimo.cab !== cab) revisao = ultimo.revisao + 1;
 
@@ -116,6 +135,8 @@ export function PedidoPdv({
           codtipvenda,
           tipfrete: 'S',
           codparctransp: entrega?.codparc ?? undefined,
+          // Só endereço salvo; o do cadastro o ERP já usa sozinho.
+          codcontato_entrega: endereco.codcontato ?? undefined,
           vlrfrete: entrega?.vlrfrete || undefined,
           itens: cart.itens.map((i) => ({ codprod: i.codprod, quantidade: i.quantidade })),
         },
@@ -148,7 +169,7 @@ export function PedidoPdv({
     } finally {
       setEnviando(false);
     }
-  }, [codparc, cart, invalidos.length, codtipvenda, entrega, ultimo, sessao, onEnviado]);
+  }, [codparc, cart, invalidos.length, codtipvenda, endereco, entrega, ultimo, sessao, onEnviado]);
 
   // F2 finaliza de qualquer lugar da tela, como em PDV.
   useEffect(() => {
@@ -224,37 +245,54 @@ export function PedidoPdv({
       <div className="grid gap-3 border-t border-line px-4 py-3">
         <div>
           <p className="mb-1 text-[12px] font-bold text-ink-2">Entrega</p>
-          <Combo
-            itens={opcoes}
-            chave={(o) => o.codparc}
-            texto={(o) => `${o.codparc} ${o.nome} ${o.descricao ?? ''}`}
-            carregando={carregandoFrete}
-            selecionado={
-              entrega
-                ? `${entrega.nome} — ${entrega.vlrfrete > 0 ? formatBRL(entrega.vlrfrete) : 'sem frete'}`
-                : null
-            }
-            onEscolher={setEntrega}
-            onLimpar={() => setEntrega(null)}
-            placeholder={codparc ? 'Transportadora do cadastro (ou busque nome/código)' : 'Escolha o cliente'}
-            vazio="Nenhuma transportadora para a cidade do cliente."
-            render={(o) => (
-              <span className="flex items-center justify-between gap-3">
-                <span className="min-w-0">
-                  <span className="block truncate text-[13.5px] font-bold text-ink">
-                    {o.nome}
-                    {o.padrao ? <span className="ml-1.5 text-[10.5px] font-extrabold text-muted">CADASTRO</span> : null}
+          <EnderecoEntregaPicker codparc={codparc} valor={endereco} onChange={escolherEndereco} />
+        </div>
+
+        <div>
+          <p className="mb-1 text-[12px] font-bold text-ink-2">Transportadora</p>
+          {!endereco ? (
+            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-muted">
+              {codparc
+                ? 'Defina a cidade e o endereço de entrega para escolher a transportadora.'
+                : 'Escolha o cliente.'}
+            </p>
+          ) : (
+            <Combo
+              itens={opcoes}
+              chave={(o) => o.codparc}
+              texto={(o) => `${o.codparc} ${o.nome} ${o.descricao ?? ''}`}
+              carregando={carregandoFrete}
+              selecionado={
+                entrega
+                  ? `${entrega.nome} — ${entrega.vlrfrete > 0 ? formatBRL(entrega.vlrfrete) : 'sem frete'}`
+                  : null
+              }
+              onEscolher={setEntrega}
+              onLimpar={() => setEntrega(null)}
+              placeholder={
+                endereco.codcontato != null
+                  ? 'Escolha a transportadora (nome ou código)'
+                  : 'Transportadora do cadastro (ou busque nome/código)'
+              }
+              vazio="Nenhuma transportadora para a cidade de entrega."
+              render={(o) => (
+                <span className="flex items-center justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13.5px] font-bold text-ink">
+                      {o.nome}
+                      {o.padrao ? <span className="ml-1.5 text-[10.5px] font-extrabold text-muted">CADASTRO</span> : null}
+                    </span>
+                    <span className="block truncate text-[11.5px] text-muted">
+                      <span className="font-mono">#{o.codparc}</span> · {quemPaga(o)}
+                    </span>
                   </span>
-                  <span className="block truncate text-[11.5px] text-muted">
-                    <span className="font-mono">#{o.codparc}</span> · {quemPaga(o)}
+                  <span className="shrink-0 text-[13px] font-bold text-ink">
+                    {o.vlrfrete > 0 ? formatBRL(o.vlrfrete) : 'Sem frete'}
                   </span>
                 </span>
-                <span className="shrink-0 text-[13px] font-bold text-ink">
-                  {o.vlrfrete > 0 ? formatBRL(o.vlrfrete) : 'Sem frete'}
-                </span>
-              </span>
-            )}
-          />
+              )}
+            />
+          )}
           {entrega ? <p className="mt-1 text-[11.5px] text-muted">{quemPaga(entrega)}</p> : null}
         </div>
 

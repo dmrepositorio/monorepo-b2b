@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
@@ -30,6 +30,13 @@ class OpcoesFreteDto {
   @IsInt({ message: 'Cliente inválido' })
   @Min(1, { message: 'Cliente inválido' })
   codparc!: number;
+
+  /** Cidade de entrega escolhida; sem ela, a do cadastro do cliente. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cidade inválida' })
+  @Min(1, { message: 'Cidade inválida' })
+  codcid?: number;
 
   /** Total do carrinho: decide CIF/FOB e o pedido mínimo da transportadora. */
   @IsOptional()
@@ -64,10 +71,20 @@ export class CarrierController {
     summary: 'Transportadoras que atendem a cidade do cliente, com frete calculado pelo ERP.',
   })
   async opcoes(@Query() query: OpcoesFreteDto, @UsuarioLogado() usuario: Sessao) {
-    const linhas = await this.repo.findOpcoesFrete(
-      await this.acesso.cliente(usuario, query.codparc),
-      query.total ?? 0,
-    );
+    const codparc = await this.acesso.cliente(usuario, query.codparc);
+
+    // Entrega só na UF do cliente (fiscal): cidade de fora não ganha frete.
+    if (query.codcid) {
+      const local = await this.repo.findUfDoParceiro(codparc);
+      const cidades = local ? await this.repo.findCidadesDaUf(local.coduf) : [];
+      if (!cidades.some((c) => Number(c.codcid) === query.codcid)) {
+        throw new BadRequestException(
+          `A entrega precisa ser em cidade de ${local?.uf ?? 'mesma UF do cliente'}.`,
+        );
+      }
+    }
+
+    const linhas = await this.repo.findOpcoesFrete(codparc, query.total ?? 0, query.codcid);
 
     // A view repete a transportadora que tem mais de um tipo de frete
     // (ex.: SOCIAL EXPRESSO como Social e como terceirizada). Vem ordenada

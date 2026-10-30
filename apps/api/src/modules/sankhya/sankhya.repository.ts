@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { SankhyaService, sqlInt, sqlString } from './sankhya.service';
+import { onlyDigits } from '../../common/utils/documento.util';
 
 export type Parceiro = {
   codparc: number;
@@ -29,6 +30,25 @@ export type SituacaoParceiro = {
   /** Rótulo do AD_STATUSPARCEIRO (NORMAL, INATIVO, PROTESTADO...). */
   situacao: string | null;
   credito: number | null;
+};
+
+/** Endereço de entrega salvo do parceiro: um contato da TGFCTT com endereço. */
+export type EnderecoEntrega = {
+  codcontato: number;
+  descricao: string | null;
+  cep: string | null;
+  codend: number;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  codbai: number;
+  bairro: string | null;
+  codcid: number;
+  cidade: string | null;
+  uf: string | null;
+  /** O ERP recusa pedido com contato de entrega sem CNPJ/CPF. */
+  cnpj: string | null;
+  cpf: string | null;
 };
 
 export type ErpVendorData = {
@@ -446,6 +466,72 @@ export class SankhyaRepository {
                                and (nvl(CAB.STATUSNFSE, '.') = 'A' or not (nvl(TPO.NFSE, '.') = 'N' and EMP.NFSE in (1, 2)))))
                       and FIN.CODEMP = 1)) as credito
          from dual`,
+    );
+  }
+
+  /**
+   * CNPJ/CPF e inscrição do parceiro para o contato de entrega: o gatilho do
+   * pedido recusa contato sem documento ("CPF ou CNPJ do Contato de Entrega
+   * não informado"). É a mesma empresa recebendo em outro endereço.
+   */
+  async documentoParaContato(codparc: number): Promise<Record<string, string>> {
+    const p = await this.findParceiroByCodparc(codparc);
+    const doc = onlyDigits(p?.cgc_cpf ?? '');
+    const campos: Record<string, string> = doc.length === 11 ? { CPF: doc } : { CNPJ: doc };
+    if (p?.identinscestad?.trim()) campos.INSCESTAD = p.identinscestad.trim();
+    return campos;
+  }
+
+  /** Cidade e UF do cadastro do parceiro (a UF limita a entrega). */
+  async findUfDoParceiro(
+    codparc: number,
+  ): Promise<{ codcid: number; coduf: number; uf: string } | null> {
+    return this.sankhya.queryFirst(
+      `select p.CODCID as codcid, c.UF as coduf, u.UF as uf
+         from TGFPAR p
+         join TSICID c on c.CODCID = p.CODCID
+         join TSIUFS u on u.CODUF = c.UF
+        where p.CODPARC = ${sqlInt(codparc)}`,
+    );
+  }
+
+  /** Cidades de uma UF, para trocar a cidade de entrega. */
+  async findCidadesDaUf(coduf: number): Promise<{ codcid: number; nome: string }[]> {
+    return this.sankhya.query(
+      `select CODCID as codcid, NOMECID as nome
+         from TSICID
+        where UF = ${sqlInt(coduf)} and CODCID > 0
+        order by NOMECID`,
+    );
+  }
+
+  /**
+   * Endereços de entrega salvos do parceiro.
+   *
+   * No Sankhya, mais de um endereço por parceiro é contato com endereço
+   * (TGFCTT); o pedido aponta qual em TGFCAB.CODCONTATOENTREGA. Contato sem
+   * endereço (só nome/telefone) não entra.
+   */
+  async findEnderecosEntrega(
+    codparc: number,
+    codcontato?: number,
+  ): Promise<EnderecoEntrega[]> {
+    return this.sankhya.query<EnderecoEntrega>(
+      `select t.CODCONTATO as codcontato, t.NOMECONTATO as descricao, t.CEP as cep,
+              t.CODEND as codend, e.NOMEEND as logradouro, t.NUMEND as numero,
+              t.COMPLEMENTO as complemento, t.CODBAI as codbai, b.NOMEBAI as bairro,
+              t.CODCID as codcid, c.NOMECID as cidade, u.UF as uf,
+              t.CNPJ as cnpj, t.CPF as cpf
+         from TGFCTT t
+         left join TSIEND e on e.CODEND = t.CODEND
+         left join TSIBAI b on b.CODBAI = t.CODBAI
+         left join TSICID c on c.CODCID = t.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+        where t.CODPARC = ${sqlInt(codparc)}
+          and nvl(t.ATIVO, 'S') = 'S'
+          and nvl(t.CODEND, 0) > 0 and nvl(t.CODCID, 0) > 0
+          ${codcontato ? `and t.CODCONTATO = ${sqlInt(codcontato)}` : ''}
+        order by t.CODCONTATO`,
     );
   }
 
@@ -1977,7 +2063,14 @@ export class SankhyaRepository {
    * `FRETE_SOCIAL` usa no botão "Validar Frete Social" — só que com o total
    * do carrinho, para o vendedor ver o frete antes de o pedido existir.
    */
-  async findOpcoesFrete(codparc: number, total: number): Promise<OpcaoFrete[]> {
+  /**
+   * `codcid`: cidade de entrega escolhida; sem ela, a do cadastro do parceiro.
+   */
+  async findOpcoesFrete(
+    codparc: number,
+    total: number,
+    codcid?: number,
+  ): Promise<OpcaoFrete[]> {
     const t = Number.isFinite(total) && total > 0 ? total : 0;
     const valor = t.toFixed(2);
     // Número com ponto, qualquer que seja o NLS da sessão.
@@ -1999,7 +2092,7 @@ export class SankhyaRepository {
               fc_tabela_frete_social(o.CODPARC, cli.CODCID, x.TIP) as descricao,
               case when o.CODPARC in (cli.TRANSP_CIF, cli.TRANSP_SOCIAL)
                    then 'S' else 'N' end as padrao
-         from (select p.CODCID,
+         from (select ${codcid ? sqlInt(codcid) : 'p.CODCID'} as CODCID,
                       decode(nvl(p.AD_ISTCOBFRT, 'N'), 'SIM', 'S', 'S', 'S', 'N') as ISENTO,
                       nvl(p.AD_CODTRANSPCIF, 0) as TRANSP_CIF,
                       nvl(p.AD_CODPARCTRANSPSOCIAL, 0) as TRANSP_SOCIAL

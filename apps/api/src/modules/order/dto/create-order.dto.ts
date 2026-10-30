@@ -134,6 +134,16 @@ export class CreateOrderDto {
   @Min(1, { message: 'Transportadora inválida' })
   codparctransp?: number;
 
+  /**
+   * Endereço de entrega salvo do cliente (contato da TGFCTT). Sem ele, a
+   * entrega é no endereço do cadastro. A cidade sai do endereço — não do app.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Endereço de entrega inválido' })
+  @Min(1, { message: 'Endereço de entrega inválido' })
+  codcontato_entrega?: number;
+
   @IsArray()
   @ArrayNotEmpty({ message: 'Informe ao menos um item' })
   @ValidateNested({ each: true })

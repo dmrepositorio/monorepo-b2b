@@ -15,6 +15,7 @@ import { CustomerService } from './customer.service';
 import {
   AtenderClienteDto,
   CreateCustomerDto,
+  CreateEnderecoEntregaDto,
   SearchCustomersDto,
   SellerCustomersDto,
   UpdateCustomerDto,
@@ -96,6 +97,44 @@ export class CustomerController {
   ) {
     await this.acesso.exigirCliente(usuario, codparc);
     return this.customerService.situacao(codparc);
+  }
+
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @Get(':codparc/enderecos')
+  @ApiOperation({ summary: 'Endereços de entrega: o do cadastro e os salvos no ERP.' })
+  async enderecos(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.customerService.enderecosEntrega(codparc);
+  }
+
+  // 200 em vez do 201 padrão do Nest: o app trata != 200 como erro.
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @Post(':codparc/enderecos')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Cadastra endereço de entrega no ERP (contato do parceiro). Só na UF do cliente.',
+  })
+  async criarEndereco(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @Body() dto: CreateEnderecoEntregaDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.customerService.criarEnderecoEntrega(codparc, dto);
+  }
+
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @Get(':codparc/cidades')
+  @ApiOperation({ summary: 'Cidades da UF do cliente, para a cidade de entrega.' })
+  async cidades(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.customerService.cidadesEntrega(codparc);
   }
 
   // Depois de cep/ e seller/, que são rotas de dois segmentos.
