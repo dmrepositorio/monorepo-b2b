@@ -51,6 +51,20 @@ export type EnderecoEntrega = {
   cpf: string | null;
 };
 
+export type PedidoPrincipal = {
+  nunota: number;
+  codparc: number;
+  /** AD_AGUARDCOMPL: a logística espera complemento deste pedido. */
+  aguarda_complemento: 'S' | 'N';
+  /** Já gerou nota (TGFVAR): não aceita mais complemento. */
+  faturado: 'S' | 'N';
+  codcontato_entrega: number | null;
+  endereco_entrega: string | null;
+  cidade_entrega: string | null;
+  codparctransp: number | null;
+  nometransp: string | null;
+};
+
 export type ErpVendorData = {
   codusu: number | null;
   nomeusu: string | null;
@@ -480,6 +494,29 @@ export class SankhyaRepository {
     const campos: Record<string, string> = doc.length === 11 ? { CPF: doc } : { CNPJ: doc };
     if (p?.identinscestad?.trim()) campos.INSCESTAD = p.identinscestad.trim();
     return campos;
+  }
+
+  /**
+   * O que o complemento precisa saber do pedido principal: dono, se aguarda
+   * complemento, se já virou nota (TGFVAR) e a entrega, que o complemento
+   * herda.
+   */
+  async findPedidoPrincipal(nunota: number): Promise<PedidoPrincipal | null> {
+    return this.sankhya.queryFirst<PedidoPrincipal>(
+      `select c.NUNOTA as nunota, c.CODPARC as codparc,
+              nvl(c.AD_AGUARDCOMPL, 'N') as aguarda_complemento,
+              case when exists (select 1 from TGFVAR v where v.NUNOTAORIG = c.NUNOTA)
+                   then 'S' else 'N' end as faturado,
+              c.CODCONTATOENTREGA as codcontato_entrega,
+              ctt.NOMECONTATO as endereco_entrega,
+              cid.NOMECID as cidade_entrega,
+              c.CODPARCTRANSP as codparctransp, t.RAZAOSOCIAL as nometransp
+         from TGFCAB c
+         left join TGFCTT ctt on ctt.CODPARC = c.CODPARC and ctt.CODCONTATO = c.CODCONTATOENTREGA
+         left join TSICID cid on cid.CODCID = nvl(nullif(c.AD_CODCIDREDESPACHO, 0), ctt.CODCID)
+         left join TGFPAR t on t.CODPARC = c.CODPARCTRANSP
+        where c.NUNOTA = ${sqlInt(nunota)} and c.TIPMOV = 'P'`,
+    );
   }
 
   /** Cidade e UF do cadastro do parceiro (a UF limita a entrega). */

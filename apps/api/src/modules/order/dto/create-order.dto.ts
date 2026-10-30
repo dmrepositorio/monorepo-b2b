@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNumber,
@@ -143,6 +144,21 @@ export class CreateOrderDto {
   @IsInt({ message: 'Endereço de entrega inválido' })
   @Min(1, { message: 'Endereço de entrega inválido' })
   codcontato_entrega?: number;
+
+  /**
+   * Pedido principal: preenchido, este pedido vira complemento dele (TOP de
+   * complemento do portal, mesmo cliente, mesma entrega).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Pedido principal inválido' })
+  @Min(1, { message: 'Pedido principal inválido' })
+  nunota_principal?: number;
+
+  /** Marca no pedido (AD_AGUARDCOMPL) que ainda vem complemento. */
+  @IsOptional()
+  @IsBoolean({ message: 'Aguarda complemento inválido' })
+  aguarda_complemento?: boolean;
 
   @IsArray()
   @ArrayNotEmpty({ message: 'Informe ao menos um item' })

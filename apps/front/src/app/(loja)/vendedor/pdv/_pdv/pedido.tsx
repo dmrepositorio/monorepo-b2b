@@ -13,12 +13,14 @@ import type {
   Negociacao,
   OpcaoEntrega,
   Pedido,
+  PedidoPrincipal,
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 import { quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
 import { EnderecoEntregaPicker } from '@/app/(loja)/carrinho/_carrinho/endereco-entrega';
+import { CamposComplemento, enderecoDoPrincipal } from '@/app/(loja)/carrinho/_carrinho/complemento';
 import { Combo } from './combo';
 
 export type Enviado = { pedido: Pedido; pix: CobrancaPix | null };
@@ -45,6 +47,9 @@ export function PedidoPdv({
   const [carregandoFrete, setCarregandoFrete] = useState(false);
   const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
   const [endereco, setEndereco] = useState<EnderecoEntrega | null>(null);
+  const [principal, setPrincipal] = useState<PedidoPrincipal | null>(null);
+  const [principalInvalido, setPrincipalInvalido] = useState(false);
+  const [aguarda, setAguarda] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [ultimo, setUltimo] = useState<{ revisao: number; cab: string } | null>(null);
@@ -57,14 +62,29 @@ export function PedidoPdv({
 
   // Frete depende da cidade de entrega e do total: refaz quando mudam.
   // Endereço do cadastro não manda cidade — a API usa a do cliente.
+  // Complemento herda a transportadora do principal; se ele não tiver,
+  // escolhe pelas opções sem cidade (a resposta não traz codcid).
   const subtotal = cart.subtotal;
-  const temEndereco = endereco != null;
-  const codcidEntrega = endereco?.codcontato != null ? endereco.codcid : null;
+  const temEndereco = principal ? principal.codparctransp == null : endereco != null;
+  const codcidEntrega = !principal && endereco?.codcontato != null ? endereco.codcid : null;
   useEffect(() => {
     setEntrega(null);
     setOpcoes([]);
     setEndereco(null);
+    setPrincipal(null);
+    setPrincipalInvalido(false);
+    setAguarda(false);
   }, [codparc]);
+  // Outro principal = outra entrega herdada: a transportadora escolhida
+  // antes deixa de valer.
+  function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
+    if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) {
+      setEntrega(null);
+      setOpcoes([]);
+    }
+    setPrincipal(p);
+    setPrincipalInvalido(invalido);
+  }
   // Trocar cidade/endereço muda quem atende: a escolhida deixa de valer.
   function escolherEndereco(novo: EnderecoEntrega | null) {
     setEndereco(novo);
@@ -109,17 +129,25 @@ export function PedidoPdv({
     if (cart.itens.length === 0) return setErro('Adicione ao menos um produto.');
     if (invalidos.length) return setErro('Há quantidade fora do agrupamento mínimo.');
     if (!codtipvenda) return setErro('Escolha a forma de pagamento.');
-    if (!endereco) return setErro('Defina a cidade e o endereço de entrega.');
-    // Endereço salvo: a API exige transportadora escolhida para a cidade dele.
-    if (endereco.codcontato != null && !entrega) {
-      return setErro('Escolha a transportadora para a cidade do endereço de entrega.');
+    if (principalInvalido) {
+      return setErro('Corrija o Nº do pedido principal (ou limpe o campo) para continuar.');
     }
+    // Complemento herda entrega e transportadora do principal: a API resolve.
+    if (!principal) {
+      if (!endereco) return setErro('Defina a cidade e o endereço de entrega.');
+      // Endereço salvo: a API exige transportadora escolhida para a cidade dele.
+      if (endereco.codcontato != null && !entrega) {
+        return setErro('Escolha a transportadora para a cidade do endereço de entrega.');
+      }
+    }
+    // Complemento: a API ignora o endereço e herda o do principal.
+    const codcontato = principal ? null : (endereco?.codcontato ?? null);
 
     setEnviando(true);
     try {
       // Mesma revisão com outro cabeçalho devolveria o rascunho antigo:
       // pagamento ou entrega mudou depois de uma tentativa, sobe a revisão.
-      const cab = `${codtipvenda}:${entrega?.codparc ?? ''}:${endereco.codcontato ?? ''}`;
+      const cab = `${codtipvenda}:${entrega?.codparc ?? ''}:${codcontato ?? ''}:${principal?.nunota ?? ''}:${aguarda}`;
       let revisao = cart.revisao;
       if (ultimo && revisao <= ultimo.revisao && ultimo.cab !== cab) revisao = ultimo.revisao + 1;
 
@@ -136,7 +164,9 @@ export function PedidoPdv({
           tipfrete: 'S',
           codparctransp: entrega?.codparc ?? undefined,
           // Só endereço salvo; o do cadastro o ERP já usa sozinho.
-          codcontato_entrega: endereco.codcontato ?? undefined,
+          codcontato_entrega: codcontato ?? undefined,
+          nunota_principal: principal?.nunota ?? undefined,
+          aguarda_complemento: aguarda || undefined,
           vlrfrete: entrega?.vlrfrete || undefined,
           itens: cart.itens.map((i) => ({ codprod: i.codprod, quantidade: i.quantidade })),
         },
@@ -158,6 +188,10 @@ export function PedidoPdv({
       cart.clear();
       setEntrega(null);
       setUltimo(null);
+      // Principal e "aguarda" são deste pedido; o próximo começa sem.
+      setPrincipal(null);
+      setPrincipalInvalido(false);
+      setAguarda(false);
     } catch (err) {
       setErro(
         err instanceof ApiRequestError && err.status === 409
@@ -169,7 +203,20 @@ export function PedidoPdv({
     } finally {
       setEnviando(false);
     }
-  }, [codparc, cart, invalidos.length, codtipvenda, endereco, entrega, ultimo, sessao, onEnviado]);
+  }, [
+    codparc,
+    cart,
+    invalidos.length,
+    codtipvenda,
+    endereco,
+    entrega,
+    principal,
+    principalInvalido,
+    aguarda,
+    ultimo,
+    sessao,
+    onEnviado,
+  ]);
 
   // F2 finaliza de qualquer lugar da tela, como em PDV.
   useEffect(() => {
@@ -243,14 +290,41 @@ export function PedidoPdv({
       </ul>
 
       <div className="grid gap-3 border-t border-line px-4 py-3">
+        {/* `key` com o uuid: pedido enviado zera o número digitado. */}
+        <CamposComplemento
+          key={`${codparc ?? ''}:${cart.uuid}`}
+          codparc={codparc}
+          principal={principal}
+          onPrincipal={escolherPrincipal}
+          aguarda={aguarda}
+          onAguarda={setAguarda}
+        />
+
         <div>
           <p className="mb-1 text-[12px] font-bold text-ink-2">Entrega</p>
-          <EnderecoEntregaPicker codparc={codparc} valor={endereco} onChange={escolherEndereco} />
+          {principal ? (
+            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-ink-2">
+              {enderecoDoPrincipal(principal)}
+              <span className="block text-[11.5px] text-muted">Herdado do pedido {principal.nunota}.</span>
+            </p>
+          ) : null}
+          {/* Escondido, não desmontado: limpar o principal volta à escolha
+              que já estava feita. */}
+          <div className={principal ? 'hidden' : undefined}>
+            <EnderecoEntregaPicker codparc={codparc} valor={endereco} onChange={escolherEndereco} />
+          </div>
         </div>
 
         <div>
           <p className="mb-1 text-[12px] font-bold text-ink-2">Transportadora</p>
-          {!endereco ? (
+          {principal?.codparctransp != null ? (
+            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] font-bold text-ink">
+              {principal.nometransp ?? `#${principal.codparctransp}`}
+              <span className="block text-[11.5px] font-normal text-muted">
+                Herdada do pedido {principal.nunota}.
+              </span>
+            </p>
+          ) : !temEndereco ? (
             <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-muted">
               {codparc
                 ? 'Defina a cidade e o endereço de entrega para escolher a transportadora.'
@@ -270,7 +344,7 @@ export function PedidoPdv({
               onEscolher={setEntrega}
               onLimpar={() => setEntrega(null)}
               placeholder={
-                endereco.codcontato != null
+                !principal && endereco?.codcontato != null
                   ? 'Escolha a transportadora (nome ou código)'
                   : 'Transportadora do cadastro (ou busque nome/código)'
               }

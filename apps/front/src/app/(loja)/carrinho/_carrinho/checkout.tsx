@@ -11,6 +11,7 @@ import type {
   EnderecoEntrega,
   Negociacao,
   Pedido,
+  PedidoPrincipal,
   OpcaoEntrega,
   UsuarioSessao,
 } from '@/lib/api/types';
@@ -21,6 +22,7 @@ import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
 import { EnderecoEntregaPicker } from './endereco-entrega';
+import { CamposComplemento, enderecoDoPrincipal } from './complemento';
 import { EtapaPagamento } from './pagamento';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
@@ -32,6 +34,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [transpEnviada, setTranspEnviada] = useState<number | null>(null);
   const [endereco, setEndereco] = useState<EnderecoEntrega | null>(null);
   const [contatoEnviado, setContatoEnviado] = useState<number | null>(null);
+  const [principal, setPrincipal] = useState<PedidoPrincipal | null>(null);
+  const [principalInvalido, setPrincipalInvalido] = useState(false);
+  const [aguarda, setAguarda] = useState(false);
+  const [principalEnviado, setPrincipalEnviado] = useState<number | null>(null);
+  const [aguardaEnviado, setAguardaEnviado] = useState(false);
   const [codtipvenda, setCodtipvenda] = useState<number | null>(null);
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
   const [erroNegociacoes, setErroNegociacoes] = useState<string | null>(null);
@@ -89,12 +96,16 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     pagamento: number,
     transp: number | null,
     contato: number | null,
+    nunotaPrincipal: number | null,
+    aguardaComplemento: boolean,
   ) {
     setNunota(pedido.nunota);
     setRevisaoEnviada(revisao);
     setCodtipvendaEnviado(pagamento);
     setTranspEnviada(transp);
     setContatoEnviado(contato);
+    setPrincipalEnviado(nunotaPrincipal);
+    setAguardaEnviado(aguardaComplemento);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
     setSeqPorProd(map);
@@ -157,7 +168,12 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   // Endereço salvo (codcontato) vai com transportadora escolhida para a
   // cidade dele; a API recusa sem. O do cadastro segue como sempre foi.
+  // Complemento herda entrega e transportadora do principal: a API resolve.
   function faltaNaEntrega(): string | null {
+    if (principalInvalido) {
+      return 'Corrija o Nº do pedido principal (ou limpe o campo) para continuar.';
+    }
+    if (principal) return null;
     if (!endereco) return 'Defina a cidade e o endereço de entrega.';
     if (endereco.codcontato != null && !entrega) {
       return 'Escolha a transportadora para a cidade do endereço de entrega.';
@@ -170,6 +186,14 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   function escolherEndereco(novo: EnderecoEntrega | null) {
     setEndereco(novo);
     setEntrega(null);
+  }
+
+  // Outro principal = outra entrega herdada: a transportadora escolhida
+  // antes deixa de valer.
+  function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
+    if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) setEntrega(null);
+    setPrincipal(p);
+    setPrincipalInvalido(invalido);
   }
 
   async function enviar() {
@@ -213,11 +237,15 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // mudou depois do rascunho, mandamos revisão > da última, porque o
       // provider só incrementa revisão em add/remove/setQty.
       const codparctransp = entrega?.codparc ?? null;
-      const codcontato = endereco?.codcontato ?? null;
+      // Complemento: a API ignora o endereço e herda o do principal.
+      const codcontato = principal ? null : (endereco?.codcontato ?? null);
+      const nunotaPrincipal = principal?.nunota ?? null;
       const headerMudou =
         codtipvenda !== codtipvendaEnviado ||
         codparctransp !== transpEnviada ||
-        codcontato !== contatoEnviado;
+        codcontato !== contatoEnviado ||
+        nunotaPrincipal !== principalEnviado ||
+        aguarda !== aguardaEnviado;
       const precisaGravar =
         nunota == null || revisaoEnviada !== cart.revisao || headerMudou;
 
@@ -242,6 +270,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             codparctransp: codparctransp ?? undefined,
             // Só endereço salvo; o do cadastro o ERP já usa sozinho.
             codcontato_entrega: codcontato ?? undefined,
+            nunota_principal: nunotaPrincipal ?? undefined,
+            aguarda_complemento: aguarda || undefined,
             vlrfrete: entrega?.vlrfrete || undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
@@ -249,7 +279,15 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             })),
           },
         });
-        lembrarRascunho(pedido, revisao, codtipvenda, codparctransp, codcontato);
+        lembrarRascunho(
+          pedido,
+          revisao,
+          codtipvenda,
+          codparctransp,
+          codcontato,
+          nunotaPrincipal,
+          aguarda,
+        );
       } else {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
       }
@@ -378,31 +416,72 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
               etapa !== 'transporte' && 'hidden',
             )}
           >
-            <h2 className="mb-3 text-[15px] font-extrabold text-ink">Entrega</h2>
-            <EnderecoEntregaPicker
+            <h2 className="mb-3 text-[15px] font-extrabold text-ink">Complemento</h2>
+            <CamposComplemento
               codparc={codparc}
-              valor={endereco}
-              onChange={escolherEndereco}
+              principal={principal}
+              onPrincipal={escolherPrincipal}
+              aguarda={aguarda}
+              onAguarda={setAguarda}
             />
+          </section>
+          <section
+            className={cn(
+              'mb-4 rounded-card border border-line bg-card p-5 shadow-card',
+              etapa !== 'transporte' && 'hidden',
+            )}
+          >
+            <h2 className="mb-3 text-[15px] font-extrabold text-ink">Entrega</h2>
+            {principal ? (
+              <p className="rounded-control-lg border border-line bg-warm-4 px-4 py-3 text-[13.5px] text-ink-2">
+                {enderecoDoPrincipal(principal)}
+                <span className="mt-0.5 block text-[12px] text-muted">
+                  Herdado do pedido {principal.nunota}.
+                </span>
+              </p>
+            ) : null}
+            {/* Escondido, não desmontado: limpar o principal volta à escolha
+                que já estava feita. */}
+            <div className={cn(principal && 'hidden')}>
+              <EnderecoEntregaPicker
+                codparc={codparc}
+                valor={endereco}
+                onChange={escolherEndereco}
+              />
+            </div>
           </section>
           {etapa === 'transporte' ? (
             <div className="grid gap-4">
-              {/* `key` pela cidade: a lista da cidade anterior não pode ficar
-                  clicável enquanto a nova carrega. */}
-              <EtapaTransporte
-                key={endereco?.codcid ?? 'sem-cidade'}
-                codparc={codparc}
-                codcid={endereco?.codcontato != null ? endereco.codcid : null}
-                bloqueio={
-                  endereco
-                    ? null
-                    : 'Defina a cidade e o endereço de entrega para ver as transportadoras.'
-                }
-                exigeEscolha={endereco?.codcontato != null}
-                total={cart.subtotal}
-                valor={entrega}
-                onChange={setEntrega}
-              />
+              {principal?.codparctransp != null ? (
+                <section className="rounded-card border border-line bg-card p-5 shadow-card">
+                  <h2 className="text-[15px] font-extrabold text-ink">Transportadora</h2>
+                  <p className="mt-3 rounded-control-lg border border-line bg-warm-4 px-4 py-3 text-[14px] font-bold text-ink">
+                    {principal.nometransp ?? `#${principal.codparctransp}`}
+                    <span className="mt-0.5 block text-[12px] font-normal text-muted">
+                      Herdada do pedido {principal.nunota}.
+                    </span>
+                  </p>
+                </section>
+              ) : (
+                // `key` pela cidade: a lista da cidade anterior não pode
+                // ficar clicável enquanto a nova carrega. Complemento sem
+                // transportadora no principal escolhe pelas opções da cidade
+                // do cliente, como antes (a resposta não traz codcid).
+                <EtapaTransporte
+                  key={principal ? 'principal' : (endereco?.codcid ?? 'sem-cidade')}
+                  codparc={codparc}
+                  codcid={!principal && endereco?.codcontato != null ? endereco.codcid : null}
+                  bloqueio={
+                    principal || endereco
+                      ? null
+                      : 'Defina a cidade e o endereço de entrega para ver as transportadoras.'
+                  }
+                  exigeEscolha={!principal && endereco?.codcontato != null}
+                  total={cart.subtotal}
+                  valor={entrega}
+                  onChange={setEntrega}
+                />
+              )}
             </div>
           ) : null}
           {etapa === 'pagamento' ? (

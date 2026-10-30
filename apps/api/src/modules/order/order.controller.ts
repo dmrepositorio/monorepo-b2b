@@ -154,6 +154,24 @@ export class OrderController {
     );
   }
 
+  /**
+   * Confere um pedido principal antes de lançar o complemento e devolve a
+   * entrega que o complemento herda (a tela trava esse campo).
+   */
+  @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @Get(':nunota/principal')
+  @ApiOperation({ summary: 'Valida o pedido principal de um complemento.' })
+  async principal(
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @Query('codparc', ParseIntPipe) codparc: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    // Cliente da carteira (ou a própria empresa); o principal() exige que o
+    // pedido seja desse cliente — é isso que garante que ele é do usuário.
+    const cliente = await this.acesso.cliente(usuario, codparc);
+    return this.orderService.principal(nunota, cliente);
+  }
+
   @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get(':nunota')
   @ApiOperation({ summary: 'Um pedido com seus itens.' })

@@ -30,6 +30,13 @@ import { SaveOrderItemDto } from './dto/order-item.dto';
  * chute: saíram de `group by` sobre a TGFCAB.
  */
 const TOP = { vendedor: 1008, empresa: 1000 } as const;
+
+/**
+ * Complemento lançado pelo portal. A especificação pede uma TOP própria,
+ * ainda a criar no ERP pela Social; até lá, a 1003 (ORCAMENTO COMPLEMENTAR -
+ * EXTERNO), a que já existe para complemento.
+ */
+const TOP_COMPLEMENTO = 1003;
 const CODNAT = 6010101;
 const CODCENCUS = 1302007;
 
@@ -179,6 +186,38 @@ export class OrderService {
   }
 
   /**
+   * Pedido principal de um complemento, conferido antes de gravar: existe, é
+   * do mesmo cliente, está marcado "Aguarda Complemento" e não virou nota.
+   */
+  async principal(nunota: number, codparc: number) {
+    const p = await this.repo.findPedidoPrincipal(nunota);
+    if (!p) {
+      throw new BadRequestException(`Pedido principal ${nunota} não encontrado.`);
+    }
+    if (Number(p.codparc) !== Number(codparc)) {
+      throw new BadRequestException(`O pedido principal ${nunota} é de outro cliente.`);
+    }
+    if (p.aguarda_complemento !== 'S') {
+      throw new BadRequestException(
+        `O pedido principal ${nunota} não está marcado como Aguarda Complemento.`,
+      );
+    }
+    if (p.faturado === 'S') {
+      throw new BadRequestException(
+        `O pedido principal ${nunota} já foi faturado e não aceita complemento.`,
+      );
+    }
+    return {
+      nunota: Number(p.nunota),
+      codcontato_entrega: p.codcontato_entrega ? Number(p.codcontato_entrega) : null,
+      endereco_entrega: p.endereco_entrega,
+      cidade_entrega: p.cidade_entrega,
+      codparctransp: p.codparctransp ? Number(p.codparctransp) : null,
+      nometransp: p.nometransp,
+    };
+  }
+
+  /**
    * Endereço de entrega do cliente, conferido antes de gravar: precisa ser
    * contato dele, com endereço, na UF do cadastro.
    */
@@ -208,6 +247,21 @@ export class OrderService {
 
   /** Grava cabeçalho + itens no ERP e devolve o NUNOTA. */
   private async gravar(dto: CreateOrderDto) {
+    // Complemento herda a entrega do principal — endereço e transportadora —
+    // e ignora o que vier do app: o campo fica travado na tela.
+    const principal = dto.nunota_principal
+      ? await this.principal(dto.nunota_principal, dto.codparc)
+      : null;
+    if (principal) {
+      if (dto.aguarda_complemento) {
+        throw new BadRequestException(
+          'Complemento não marca "Aguarda Complemento": isso fica no pedido principal.',
+        );
+      }
+      dto.codcontato_entrega = principal.codcontato_entrega ?? undefined;
+      dto.codparctransp = principal.codparctransp ?? dto.codparctransp;
+    }
+
     // Antes do incluirNota: endereço inválido não pode deixar pedido no ERP.
     // Entrega em endereço salvo exige a transportadora escolhida para aquela
     // cidade: a do cadastro do cliente pode nem atender, e o frete sairia
@@ -221,7 +275,7 @@ export class OrderService {
       ? await this.enderecoEntrega(dto.codparc, dto.codcontato_entrega)
       : null;
 
-    const codtipoper = TOP[dto.origem ?? 'vendedor'];
+    const codtipoper = principal ? TOP_COMPLEMENTO : TOP[dto.origem ?? 'vendedor'];
     const top = await this.repo.findTopVigente(codtipoper);
 
     // A consulta é por max(): sem a TOP no ERP ela devolve uma linha com
@@ -317,6 +371,11 @@ export class OrderService {
     // Endereço de entrega salvo (outra cidade, mesma UF): o pedido aponta o
     // contato, e a cidade dele vira a de destino — é a AD_CODCIDREDESPACHO que
     // a view FRETE_SOCIAL usa para calcular o frete.
+    // O envio do complemento não desmarca o "Aguarda Complemento" do
+    // principal: isso a logística faz à mão. Vários complementos por principal.
+    if (principal) campos.AD_NUPEDPRI = principal.nunota;
+    if (dto.aguarda_complemento) campos.AD_AGUARDCOMPL = 'S';
+
     if (entrega) {
       campos.CODCONTATOENTREGA = dto.codcontato_entrega!;
       campos.AD_CODCIDREDESPACHO = entrega.codcid;
@@ -333,6 +392,12 @@ export class OrderService {
 
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });
     await this.gravarFrete(nunota, dto.vlrfrete);
+
+    // Marca de complemento por último e sozinha: gravada junto com o resto,
+    // um gatilho do ERP a deixa vazia (medido no 3369063).
+    if (principal) {
+      await this.sankhya.saveRecord('CabecalhoNota', { AD_PEDCOMP: 'SIM' }, { NUNOTA: nunota });
+    }
 
     return {
       nunota,

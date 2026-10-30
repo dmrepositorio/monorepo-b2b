@@ -332,6 +332,19 @@ export type CidadesUf = {
   cidades: { codcid: number; nome: string }[];
 };
 
+/**
+ * Pedido principal validado (`/orders/:nunota/principal`): o complemento
+ * herda dele o endereço de entrega e a transportadora.
+ */
+export type PedidoPrincipal = {
+  nunota: number;
+  codcontato_entrega: number | null;
+  endereco_entrega: string | null;
+  cidade_entrega: string | null;
+  codparctransp: number | null;
+  nometransp: string | null;
+};
+
 export type MetaVendedor = {
   tem_meta: boolean;
   meta_mes: number | null;
