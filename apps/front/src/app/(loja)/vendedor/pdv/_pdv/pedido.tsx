@@ -18,6 +18,7 @@ import type {
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
 import { QtyStepper } from '@/components/ui/QtyStepper';
+import { SeletorUnidade } from '@/components/product/SeletorUnidade';
 import { quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
 import { EnderecoEntregaPicker } from '@/app/(loja)/carrinho/_carrinho/endereco-entrega';
 import { CamposComplemento, enderecoDoPrincipal } from '@/app/(loja)/carrinho/_carrinho/complemento';
@@ -168,7 +169,12 @@ export function PedidoPdv({
           nunota_principal: principal?.nunota ?? undefined,
           aguarda_complemento: aguarda || undefined,
           vlrfrete: entrega?.vlrfrete || undefined,
-          itens: cart.itens.map((i) => ({ codprod: i.codprod, quantidade: i.quantidade })),
+          // Carrinho antigo (sem `unidades`) vai sem codvol: a API usa a padrão.
+          itens: cart.itens.map((i) => ({
+            codprod: i.codprod,
+            quantidade: i.quantidade,
+            codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+          })),
         },
       });
       setUltimo({ revisao, cab });
@@ -268,6 +274,12 @@ export function PedidoPdv({
                   <X size={15} />
                 </button>
               </div>
+              <SeletorUnidade
+                unidades={i.unidades}
+                valor={i.unidade}
+                onChange={(codvol) => cart.setUnidade(i.codprod, codvol)}
+                className="mt-1.5"
+              />
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <QtyStepper
                   size="row"
@@ -276,7 +288,8 @@ export function PedidoPdv({
                   agrupamentoMinimo={i.agrupamento_minimo}
                   onChange={(q) => cart.setQty(i.codprod, q)}
                 />
-                <span className="text-right text-[12px] text-muted">
+                {i.unidade ? <span className="text-[12px] font-bold text-ink-2">{i.unidade}</span> : null}
+                <span className="ml-auto text-right text-[12px] text-muted">
                   {i.preco_original != null ? (
                     <s className="mr-1">{formatBRL(i.preco_original)}</s>
                   ) : null}

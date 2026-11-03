@@ -33,6 +33,25 @@ export type Produto = {
   /** Preço de tabela quando há promoção (para riscar); nulo fora dela. */
   preco_original?: number | null;
   codtab?: number | null;
+  /**
+   * Unidades de venda (TGFVOA). A padrão vem sempre (fator 1); os campos
+   * acima são os dela. Preço e saldo já convertidos para cada unidade.
+   */
+  unidades?: UnidadeVenda[];
+};
+
+export type UnidadeVenda = {
+  codvol: string;
+  descricao: string | null;
+  /** Quantas unidades padrão cabem em 1 desta. */
+  fator: number;
+  multiplicador: number;
+  /** Múltiplo de venda nesta unidade (o `agrupamento_minimo` dela). */
+  passo: number;
+  padrao: boolean;
+  preco?: number | null;
+  preco_original?: number | null;
+  disponivel: number;
 };
 
 export type EstoqueLocal = {

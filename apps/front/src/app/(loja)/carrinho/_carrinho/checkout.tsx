@@ -51,6 +51,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     null,
   );
   const [seqPorProd, setSeqPorProd] = useState<Record<number, number>>({});
+  // Unidade trocada depois do rascunho: só o POST refaz (PATCH não troca).
+  const [unidadePendente, setUnidadePendente] = useState(false);
   const [confirmado, setConfirmado] = useState<Pedido | null>(null);
   const [pix, setPix] = useState<CobrancaPix | null>(null);
 
@@ -106,6 +108,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     setContatoEnviado(contato);
     setPrincipalEnviado(nunotaPrincipal);
     setAguardaEnviado(aguardaComplemento);
+    setUnidadePendente(false);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
     setSeqPorProd(map);
@@ -125,6 +128,19 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     } catch {
       // Falhou o PATCH: o POST com revisão maior no envio refaz o rascunho.
     }
+  }
+
+  // Outra unidade não tem PATCH: esquece a sequência do rascunho, assim a
+  // quantidade nova não vai como se fosse da unidade antiga, e o envio
+  // refaz o rascunho mesmo que outro PATCH tenha dado certo depois.
+  function onUnidade(codprod: number, codvol: string) {
+    cart.setUnidade(codprod, codvol);
+    if (nunota) setUnidadePendente(true);
+    setSeqPorProd((prev) => {
+      const next = { ...prev };
+      delete next[codprod];
+      return next;
+    });
   }
 
   async function onRemove(codprod: number) {
@@ -247,7 +263,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         nunotaPrincipal !== principalEnviado ||
         aguarda !== aguardaEnviado;
       const precisaGravar =
-        nunota == null || revisaoEnviada !== cart.revisao || headerMudou;
+        nunota == null ||
+        revisaoEnviada !== cart.revisao ||
+        headerMudou ||
+        unidadePendente;
 
       if (precisaGravar) {
         let revisao = cart.revisao;
@@ -276,6 +295,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
               quantidade: i.quantidade,
+              // Carrinho antigo (sem `unidades`) vai sem: a API usa a padrão.
+              codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
             })),
           },
         });
@@ -404,6 +425,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
               itens={cart.itens}
               filial={filial}
               onQty={(codprod, qty) => void onQty(codprod, qty)}
+              onUnidade={onUnidade}
               onRemove={(codprod) => void onRemove(codprod)}
             />
           ) : null}
