@@ -154,6 +154,19 @@ export type PedidoItem = {
   vlrunit: number | null;
   vlrtot: number | null;
   codvol: string | null;
+  /** Unidades padrão em 1 CODVOL do item; QTDNEG e VLRUNIT estão na padrão. */
+  fator: number;
+};
+
+/** Unidade de venda de um produto; veja findUnidadesVenda. */
+export type UnidadeVendaRow = {
+  codprod: number;
+  codvol: string | null;
+  descrvol: string | null;
+  /** Unidades padrão em 1 desta. */
+  fator: number;
+  /** Ajuste de preço da embalagem (TGFVOA.MULTIPVLR); 1 na padrão. */
+  multipvlr: number;
 };
 
 export type ProdutoEstoque = {
@@ -1797,12 +1810,74 @@ export class SankhyaRepository {
   async findItemNota(
     nunota: number,
     sequencia: number,
-  ): Promise<{ codprod: number; vlrunit: number | null } | null> {
+  ): Promise<{
+    codprod: number;
+    vlrunit: number | null;
+    codvol: string | null;
+    fator: number;
+  } | null> {
     return this.sankhya.queryFirst(
-      `select CODPROD as codprod, VLRUNIT as vlrunit
-         from TGFITE
-        where NUNOTA = ${sqlInt(nunota)}
-          and SEQUENCIA = ${sqlInt(sequencia)}`,
+      `select i.CODPROD as codprod, i.VLRUNIT as vlrunit, i.CODVOL as codvol,
+              case when i.CODVOL = pr.CODVOL then 1
+                   else nvl((select max(v.QUANTIDADE) from TGFVOA v
+                              where v.CODPROD = i.CODPROD and v.CODVOL = i.CODVOL
+                                and v.CONTROLE = ' '
+                                and nvl(v.DIVIDEMULTIPLICA, 'M') = 'M'), 1) end as fator
+         from TGFITE i
+         left join TGFPRO pr on pr.CODPROD = i.CODPROD
+        where i.NUNOTA = ${sqlInt(nunota)}
+          and i.SEQUENCIA = ${sqlInt(sequencia)}`,
+    );
+  }
+
+  /**
+   * Unidades em que os produtos podem ser vendidos: a padrão (TGFPRO.CODVOL,
+   * fator 1) e as alternativas da TGFVOA que dá para vender sem dízima —
+   * ativas, genéricas (CONTROLE ' '), que multiplicam e com fator inteiro
+   * maior que 1. Fator 1 é só outro nome da padrão e fica de fora.
+   *
+   * `QUANTIDADE > 1` vem antes do `trunc` de propósito: sem ele a consulta na
+   * tabela inteira estoura ORA-01428 em alguma linha com fator zero.
+   *
+   * Por lista (`codprods`, até 1.000) ou por faixa de CODPROD (carga do app).
+   * A faixa traz **só as alternativas**: com a padrão de todo produto da faixa
+   * (inativos inclusive) passaria das 5.000 linhas que o executeQuery devolve.
+   */
+  async findUnidadesVenda(
+    filtro: { codprods: number[] } | { de: number; ate: number },
+  ): Promise<UnidadeVendaRow[]> {
+    if ('codprods' in filtro && !filtro.codprods.length) return [];
+
+    const onde =
+      'codprods' in filtro
+        ? `in (${filtro.codprods.map(sqlInt).join(',')})`
+        : `between ${sqlInt(filtro.de)} and ${sqlInt(filtro.ate)}`;
+
+    const padrao =
+      'codprods' in filtro
+        ? `select p.CODPROD as codprod, p.CODVOL as codvol,
+                  vol.DESCRVOL as descrvol, 1 as fator, 1 as multipvlr
+             from TGFPRO p
+             left join TGFVOL vol on vol.CODVOL = p.CODVOL
+            where p.CODPROD ${onde}
+           union all`
+        : '';
+
+    return this.sankhya.query<UnidadeVendaRow>(
+      `${padrao}
+       select v.CODPROD as codprod, v.CODVOL as codvol, vol.DESCRVOL as descrvol,
+              v.QUANTIDADE as fator,
+              case when nvl(v.MULTIPVLR, 0) <= 0 then 1 else v.MULTIPVLR end as multipvlr
+         from TGFVOA v
+         join TGFPRO p on p.CODPROD = v.CODPROD
+         left join TGFVOL vol on vol.CODVOL = v.CODVOL
+        where v.CODPROD ${onde}
+          and v.ATIVO = 'S'
+          and v.CONTROLE = ' '
+          and nvl(v.DIVIDEMULTIPLICA, 'M') = 'M'
+          and v.QUANTIDADE > 1
+          and v.QUANTIDADE = trunc(v.QUANTIDADE)
+          and v.CODVOL <> p.CODVOL`,
     );
   }
 
@@ -1842,7 +1917,12 @@ export class SankhyaRepository {
       `select i.SEQUENCIA as sequencia, i.CODPROD as codprod,
               pr.DESCRPROD as descrprod, pr.REFERENCIA as referencia,
               i.QTDNEG as qtdneg, i.VLRUNIT as vlrunit, i.VLRTOT as vlrtot,
-              i.CODVOL as codvol
+              i.CODVOL as codvol,
+              case when i.CODVOL = pr.CODVOL then 1
+                   else nvl((select max(v.QUANTIDADE) from TGFVOA v
+                              where v.CODPROD = i.CODPROD and v.CODVOL = i.CODVOL
+                                and v.CONTROLE = ' '
+                                and nvl(v.DIVIDEMULTIPLICA, 'M') = 'M'), 1) end as fator
          from TGFITE i
          left join TGFPRO pr on pr.CODPROD = i.CODPROD
         where i.NUNOTA = ${sqlInt(nunota)}

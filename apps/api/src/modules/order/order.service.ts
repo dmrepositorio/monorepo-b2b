@@ -15,6 +15,7 @@ import { SankhyaService } from '../sankhya/sankhya.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
+import { unidadesPorProduto } from '../product/unidades';
 
 /**
  * TOP por quem montou o pedido.
@@ -288,7 +289,7 @@ export class OrderService {
 
     const itens: Record<string, { $: string }>[] = [];
 
-    for (const item of this.agrupar(dto.itens)) {
+    for (const item of await this.agrupar(dto.itens)) {
       const dados = await this.repo.findDadosItem(item.codprod, dto.codemp);
 
       itens.push(
@@ -297,7 +298,8 @@ export class OrderService {
           CODPROD: item.codprod,
           QTDNEG: item.quantidade,
           CODLOCALORIG: item.codlocal ?? dados?.codlocal ?? undefined,
-          CODVOL: dados?.codvol?.trim(),
+          // Quantidade na unidade escolhida; o ERP converte para a padrão.
+          CODVOL: item.codvol ?? dados?.codvol?.trim(),
           // 'False' deixa o desconto promocional vigente valer. Só faria
           // sentido 'True' se estivéssemos mandando preço — e não estamos.
           IGNOREDESCPROMOQTD: 'False',
@@ -480,22 +482,61 @@ export class OrderService {
   }
 
   /**
-   * Soma as quantidades do mesmo produto.
+   * Confere a unidade de cada item e soma as quantidades do mesmo produto.
    *
    * O gatilho TRG_COMPOUND_PRODREP_TGFITE recusa o pedido inteiro com "produto
    * repetido". Num rascunho editado ao longo de dias, o vendedor adicionar a
    * mesma peça duas vezes é questão de tempo — e ele só descobriria no envio.
+   * O mesmo produto em unidades diferentes (2 CX + 3 PC) vira uma linha só, na
+   * unidade padrão (23 PC).
+   *
+   * A unidade precisa ser a padrão ou uma alternativa vendável: o ERP aceitaria
+   * qualquer volume cadastrado, até inativo, e converteria pelo fator dele.
    */
-  private agrupar(itens: CreateOrderItemDto[]) {
-    const porProduto = new Map<number, CreateOrderItemDto>();
+  private async agrupar(itens: CreateOrderItemDto[]) {
+    const unidades = unidadesPorProduto(
+      await this.repo.findUnidadesVenda({
+        codprods: [...new Set(itens.map((i) => i.codprod))],
+      }),
+      // O múltiplo quem confere é o ERP, com a mensagem dele.
+      () => null,
+    );
+
+    const porProduto = new Map<
+      number,
+      CreateOrderItemDto & { codvol: string; fator: number }
+    >();
 
     for (const item of itens) {
+      const lista = unidades.get(item.codprod) ?? [];
+      const padrao = lista.find((u) => u.padrao);
+      const pedida = item.codvol?.trim().toUpperCase();
+      const unidade = pedida ? lista.find((u) => u.codvol === pedida) : padrao;
+
+      if (!padrao) {
+        throw new BadRequestException(`Produto ${item.codprod} não encontrado.`);
+      }
+      if (!unidade) {
+        throw new BadRequestException(
+          `Unidade ${pedida} não é vendida para o produto ${item.codprod}.`,
+        );
+      }
+
       const atual = porProduto.get(item.codprod);
 
-      if (atual) {
+      if (!atual) {
+        porProduto.set(item.codprod, {
+          ...item,
+          codvol: unidade.codvol,
+          fator: unidade.fator,
+        });
+      } else if (atual.codvol === unidade.codvol) {
         atual.quantidade += item.quantidade;
       } else {
-        porProduto.set(item.codprod, { ...item });
+        atual.quantidade =
+          atual.quantidade * atual.fator + item.quantidade * unidade.fator;
+        atual.codvol = padrao.codvol;
+        atual.fator = 1;
       }
     }
 
@@ -539,7 +580,10 @@ export class OrderService {
       );
     }
 
-    const preco = Number(item.vlrunit ?? 0);
+    // QTDNEG e VLRUNIT vão na unidade do item, como no incluirNota: o ERP
+    // converte para a padrão. O VLRUNIT gravado já está na padrão.
+    const fator = Number(item.fator) || 1;
+    const preco = Number(item.vlrunit ?? 0) * fator;
 
     if (!preco) {
       throw new BadRequestException(
@@ -557,6 +601,7 @@ export class OrderService {
             NUNOTA: nunota,
             SEQUENCIA: dto.sequencia,
             CODPROD: Number(item.codprod),
+            CODVOL: item.codvol?.trim(),
             QTDNEG: dto.quantidade,
             VLRUNIT: preco,
             VLRTOT: Math.round(preco * dto.quantidade * 100) / 100,
@@ -898,13 +943,18 @@ export class OrderService {
   }
 
   private formatItem(item: PedidoItem) {
+    const fator = Number(item.fator) || 1;
+
     return {
       sequencia: Number(item.sequencia),
       codprod: Number(item.codprod),
       descrprod: item.descrprod,
       referencia: item.referencia?.trim() ?? null,
-      quantidade: Number(item.qtdneg ?? 0),
-      valor_unitario: Number(item.vlrunit ?? 0),
+      // O ERP grava quantidade e preço na unidade padrão; aqui voltam para a
+      // unidade em que o item foi vendido (2 CX, não 20 PC).
+      quantidade: Number(item.qtdneg ?? 0) / fator,
+      valor_unitario:
+        Math.round(Number(item.vlrunit ?? 0) * fator * 100) / 100,
       valor_total: Number(item.vlrtot ?? 0),
       unidade: item.codvol?.trim() ?? null,
     };

@@ -45,6 +45,16 @@ export class CreateOrderItemDto {
   @IsInt({ message: 'Local de estoque inválido' })
   @Min(0, { message: 'Local de estoque inválido' })
   codlocal?: number;
+
+  /**
+   * Unidade em que `quantidade` está (CX, PT...). Vazia = unidade padrão do
+   * produto. Só vale a padrão ou uma alternativa ativa da TGFVOA; o ERP
+   * converte e grava na padrão.
+   */
+  @IsOptional()
+  @IsString({ message: 'Unidade inválida' })
+  @MaxLength(6, { message: 'Unidade inválida' })
+  codvol?: string;
 }
 
 export class CreateOrderDto {
