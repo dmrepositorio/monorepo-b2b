@@ -156,6 +156,22 @@ export type PedidoItem = {
   codvol: string | null;
   /** Unidades padrão em 1 CODVOL do item; QTDNEG e VLRUNIT estão na padrão. */
   fator: number;
+  /** Preço que o ERP deu ao item (tabela do cliente + juro da negociação). */
+  precobase: number | null;
+  percdesc: number | null;
+  vlrdesc: number | null;
+};
+
+/** Negociação vigente; veja findNegociacoesAtivas. */
+export type NegociacaoRow = {
+  codtipvenda: number;
+  descricao: string;
+  taxajuro: number | null;
+  /** E = desconto; U = juro. */
+  tiptaxa: string | null;
+  /** I = juro somado ao preço do item; O = destacado na nota. */
+  tipjuro: string | null;
+  vlrmaxvenda: number | null;
 };
 
 /** Unidade de venda de um produto; veja findUnidadesVenda. */
@@ -1812,12 +1828,16 @@ export class SankhyaRepository {
     sequencia: number,
   ): Promise<{
     codprod: number;
+    qtdneg: number | null;
     vlrunit: number | null;
+    precobase: number | null;
+    percdesc: number | null;
     codvol: string | null;
     fator: number;
   } | null> {
     return this.sankhya.queryFirst(
-      `select i.CODPROD as codprod, i.VLRUNIT as vlrunit, i.CODVOL as codvol,
+      `select i.CODPROD as codprod, i.QTDNEG as qtdneg, i.VLRUNIT as vlrunit,
+              i.PRECOBASE as precobase, i.PERCDESC as percdesc, i.CODVOL as codvol,
               case when i.CODVOL = pr.CODVOL then 1
                    else nvl((select max(v.QUANTIDADE) from TGFVOA v
                               where v.CODPROD = i.CODPROD and v.CODVOL = i.CODVOL
@@ -1917,7 +1937,8 @@ export class SankhyaRepository {
       `select i.SEQUENCIA as sequencia, i.CODPROD as codprod,
               pr.DESCRPROD as descrprod, pr.REFERENCIA as referencia,
               i.QTDNEG as qtdneg, i.VLRUNIT as vlrunit, i.VLRTOT as vlrtot,
-              i.CODVOL as codvol,
+              i.CODVOL as codvol, i.PRECOBASE as precobase,
+              i.PERCDESC as percdesc, i.VLRDESC as vlrdesc,
               case when i.CODVOL = pr.CODVOL then 1
                    else nvl((select max(v.QUANTIDADE) from TGFVOA v
                               where v.CODPROD = i.CODPROD and v.CODVOL = i.CODVOL
@@ -2109,15 +2130,49 @@ export class SankhyaRepository {
    * código. Filtrar só `ATIVO = 'S'` em todas as versões traria negociação
    * que foi desativada depois e repetiria as que mudaram de descrição.
    */
-  async findNegociacoesAtivas(): Promise<{ codtipvenda: number; descricao: string }[]> {
+  async findNegociacoesAtivas(): Promise<NegociacaoRow[]> {
     return this.sankhya.query(
-      `select t.CODTIPVENDA as codtipvenda, t.DESCRTIPVENDA as descricao
+      `select t.CODTIPVENDA as codtipvenda, t.DESCRTIPVENDA as descricao,
+              t.TAXAJURO as taxajuro, t.TIPTAXA as tiptaxa, t.TIPJURO as tipjuro,
+              t.AD_VLRMAXVENDA as vlrmaxvenda
          from TGFTPV t
         where t.ATIVO = 'S'
           and t.DHALTER = (select max(x.DHALTER) from TGFTPV x
                             where x.CODTIPVENDA = t.CODTIPVENDA)
         order by t.DESCRTIPVENDA`,
     );
+  }
+
+  /**
+   * Negociação do pedido na versão gravada nele (CAB.DHTIPVENDA). A TGFTPV é
+   * histórica — o mesmo CODTIPVENDA tem uma linha por alteração —, e o limite
+   * que vale é o da versão com que o pedido foi feito, como o ERP lê.
+   */
+  async findNegociacaoDoPedido(nunota: number): Promise<{
+    taxajuro: number | null;
+    vlrmaxvenda: number | null;
+    vlrnota: number | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select t.TAXAJURO as taxajuro, t.AD_VLRMAXVENDA as vlrmaxvenda,
+              c.VLRNOTA as vlrnota
+         from TGFCAB c
+         join TGFTPV t on t.CODTIPVENDA = c.CODTIPVENDA
+                      and t.DHALTER = c.DHTIPVENDA
+        where c.NUNOTA = ${sqlInt(nunota)}`,
+    );
+  }
+
+  /**
+   * Tolerância sobre o desconto da negociação antes de o ERP pedir liberação
+   * (evento 25). Mesmo parâmetro que o TRG_INC_UPD_TGFITE_SOCIAL lê.
+   */
+  async findToleranciaDesconto(): Promise<number> {
+    const linha = await this.sankhya.queryFirst<{ numdec: number | null }>(
+      `select max(NUMDEC) as numdec from TSIPAR
+        where CHAVE = 'TOLCHAMEVENTO25' and CODUSU = 0`,
+    );
+    return Number(linha?.numdec ?? 0);
   }
 
   /**

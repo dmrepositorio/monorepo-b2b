@@ -286,9 +286,12 @@ export class OrderService {
       );
     }
 
+    const agrupados = await this.agrupar(dto.itens);
+    await this.conferirAjustes(dto, agrupados);
+
     const itens: Record<string, { $: string }>[] = [];
 
-    for (const item of await this.agrupar(dto.itens)) {
+    for (const item of agrupados) {
       const dados = await this.repo.findDadosItem(item.codprod, dto.codemp);
 
       itens.push(
@@ -340,6 +343,22 @@ export class OrderService {
 
     if (!nunota) {
       throw new BadRequestException('O ERP não devolveu o número do pedido.');
+    }
+
+    // Preço combinado pelo vendedor: só depois do ERP precificar (ver
+    // ajustarPrecos). Recusado aqui, o pedido recém-criado não pode ficar.
+    let avisosPreco: string[];
+    try {
+      avisosPreco = await this.ajustarPrecos(nunota, agrupados);
+    } catch (erro) {
+      await this.sankhya
+        .invoke('DatasetSP.removeRecord', {
+          entityName: 'CabecalhoNota',
+          standAlone: false,
+          pks: [{ NUNOTA: String(nunota) }],
+        })
+        .catch(() => undefined);
+      throw erro;
     }
 
     // Marca de rascunho e transportadora num saveRecord; o frete vem depois,
@@ -405,7 +424,7 @@ export class OrderService {
       // O ERP grava o pedido e AVISA que ele ficou retido — não é erro, e por
       // isso passa despercebido. Sem devolver isso, o vendedor sai da tela
       // achando que vendeu, quando o pedido depende de liberação de crédito.
-      avisos: this.avisos(cabecalho),
+      avisos: [...this.avisos(cabecalho), ...avisosPreco],
       bloqueado: !!cabecalho?.liberacoes,
     };
   }
@@ -523,6 +542,19 @@ export class OrderService {
 
       const atual = porProduto.get(item.codprod);
 
+      // Preço ajustado é por unidade: somar linhas com preços diferentes, ou
+      // em unidades diferentes, deixaria o ajuste sem sentido.
+      const comPreco = item.preco_ajustado != null || atual?.preco_ajustado != null;
+      if (
+        atual &&
+        comPreco &&
+        (atual.preco_ajustado !== item.preco_ajustado || atual.codvol !== unidade.codvol)
+      ) {
+        throw new BadRequestException(
+          `O produto ${item.codprod} aparece mais de uma vez com preço ajustado. Deixe uma linha só.`,
+        );
+      }
+
       if (!atual) {
         porProduto.set(item.codprod, {
           ...item,
@@ -590,6 +622,43 @@ export class OrderService {
       );
     }
 
+    // Desconto do item (ajuste do vendedor ou promoção) acompanha a
+    // quantidade: mandar 0 aqui apagaria o desconto.
+    const percdesc = Number(item.percdesc ?? 0);
+    const gravar = (quantidade: number) =>
+      this.gravarItem(nunota, dto.sequencia, item, quantidade, preco, percdesc);
+
+    await gravar(dto.quantidade);
+
+    // Item com preço aumentado: mais quantidade pode passar do teto da
+    // negociação. Passou, volta a quantidade de antes.
+    if (Number(item.vlrunit ?? 0) > Number(item.precobase ?? 0) + 0.00005) {
+      try {
+        await this.conferirValorMaximo(nunota);
+      } catch (erro) {
+        await gravar(Number(item.qtdneg ?? 0) / fator).catch(() => undefined);
+        throw erro;
+      }
+    }
+
+    return this.findByNunota(nunota);
+  }
+
+  /**
+   * Regrava um item: quantidade e VLRUNIT na unidade dele (o ERP converte
+   * para a padrão), desconto em percentual com o valor junto — só o
+   * percentual, o ERP grava e não abate do total.
+   */
+  private async gravarItem(
+    nunota: number,
+    sequencia: number,
+    item: { codprod: number; codvol: string | null },
+    quantidade: number,
+    vlrunit: number,
+    percdesc: number,
+  ) {
+    const bruto = vlrunit * quantidade;
+
     await this.sankhya.invokeCom('CACSP.incluirAlterarItemNota', {
       nota: {
         // Cru, não `{ $: valor }`: embrulhado, o ERP responde
@@ -598,20 +667,140 @@ export class OrderService {
         itens: {
           item: this.campos({
             NUNOTA: nunota,
-            SEQUENCIA: dto.sequencia,
+            SEQUENCIA: sequencia,
             CODPROD: Number(item.codprod),
             CODVOL: item.codvol?.trim(),
-            QTDNEG: dto.quantidade,
-            VLRUNIT: preco,
-            VLRTOT: Math.round(preco * dto.quantidade * 100) / 100,
-            VLRDESC: 0,
-            PERCDESC: 0,
+            QTDNEG: quantidade,
+            VLRUNIT: vlrunit,
+            VLRTOT: Math.round(bruto * 100) / 100,
+            VLRDESC: Math.round((bruto * percdesc) / 100 * 100) / 100,
+            PERCDESC: percdesc,
           }),
         },
       },
     });
+  }
 
-    return this.findByNunota(nunota);
+  /**
+   * Antes de gravar: preço ajustado é coisa do vendedor e não vale para
+   * produto em promoção.
+   */
+  private async conferirAjustes(
+    dto: CreateOrderDto,
+    itens: { codprod: number; preco_ajustado?: number }[],
+  ) {
+    const ajustados = itens.filter((i) => i.preco_ajustado != null);
+    if (ajustados.length === 0) return;
+
+    if ((dto.origem ?? 'vendedor') !== 'vendedor') {
+      throw new BadRequestException('Só o vendedor pode ajustar o preço.');
+    }
+
+    const codtab = await this.repo.findCodtabDoCliente(dto.codparc);
+    const precos = await this.repo.findPrecosPromocao({
+      codprods: ajustados.map((i) => i.codprod),
+      codemp: dto.codemp,
+      codtab,
+      codparc: dto.codparc,
+    });
+
+    // Mesmo critério do catálogo (ProductService.precos).
+    const emPromocao = precos.find((p) => {
+      const tabela = Number(p.preco ?? 0);
+      const promo = Number(p.preco_promo ?? 0);
+      return tabela > 0 && promo > 0 && promo < tabela;
+    });
+    if (emPromocao) {
+      throw new BadRequestException(
+        `O produto ${emPromocao.codprod} está em promoção: o preço não pode ser alterado.`,
+      );
+    }
+  }
+
+  /**
+   * Aplica o preço combinado pelo vendedor, item a item, depois que o ERP
+   * precificou.
+   *
+   * Não dá para mandar o preço já no incluirNota: o preço base muda por
+   * cliente e negociação (tabela + juro), e VLRUNIT abaixo do PRECOBASE o
+   * gatilho do item recusa na hora ("O desconto não pode exceder ao valor
+   * mínimo"). Por isso:
+   *  - acima do preço do ERP: VLRUNIT maior — o gatilho grava a diferença em
+   *    AD_VLRUNITDIG, que é o excedente da comissão;
+   *  - abaixo: VLRUNIT no preço do ERP e desconto percentual no item. Passando
+   *    da taxa da negociação + tolerância, a confirmação abre a liberação do
+   *    evento 25 e a equipe interna avalia — aqui só avisa.
+   *
+   * Medido em homologação (16899, produto 414, negociação 343): 6,00 sobre
+   * 5,2363 gravou excedente 0,7637; 2% confirmou direto; 10% abriu o evento 25.
+   */
+  private async ajustarPrecos(
+    nunota: number,
+    itens: { codprod: number; preco_ajustado?: number }[],
+  ): Promise<string[]> {
+    const ajustados = itens.filter((i) => i.preco_ajustado != null);
+    if (ajustados.length === 0) return [];
+
+    const gravados = await this.repo.findItensByNunota(nunota);
+    const avisos: string[] = [];
+    let aumentou = false;
+    let limite: number | null = null;
+
+    for (const ajuste of ajustados) {
+      const item = gravados.find((g) => Number(g.codprod) === ajuste.codprod);
+      if (!item) continue;
+
+      const fator = Number(item.fator) || 1;
+      const base = Number(item.vlrunit ?? 0) * fator;
+      const quantidade = Number(item.qtdneg ?? 0) / fator;
+      const preco = ajuste.preco_ajustado!;
+
+      if (!base || Math.abs(preco - base) < 0.005) continue;
+
+      if (preco > base) {
+        await this.gravarItem(nunota, item.sequencia, item, quantidade, preco, 0);
+        aumentou = true;
+        continue;
+      }
+
+      const percdesc = Math.round((1 - preco / base) * 100 * 10000) / 10000;
+      await this.gravarItem(nunota, item.sequencia, item, quantidade, base, percdesc);
+
+      if (limite === null) {
+        const [negociacao, tolerancia] = await Promise.all([
+          this.repo.findNegociacaoDoPedido(nunota),
+          this.repo.findToleranciaDesconto(),
+        ]);
+        limite = Number(negociacao?.taxajuro ?? 0) + tolerancia;
+      }
+      if (Math.trunc(percdesc * 100) / 100 > limite) {
+        avisos.push(
+          `Desconto de ${formatarPercentual(percdesc)} no produto ${item.codprod} passa do ` +
+            `limite da negociação (${formatarPercentual(limite)}): o ERP pede liberação na confirmação.`,
+        );
+      }
+    }
+
+    if (aumentou) await this.conferirValorMaximo(nunota);
+
+    return avisos;
+  }
+
+  /**
+   * Teto do aumento de preço: o total do pedido não passa do valor máximo da
+   * negociação (TGFTPV.AD_VLRMAXVENDA, na versão gravada no pedido).
+   */
+  private async conferirValorMaximo(nunota: number) {
+    const negociacao = await this.repo.findNegociacaoDoPedido(nunota);
+    const maximo = Number(negociacao?.vlrmaxvenda ?? 0);
+    const total = Number(negociacao?.vlrnota ?? 0);
+
+    if (maximo > 0 && total > maximo) {
+      throw new BadRequestException(
+        `Com o preço ajustado o pedido fica em ${formatarReais(total)}, acima do ` +
+          `máximo da negociação (${formatarReais(maximo)}).`,
+      );
+    }
   }
 
   /** Remove um item do rascunho. `CACSP.excluirItemNota` (`/ExcAltItemPedido`). */
@@ -943,6 +1132,8 @@ export class OrderService {
 
   private formatItem(item: PedidoItem) {
     const fator = Number(item.fator) || 1;
+    const quantidade = Number(item.qtdneg ?? 0) / fator;
+    const liquido = Number(item.vlrtot ?? 0) - Number(item.vlrdesc ?? 0);
 
     return {
       sequencia: Number(item.sequencia),
@@ -951,11 +1142,25 @@ export class OrderService {
       referencia: item.referencia?.trim() ?? null,
       // O ERP grava quantidade e preço na unidade padrão; aqui voltam para a
       // unidade em que o item foi vendido (2 CX, não 20 PC).
-      quantidade: Number(item.qtdneg ?? 0) / fator,
-      valor_unitario:
-        Math.round(Number(item.vlrunit ?? 0) * fator * 100) / 100,
-      valor_total: Number(item.vlrtot ?? 0),
+      quantidade,
+      // Líquido: preço combinado pelo vendedor ou com a promoção já abatida.
+      valor_unitario: quantidade
+        ? Math.round((liquido / quantidade) * 100) / 100
+        : 0,
+      valor_total: Math.round(liquido * 100) / 100,
+      /** Preço do ERP para o item (tabela do cliente + juro da negociação). */
+      preco_base:
+        Math.round(Number(item.precobase ?? item.vlrunit ?? 0) * fator * 100) / 100,
+      desconto_percentual: Math.round(Number(item.percdesc ?? 0) * 100) / 100,
       unidade: item.codvol?.trim() ?? null,
     };
   }
+}
+
+function formatarPercentual(valor: number) {
+  return `${(Math.trunc(valor * 100) / 100).toLocaleString('pt-BR')}%`;
+}
+
+function formatarReais(valor: number) {
+  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }

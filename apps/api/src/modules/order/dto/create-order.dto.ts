@@ -55,6 +55,18 @@ export class CreateOrderItemDto {
   @IsString({ message: 'Unidade inválida' })
   @MaxLength(6, { message: 'Unidade inválida' })
   codvol?: string;
+
+  /**
+   * Preço unitário combinado pelo vendedor, na unidade do item. Vazio = o
+   * preço do ERP. Acima do preço do ERP vira excedente (comissão); abaixo,
+   * desconto no item — passando do limite da negociação, o ERP pede
+   * liberação. Produto em promoção não aceita.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 }, { message: 'Preço inválido' })
+  @Min(0.01, { message: 'Preço inválido' })
+  preco_ajustado?: number;
 }
 
 export class CreateOrderDto {
