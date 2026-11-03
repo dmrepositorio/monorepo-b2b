@@ -16,6 +16,8 @@ import type {
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
+import { acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
+import { formatBRL } from '@/lib/api/money';
 import { cn } from '@/lib/cn';
 import { ehVendedor } from '@/features/auth/vendedor';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
@@ -51,8 +53,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     null,
   );
   const [seqPorProd, setSeqPorProd] = useState<Record<number, number>>({});
-  // Unidade trocada depois do rascunho: só o POST refaz (PATCH não troca).
-  const [unidadePendente, setUnidadePendente] = useState(false);
+  // Unidade ou preço trocado depois do rascunho: só o POST refaz (PATCH não
+  // troca nenhum dos dois).
+  const [itemPendente, setItemPendente] = useState(false);
   const [confirmado, setConfirmado] = useState<Pedido | null>(null);
   const [pix, setPix] = useState<CobrancaPix | null>(null);
 
@@ -108,7 +111,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     setContatoEnviado(contato);
     setPrincipalEnviado(nunotaPrincipal);
     setAguardaEnviado(aguardaComplemento);
-    setUnidadePendente(false);
+    setItemPendente(false);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
     setSeqPorProd(map);
@@ -135,12 +138,19 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   // refaz o rascunho mesmo que outro PATCH tenha dado certo depois.
   function onUnidade(codprod: number, codvol: string) {
     cart.setUnidade(codprod, codvol);
-    if (nunota) setUnidadePendente(true);
+    if (nunota) setItemPendente(true);
     setSeqPorProd((prev) => {
       const next = { ...prev };
       delete next[codprod];
       return next;
     });
+  }
+
+  // Preço ajustado só vai no POST: marca para refazer o rascunho, mesmo que
+  // um PATCH de quantidade acerte a revisão depois.
+  function onPreco(codprod: number, preco: number | null) {
+    cart.setPreco(codprod, preco);
+    if (nunota) setItemPendente(true);
   }
 
   async function onRemove(codprod: number) {
@@ -266,7 +276,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         nunota == null ||
         revisaoEnviada !== cart.revisao ||
         headerMudou ||
-        unidadePendente;
+        itemPendente;
 
       if (precisaGravar) {
         let revisao = cart.revisao;
@@ -297,6 +307,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
               quantidade: i.quantidade,
               // Carrinho antigo (sem `unidades`) vai sem: a API usa a padrão.
               codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+              // Na unidade da linha; só o vendedor ajusta, e não em promoção.
+              preco_ajustado:
+                vendedor && ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
             })),
           },
         });
@@ -319,9 +332,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         `/orders/${pedido.nunota}/confirmar`,
         { method: 'POST' },
       );
+      // Os avisos do POST (desconto que vai para liberação) não podem sumir
+      // quando o confirmar também traz os dele.
       const final: Pedido = {
         ...enviado,
-        avisos: enviado.avisos ?? pedido.avisos,
+        avisos: [...(pedido.avisos ?? []), ...(enviado.avisos ?? [])],
         duplicado: pedido.duplicado,
         bloqueado: enviado.bloqueado ?? pedido.bloqueado,
       };
@@ -355,6 +370,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   const labelAvancar =
     etapa === 'pagamento' ? 'Enviar pedido' : 'Avançar';
+
+  const negociacao = negociacoes.find((n) => n.codtipvenda === codtipvenda) ?? null;
+  const estouro = vendedor ? acimaDoMaximo(cart.itens, negociacao) : null;
 
   const bloquearEnvio =
     !codparc || (etapa === 'pagamento' && !codtipvenda);
@@ -418,6 +436,14 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         </ul>
       ) : null}
 
+      {estouro != null && negociacao?.valor_maximo ? (
+        <p className="mb-4 rounded-control border border-warn-line bg-warn-bg px-4 py-3 text-[13.5px] font-semibold text-warn">
+          Com o preço ajustado o pedido fica em cerca de {formatBRL(estouro)}, acima
+          do máximo da negociação ({formatBRL(negociacao.valor_maximo)}). O ERP
+          recusa: baixe o preço ou troque a negociação.
+        </p>
+      ) : null}
+
       <div className="grid items-start gap-6 loja:grid-cols-[1fr_360px]">
         <div>
           {etapa === 'itens' ? (
@@ -427,6 +453,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
               onQty={(codprod, qty) => void onQty(codprod, qty)}
               onUnidade={onUnidade}
               onRemove={(codprod) => void onRemove(codprod)}
+              negociacao={negociacao}
+              onPreco={vendedor ? onPreco : undefined}
             />
           ) : null}
           {/* Fica montado fora da etapa (só escondido): carrega o endereço do

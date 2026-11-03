@@ -17,6 +17,7 @@ import type {
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
+import { CampoPrecoAjustado, acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 import { SeletorUnidade } from '@/components/product/SeletorUnidade';
 import { quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
@@ -123,6 +124,7 @@ export function PedidoPdv({
   const frete = entrega?.cif_fob === 'F' ? entrega.vlrfrete : 0;
   const total = subtotal + frete;
   const invalidos = cart.itens.filter((i) => !quantidadeValida(i.quantidade, i.agrupamento_minimo));
+  const estouro = acimaDoMaximo(cart.itens, pagamento);
 
   const finalizar = useCallback(async () => {
     setErro(null);
@@ -174,6 +176,8 @@ export function PedidoPdv({
             codprod: i.codprod,
             quantidade: i.quantidade,
             codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+            // Na unidade da linha; produto em promoção não aceita.
+            preco_ajustado: ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
           })),
         },
       });
@@ -186,7 +190,8 @@ export function PedidoPdv({
       onEnviado({
         pedido: {
           ...enviado,
-          avisos: enviado.avisos ?? pedido.avisos,
+          // Os do POST (desconto que vai para liberação) somam aos do confirmar.
+          avisos: [...(pedido.avisos ?? []), ...(enviado.avisos ?? [])],
           bloqueado: enviado.bloqueado ?? pedido.bloqueado,
         },
         pix: enviado.pix ?? null,
@@ -294,9 +299,17 @@ export function PedidoPdv({
                     <s className="mr-1">{formatBRL(i.preco_original)}</s>
                   ) : null}
                   {formatBRL(i.preco ?? 0)} ×{' '}
-                  <strong className="text-[13.5px] text-ink">{formatBRL((i.preco ?? 0) * i.quantidade)}</strong>
+                  <strong className="text-[13.5px] text-ink">
+                    {formatBRL(((ajustavel(i) ? i.preco_ajustado : null) ?? i.preco ?? 0) * i.quantidade)}
+                  </strong>
                 </span>
               </div>
+              <CampoPrecoAjustado
+                item={i}
+                negociacao={pagamento}
+                onChange={(preco) => cart.setPreco(i.codprod, preco)}
+                className="mt-1.5 max-w-[260px]"
+              />
             </li>
           ))
         )}
@@ -419,6 +432,13 @@ export function PedidoPdv({
           <span>Total</span>
           <span>{formatBRL(total)}</span>
         </div>
+        {estouro != null && pagamento?.valor_maximo ? (
+          <p className="mt-2 rounded-control border border-warn-line bg-warn-bg px-3 py-2 text-[12.5px] font-semibold text-warn">
+            Com o preço ajustado o pedido fica em cerca de {formatBRL(estouro)}, acima do máximo da
+            negociação ({formatBRL(pagamento.valor_maximo)}). O ERP recusa: baixe o preço ou troque a
+            negociação.
+          </p>
+        ) : null}
         {erro ? (
           <p className="mt-2 rounded-control bg-danger-soft px-3 py-2 text-[12.5px] font-semibold text-danger">{erro}</p>
         ) : null}

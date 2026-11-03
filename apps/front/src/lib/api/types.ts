@@ -136,8 +136,13 @@ export type PedidoItem = {
   descrprod: string | null;
   referencia: string | null;
   quantidade: number;
+  /** Líquido: já com o preço ajustado pelo vendedor ou a promoção abatida. */
   valor_unitario: number;
+  /** Líquido, como `valor_unitario`. */
   valor_total: number;
+  /** Preço do ERP por unidade do item (tabela do cliente + juro da negociação). */
+  preco_base: number;
+  desconto_percentual: number;
   unidade: string | null;
 };
 
@@ -185,6 +190,15 @@ export type Negociacao = {
   do_vendedor: boolean;
   /** Exige cobrança Pix antes de confirmar (regra do ERP). */
   pix: boolean;
+  /**
+   * % que o ERP soma ao preço de tabela nesta negociação: o preço do catálogo
+   * é sem ele; o pedido sai com `preco × (1 + juro_no_preco/100)`.
+   */
+  juro_no_preco: number;
+  /** % de desconto por item que o ERP aceita sem liberação. */
+  desconto_maximo: number;
+  /** Teto (R$) do total do pedido quando o vendedor aumenta preço. */
+  valor_maximo: number | null;
 };
 
 /** Opção de entrega da cidade do cliente, com o frete calculado pelo ERP. */

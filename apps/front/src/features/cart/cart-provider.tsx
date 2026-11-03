@@ -31,6 +31,11 @@ export type CartItem = {
   quantidade: number;
   /** Unidades do produto, para trocar na linha. Ausente em carrinho antigo (= padrão). */
   unidades?: UnidadeVenda[];
+  /**
+   * Preço unitário combinado pelo vendedor, na unidade da linha. Vazio = o
+   * preço do ERP. Trocar a unidade limpa.
+   */
+  preco_ajustado?: number | null;
 };
 
 export type CartSnapshot = {
@@ -48,6 +53,8 @@ export type CartContextValue = CartSnapshot & {
   setItem: (produto: Produto, quantidade: number) => void;
   /** Troca a unidade da linha, convertendo a quantidade pelo fator. */
   setUnidade: (codprod: number, codvol: string) => void;
+  /** Preço combinado pelo vendedor; nulo volta ao preço do ERP. */
+  setPreco: (codprod: number, preco: number | null) => void;
   qtyOf: (codprod: number) => number;
   clear: () => void;
   subtotal: number;
@@ -241,10 +248,25 @@ export function CartProvider({ children }: { children: ReactNode }) {
             agrupamento_minimo: agrup,
             // 10 PC → 1 CX; o que não fecha arredonda para cima no passo.
             quantidade: normalizar((it.quantidade * fatorAtual) / nova.fator, agrup),
+            // O preço combinado era da unidade antiga.
+            preco_ajustado: null,
           };
         });
         return { ...prev, revisao: prev.revisao + 1, itens };
       });
+    },
+    [commit],
+  );
+
+  const setPreco = useCallback(
+    (codprod: number, preco: number | null) => {
+      commit((prev) => ({
+        ...prev,
+        revisao: prev.revisao + 1,
+        itens: prev.itens.map((it) =>
+          it.codprod === codprod ? { ...it, preco_ajustado: preco } : it,
+        ),
+      }));
     },
     [commit],
   );
@@ -258,7 +280,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const subtotal = useMemo(
     () =>
       state.itens.reduce(
-        (acc, it) => acc + (it.preco ?? 0) * it.quantidade,
+        (acc, it) => acc + (it.preco_ajustado ?? it.preco ?? 0) * it.quantidade,
         0,
       ),
     [state.itens],
@@ -279,12 +301,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setQty,
       setItem,
       setUnidade,
+      setPreco,
       qtyOf,
       clear,
       subtotal,
       count: state.itens.length,
     }),
-    [state, hydrated, add, remove, setQty, setItem, setUnidade, qtyOf, clear, subtotal],
+    [state, hydrated, add, remove, setQty, setItem, setUnidade, setPreco, qtyOf, clear, subtotal],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

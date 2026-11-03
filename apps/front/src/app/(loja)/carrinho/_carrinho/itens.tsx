@@ -4,6 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Trash } from '@phosphor-icons/react';
 import type { CartItem } from '@/features/cart/cart-provider';
+import { CampoPrecoAjustado, ajustavel } from '@/features/cart/preco-ajustado';
+import type { Negociacao } from '@/lib/api/types';
 import { ProductImage } from '@/components/product/ProductImage';
 import { SeletorUnidade } from '@/components/product/SeletorUnidade';
 import { QtyStepper } from '@/components/ui/QtyStepper';
@@ -16,12 +18,18 @@ export function EtapaItens({
   onQty,
   onUnidade,
   onRemove,
+  negociacao,
+  onPreco,
 }: {
   itens: CartItem[];
   filial: string | null;
   onQty: (codprod: number, quantidade: number) => void;
   onUnidade: (codprod: number, codvol: string) => void;
   onRemove: (codprod: number) => void;
+  /** Referência do preço ajustado; nula = ainda sem negociação. */
+  negociacao?: Negociacao | null;
+  /** Só o vendedor ajusta preço: sem isto, a coluna fica só leitura. */
+  onPreco?: (codprod: number, preco: number | null) => void;
 }) {
   const [busca, setBusca] = useState('');
   const filtrados = itens.filter((it) => {
@@ -121,6 +129,14 @@ export function EtapaItens({
                     suffix={`/${it.unidade?.trim() || 'un'}`}
                     className="text-[14px]"
                   />
+                  {onPreco ? (
+                    <CampoPrecoAjustado
+                      item={it}
+                      negociacao={negociacao ?? null}
+                      onChange={(preco) => onPreco(it.codprod, preco)}
+                      className="mt-1.5"
+                    />
+                  ) : null}
                 </div>
                 <div className="px-2 py-3">
                   <QtyStepper
@@ -141,7 +157,12 @@ export function EtapaItens({
                 </div>
                 <div className="px-2 py-3">
                   <Price
-                    value={it.preco == null ? null : it.preco * it.quantidade}
+                    value={
+                      it.preco == null
+                        ? null
+                        : ((onPreco && ajustavel(it) ? it.preco_ajustado : null) ?? it.preco) *
+                          it.quantidade
+                    }
                     className="text-[15px] font-extrabold text-success"
                   />
                 </div>
