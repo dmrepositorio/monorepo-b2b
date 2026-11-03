@@ -156,8 +156,8 @@ export class CreateOrderDto {
   codcontato_entrega?: number;
 
   /**
-   * Pedido principal: preenchido, este pedido vira complemento dele (TOP de
-   * complemento do portal, mesmo cliente, mesma entrega).
+   * Pedido principal: preenchido, este pedido vira complemento dele (TOP 1008,
+   * mesmo cliente, mesma entrega).
    */
   @IsOptional()
   @Type(() => Number)

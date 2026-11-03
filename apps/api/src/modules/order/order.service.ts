@@ -33,11 +33,10 @@ import { unidadesPorProduto } from '../product/unidades';
 const TOP = { vendedor: 1008, empresa: 1000 } as const;
 
 /**
- * Complemento lançado pelo portal. A especificação pede uma TOP própria,
- * ainda a criar no ERP pela Social; até lá, a 1003 (ORCAMENTO COMPLEMENTAR -
- * EXTERNO), a que já existe para complemento.
+ * Complemento lançado pelo portal: mesma TOP do vendedor (1008), definida
+ * pela Social. O que o separa de um pedido comum é o AD_NUPEDPRI/AD_PEDCOMP.
  */
-const TOP_COMPLEMENTO = 1003;
+const TOP_COMPLEMENTO = 1008;
 const CODNAT = 6010101;
 const CODCENCUS = 1302007;
 
