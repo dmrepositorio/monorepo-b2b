@@ -19,12 +19,18 @@ export type ProductRowProps = {
 
 export function ProductRow({ produto, className }: ProductRowProps) {
   const { logado } = useAdicionarAoCarrinho();
-  const { qtyOf } = useCart();
+  const { qtyOf, itens } = useCart();
   const [abertos, setAbertos] = useState(false);
   const qty = qtyOf(produto.codprod);
   const unidade = produto.unidade?.trim() || 'UN';
+  // No pedido em outra unidade (ex.: CX), o total usa o preço daquela linha.
+  const precoLinha = itens.find((it) => it.codprod === produto.codprod)?.preco;
   const total =
-    produto.preco == null ? null : produto.preco * (qty === 0 ? 1 : qty);
+    produto.preco == null
+      ? null
+      : qty === 0
+        ? produto.preco
+        : (precoLinha ?? produto.preco) * qty;
 
   return (
     <div className={cn('border-b border-line-soft hover:bg-warm-4', className)}>
@@ -60,6 +66,7 @@ export function ProductRow({ produto, className }: ProductRowProps) {
               <Price
                 value={produto.preco}
                 original={produto.preco_original}
+                suffix={`/${unidade}`}
                 className="text-[15px]"
               />
               <Price
@@ -75,7 +82,7 @@ export function ProductRow({ produto, className }: ProductRowProps) {
               }`}
             >
               {produto.disponivel > 0
-                ? `Estoque ${produto.disponivel}`
+                ? `Estoque ${produto.disponivel} ${unidade}`
                 : 'Sem estoque'}
             </p>
           ) : null}

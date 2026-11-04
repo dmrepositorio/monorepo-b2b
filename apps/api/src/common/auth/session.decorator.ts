@@ -22,12 +22,30 @@ export const RequireAnyPermission = (...permissoes: Permissao[]) =>
 /** Exige sessão válida, sem cobrar permissão específica. */
 export const Autenticado = () => SetMetadata(AUTENTICADO_KEY, true);
 
+export const IGNORA_SESSAO_KEY = 'ignoraSessao';
+
+/**
+ * Rota de login: não confere o token que vier junto.
+ *
+ * Nas demais, token vencido dá 401 mesmo em rota pública — é assim que o
+ * cliente descobre que a sessão caiu. No login isso trancaria para fora
+ * justamente quem está tentando entrar de novo.
+ */
+export const IgnoraSessao = () => SetMetadata(IGNORA_SESSAO_KEY, true);
+
 /** Quem está logado, já com as permissões carregadas do banco. */
 export type Sessao = {
   id: number;
+  /** Linha de `user_sessions` — o logout encerra por ela. */
+  sid: string;
   nome: string;
   email: string;
   perfil: Perfil;
+  /**
+   * Vendedor fixado no login (vínculo do vendedor, ou o de atendimento do
+   * cliente PJ). É o CODVEND do pedido — o do app não vale.
+   */
+  codvendSessao: number | null;
   /** CODVEND do vínculo de vendedor; nulo para empresa e admin sem vínculo. */
   codvend: number | null;
   /**

@@ -1,42 +1,20 @@
 import { Global, Module } from '@nestjs/common';
-import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { TokenService } from './token.service';
 import { SessionGuard } from './session.guard';
+import { AcessoService } from './acesso.service';
+import { SankhyaModule } from '../../modules/sankhya/sankhya.module';
 
 /**
- * Sessão por token.
+ * Sessão por token opaco e autorização por objeto.
  *
- * Global porque o guard entra como APP_GUARD e qualquer módulo que emita
- * token (login do app, login do painel) precisa do TokenService.
+ * Global porque o guard entra como APP_GUARD, qualquer módulo que emita
+ * token (login do app, login do painel) precisa do TokenService, e toda rota
+ * que recebe pedido/cliente/vendedor confere o dono no AcessoService.
  */
 @Global()
 @Module({
-  imports: [
-    JwtModule.registerAsync({
-      useFactory: () => {
-        const secret = process.env.JWT_SECRET?.trim();
-
-        // Derrubar o boot é de propósito. Sem segredo o `jsonwebtoken` assina
-        // com string vazia, e qualquer um forjaria um token de admin — falha
-        // que não aparece em teste nenhum, só no dia do vazamento.
-        if (!secret) {
-          throw new Error(
-            'JWT_SECRET não configurado no .env — sem ele o token de sessão ' +
-              'seria forjável.',
-          );
-        }
-
-        // O tipo de `expiresIn` é o literal do `ms` ('30d', '12h', ...), que
-        // uma string de variável de ambiente não satisfaz em tempo de
-        // compilação. Valor inválido o próprio jsonwebtoken recusa no boot.
-        const expiresIn = (process.env.JWT_EXPIRES_IN?.trim() ||
-          '30d') as JwtSignOptions['expiresIn'];
-
-        return { secret, signOptions: { expiresIn } };
-      },
-    }),
-  ],
-  providers: [TokenService, SessionGuard],
-  exports: [TokenService, SessionGuard],
+  imports: [SankhyaModule],
+  providers: [TokenService, SessionGuard, AcessoService],
+  exports: [TokenService, SessionGuard, AcessoService],
 })
 export class SessionModule {}

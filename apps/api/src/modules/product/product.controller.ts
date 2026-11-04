@@ -21,6 +21,7 @@ import {
 import { ProductService } from './product.service';
 import { RequirePermission, Sessao, UsuarioLogado } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 class SearchProductsDto {
   /** Código, referência, descrição ou marca. Ausente = vitrine completa. */
@@ -93,7 +94,10 @@ class PromocoesDto extends ProductDetailDto {
 @RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('products')
 export class ProductController {
-  constructor(private readonly productService: ProductService) {}
+  constructor(
+    private readonly productService: ProductService,
+    private readonly acesso: AcessoService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -108,7 +112,7 @@ export class ProductController {
       termo: query.search,
       codemp: query.codemp,
       // Conta de cliente vê só a própria tabela, mande o que mandar na URL.
-      codparc: usuario.codparc ?? query.codparc,
+      codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
       codgrupoprod: query.codgrupoprod,
       promocao: query.promocao,
       depoisDe: query.depois_de,
@@ -128,7 +132,7 @@ export class ProductController {
     return this.productService.promocoes({
       codprods: query.codprods.split(',').map(Number),
       codemp: query.codemp,
-      codparc: usuario.codparc ?? query.codparc,
+      codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
     });
   }
 
@@ -144,7 +148,7 @@ export class ProductController {
     return this.productService.findSimilares({
       codprod,
       codemp: query.codemp,
-      codparc: usuario.codparc ?? query.codparc,
+      codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
     });
   }
 
@@ -158,7 +162,7 @@ export class ProductController {
     return this.productService.findOne({
       codprod,
       codemp: query.codemp,
-      codparc: usuario.codparc ?? query.codparc,
+      codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
     });
   }
 }

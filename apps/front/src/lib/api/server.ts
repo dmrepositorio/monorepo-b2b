@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { cookies } from 'next/headers';
-import { parseSessionCookie, COOKIE_SESSAO } from './session-cookie';
+import { tokenDoCookie, COOKIE_SESSAO } from './session-cookie';
 import { normalizeError, unwrap } from './unwrap';
 
 function baseUrl() {
@@ -21,8 +21,7 @@ function apiKey() {
 }
 
 async function bearerFromCookie(): Promise<string | null> {
-  const raw = (await cookies()).get(COOKIE_SESSAO)?.value;
-  return parseSessionCookie(raw)?.token ?? null;
+  return tokenDoCookie((await cookies()).get(COOKIE_SESSAO)?.value);
 }
 
 type ServerFetchInit = Omit<RequestInit, 'body'> & {

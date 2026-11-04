@@ -6,6 +6,7 @@ import {
   SankhyaRepository,
 } from '../sankhya/sankhya.repository';
 import { ProductImageService } from '../product-image/product-image.service';
+import { naUnidade, unidadesPorProduto } from './unidades';
 
 /**
  * Consulta de produto e estoque — a aba de estoque do app.
@@ -80,7 +81,10 @@ export class ProductService {
       );
 
     // Uma consulta só para a página inteira, em vez de uma por produto.
-    const capas = await this.imagens.capas(formatados.map((p) => p.codprod));
+    const [capas, comUnidades] = await Promise.all([
+      this.imagens.capas(formatados.map((p) => p.codprod)),
+      this.comUnidades(formatados),
+    ]);
 
     return {
       codtab,
@@ -90,7 +94,7 @@ export class ProductService {
         produtos.length === limit
           ? Number(produtos[produtos.length - 1].codprod)
           : null,
-      produtos: formatados.map((p) => ({
+      produtos: comUnidades.map((p) => ({
         ...p,
         // Só ~34% dos produtos têm foto. Nulo é o caso comum, não o erro — a
         // tela precisa ter placeholder de verdade.
@@ -119,13 +123,14 @@ export class ProductService {
 
     if (!produto) throw new NotFoundException('Produto não encontrado');
 
-    const [locais, galeria] = await Promise.all([
+    const [locais, galeria, [formatado]] = await Promise.all([
       this.repo.findEstoquePorLocal(params.codprod),
       this.imagens.galeria(params.codprod),
+      this.comUnidades([this.format(produto)]),
     ]);
 
     return {
-      ...this.format(produto),
+      ...formatado,
       codtab,
       imagem: galeria[0] ?? null,
       imagens: galeria,
@@ -182,10 +187,13 @@ export class ProductService {
     });
 
     const formatados = itens.map((p) => this.format(p));
-    const capas = await this.imagens.capas(formatados.map((p) => p.codprod));
+    const [capas, comUnidades] = await Promise.all([
+      this.imagens.capas(formatados.map((p) => p.codprod)),
+      this.comUnidades(formatados),
+    ]);
 
     return {
-      produtos: formatados.map((p) => ({
+      produtos: comUnidades.map((p) => ({
         ...p,
         imagem: capas.get(p.codprod) ?? null,
       })),
@@ -210,6 +218,29 @@ export class ProductService {
         .map((l) => ({ codprod: Number(l.codprod), ...this.precos(l) }))
         .filter((p) => p.preco_original !== null),
     };
+  }
+
+  /**
+   * Junta as unidades de venda (padrão + alternativas da TGFVOA), com preço e
+   * saldo já convertidos. Uma consulta para a lista toda.
+   */
+  private async comUnidades<T extends ReturnType<ProductService['format']>>(
+    produtos: T[],
+  ) {
+    const linhas = await this.repo.findUnidadesVenda({
+      codprods: produtos.map((p) => p.codprod),
+    });
+    const agrupamento = new Map(
+      produtos.map((p) => [p.codprod, p.agrupamento_minimo]),
+    );
+    const unidades = unidadesPorProduto(linhas, (c) => agrupamento.get(c) ?? null);
+
+    return produtos.map((p) => ({
+      ...p,
+      unidades: (unidades.get(p.codprod) ?? []).map((u) =>
+        naUnidade(u, p.preco, p.preco_original, p.disponivel),
+      ),
+    }));
   }
 
   private format(p: ProdutoBusca | ProdutoDetalhe) {

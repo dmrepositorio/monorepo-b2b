@@ -6,9 +6,11 @@ import { apiClient } from '@/lib/api/client';
 import type { ListaProdutos, Produto } from '@/lib/api/types';
 import { formatBRL } from '@/lib/api/money';
 import { minimo } from '@/lib/api/qty';
+import { produtoNaUnidade } from '@/lib/api/unidades';
 import { useCart } from '@/features/cart/cart-provider';
 import { ProductImage } from '@/components/product/ProductImage';
 import { SimilaresStrip } from '@/components/product/Similares';
+import { SeletorUnidade } from '@/components/product/SeletorUnidade';
 
 /**
  * Busca de produtos do PDV: a mesma do catálogo (código, referência,
@@ -116,13 +118,29 @@ export function ProdutosPdv({
   );
 }
 
-function LinhaProduto({ produto, onAdicionado }: { produto: Produto; onAdicionado: () => void }) {
-  const { add, qtyOf } = useCart();
+function LinhaProduto({
+  produto: produtoBase,
+  onAdicionado,
+}: {
+  produto: Produto;
+  onAdicionado: () => void;
+}) {
+  const { add, qtyOf, itens } = useCart();
+  // Unidade escolhida: preço, saldo e passo passam a ser os dela.
+  const [codvol, setCodvol] = useState<string | null>(null);
+  const produto = produtoNaUnidade(produtoBase, codvol);
+  const unidade = produto.unidade?.trim() || '';
   const min = minimo(produto.agrupamento_minimo);
   const [qtd, setQtd] = useState(String(min));
   const [similares, setSimilares] = useState(false);
   const [ok, setOk] = useState(false);
   const noPedido = qtyOf(produto.codprod);
+  const unidadeNoPedido = itens.find((it) => it.codprod === produto.codprod)?.unidade;
+
+  function trocarUnidade(novo: string) {
+    setCodvol(novo);
+    setQtd(String(minimo(produtoNaUnidade(produtoBase, novo).agrupamento_minimo)));
+  }
 
   function adicionar() {
     const n = Math.max(Number(qtd) || 0, 0);
@@ -152,10 +170,14 @@ function LinhaProduto({ produto, onAdicionado }: { produto: Produto; onAdicionad
             {produto.marca ? ` · ${produto.marca}` : ''}
             {' · '}
             <span className={produto.disponivel > 0 ? 'font-semibold text-success' : ''}>
-              {produto.disponivel > 0 ? `estoque ${produto.disponivel}` : 'sem estoque'}
+              {produto.disponivel > 0 ? `estoque ${produto.disponivel} ${unidade}`.trim() : 'sem estoque'}
             </span>
             {noPedido > 0 ? (
-              <span className="font-extrabold text-success"> · no pedido: {noPedido}</span>
+              <span className="font-extrabold text-success">
+                {' '}
+                · no pedido: {noPedido}
+                {unidadeNoPedido ? ` ${unidadeNoPedido}` : ''}
+              </span>
             ) : null}
             {' · '}
             <button
@@ -167,7 +189,8 @@ function LinhaProduto({ produto, onAdicionado }: { produto: Produto; onAdicionad
             </button>
           </p>
         </div>
-        <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-1">
+        <div className="col-span-2 flex flex-wrap items-center justify-end gap-2 sm:col-span-1">
+          <SeletorUnidade unidades={produtoBase.unidades} valor={codvol} onChange={trocarUnidade} />
           <span className="w-[92px] text-right text-[14px] font-extrabold text-ink">
             {produto.preco_original != null ? (
               <s className="block text-[11px] font-semibold text-muted">
@@ -175,6 +198,9 @@ function LinhaProduto({ produto, onAdicionado }: { produto: Produto; onAdicionad
               </s>
             ) : null}
             {produto.preco == null ? '—' : formatBRL(produto.preco)}
+            {produto.preco != null && unidade ? (
+              <span className="block text-[11px] font-semibold text-muted">/{unidade}</span>
+            ) : null}
           </span>
           <input
             data-qtd

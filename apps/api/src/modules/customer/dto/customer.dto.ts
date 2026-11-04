@@ -166,3 +166,48 @@ export class UpdateCustomerDto {
   @MaxLength(200)
   reference?: string;
 }
+
+/** Cliente que o vendedor passa a atender; nulo encerra o atendimento. */
+export class AtenderClienteDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cliente inválido' })
+  @Min(1, { message: 'Cliente inválido' })
+  codparc?: number | null;
+}
+
+/** Endereço de entrega novo: o resto (rua, bairro, cidade) sai do CEP. */
+export class CreateEnderecoEntregaDto {
+  @ApiProperty({ description: 'CEP com 8 dígitos.' })
+  @IsString()
+  @IsNotEmpty({ message: 'O CEP é obrigatório' })
+  cep!: string;
+
+  @ApiProperty({ maxLength: 6 })
+  @IsString()
+  @IsNotEmpty({ message: 'O número é obrigatório' })
+  @MaxLength(6)
+  numero!: string;
+
+  @ApiPropertyOptional({ maxLength: 70 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(70)
+  complemento?: string;
+
+  /** Cidade de entrega já escolhida: o CEP precisa ser dela. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Cidade inválida' })
+  @Min(1, { message: 'Cidade inválida' })
+  codcid?: number;
+
+  /** Como o endereço aparece na lista ("Filial Goiânia"). */
+  @ApiPropertyOptional({ maxLength: 40 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  descricao?: string;
+}

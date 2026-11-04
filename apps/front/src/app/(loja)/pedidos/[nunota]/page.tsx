@@ -122,7 +122,23 @@ export default async function PedidoDetalhePage({ params }: Props) {
                     {it.unidade ? ` ${it.unidade}` : ''}
                   </td>
                   <td className="px-2 py-3">
-                    <Price value={it.valor_unitario} className="text-[13px]" />
+                    {/* Líquido; o preço do ERP riscado quando houve desconto
+                        (ajuste do vendedor ou promoção). Os dois vêm
+                        arredondados em centavos: 1 centavo é arredondamento. */}
+                    <Price
+                      value={it.valor_unitario}
+                      original={
+                        it.desconto_percentual > 0 || it.preco_base - it.valor_unitario > 0.01
+                          ? it.preco_base
+                          : null
+                      }
+                      className="text-[13px]"
+                    />
+                    {it.preco_base > 0 && it.valor_unitario - it.preco_base > 0.01 ? (
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        ERP {formatBRL(it.preco_base)}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-4 py-3">
                     <Price value={it.valor_total} className="text-[14px] text-success" />

@@ -8,6 +8,7 @@ import { atenderCliente, pararAtendimento } from '@/features/auth/actions';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { botaoPrimario, botaoSecundario } from './ui';
+import { SituacaoCliente } from './situacao-cliente';
 
 /**
  * Faixa "Atendendo": mostra o cliente da vez. Trocar de cliente reprecifica a
@@ -41,13 +42,16 @@ export function FaixaAtendimento() {
 
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-control border border-line bg-accent-soft px-4 py-3 text-[13.5px]">
-      <span className="flex min-w-0 items-center gap-2 text-ink-2">
+      <div className="flex min-w-0 items-center gap-2 text-ink-2">
         <Storefront size={18} className="shrink-0 text-accent" />
-        <span className="truncate">
-          Atendendo <strong className="text-ink">{cliente.nomeparc}</strong>{' '}
-          <span className="font-mono text-muted">#{cliente.codparc}</span>
-        </span>
-      </span>
+        <div className="min-w-0">
+          <span className="block truncate">
+            Atendendo <strong className="text-ink">{cliente.nomeparc}</strong>{' '}
+            <span className="font-mono text-muted">#{cliente.codparc}</span>
+          </span>
+          <SituacaoCliente situacao={cliente.situacao} />
+        </div>
+      </div>
       <span className="flex gap-2">
         <Link href="/vendedor/clientes" className={botaoSecundario}>
           Trocar

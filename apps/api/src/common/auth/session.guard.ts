@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TokenService } from './token.service';
 import {
   AUTENTICADO_KEY,
+  IGNORA_SESSAO_KEY,
   PERMISSOES_KEY,
   PERMISSOES_QUALQUER_KEY,
   Sessao,
@@ -20,9 +21,10 @@ import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog'
 /**
  * Sessão e permissão.
  *
- * Só age onde a rota pediu: sem `@RequirePermission` nem `@Autenticado` ela
- * passa direto, protegida apenas pela API key como sempre foi. É o que permite
- * ligar o bloqueio rota a rota, em vez de derrubar o app inteiro de uma vez.
+ * Só exige login onde a rota pediu: sem `@RequirePermission` nem
+ * `@Autenticado` ela passa sem token, protegida apenas pela API key como
+ * sempre foi. Se vier token, porém, ele precisa estar vivo (ver
+ * `user_sessions`) — e cada requisição com token válido renova a inatividade.
  *
  * As permissões são lidas do banco a cada requisição, não do token — assim
  * desmarcar um item no painel vale na chamada seguinte, e bloquear a conta
@@ -49,10 +51,21 @@ export class SessionGuard implements CanActivate {
     const exigeSessao =
       this.reflector.getAllAndOverride<boolean>(AUTENTICADO_KEY, alvos) ?? false;
 
-    if (!exigidas.length && !qualquer.length && !exigeSessao) return true;
+    if (this.reflector.getAllAndOverride<boolean>(IGNORA_SESSAO_KEY, alvos)) {
+      return true;
+    }
 
     const req = context.switchToHttp().getRequest<Request>();
-    const sessao = await this.carregarSessao(req);
+    const token = this.lerToken(req);
+
+    if (!exigidas.length && !qualquer.length && !exigeSessao) {
+      // Rota pública com token: renova a sessão, e token morto dá 401 — senão
+      // quem só navega no catálogo nunca descobriria que a sessão caiu.
+      if (token) await this.validarToken(token);
+      return true;
+    }
+
+    const sessao = await this.carregarSessao(token);
 
     (req as any).usuario = sessao;
 
@@ -80,29 +93,32 @@ export class SessionGuard implements CanActivate {
     return true;
   }
 
-  private async carregarSessao(req: Request): Promise<Sessao> {
+  private lerToken(req: Request): string {
     const cabecalho = req.header('Authorization') ?? '';
-    const token = cabecalho.startsWith('Bearer ')
-      ? cabecalho.slice(7).trim()
-      : '';
+    return cabecalho.startsWith('Bearer ') ? cabecalho.slice(7).trim() : '';
+  }
 
+  /** Confere a sessão no banco e renova a inatividade. */
+  private async validarToken(token: string) {
+    // Desconhecido, encerrado no logout ou vencido por inatividade dão a
+    // mesma resposta: o app trata todos mandando o usuário para o login, e
+    // detalhar ajudaria só quem testa token na mão.
+    const sessao = await this.tokens.renovar(token);
+    if (!sessao) {
+      throw new UnauthorizedException('Sessão expirada. Faça login de novo.');
+    }
+    return sessao;
+  }
+
+  private async carregarSessao(token: string): Promise<Sessao> {
     if (!token) {
       throw new UnauthorizedException('Faça login para continuar.');
     }
 
-    let sub: number;
-
-    try {
-      sub = this.tokens.verificar(token).sub;
-    } catch {
-      // Expirado e adulterado dão a mesma resposta: o app trata os dois
-      // mandando o usuário para o login, e detalhar ajudaria só quem testa
-      // token na mão.
-      throw new UnauthorizedException('Sessão expirada. Faça login de novo.');
-    }
+    const { sid, userId, codvend: codvendSessao } = await this.validarToken(token);
 
     const usuario = await this.prisma.users.findUnique({
-      where: { id: sub },
+      where: { id: userId },
       select: {
         id: true,
         name: true,
@@ -127,6 +143,8 @@ export class SessionGuard implements CanActivate {
 
     return {
       id: Number(usuario.id),
+      sid,
+      codvendSessao,
       nome: usuario.name,
       email: usuario.email,
       perfil: usuario.role as Perfil,

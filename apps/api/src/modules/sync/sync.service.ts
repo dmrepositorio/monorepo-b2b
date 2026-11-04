@@ -4,6 +4,7 @@ import {
   ProdutoCarga,
   SankhyaRepository,
 } from '../sankhya/sankhya.repository';
+import { unidadesPorProduto } from '../product/unidades';
 
 /**
  * Carga do catálogo para o app trabalhar offline.
@@ -39,8 +40,40 @@ export class SyncService {
       limit,
     });
 
+    const formatados = itens.map((p) => this.formatProduto(p));
+
+    // Unidades da página numa consulta só, pela faixa de CODPROD (a página
+    // vem ordenada por ele). O preço e o saldo de cada unidade o app calcula:
+    // preço = base × percentual × fator × multiplicador.
+    const codprods = formatados.map((p) => p.codprod);
+    const agrupamento = new Map(
+      formatados.map((p) => [p.codprod, p.agrupamento_minimo]),
+    );
+    const unidades = codprods.length
+      ? unidadesPorProduto(
+          [
+            // A padrão de cada produto, que a consulta por faixa não traz.
+            ...formatados.map((p) => ({
+              codprod: p.codprod,
+              codvol: p.unidade,
+              descrvol: null,
+              fator: 1,
+              multipvlr: 1,
+            })),
+            ...(await this.repo.findUnidadesVenda({
+              de: Math.min(...codprods),
+              ate: Math.max(...codprods),
+            })),
+          ],
+          (c) => agrupamento.get(c) ?? null,
+        )
+      : new Map();
+
     return {
-      itens: itens.map((p) => this.formatProduto(p)),
+      itens: formatados.map((p) => ({
+        ...p,
+        unidades: unidades.get(p.codprod) ?? [],
+      })),
       proximo: this.cursor(itens, limit, (p) => Number(p.codprod)),
     };
   }

@@ -8,16 +8,23 @@ import { ApiRequestError } from '@/lib/api/unwrap';
 import { quantidadeValida } from '@/lib/api/qty';
 import type {
   CobrancaPix,
+  EnderecoEntrega,
   Negociacao,
   Pedido,
+  PedidoPrincipal,
   OpcaoEntrega,
   UsuarioSessao,
 } from '@/lib/api/types';
 import { useCart } from '@/features/cart/cart-provider';
+import { acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
+import { formatBRL } from '@/lib/api/money';
+import { cn } from '@/lib/cn';
 import { ehVendedor } from '@/features/auth/vendedor';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
+import { EnderecoEntregaPicker } from './endereco-entrega';
+import { CamposComplemento, enderecoDoPrincipal } from './complemento';
 import { EtapaPagamento } from './pagamento';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
@@ -27,6 +34,13 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [etapa, setEtapa] = useState<EtapaCheckout>('itens');
   const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
   const [transpEnviada, setTranspEnviada] = useState<number | null>(null);
+  const [endereco, setEndereco] = useState<EnderecoEntrega | null>(null);
+  const [contatoEnviado, setContatoEnviado] = useState<number | null>(null);
+  const [principal, setPrincipal] = useState<PedidoPrincipal | null>(null);
+  const [principalInvalido, setPrincipalInvalido] = useState(false);
+  const [aguarda, setAguarda] = useState(false);
+  const [principalEnviado, setPrincipalEnviado] = useState<number | null>(null);
+  const [aguardaEnviado, setAguardaEnviado] = useState(false);
   const [codtipvenda, setCodtipvenda] = useState<number | null>(null);
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
   const [erroNegociacoes, setErroNegociacoes] = useState<string | null>(null);
@@ -39,6 +53,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     null,
   );
   const [seqPorProd, setSeqPorProd] = useState<Record<number, number>>({});
+  // Unidade ou preço trocado depois do rascunho: só o POST refaz (PATCH não
+  // troca nenhum dos dois).
+  const [itemPendente, setItemPendente] = useState(false);
   const [confirmado, setConfirmado] = useState<Pedido | null>(null);
   const [pix, setPix] = useState<CobrancaPix | null>(null);
 
@@ -83,11 +100,18 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     revisao: number,
     pagamento: number,
     transp: number | null,
+    contato: number | null,
+    nunotaPrincipal: number | null,
+    aguardaComplemento: boolean,
   ) {
     setNunota(pedido.nunota);
     setRevisaoEnviada(revisao);
     setCodtipvendaEnviado(pagamento);
     setTranspEnviada(transp);
+    setContatoEnviado(contato);
+    setPrincipalEnviado(nunotaPrincipal);
+    setAguardaEnviado(aguardaComplemento);
+    setItemPendente(false);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
     setSeqPorProd(map);
@@ -107,6 +131,26 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     } catch {
       // Falhou o PATCH: o POST com revisão maior no envio refaz o rascunho.
     }
+  }
+
+  // Outra unidade não tem PATCH: esquece a sequência do rascunho, assim a
+  // quantidade nova não vai como se fosse da unidade antiga, e o envio
+  // refaz o rascunho mesmo que outro PATCH tenha dado certo depois.
+  function onUnidade(codprod: number, codvol: string) {
+    cart.setUnidade(codprod, codvol);
+    if (nunota) setItemPendente(true);
+    setSeqPorProd((prev) => {
+      const next = { ...prev };
+      delete next[codprod];
+      return next;
+    });
+  }
+
+  // Preço ajustado só vai no POST: marca para refazer o rascunho, mesmo que
+  // um PATCH de quantidade acerte a revisão depois.
+  function onPreco(codprod: number, preco: number | null) {
+    cart.setPreco(codprod, preco);
+    if (nunota) setItemPendente(true);
   }
 
   async function onRemove(codprod: number) {
@@ -137,10 +181,45 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       return;
     }
     if (etapa === 'transporte') {
+      const falta = faltaNaEntrega();
+      if (falta) {
+        setErro(falta);
+        return;
+      }
       setEtapa('pagamento');
       return;
     }
     void enviar();
+  }
+
+  // Endereço salvo (codcontato) vai com transportadora escolhida para a
+  // cidade dele; a API recusa sem. O do cadastro segue como sempre foi.
+  // Complemento herda entrega e transportadora do principal: a API resolve.
+  function faltaNaEntrega(): string | null {
+    if (principalInvalido) {
+      return 'Corrija o Nº do pedido principal (ou limpe o campo) para continuar.';
+    }
+    if (principal) return null;
+    if (!endereco) return 'Defina a cidade e o endereço de entrega.';
+    if (endereco.codcontato != null && !entrega) {
+      return 'Escolha a transportadora para a cidade do endereço de entrega.';
+    }
+    return null;
+  }
+
+  // Trocar cidade/endereço muda as transportadoras que atendem: a escolhida
+  // deixa de valer.
+  function escolherEndereco(novo: EnderecoEntrega | null) {
+    setEndereco(novo);
+    setEntrega(null);
+  }
+
+  // Outro principal = outra entrega herdada: a transportadora escolhida
+  // antes deixa de valer.
+  function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
+    if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) setEntrega(null);
+    setPrincipal(p);
+    setPrincipalInvalido(invalido);
   }
 
   async function enviar() {
@@ -165,6 +244,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       );
       return;
     }
+    const faltaEntrega = faltaNaEntrega();
+    if (faltaEntrega) {
+      setErro(faltaEntrega);
+      return;
+    }
 
     setEnviando(true);
     setErro(null);
@@ -179,11 +263,20 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // mudou depois do rascunho, mandamos revisão > da última, porque o
       // provider só incrementa revisão em add/remove/setQty.
       const codparctransp = entrega?.codparc ?? null;
+      // Complemento: a API ignora o endereço e herda o do principal.
+      const codcontato = principal ? null : (endereco?.codcontato ?? null);
+      const nunotaPrincipal = principal?.nunota ?? null;
       const headerMudou =
         codtipvenda !== codtipvendaEnviado ||
-        codparctransp !== transpEnviada;
+        codparctransp !== transpEnviada ||
+        codcontato !== contatoEnviado ||
+        nunotaPrincipal !== principalEnviado ||
+        aguarda !== aguardaEnviado;
       const precisaGravar =
-        nunota == null || revisaoEnviada !== cart.revisao || headerMudou;
+        nunota == null ||
+        revisaoEnviada !== cart.revisao ||
+        headerMudou ||
+        itemPendente;
 
       if (precisaGravar) {
         let revisao = cart.revisao;
@@ -204,14 +297,31 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             // vai só como estimativa — a API grava o frete calculado.
             tipfrete: 'S',
             codparctransp: codparctransp ?? undefined,
+            // Só endereço salvo; o do cadastro o ERP já usa sozinho.
+            codcontato_entrega: codcontato ?? undefined,
+            nunota_principal: nunotaPrincipal ?? undefined,
+            aguarda_complemento: aguarda || undefined,
             vlrfrete: entrega?.vlrfrete || undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
               quantidade: i.quantidade,
+              // Carrinho antigo (sem `unidades`) vai sem: a API usa a padrão.
+              codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+              // Na unidade da linha; só o vendedor ajusta, e não em promoção.
+              preco_ajustado:
+                vendedor && ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
             })),
           },
         });
-        lembrarRascunho(pedido, revisao, codtipvenda, codparctransp);
+        lembrarRascunho(
+          pedido,
+          revisao,
+          codtipvenda,
+          codparctransp,
+          codcontato,
+          nunotaPrincipal,
+          aguarda,
+        );
       } else {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
       }
@@ -222,9 +332,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         `/orders/${pedido.nunota}/confirmar`,
         { method: 'POST' },
       );
+      // Os avisos do POST (desconto que vai para liberação) não podem sumir
+      // quando o confirmar também traz os dele.
       const final: Pedido = {
         ...enviado,
-        avisos: enviado.avisos ?? pedido.avisos,
+        avisos: [...(pedido.avisos ?? []), ...(enviado.avisos ?? [])],
         duplicado: pedido.duplicado,
         bloqueado: enviado.bloqueado ?? pedido.bloqueado,
       };
@@ -258,6 +370,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   const labelAvancar =
     etapa === 'pagamento' ? 'Enviar pedido' : 'Avançar';
+
+  const negociacao = negociacoes.find((n) => n.codtipvenda === codtipvenda) ?? null;
+  const estouro = vendedor ? acimaDoMaximo(cart.itens, negociacao) : null;
 
   const bloquearEnvio =
     !codparc || (etapa === 'pagamento' && !codtipvenda);
@@ -321,6 +436,14 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         </ul>
       ) : null}
 
+      {estouro != null && negociacao?.valor_maximo ? (
+        <p className="mb-4 rounded-control border border-warn-line bg-warn-bg px-4 py-3 text-[13.5px] font-semibold text-warn">
+          Com o preço ajustado o pedido fica em cerca de {formatBRL(estouro)}, acima
+          do máximo da negociação ({formatBRL(negociacao.valor_maximo)}). O ERP
+          recusa: baixe o preço ou troque a negociação.
+        </p>
+      ) : null}
+
       <div className="grid items-start gap-6 loja:grid-cols-[1fr_360px]">
         <div>
           {etapa === 'itens' ? (
@@ -328,16 +451,88 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
               itens={cart.itens}
               filial={filial}
               onQty={(codprod, qty) => void onQty(codprod, qty)}
+              onUnidade={onUnidade}
               onRemove={(codprod) => void onRemove(codprod)}
+              negociacao={negociacao}
+              onPreco={vendedor ? onPreco : undefined}
             />
           ) : null}
-          {etapa === 'transporte' ? (
-            <EtapaTransporte
+          {/* Fica montado fora da etapa (só escondido): carrega o endereço do
+              cadastro já de início, então pular direto para o pagamento
+              continua enviando como antes. */}
+          <section
+            className={cn(
+              'mb-4 rounded-card border border-line bg-card p-5 shadow-card',
+              etapa !== 'transporte' && 'hidden',
+            )}
+          >
+            <h2 className="mb-3 text-[15px] font-extrabold text-ink">Complemento</h2>
+            <CamposComplemento
               codparc={codparc}
-              total={cart.subtotal}
-              valor={entrega}
-              onChange={setEntrega}
+              principal={principal}
+              onPrincipal={escolherPrincipal}
+              aguarda={aguarda}
+              onAguarda={setAguarda}
             />
+          </section>
+          <section
+            className={cn(
+              'mb-4 rounded-card border border-line bg-card p-5 shadow-card',
+              etapa !== 'transporte' && 'hidden',
+            )}
+          >
+            <h2 className="mb-3 text-[15px] font-extrabold text-ink">Entrega</h2>
+            {principal ? (
+              <p className="rounded-control-lg border border-line bg-warm-4 px-4 py-3 text-[13.5px] text-ink-2">
+                {enderecoDoPrincipal(principal)}
+                <span className="mt-0.5 block text-[12px] text-muted">
+                  Herdado do pedido {principal.nunota}.
+                </span>
+              </p>
+            ) : null}
+            {/* Escondido, não desmontado: limpar o principal volta à escolha
+                que já estava feita. */}
+            <div className={cn(principal && 'hidden')}>
+              <EnderecoEntregaPicker
+                codparc={codparc}
+                valor={endereco}
+                onChange={escolherEndereco}
+              />
+            </div>
+          </section>
+          {etapa === 'transporte' ? (
+            <div className="grid gap-4">
+              {principal?.codparctransp != null ? (
+                <section className="rounded-card border border-line bg-card p-5 shadow-card">
+                  <h2 className="text-[15px] font-extrabold text-ink">Transportadora</h2>
+                  <p className="mt-3 rounded-control-lg border border-line bg-warm-4 px-4 py-3 text-[14px] font-bold text-ink">
+                    {principal.nometransp ?? `#${principal.codparctransp}`}
+                    <span className="mt-0.5 block text-[12px] font-normal text-muted">
+                      Herdada do pedido {principal.nunota}.
+                    </span>
+                  </p>
+                </section>
+              ) : (
+                // `key` pela cidade: a lista da cidade anterior não pode
+                // ficar clicável enquanto a nova carrega. Complemento sem
+                // transportadora no principal escolhe pelas opções da cidade
+                // do cliente, como antes (a resposta não traz codcid).
+                <EtapaTransporte
+                  key={principal ? 'principal' : (endereco?.codcid ?? 'sem-cidade')}
+                  codparc={codparc}
+                  codcid={!principal && endereco?.codcontato != null ? endereco.codcid : null}
+                  bloqueio={
+                    principal || endereco
+                      ? null
+                      : 'Defina a cidade e o endereço de entrega para ver as transportadoras.'
+                  }
+                  exigeEscolha={!principal && endereco?.codcontato != null}
+                  total={cart.subtotal}
+                  valor={entrega}
+                  onChange={setEntrega}
+                />
+              )}
+            </div>
           ) : null}
           {etapa === 'pagamento' ? (
             <EtapaPagamento

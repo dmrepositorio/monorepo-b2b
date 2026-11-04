@@ -54,7 +54,12 @@ export default async function ProdutoPage({ params }: Props) {
   } = produto;
   const produtoCliente = logado
     ? produto
-    : { ...publico, disponivel: 0 };
+    : {
+        ...publico,
+        disponivel: 0,
+        // Saldo por unidade também fica de fora para quem não entrou.
+        unidades: publico.unidades?.map((u) => ({ ...u, disponivel: 0 })),
+      };
   void disponivel;
 
   const filialSessao = sessao

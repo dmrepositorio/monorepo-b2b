@@ -10,13 +10,15 @@ import {
 } from '@phosphor-icons/react';
 import { minimo } from '@/lib/api/qty';
 import type { Produto } from '@/lib/api/types';
+import { produtoNaUnidade, unidadeDe } from '@/lib/api/unidades';
 import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
 import { useCart } from '@/features/cart/cart-provider';
 import { Price } from '@/components/ui/Price';
 import { QtyStepper } from '@/components/ui/QtyStepper';
+import { SeletorUnidade } from '@/components/product/SeletorUnidade';
 
 export function CardCompra({
-  produto,
+  produto: produtoBase,
   logado,
   preco,
   precoOriginal,
@@ -32,12 +34,25 @@ export function CardCompra({
 }) {
   const router = useRouter();
   const { adicionar, adicionado } = useAdicionarAoCarrinho();
-  const { qtyOf } = useCart();
+  const { qtyOf, itens } = useCart();
+  // Unidade de venda escolhida; preço, saldo e passo passam a ser os dela.
+  const [codvol, setCodvol] = useState<string | null>(null);
+  const produto = produtoNaUnidade(produtoBase, codvol);
+  const escolhida = unidadeDe(produtoBase.unidades, codvol);
+  // Na alternativa o preço vem da unidade; na padrão, das props (como antes).
+  const precoU = escolhida && !escolhida.padrao ? produto.preco : preco;
+  const precoOriginalU = escolhida && !escolhida.padrao ? produto.preco_original : precoOriginal;
   const [qtyLocal, setQtyLocal] = useState(() => minimo(produto.agrupamento_minimo));
   // O seletor só escolhe a quantidade; quem põe no pedido é o botão.
   const qty = qtyLocal;
   const noPedido = qtyOf(produto.codprod);
+  const unidadeNoPedido = itens.find((it) => it.codprod === produto.codprod)?.unidade;
   const unidade = produto.unidade?.trim() || 'un';
+
+  function trocarUnidade(novo: string) {
+    setCodvol(novo);
+    setQtyLocal(minimo(produtoNaUnidade(produtoBase, novo).agrupamento_minimo));
+  }
   const marca = produto.marca?.trim();
   const texto = complemento?.trim();
 
@@ -64,10 +79,10 @@ export function CardCompra({
       </p>
 
       <div className="mt-4 min-h-[36px]">
-        {logado && preco != null ? (
+        {logado && precoU != null ? (
           <Price
-            value={preco}
-            original={precoOriginal}
+            value={precoU}
+            original={precoOriginalU}
             suffix={`/${unidade}`}
             className="text-[28px]"
           />
@@ -96,6 +111,12 @@ export function CardCompra({
       )}
 
       <div className="mt-5">
+        <SeletorUnidade
+          unidades={produtoBase.unidades}
+          valor={codvol}
+          onChange={trocarUnidade}
+          className="mb-3"
+        />
         <QtyStepper
           size="pdp"
           value={qty}
@@ -104,7 +125,7 @@ export function CardCompra({
         />
         {logado && noPedido > 0 ? (
           <p className="mt-2 text-[13px] font-extrabold text-success">
-            Já no pedido: {noPedido} {unidade}
+            Já no pedido: {noPedido} {unidadeNoPedido ?? unidade}
           </p>
         ) : null}
       </div>

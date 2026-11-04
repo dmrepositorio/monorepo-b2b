@@ -15,6 +15,7 @@ import { SankhyaService } from '../sankhya/sankhya.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
+import { unidadesPorProduto } from '../product/unidades';
 
 /**
  * TOP por quem montou o pedido.
@@ -30,6 +31,12 @@ import { SaveOrderItemDto } from './dto/order-item.dto';
  * chute: saíram de `group by` sobre a TGFCAB.
  */
 const TOP = { vendedor: 1008, empresa: 1000 } as const;
+
+/**
+ * Complemento lançado pelo portal: mesma TOP do vendedor (1008), definida
+ * pela Social. O que o separa de um pedido comum é o AD_NUPEDPRI/AD_PEDCOMP.
+ */
+const TOP_COMPLEMENTO = 1008;
 const CODNAT = 6010101;
 const CODCENCUS = 1302007;
 
@@ -106,7 +113,7 @@ export class OrderService {
    * Não confirma a nota: nasce em aberto e marcado como rascunho. Quem confirma
    * é o `confirmar()`, quando o vendedor decide enviar de verdade.
    */
-  async create(dto: CreateOrderDto) {
+  async create(dto: CreateOrderDto, exigirDono: (nunota: number) => Promise<void>) {
     if (!dto.uuid) {
       const { nunota, avisos, bloqueado } = await this.gravar(dto);
       return {
@@ -124,6 +131,8 @@ export class OrderService {
     // pedido é refeito — é a única via que deixa o ERP precificar (ver
     // alterarQuantidade para o porquê de não dar para editar item a item).
     if (anterior?.nunota) {
+      await exigirDono(anterior.nunota);
+
       if (revisao <= anterior.revisao) {
         return this.montarResposta(anterior.nunota, true);
       }
@@ -176,9 +185,97 @@ export class OrderService {
       .catch(() => undefined);
   }
 
+  /**
+   * Pedido principal de um complemento, conferido antes de gravar: existe, é
+   * do mesmo cliente, está marcado "Aguarda Complemento" e não virou nota.
+   */
+  async principal(nunota: number, codparc: number) {
+    const p = await this.repo.findPedidoPrincipal(nunota);
+    if (!p) {
+      throw new BadRequestException(`Pedido principal ${nunota} não encontrado.`);
+    }
+    if (Number(p.codparc) !== Number(codparc)) {
+      throw new BadRequestException(`O pedido principal ${nunota} é de outro cliente.`);
+    }
+    if (p.aguarda_complemento !== 'S') {
+      throw new BadRequestException(
+        `O pedido principal ${nunota} não está marcado como Aguarda Complemento.`,
+      );
+    }
+    if (p.faturado === 'S') {
+      throw new BadRequestException(
+        `O pedido principal ${nunota} já foi faturado e não aceita complemento.`,
+      );
+    }
+    return {
+      nunota: Number(p.nunota),
+      codcontato_entrega: p.codcontato_entrega ? Number(p.codcontato_entrega) : null,
+      endereco_entrega: p.endereco_entrega,
+      cidade_entrega: p.cidade_entrega,
+      codparctransp: p.codparctransp ? Number(p.codparctransp) : null,
+      nometransp: p.nometransp,
+    };
+  }
+
+  /**
+   * Endereço de entrega do cliente, conferido antes de gravar: precisa ser
+   * contato dele, com endereço, na UF do cadastro.
+   */
+  private async enderecoEntrega(codparc: number, codcontato: number) {
+    const [endereco] = await this.repo.findEnderecosEntrega(codparc, codcontato);
+    if (!endereco) {
+      throw new BadRequestException('Endereço de entrega não encontrado para este cliente.');
+    }
+    const local = await this.repo.findUfDoParceiro(codparc);
+    if (!local || endereco.uf !== local.uf) {
+      throw new BadRequestException(
+        `A entrega precisa ser em ${local?.uf ?? 'mesma UF do cliente'}, a UF do cliente.`,
+      );
+    }
+    // Contato salvo pelo pessoal do ERP pode não ter documento, e o gatilho do
+    // pedido recusaria com o pedido já criado. Completa com o do parceiro.
+    if (!endereco.cnpj?.trim() && !endereco.cpf?.trim()) {
+      await this.sankhya.saveRecord(
+        'Contato',
+        await this.repo.documentoParaContato(codparc),
+        { CODPARC: codparc, CODCONTATO: codcontato },
+      );
+    }
+
+    return { codcid: Number(endereco.codcid), coduf: local.coduf };
+  }
+
   /** Grava cabeçalho + itens no ERP e devolve o NUNOTA. */
   private async gravar(dto: CreateOrderDto) {
-    const codtipoper = TOP[dto.origem ?? 'vendedor'];
+    // Complemento herda a entrega do principal — endereço e transportadora —
+    // e ignora o que vier do app: o campo fica travado na tela.
+    const principal = dto.nunota_principal
+      ? await this.principal(dto.nunota_principal, dto.codparc)
+      : null;
+    if (principal) {
+      if (dto.aguarda_complemento) {
+        throw new BadRequestException(
+          'Complemento não marca "Aguarda Complemento": isso fica no pedido principal.',
+        );
+      }
+      dto.codcontato_entrega = principal.codcontato_entrega ?? undefined;
+      dto.codparctransp = principal.codparctransp ?? dto.codparctransp;
+    }
+
+    // Antes do incluirNota: endereço inválido não pode deixar pedido no ERP.
+    // Entrega em endereço salvo exige a transportadora escolhida para aquela
+    // cidade: a do cadastro do cliente pode nem atender, e o frete sairia
+    // "Tabela não encontrada".
+    if (dto.codcontato_entrega && !dto.codparctransp) {
+      throw new BadRequestException(
+        'Escolha a transportadora para a cidade do endereço de entrega.',
+      );
+    }
+    const entrega = dto.codcontato_entrega
+      ? await this.enderecoEntrega(dto.codparc, dto.codcontato_entrega)
+      : null;
+
+    const codtipoper = principal ? TOP_COMPLEMENTO : TOP[dto.origem ?? 'vendedor'];
     const top = await this.repo.findTopVigente(codtipoper);
 
     // A consulta é por max(): sem a TOP no ERP ela devolve uma linha com
@@ -189,9 +286,12 @@ export class OrderService {
       );
     }
 
+    const agrupados = await this.agrupar(dto.itens);
+    await this.conferirAjustes(dto, agrupados);
+
     const itens: Record<string, { $: string }>[] = [];
 
-    for (const item of this.agrupar(dto.itens)) {
+    for (const item of agrupados) {
       const dados = await this.repo.findDadosItem(item.codprod, dto.codemp);
 
       itens.push(
@@ -200,7 +300,8 @@ export class OrderService {
           CODPROD: item.codprod,
           QTDNEG: item.quantidade,
           CODLOCALORIG: item.codlocal ?? dados?.codlocal ?? undefined,
-          CODVOL: dados?.codvol?.trim(),
+          // Quantidade na unidade escolhida; o ERP converte para a padrão.
+          CODVOL: item.codvol ?? dados?.codvol?.trim(),
           // 'False' deixa o desconto promocional vigente valer. Só faria
           // sentido 'True' se estivéssemos mandando preço — e não estamos.
           IGNOREDESCPROMOQTD: 'False',
@@ -244,6 +345,22 @@ export class OrderService {
       throw new BadRequestException('O ERP não devolveu o número do pedido.');
     }
 
+    // Preço combinado pelo vendedor: só depois do ERP precificar (ver
+    // ajustarPrecos). Recusado aqui, o pedido recém-criado não pode ficar.
+    let avisosPreco: string[];
+    try {
+      avisosPreco = await this.ajustarPrecos(nunota, agrupados);
+    } catch (erro) {
+      await this.sankhya
+        .invoke('DatasetSP.removeRecord', {
+          entityName: 'CabecalhoNota',
+          standAlone: false,
+          pks: [{ NUNOTA: String(nunota) }],
+        })
+        .catch(() => undefined);
+      throw erro;
+    }
+
     // Marca de rascunho e transportadora num saveRecord; o frete vem depois,
     // porque o ERP calcula a partir da transportadora já gravada.
     const campos: Record<string, string | number> = {
@@ -257,11 +374,11 @@ export class OrderService {
     // cliente escolheu outra, ela vale nos dois campos — e vai aqui, depois
     // do incluirNota, porque ele preenche a do cadastro por cima. Sem
     // escolha e sem transportadora na nota, vale a Social do parceiro.
+    const transporte = await this.repo.findTransporteByNunota(nunota);
     if (dto.codparctransp) {
       campos.CODPARCTRANSP = dto.codparctransp;
       campos.AD_CODPARCREDESPACHO = dto.codparctransp;
     } else {
-      const transporte = await this.repo.findTransporteByNunota(nunota);
       const naNota = Number(transporte?.codparctransp ?? 0);
       const transp =
         naNota > 0 ? naNota : await this.repo.findTranspSocial(dto.codparc);
@@ -271,15 +388,43 @@ export class OrderService {
       }
     }
 
+    // Endereço de entrega salvo (outra cidade, mesma UF): o pedido aponta o
+    // contato, e a cidade dele vira a de destino — é a AD_CODCIDREDESPACHO que
+    // a view FRETE_SOCIAL usa para calcular o frete.
+    // O envio do complemento não desmarca o "Aguarda Complemento" do
+    // principal: isso a logística faz à mão. Vários complementos por principal.
+    if (principal) campos.AD_NUPEDPRI = principal.nunota;
+    if (dto.aguarda_complemento) campos.AD_AGUARDCOMPL = 'S';
+
+    if (entrega) {
+      campos.CODCONTATOENTREGA = dto.codcontato_entrega!;
+      campos.AD_CODCIDREDESPACHO = entrega.codcid;
+      campos.CODCIDDESTINO = entrega.codcid;
+      campos.CODUFDESTINO = entrega.coduf;
+    } else {
+      // Cidade de destino: o CACSP deixa vazia, e os pedidos do ERP levam a do
+      // cliente. A view do frete cai na do parceiro, mas a conferência não.
+      const cidade = Number(transporte?.cidade_parceiro ?? 0);
+      if (!Number(transporte?.cidade ?? 0) && cidade > 0) {
+        campos.AD_CODCIDREDESPACHO = cidade;
+      }
+    }
+
     await this.sankhya.saveRecord('CabecalhoNota', campos, { NUNOTA: nunota });
     await this.gravarFrete(nunota, dto.vlrfrete);
+
+    // Marca de complemento por último e sozinha: gravada junto com o resto,
+    // um gatilho do ERP a deixa vazia (medido no 3369063).
+    if (principal) {
+      await this.sankhya.saveRecord('CabecalhoNota', { AD_PEDCOMP: 'SIM' }, { NUNOTA: nunota });
+    }
 
     return {
       nunota,
       // O ERP grava o pedido e AVISA que ele ficou retido — não é erro, e por
       // isso passa despercebido. Sem devolver isso, o vendedor sai da tela
       // achando que vendeu, quando o pedido depende de liberação de crédito.
-      avisos: this.avisos(cabecalho),
+      avisos: [...this.avisos(cabecalho), ...avisosPreco],
       bloqueado: !!cabecalho?.liberacoes,
     };
   }
@@ -355,22 +500,74 @@ export class OrderService {
   }
 
   /**
-   * Soma as quantidades do mesmo produto.
+   * Confere a unidade de cada item e soma as quantidades do mesmo produto.
    *
    * O gatilho TRG_COMPOUND_PRODREP_TGFITE recusa o pedido inteiro com "produto
    * repetido". Num rascunho editado ao longo de dias, o vendedor adicionar a
    * mesma peça duas vezes é questão de tempo — e ele só descobriria no envio.
+   * O mesmo produto em unidades diferentes (2 CX + 3 PC) vira uma linha só, na
+   * unidade padrão (23 PC).
+   *
+   * A unidade precisa ser a padrão ou uma alternativa vendável: o ERP aceitaria
+   * qualquer volume cadastrado, até inativo, e converteria pelo fator dele.
    */
-  private agrupar(itens: CreateOrderItemDto[]) {
-    const porProduto = new Map<number, CreateOrderItemDto>();
+  private async agrupar(itens: CreateOrderItemDto[]) {
+    const unidades = unidadesPorProduto(
+      await this.repo.findUnidadesVenda({
+        codprods: [...new Set(itens.map((i) => i.codprod))],
+      }),
+      // O múltiplo quem confere é o ERP, com a mensagem dele.
+      () => null,
+    );
+
+    const porProduto = new Map<
+      number,
+      CreateOrderItemDto & { codvol: string; fator: number }
+    >();
 
     for (const item of itens) {
+      const lista = unidades.get(item.codprod) ?? [];
+      const padrao = lista.find((u) => u.padrao);
+      const pedida = item.codvol?.trim().toUpperCase();
+      const unidade = pedida ? lista.find((u) => u.codvol === pedida) : padrao;
+
+      if (!padrao) {
+        throw new BadRequestException(`Produto ${item.codprod} não encontrado.`);
+      }
+      if (!unidade) {
+        throw new BadRequestException(
+          `Unidade ${pedida} não é vendida para o produto ${item.codprod}.`,
+        );
+      }
+
       const atual = porProduto.get(item.codprod);
 
-      if (atual) {
+      // Preço ajustado é por unidade: somar linhas com preços diferentes, ou
+      // em unidades diferentes, deixaria o ajuste sem sentido.
+      const comPreco = item.preco_ajustado != null || atual?.preco_ajustado != null;
+      if (
+        atual &&
+        comPreco &&
+        (atual.preco_ajustado !== item.preco_ajustado || atual.codvol !== unidade.codvol)
+      ) {
+        throw new BadRequestException(
+          `O produto ${item.codprod} aparece mais de uma vez com preço ajustado. Deixe uma linha só.`,
+        );
+      }
+
+      if (!atual) {
+        porProduto.set(item.codprod, {
+          ...item,
+          codvol: unidade.codvol,
+          fator: unidade.fator,
+        });
+      } else if (atual.codvol === unidade.codvol) {
         atual.quantidade += item.quantidade;
       } else {
-        porProduto.set(item.codprod, { ...item });
+        atual.quantidade =
+          atual.quantidade * atual.fator + item.quantidade * unidade.fator;
+        atual.codvol = padrao.codvol;
+        atual.fator = 1;
       }
     }
 
@@ -414,13 +611,53 @@ export class OrderService {
       );
     }
 
-    const preco = Number(item.vlrunit ?? 0);
+    // QTDNEG e VLRUNIT vão na unidade do item, como no incluirNota: o ERP
+    // converte para a padrão. O VLRUNIT gravado já está na padrão.
+    const fator = Number(item.fator) || 1;
+    const preco = Number(item.vlrunit ?? 0) * fator;
 
     if (!preco) {
       throw new BadRequestException(
         'O item está sem preço no ERP. Reenvie o rascunho para recalcular.',
       );
     }
+
+    // Desconto do item (ajuste do vendedor ou promoção) acompanha a
+    // quantidade: mandar 0 aqui apagaria o desconto.
+    const percdesc = Number(item.percdesc ?? 0);
+    const gravar = (quantidade: number) =>
+      this.gravarItem(nunota, dto.sequencia, item, quantidade, preco, percdesc);
+
+    await gravar(dto.quantidade);
+
+    // Item com preço aumentado: mais quantidade pode passar do teto da
+    // negociação. Passou, volta a quantidade de antes.
+    if (Number(item.vlrunit ?? 0) > Number(item.precobase ?? 0) + 0.00005) {
+      try {
+        await this.conferirValorMaximo(nunota);
+      } catch (erro) {
+        await gravar(Number(item.qtdneg ?? 0) / fator).catch(() => undefined);
+        throw erro;
+      }
+    }
+
+    return this.findByNunota(nunota);
+  }
+
+  /**
+   * Regrava um item: quantidade e VLRUNIT na unidade dele (o ERP converte
+   * para a padrão), desconto em percentual com o valor junto — só o
+   * percentual, o ERP grava e não abate do total.
+   */
+  private async gravarItem(
+    nunota: number,
+    sequencia: number,
+    item: { codprod: number; codvol: string | null },
+    quantidade: number,
+    vlrunit: number,
+    percdesc: number,
+  ) {
+    const bruto = vlrunit * quantidade;
 
     await this.sankhya.invokeCom('CACSP.incluirAlterarItemNota', {
       nota: {
@@ -430,19 +667,140 @@ export class OrderService {
         itens: {
           item: this.campos({
             NUNOTA: nunota,
-            SEQUENCIA: dto.sequencia,
+            SEQUENCIA: sequencia,
             CODPROD: Number(item.codprod),
-            QTDNEG: dto.quantidade,
-            VLRUNIT: preco,
-            VLRTOT: Math.round(preco * dto.quantidade * 100) / 100,
-            VLRDESC: 0,
-            PERCDESC: 0,
+            CODVOL: item.codvol?.trim(),
+            QTDNEG: quantidade,
+            VLRUNIT: vlrunit,
+            VLRTOT: Math.round(bruto * 100) / 100,
+            VLRDESC: Math.round((bruto * percdesc) / 100 * 100) / 100,
+            PERCDESC: percdesc,
           }),
         },
       },
     });
+  }
 
-    return this.findByNunota(nunota);
+  /**
+   * Antes de gravar: preço ajustado é coisa do vendedor e não vale para
+   * produto em promoção.
+   */
+  private async conferirAjustes(
+    dto: CreateOrderDto,
+    itens: { codprod: number; preco_ajustado?: number }[],
+  ) {
+    const ajustados = itens.filter((i) => i.preco_ajustado != null);
+    if (ajustados.length === 0) return;
+
+    if ((dto.origem ?? 'vendedor') !== 'vendedor') {
+      throw new BadRequestException('Só o vendedor pode ajustar o preço.');
+    }
+
+    const codtab = await this.repo.findCodtabDoCliente(dto.codparc);
+    const precos = await this.repo.findPrecosPromocao({
+      codprods: ajustados.map((i) => i.codprod),
+      codemp: dto.codemp,
+      codtab,
+      codparc: dto.codparc,
+    });
+
+    // Mesmo critério do catálogo (ProductService.precos).
+    const emPromocao = precos.find((p) => {
+      const tabela = Number(p.preco ?? 0);
+      const promo = Number(p.preco_promo ?? 0);
+      return tabela > 0 && promo > 0 && promo < tabela;
+    });
+    if (emPromocao) {
+      throw new BadRequestException(
+        `O produto ${emPromocao.codprod} está em promoção: o preço não pode ser alterado.`,
+      );
+    }
+  }
+
+  /**
+   * Aplica o preço combinado pelo vendedor, item a item, depois que o ERP
+   * precificou.
+   *
+   * Não dá para mandar o preço já no incluirNota: o preço base muda por
+   * cliente e negociação (tabela + juro), e VLRUNIT abaixo do PRECOBASE o
+   * gatilho do item recusa na hora ("O desconto não pode exceder ao valor
+   * mínimo"). Por isso:
+   *  - acima do preço do ERP: VLRUNIT maior — o gatilho grava a diferença em
+   *    AD_VLRUNITDIG, que é o excedente da comissão;
+   *  - abaixo: VLRUNIT no preço do ERP e desconto percentual no item. Passando
+   *    da taxa da negociação + tolerância, a confirmação abre a liberação do
+   *    evento 25 e a equipe interna avalia — aqui só avisa.
+   *
+   * Medido em homologação (16899, produto 414, negociação 343): 6,00 sobre
+   * 5,2363 gravou excedente 0,7637; 2% confirmou direto; 10% abriu o evento 25.
+   */
+  private async ajustarPrecos(
+    nunota: number,
+    itens: { codprod: number; preco_ajustado?: number }[],
+  ): Promise<string[]> {
+    const ajustados = itens.filter((i) => i.preco_ajustado != null);
+    if (ajustados.length === 0) return [];
+
+    const gravados = await this.repo.findItensByNunota(nunota);
+    const avisos: string[] = [];
+    let aumentou = false;
+    let limite: number | null = null;
+
+    for (const ajuste of ajustados) {
+      const item = gravados.find((g) => Number(g.codprod) === ajuste.codprod);
+      if (!item) continue;
+
+      const fator = Number(item.fator) || 1;
+      const base = Number(item.vlrunit ?? 0) * fator;
+      const quantidade = Number(item.qtdneg ?? 0) / fator;
+      const preco = ajuste.preco_ajustado!;
+
+      if (!base || Math.abs(preco - base) < 0.005) continue;
+
+      if (preco > base) {
+        await this.gravarItem(nunota, item.sequencia, item, quantidade, preco, 0);
+        aumentou = true;
+        continue;
+      }
+
+      const percdesc = Math.round((1 - preco / base) * 100 * 10000) / 10000;
+      await this.gravarItem(nunota, item.sequencia, item, quantidade, base, percdesc);
+
+      if (limite === null) {
+        const [negociacao, tolerancia] = await Promise.all([
+          this.repo.findNegociacaoDoPedido(nunota),
+          this.repo.findToleranciaDesconto(),
+        ]);
+        limite = Number(negociacao?.taxajuro ?? 0) + tolerancia;
+      }
+      if (Math.trunc(percdesc * 100) / 100 > limite) {
+        avisos.push(
+          `Desconto de ${formatarPercentual(percdesc)} no produto ${item.codprod} passa do ` +
+            `limite da negociação (${formatarPercentual(limite)}): o ERP pede liberação na confirmação.`,
+        );
+      }
+    }
+
+    if (aumentou) await this.conferirValorMaximo(nunota);
+
+    return avisos;
+  }
+
+  /**
+   * Teto do aumento de preço: o total do pedido não passa do valor máximo da
+   * negociação (TGFTPV.AD_VLRMAXVENDA, na versão gravada no pedido).
+   */
+  private async conferirValorMaximo(nunota: number) {
+    const negociacao = await this.repo.findNegociacaoDoPedido(nunota);
+    const maximo = Number(negociacao?.vlrmaxvenda ?? 0);
+    const total = Number(negociacao?.vlrnota ?? 0);
+
+    if (maximo > 0 && total > maximo) {
+      throw new BadRequestException(
+        `Com o preço ajustado o pedido fica em ${formatarReais(total)}, acima do ` +
+          `máximo da negociação (${formatarReais(maximo)}).`,
+      );
+    }
   }
 
   /** Remove um item do rascunho. `CACSP.excluirItemNota` (`/ExcAltItemPedido`). */
@@ -773,15 +1131,36 @@ export class OrderService {
   }
 
   private formatItem(item: PedidoItem) {
+    const fator = Number(item.fator) || 1;
+    const quantidade = Number(item.qtdneg ?? 0) / fator;
+    const liquido = Number(item.vlrtot ?? 0) - Number(item.vlrdesc ?? 0);
+
     return {
       sequencia: Number(item.sequencia),
       codprod: Number(item.codprod),
       descrprod: item.descrprod,
       referencia: item.referencia?.trim() ?? null,
-      quantidade: Number(item.qtdneg ?? 0),
-      valor_unitario: Number(item.vlrunit ?? 0),
-      valor_total: Number(item.vlrtot ?? 0),
+      // O ERP grava quantidade e preço na unidade padrão; aqui voltam para a
+      // unidade em que o item foi vendido (2 CX, não 20 PC).
+      quantidade,
+      // Líquido: preço combinado pelo vendedor ou com a promoção já abatida.
+      valor_unitario: quantidade
+        ? Math.round((liquido / quantidade) * 100) / 100
+        : 0,
+      valor_total: Math.round(liquido * 100) / 100,
+      /** Preço do ERP para o item (tabela do cliente + juro da negociação). */
+      preco_base:
+        Math.round(Number(item.precobase ?? item.vlrunit ?? 0) * fator * 100) / 100,
+      desconto_percentual: Math.round(Number(item.percdesc ?? 0) * 100) / 100,
       unidade: item.codvol?.trim() ?? null,
     };
   }
+}
+
+function formatarPercentual(valor: number) {
+  return `${(Math.trunc(valor * 100) / 100).toLocaleString('pt-BR')}%`;
+}
+
+function formatarReais(valor: number) {
+  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }

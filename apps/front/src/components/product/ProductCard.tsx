@@ -21,9 +21,10 @@ export type ProductCardProps = {
 
 export function ProductCard({ produto, className }: ProductCardProps) {
   const { adicionar, adicionado, logado } = useAdicionarAoCarrinho();
-  const { qtyOf } = useCart();
+  const { qtyOf, itens } = useCart();
   const { logado: temSessao } = useSession();
   const qtyCart = qtyOf(produto.codprod);
+  const unidadeCart = itens.find((it) => it.codprod === produto.codprod)?.unidade;
   const [qtyLocal, setQtyLocal] = useState(() => minimo(produto.agrupamento_minimo));
   // O seletor só escolhe a quantidade; quem põe no pedido é o botão.
   const qty = qtyLocal;
@@ -62,6 +63,7 @@ export function ProductCard({ produto, className }: ProductCardProps) {
             <Price
               value={produto.preco}
               original={produto.preco_original}
+              suffix={unidade ? `/${unidade}` : undefined}
               className="text-[22px] font-extrabold"
             />
           ) : (
@@ -117,6 +119,7 @@ export function ProductCard({ produto, className }: ProductCardProps) {
         {logado && qtyCart > 0 ? (
           <p className="text-center text-[12px] font-extrabold text-success">
             No pedido: {qtyCart}
+            {unidadeCart ? ` ${unidadeCart}` : ''}
           </p>
         ) : null}
         <button

@@ -68,7 +68,7 @@ export class AdminUserService {
     const codvend = conta.user_integrations[0]?.seller_code ?? null;
 
     return {
-      token: this.tokens.assinar({ sub: Number(conta.id), perfil, codvend }),
+      token: await this.tokens.assinar(conta.id, codvend),
       usuario: {
         id: Number(conta.id),
         nome: conta.name,

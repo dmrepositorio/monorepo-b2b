@@ -3,7 +3,11 @@ import { SankhyaService } from '../sankhya/sankhya.service';
 import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from '../auth/user-payload.builder';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
-import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
+import {
+  CreateCustomerDto,
+  CreateEnderecoEntregaDto,
+  UpdateCustomerDto,
+} from './dto/customer.dto';
 
 @Injectable()
 export class CustomerService {
@@ -31,10 +35,10 @@ export class CustomerService {
   }
 
   /** Um cliente pelo código. */
-  async findByCode(codparc: number, codvend?: number | null) {
+  async findByCode(codparc: number) {
     const parceiro = await this.repo.findParceiroByCodparc(codparc);
 
-    if (!parceiro || !this.daCarteira(parceiro, codvend)) {
+    if (!parceiro) {
       throw new NotFoundException('Cliente não encontrado');
     }
 
@@ -42,11 +46,127 @@ export class CustomerService {
   }
 
   /**
-   * Vendedor (codvend na sessão) só enxerga cliente da própria carteira
-   * (TGFPAR.CODVEND). Sem codvend — admin, empresa — não restringe aqui.
+   * Situação, crédito e cidade do cliente, para o vendedor ver ao escolher.
+   *
+   * `bloqueado` é só aviso: situação diferente de NORMAL (inclusive vazia)
+   * não impede o pedido de ir ao ERP.
    */
-  private daCarteira(parceiro: Parceiro, codvend?: number | null) {
-    return !codvend || Number(parceiro.codvend) === codvend;
+  async situacao(codparc: number) {
+    const dados = await this.repo.findSituacaoParceiro(codparc);
+    const situacao = dados?.situacao?.trim() || null;
+    return {
+      codparc,
+      situacao,
+      bloqueado: situacao?.toUpperCase() !== 'NORMAL',
+      credito: Number(dados?.credito ?? 0),
+      cidade_uf: dados?.cidade_uf?.trim() || null,
+    };
+  }
+
+  /**
+   * Endereços para entregar o pedido, como no iFood: o oficial do cadastro
+   * (`codcontato` nulo) e os salvos como contato no ERP.
+   */
+  async enderecosEntrega(codparc: number) {
+    const parceiro = await this.findByCode(codparc);
+    const salvos = await this.repo.findEnderecosEntrega(codparc);
+    const e = parceiro.endereco as Record<string, any> | undefined;
+
+    return [
+      {
+        codcontato: null,
+        descricao: 'Endereço do cadastro',
+        cep: e?.cep ?? null,
+        logradouro: e?.logradouro ?? null,
+        numero: e?.numend ?? null,
+        complemento: e?.complemento ?? null,
+        bairro: e?.bairro ?? null,
+        codcid: Number(e?.codcid) || null,
+        cidade: e?.cidade ?? null,
+        uf: e?.uf ?? null,
+      },
+      ...salvos.map((s) => ({
+        codcontato: Number(s.codcontato),
+        descricao: s.descricao,
+        cep: s.cep,
+        logradouro: s.logradouro,
+        numero: s.numero,
+        complemento: s.complemento,
+        bairro: s.bairro,
+        codcid: Number(s.codcid),
+        cidade: s.cidade,
+        uf: s.uf,
+      })),
+    ];
+  }
+
+  /** Cidades da UF do parceiro: entrega em outra UF não pode (fiscal). */
+  async cidadesEntrega(codparc: number) {
+    const local = await this.repo.findUfDoParceiro(codparc);
+    if (!local) throw new NotFoundException('Cliente sem cidade no cadastro');
+    return {
+      uf: local.uf,
+      cidades: await this.repo.findCidadesDaUf(local.coduf),
+    };
+  }
+
+  /** 400 se a cidade não é da UF do parceiro. */
+  async exigirCidadeDaUf(codparc: number, codcid: number) {
+    const { cidades, uf } = await this.cidadesEntrega(codparc);
+    if (!cidades.some((c) => Number(c.codcid) === Number(codcid))) {
+      throw new BadRequestException(`A entrega precisa ser em cidade de ${uf}, a UF do cliente.`);
+    }
+  }
+
+  /**
+   * Cadastra endereço de entrega no ERP: vira contato do parceiro (TGFCTT),
+   * vale na hora e aparece nos próximos pedidos.
+   *
+   * Logradouro, bairro e cidade vêm do CEP (base do próprio Sankhya); só o
+   * número e o complemento são digitados. Outra UF é recusada.
+   */
+  async criarEnderecoEntrega(codparc: number, dto: CreateEnderecoEntregaDto) {
+    const local = await this.repo.findUfDoParceiro(codparc);
+    if (!local) throw new NotFoundException('Cliente sem cidade no cadastro');
+
+    const endereco = await this.findAddress(dto.cep);
+
+    if (!endereco.codend || !endereco.codbai || !endereco.codcid || !endereco.logradouro) {
+      throw new BadRequestException(
+        'Este CEP não traz logradouro e bairro na base. Use o CEP da rua.',
+      );
+    }
+
+    if (endereco.uf !== local.uf) {
+      throw new BadRequestException(
+        `Endereço em ${endereco.uf ?? 'outra UF'}: a entrega precisa ser em ${local.uf}, a UF do cliente.`,
+      );
+    }
+
+    if (dto.codcid && Number(endereco.codcid) !== dto.codcid) {
+      throw new BadRequestException(
+        `Este CEP é de ${endereco.cidade}, não da cidade de entrega escolhida.`,
+      );
+    }
+
+    const salvo = await this.sankhya.saveRecord('Contato', {
+      CODPARC: codparc,
+      NOMECONTATO: (dto.descricao?.trim() || `ENTREGA ${endereco.cidade ?? ''}`)
+        .toUpperCase()
+        .slice(0, 40),
+      CEP: endereco.cep,
+      CODEND: endereco.codend,
+      NUMEND: dto.numero.trim(),
+      COMPLEMENTO: dto.complemento?.trim() || null,
+      CODBAI: endereco.codbai,
+      CODCID: endereco.codcid,
+      ATIVO: 'S',
+      ...(await this.repo.documentoParaContato(codparc)),
+    });
+
+    const codcontato = Number(salvo.codcontato);
+    const [novo] = await this.repo.findEnderecosEntrega(codparc, codcontato);
+    return { ...novo, codcontato };
   }
 
   /**
@@ -80,14 +200,10 @@ export class CustomerService {
    *
    * CGC_CPF e TIPPESSOA não entram: são identidade fiscal do parceiro.
    */
-  async update(
-    codparc: number,
-    dto: UpdateCustomerDto,
-    codvend?: number | null,
-  ) {
+  async update(codparc: number, dto: UpdateCustomerDto) {
     const parceiro = await this.repo.findParceiroByCodparc(codparc);
 
-    if (!parceiro || !this.daCarteira(parceiro, codvend)) {
+    if (!parceiro) {
       throw new NotFoundException('Cliente não encontrado');
     }
 

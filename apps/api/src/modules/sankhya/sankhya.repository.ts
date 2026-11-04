@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { SankhyaService, sqlInt, sqlString } from './sankhya.service';
+import { onlyDigits } from '../../common/utils/documento.util';
 
 export type Parceiro = {
   codparc: number;
@@ -22,6 +23,46 @@ export type Parceiro = {
   complemento: string | null;
   telefone: string | null;
   identinscestad: string | null;
+};
+
+export type SituacaoParceiro = {
+  cidade_uf: string | null;
+  /** Rótulo do AD_STATUSPARCEIRO (NORMAL, INATIVO, PROTESTADO...). */
+  situacao: string | null;
+  credito: number | null;
+};
+
+/** Endereço de entrega salvo do parceiro: um contato da TGFCTT com endereço. */
+export type EnderecoEntrega = {
+  codcontato: number;
+  descricao: string | null;
+  cep: string | null;
+  codend: number;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  codbai: number;
+  bairro: string | null;
+  codcid: number;
+  cidade: string | null;
+  uf: string | null;
+  /** O ERP recusa pedido com contato de entrega sem CNPJ/CPF. */
+  cnpj: string | null;
+  cpf: string | null;
+};
+
+export type PedidoPrincipal = {
+  nunota: number;
+  codparc: number;
+  /** AD_AGUARDCOMPL: a logística espera complemento deste pedido. */
+  aguarda_complemento: 'S' | 'N';
+  /** Já gerou nota (TGFVAR): não aceita mais complemento. */
+  faturado: 'S' | 'N';
+  codcontato_entrega: number | null;
+  endereco_entrega: string | null;
+  cidade_entrega: string | null;
+  codparctransp: number | null;
+  nometransp: string | null;
 };
 
 export type ErpVendorData = {
@@ -113,6 +154,35 @@ export type PedidoItem = {
   vlrunit: number | null;
   vlrtot: number | null;
   codvol: string | null;
+  /** Unidades padrão em 1 CODVOL do item; QTDNEG e VLRUNIT estão na padrão. */
+  fator: number;
+  /** Preço que o ERP deu ao item (tabela do cliente + juro da negociação). */
+  precobase: number | null;
+  percdesc: number | null;
+  vlrdesc: number | null;
+};
+
+/** Negociação vigente; veja findNegociacoesAtivas. */
+export type NegociacaoRow = {
+  codtipvenda: number;
+  descricao: string;
+  taxajuro: number | null;
+  /** E = desconto; U = juro. */
+  tiptaxa: string | null;
+  /** I = juro somado ao preço do item; O = destacado na nota. */
+  tipjuro: string | null;
+  vlrmaxvenda: number | null;
+};
+
+/** Unidade de venda de um produto; veja findUnidadesVenda. */
+export type UnidadeVendaRow = {
+  codprod: number;
+  codvol: string | null;
+  descrvol: string | null;
+  /** Unidades padrão em 1 desta. */
+  fator: number;
+  /** Ajuste de preço da embalagem (TGFVOA.MULTIPVLR); 1 na padrão. */
+  multipvlr: number;
 };
 
 export type ProdutoEstoque = {
@@ -400,6 +470,134 @@ export class SankhyaRepository {
     return this.sankhya.queryFirst<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
         where codparc = ${sqlInt(codparc)} and ativo = 'S'`,
+    );
+  }
+
+  /**
+   * O que o vendedor vê ao escolher o cliente: cidade–UF, situação da Social
+   * (AD_STATUSPARCEIRO, pelo rótulo da opção) e o crédito de devolução que o
+   * cliente tem a compensar. Consultas passadas pelo financeiro da Social.
+   *
+   * Crédito: títulos do tipo TIPTITCREDCLI em aberto na empresa 1; se o saldo
+   * é a favor da Social, ou há título dos dois lados, não há crédito.
+   */
+  async findSituacaoParceiro(codparc: number): Promise<SituacaoParceiro | null> {
+    const p = sqlInt(codparc);
+    return this.sankhya.queryFirst<SituacaoParceiro>(
+      `select
+          (select c.NOMECID || ' – ' || u.UF
+             from TGFPAR par, TSICID c, TSIUFS u
+            where c.CODCID = par.CODCID and u.CODUF = c.UF
+              and par.CODPARC = ${p}) as cidade_uf,
+          (select OPTION_LABEL('TGFPAR', 'AD_STATUSPARCEIRO', par.AD_STATUSPARCEIRO)
+             from TGFPAR par where par.CODPARC = ${p}) as situacao,
+          (select case when RECEITA > 0 and DESPESA > 0 then 0
+                       when (RECEITA - DESPESA) > 0 then 0
+                       else abs(RECEITA - DESPESA) end
+             from (select nvl(sum(case when FIN.RECDESP = -1 then FIN.VLRLIQUIDO end), 0) DESPESA,
+                          nvl(sum(case when FIN.RECDESP =  1 then FIN.VLRLIQUIDO end), 0) RECEITA
+                     from VGFFIN FIN
+                    where FIN.CODPARC = ${p}
+                      and FIN.RECDESP <> 0
+                      and FIN.CODTIPTIT = (select INTEIRO from TSIPAR where CHAVE = 'TIPTITCREDCLI')
+                      and FIN.DHBAIXA is null and FIN.PROVISAO = 'N'
+                      and (FIN.ORIGEM <> 'E' or exists (
+                            select 1 from TGFCAB CAB, TGFTOP TPO, TGFEMP EMP
+                             where CAB.NUNOTA = FIN.NUNOTA and EMP.CODEMP = CAB.CODEMP
+                               and TPO.CODTIPOPER = CAB.CODTIPOPER and TPO.DHALTER = CAB.DHTIPOPER
+                               and (nvl(CAB.STATUSNFE, '.') = 'A' or not (TPO.NFE in ('N','C','A','D') and TPO.CODMODDOC in (55, 65) and EMP.NFE <> 0))
+                               and (nvl(CAB.STATUSNFSE, '.') = 'A' or not (nvl(TPO.NFSE, '.') = 'N' and EMP.NFSE in (1, 2)))))
+                      and FIN.CODEMP = 1)) as credito
+         from dual`,
+    );
+  }
+
+  /**
+   * CNPJ/CPF e inscrição do parceiro para o contato de entrega: o gatilho do
+   * pedido recusa contato sem documento ("CPF ou CNPJ do Contato de Entrega
+   * não informado"). É a mesma empresa recebendo em outro endereço.
+   */
+  async documentoParaContato(codparc: number): Promise<Record<string, string>> {
+    const p = await this.findParceiroByCodparc(codparc);
+    const doc = onlyDigits(p?.cgc_cpf ?? '');
+    const campos: Record<string, string> = doc.length === 11 ? { CPF: doc } : { CNPJ: doc };
+    if (p?.identinscestad?.trim()) campos.INSCESTAD = p.identinscestad.trim();
+    return campos;
+  }
+
+  /**
+   * O que o complemento precisa saber do pedido principal: dono, se aguarda
+   * complemento, se já virou nota (TGFVAR) e a entrega, que o complemento
+   * herda.
+   */
+  async findPedidoPrincipal(nunota: number): Promise<PedidoPrincipal | null> {
+    return this.sankhya.queryFirst<PedidoPrincipal>(
+      `select c.NUNOTA as nunota, c.CODPARC as codparc,
+              nvl(c.AD_AGUARDCOMPL, 'N') as aguarda_complemento,
+              case when exists (select 1 from TGFVAR v where v.NUNOTAORIG = c.NUNOTA)
+                   then 'S' else 'N' end as faturado,
+              c.CODCONTATOENTREGA as codcontato_entrega,
+              ctt.NOMECONTATO as endereco_entrega,
+              cid.NOMECID as cidade_entrega,
+              c.CODPARCTRANSP as codparctransp, t.RAZAOSOCIAL as nometransp
+         from TGFCAB c
+         left join TGFCTT ctt on ctt.CODPARC = c.CODPARC and ctt.CODCONTATO = c.CODCONTATOENTREGA
+         left join TSICID cid on cid.CODCID = nvl(nullif(c.AD_CODCIDREDESPACHO, 0), ctt.CODCID)
+         left join TGFPAR t on t.CODPARC = c.CODPARCTRANSP
+        where c.NUNOTA = ${sqlInt(nunota)} and c.TIPMOV = 'P'`,
+    );
+  }
+
+  /** Cidade e UF do cadastro do parceiro (a UF limita a entrega). */
+  async findUfDoParceiro(
+    codparc: number,
+  ): Promise<{ codcid: number; coduf: number; uf: string } | null> {
+    return this.sankhya.queryFirst(
+      `select p.CODCID as codcid, c.UF as coduf, u.UF as uf
+         from TGFPAR p
+         join TSICID c on c.CODCID = p.CODCID
+         join TSIUFS u on u.CODUF = c.UF
+        where p.CODPARC = ${sqlInt(codparc)}`,
+    );
+  }
+
+  /** Cidades de uma UF, para trocar a cidade de entrega. */
+  async findCidadesDaUf(coduf: number): Promise<{ codcid: number; nome: string }[]> {
+    return this.sankhya.query(
+      `select CODCID as codcid, NOMECID as nome
+         from TSICID
+        where UF = ${sqlInt(coduf)} and CODCID > 0
+        order by NOMECID`,
+    );
+  }
+
+  /**
+   * Endereços de entrega salvos do parceiro.
+   *
+   * No Sankhya, mais de um endereço por parceiro é contato com endereço
+   * (TGFCTT); o pedido aponta qual em TGFCAB.CODCONTATOENTREGA. Contato sem
+   * endereço (só nome/telefone) não entra.
+   */
+  async findEnderecosEntrega(
+    codparc: number,
+    codcontato?: number,
+  ): Promise<EnderecoEntrega[]> {
+    return this.sankhya.query<EnderecoEntrega>(
+      `select t.CODCONTATO as codcontato, t.NOMECONTATO as descricao, t.CEP as cep,
+              t.CODEND as codend, e.NOMEEND as logradouro, t.NUMEND as numero,
+              t.COMPLEMENTO as complemento, t.CODBAI as codbai, b.NOMEBAI as bairro,
+              t.CODCID as codcid, c.NOMECID as cidade, u.UF as uf,
+              t.CNPJ as cnpj, t.CPF as cpf
+         from TGFCTT t
+         left join TSIEND e on e.CODEND = t.CODEND
+         left join TSIBAI b on b.CODBAI = t.CODBAI
+         left join TSICID c on c.CODCID = t.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+        where t.CODPARC = ${sqlInt(codparc)}
+          and nvl(t.ATIVO, 'S') = 'S'
+          and nvl(t.CODEND, 0) > 0 and nvl(t.CODCID, 0) > 0
+          ${codcontato ? `and t.CODCONTATO = ${sqlInt(codcontato)}` : ''}
+        order by t.CODCONTATO`,
     );
   }
 
@@ -698,14 +896,25 @@ export class SankhyaRepository {
     return Number(row?.transp ?? 0);
   }
 
-  async findTransporteByNunota(
-    nunota: number,
-  ): Promise<{ codparctransp: number; redespacho: number } | null> {
+  /**
+   * Também a cidade de destino (AD_CODCIDREDESPACHO) e a do parceiro: o CACSP
+   * não preenche a de destino, e a conferência (AD_PKG_CONFERENCIA_SOCIAL)
+   * procura o frete por ela.
+   */
+  async findTransporteByNunota(nunota: number): Promise<{
+    codparctransp: number;
+    redespacho: number;
+    cidade: number;
+    cidade_parceiro: number;
+  } | null> {
     return this.sankhya.queryFirst(
-      `select nvl(CODPARCTRANSP, 0) as codparctransp,
-              nvl(AD_CODPARCREDESPACHO, 0) as redespacho
-         from TGFCAB
-        where NUNOTA = ${sqlInt(nunota)}`,
+      `select nvl(c.CODPARCTRANSP, 0) as codparctransp,
+              nvl(c.AD_CODPARCREDESPACHO, 0) as redespacho,
+              nvl(c.AD_CODCIDREDESPACHO, 0) as cidade,
+              nvl(p.CODCID, 0) as cidade_parceiro
+         from TGFCAB c
+         join TGFPAR p on p.CODPARC = c.CODPARC
+        where c.NUNOTA = ${sqlInt(nunota)}`,
     );
   }
 
@@ -1617,12 +1826,78 @@ export class SankhyaRepository {
   async findItemNota(
     nunota: number,
     sequencia: number,
-  ): Promise<{ codprod: number; vlrunit: number | null } | null> {
+  ): Promise<{
+    codprod: number;
+    qtdneg: number | null;
+    vlrunit: number | null;
+    precobase: number | null;
+    percdesc: number | null;
+    codvol: string | null;
+    fator: number;
+  } | null> {
     return this.sankhya.queryFirst(
-      `select CODPROD as codprod, VLRUNIT as vlrunit
-         from TGFITE
-        where NUNOTA = ${sqlInt(nunota)}
-          and SEQUENCIA = ${sqlInt(sequencia)}`,
+      `select i.CODPROD as codprod, i.QTDNEG as qtdneg, i.VLRUNIT as vlrunit,
+              i.PRECOBASE as precobase, i.PERCDESC as percdesc, i.CODVOL as codvol,
+              case when i.CODVOL = pr.CODVOL then 1
+                   else nvl((select max(v.QUANTIDADE) from TGFVOA v
+                              where v.CODPROD = i.CODPROD and v.CODVOL = i.CODVOL
+                                and v.CONTROLE = ' '
+                                and nvl(v.DIVIDEMULTIPLICA, 'M') = 'M'), 1) end as fator
+         from TGFITE i
+         left join TGFPRO pr on pr.CODPROD = i.CODPROD
+        where i.NUNOTA = ${sqlInt(nunota)}
+          and i.SEQUENCIA = ${sqlInt(sequencia)}`,
+    );
+  }
+
+  /**
+   * Unidades em que os produtos podem ser vendidos: a padrão (TGFPRO.CODVOL,
+   * fator 1) e as alternativas da TGFVOA que dá para vender sem dízima —
+   * ativas, genéricas (CONTROLE ' '), que multiplicam e com fator inteiro
+   * maior que 1. Fator 1 é só outro nome da padrão e fica de fora.
+   *
+   * `QUANTIDADE > 1` vem antes do `trunc` de propósito: sem ele a consulta na
+   * tabela inteira estoura ORA-01428 em alguma linha com fator zero.
+   *
+   * Por lista (`codprods`, até 1.000) ou por faixa de CODPROD (carga do app).
+   * A faixa traz **só as alternativas**: com a padrão de todo produto da faixa
+   * (inativos inclusive) passaria das 5.000 linhas que o executeQuery devolve.
+   */
+  async findUnidadesVenda(
+    filtro: { codprods: number[] } | { de: number; ate: number },
+  ): Promise<UnidadeVendaRow[]> {
+    if ('codprods' in filtro && !filtro.codprods.length) return [];
+
+    const onde =
+      'codprods' in filtro
+        ? `in (${filtro.codprods.map(sqlInt).join(',')})`
+        : `between ${sqlInt(filtro.de)} and ${sqlInt(filtro.ate)}`;
+
+    const padrao =
+      'codprods' in filtro
+        ? `select p.CODPROD as codprod, p.CODVOL as codvol,
+                  vol.DESCRVOL as descrvol, 1 as fator, 1 as multipvlr
+             from TGFPRO p
+             left join TGFVOL vol on vol.CODVOL = p.CODVOL
+            where p.CODPROD ${onde}
+           union all`
+        : '';
+
+    return this.sankhya.query<UnidadeVendaRow>(
+      `${padrao}
+       select v.CODPROD as codprod, v.CODVOL as codvol, vol.DESCRVOL as descrvol,
+              v.QUANTIDADE as fator,
+              case when nvl(v.MULTIPVLR, 0) <= 0 then 1 else v.MULTIPVLR end as multipvlr
+         from TGFVOA v
+         join TGFPRO p on p.CODPROD = v.CODPROD
+         left join TGFVOL vol on vol.CODVOL = v.CODVOL
+        where v.CODPROD ${onde}
+          and v.ATIVO = 'S'
+          and v.CONTROLE = ' '
+          and nvl(v.DIVIDEMULTIPLICA, 'M') = 'M'
+          and v.QUANTIDADE > 1
+          and v.QUANTIDADE = trunc(v.QUANTIDADE)
+          and v.CODVOL <> p.CODVOL`,
     );
   }
 
@@ -1662,7 +1937,13 @@ export class SankhyaRepository {
       `select i.SEQUENCIA as sequencia, i.CODPROD as codprod,
               pr.DESCRPROD as descrprod, pr.REFERENCIA as referencia,
               i.QTDNEG as qtdneg, i.VLRUNIT as vlrunit, i.VLRTOT as vlrtot,
-              i.CODVOL as codvol
+              i.CODVOL as codvol, i.PRECOBASE as precobase,
+              i.PERCDESC as percdesc, i.VLRDESC as vlrdesc,
+              case when i.CODVOL = pr.CODVOL then 1
+                   else nvl((select max(v.QUANTIDADE) from TGFVOA v
+                              where v.CODPROD = i.CODPROD and v.CODVOL = i.CODVOL
+                                and v.CONTROLE = ' '
+                                and nvl(v.DIVIDEMULTIPLICA, 'M') = 'M'), 1) end as fator
          from TGFITE i
          left join TGFPRO pr on pr.CODPROD = i.CODPROD
         where i.NUNOTA = ${sqlInt(nunota)}
@@ -1849,15 +2130,49 @@ export class SankhyaRepository {
    * código. Filtrar só `ATIVO = 'S'` em todas as versões traria negociação
    * que foi desativada depois e repetiria as que mudaram de descrição.
    */
-  async findNegociacoesAtivas(): Promise<{ codtipvenda: number; descricao: string }[]> {
+  async findNegociacoesAtivas(): Promise<NegociacaoRow[]> {
     return this.sankhya.query(
-      `select t.CODTIPVENDA as codtipvenda, t.DESCRTIPVENDA as descricao
+      `select t.CODTIPVENDA as codtipvenda, t.DESCRTIPVENDA as descricao,
+              t.TAXAJURO as taxajuro, t.TIPTAXA as tiptaxa, t.TIPJURO as tipjuro,
+              t.AD_VLRMAXVENDA as vlrmaxvenda
          from TGFTPV t
         where t.ATIVO = 'S'
           and t.DHALTER = (select max(x.DHALTER) from TGFTPV x
                             where x.CODTIPVENDA = t.CODTIPVENDA)
         order by t.DESCRTIPVENDA`,
     );
+  }
+
+  /**
+   * Negociação do pedido na versão gravada nele (CAB.DHTIPVENDA). A TGFTPV é
+   * histórica — o mesmo CODTIPVENDA tem uma linha por alteração —, e o limite
+   * que vale é o da versão com que o pedido foi feito, como o ERP lê.
+   */
+  async findNegociacaoDoPedido(nunota: number): Promise<{
+    taxajuro: number | null;
+    vlrmaxvenda: number | null;
+    vlrnota: number | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select t.TAXAJURO as taxajuro, t.AD_VLRMAXVENDA as vlrmaxvenda,
+              c.VLRNOTA as vlrnota
+         from TGFCAB c
+         join TGFTPV t on t.CODTIPVENDA = c.CODTIPVENDA
+                      and t.DHALTER = c.DHTIPVENDA
+        where c.NUNOTA = ${sqlInt(nunota)}`,
+    );
+  }
+
+  /**
+   * Tolerância sobre o desconto da negociação antes de o ERP pedir liberação
+   * (evento 25). Mesmo parâmetro que o TRG_INC_UPD_TGFITE_SOCIAL lê.
+   */
+  async findToleranciaDesconto(): Promise<number> {
+    const linha = await this.sankhya.queryFirst<{ numdec: number | null }>(
+      `select max(NUMDEC) as numdec from TSIPAR
+        where CHAVE = 'TOLCHAMEVENTO25' and CODUSU = 0`,
+    );
+    return Number(linha?.numdec ?? 0);
   }
 
   /**
@@ -1920,7 +2235,14 @@ export class SankhyaRepository {
    * `FRETE_SOCIAL` usa no botão "Validar Frete Social" — só que com o total
    * do carrinho, para o vendedor ver o frete antes de o pedido existir.
    */
-  async findOpcoesFrete(codparc: number, total: number): Promise<OpcaoFrete[]> {
+  /**
+   * `codcid`: cidade de entrega escolhida; sem ela, a do cadastro do parceiro.
+   */
+  async findOpcoesFrete(
+    codparc: number,
+    total: number,
+    codcid?: number,
+  ): Promise<OpcaoFrete[]> {
     const t = Number.isFinite(total) && total > 0 ? total : 0;
     const valor = t.toFixed(2);
     // Número com ponto, qualquer que seja o NLS da sessão.
@@ -1942,7 +2264,7 @@ export class SankhyaRepository {
               fc_tabela_frete_social(o.CODPARC, cli.CODCID, x.TIP) as descricao,
               case when o.CODPARC in (cli.TRANSP_CIF, cli.TRANSP_SOCIAL)
                    then 'S' else 'N' end as padrao
-         from (select p.CODCID,
+         from (select ${codcid ? sqlInt(codcid) : 'p.CODCID'} as CODCID,
                       decode(nvl(p.AD_ISTCOBFRT, 'N'), 'SIM', 'S', 'S', 'S', 'N') as ISENTO,
                       nvl(p.AD_CODTRANSPCIF, 0) as TRANSP_CIF,
                       nvl(p.AD_CODPARCTRANSPSOCIAL, 0) as TRANSP_SOCIAL

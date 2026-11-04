@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNumber,
@@ -44,6 +45,28 @@ export class CreateOrderItemDto {
   @IsInt({ message: 'Local de estoque inválido' })
   @Min(0, { message: 'Local de estoque inválido' })
   codlocal?: number;
+
+  /**
+   * Unidade em que `quantidade` está (CX, PT...). Vazia = unidade padrão do
+   * produto. Só vale a padrão ou uma alternativa ativa da TGFVOA; o ERP
+   * converte e grava na padrão.
+   */
+  @IsOptional()
+  @IsString({ message: 'Unidade inválida' })
+  @MaxLength(6, { message: 'Unidade inválida' })
+  codvol?: string;
+
+  /**
+   * Preço unitário combinado pelo vendedor, na unidade do item. Vazio = o
+   * preço do ERP. Acima do preço do ERP vira excedente (comissão); abaixo,
+   * desconto no item — passando do limite da negociação, o ERP pede
+   * liberação. Produto em promoção não aceita.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 }, { message: 'Preço inválido' })
+  @Min(0.01, { message: 'Preço inválido' })
+  preco_ajustado?: number;
 }
 
 export class CreateOrderDto {
@@ -133,6 +156,31 @@ export class CreateOrderDto {
   @IsInt({ message: 'Transportadora inválida' })
   @Min(1, { message: 'Transportadora inválida' })
   codparctransp?: number;
+
+  /**
+   * Endereço de entrega salvo do cliente (contato da TGFCTT). Sem ele, a
+   * entrega é no endereço do cadastro. A cidade sai do endereço — não do app.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Endereço de entrega inválido' })
+  @Min(1, { message: 'Endereço de entrega inválido' })
+  codcontato_entrega?: number;
+
+  /**
+   * Pedido principal: preenchido, este pedido vira complemento dele (TOP 1008,
+   * mesmo cliente, mesma entrega).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Pedido principal inválido' })
+  @Min(1, { message: 'Pedido principal inválido' })
+  nunota_principal?: number;
+
+  /** Marca no pedido (AD_AGUARDCOMPL) que ainda vem complemento. */
+  @IsOptional()
+  @IsBoolean({ message: 'Aguarda complemento inválido' })
+  aguarda_complemento?: boolean;
 
   @IsArray()
   @ArrayNotEmpty({ message: 'Informe ao menos um item' })

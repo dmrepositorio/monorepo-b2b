@@ -33,6 +33,25 @@ export type Produto = {
   /** Preço de tabela quando há promoção (para riscar); nulo fora dela. */
   preco_original?: number | null;
   codtab?: number | null;
+  /**
+   * Unidades de venda (TGFVOA). A padrão vem sempre (fator 1); os campos
+   * acima são os dela. Preço e saldo já convertidos para cada unidade.
+   */
+  unidades?: UnidadeVenda[];
+};
+
+export type UnidadeVenda = {
+  codvol: string;
+  descricao: string | null;
+  /** Quantas unidades padrão cabem em 1 desta. */
+  fator: number;
+  multiplicador: number;
+  /** Múltiplo de venda nesta unidade (o `agrupamento_minimo` dela). */
+  passo: number;
+  padrao: boolean;
+  preco?: number | null;
+  preco_original?: number | null;
+  disponivel: number;
 };
 
 export type EstoqueLocal = {
@@ -117,8 +136,13 @@ export type PedidoItem = {
   descrprod: string | null;
   referencia: string | null;
   quantidade: number;
+  /** Líquido: já com o preço ajustado pelo vendedor ou a promoção abatida. */
   valor_unitario: number;
+  /** Líquido, como `valor_unitario`. */
   valor_total: number;
+  /** Preço do ERP por unidade do item (tabela do cliente + juro da negociação). */
+  preco_base: number;
+  desconto_percentual: number;
   unidade: string | null;
 };
 
@@ -166,6 +190,15 @@ export type Negociacao = {
   do_vendedor: boolean;
   /** Exige cobrança Pix antes de confirmar (regra do ERP). */
   pix: boolean;
+  /**
+   * % que o ERP soma ao preço de tabela nesta negociação: o preço do catálogo
+   * é sem ele; o pedido sai com `preco × (1 + juro_no_preco/100)`.
+   */
+  juro_no_preco: number;
+  /** % de desconto por item que o ERP aceita sem liberação. */
+  desconto_maximo: number;
+  /** Teto (R$) do total do pedido quando o vendedor aumenta preço. */
+  valor_maximo: number | null;
 };
 
 /** Opção de entrega da cidade do cliente, com o frete calculado pelo ERP. */
@@ -202,6 +235,15 @@ export type EnderecoSessao = {
   complemento: string | null;
 };
 
+/** O que o vendedor vê ao escolher o cliente (`/customers/:codparc/situacao`). */
+export type SituacaoCliente = {
+  situacao: string | null;
+  /** Situação diferente de NORMAL. Só aviso: o pedido segue. */
+  bloqueado: boolean;
+  credito: number;
+  cidade_uf: string | null;
+};
+
 export type ClienteSessao = {
   codparc: number;
   nomeparc: string | null;
@@ -218,6 +260,8 @@ export type ClienteSessao = {
   codtab: number | null;
   codreg?: number | null;
   endereco?: EnderecoSessao;
+  /** Vem junto quando o vendedor escolhe o cliente (atendimento). */
+  situacao?: SituacaoCliente;
 };
 
 export type EmpresaSessao = {
@@ -295,6 +339,43 @@ export type EnderecoCep = {
   bairro: string | null;
   cidade: string | null;
   uf: string | null;
+};
+
+/**
+ * Endereço de entrega do parceiro (`/customers/:codparc/enderecos`). O
+ * primeiro é sempre o do cadastro (`codcontato` nulo); os demais são os
+ * salvos para entrega, todos na UF do parceiro.
+ */
+export type EnderecoEntrega = {
+  codcontato: number | null;
+  descricao: string | null;
+  cep: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  bairro: string | null;
+  codcid: number | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+/** Cidades da UF do parceiro (`/customers/:codparc/cidades`). */
+export type CidadesUf = {
+  uf: string;
+  cidades: { codcid: number; nome: string }[];
+};
+
+/**
+ * Pedido principal validado (`/orders/:nunota/principal`): o complemento
+ * herda dele o endereço de entrega e a transportadora.
+ */
+export type PedidoPrincipal = {
+  nunota: number;
+  codcontato_entrega: number | null;
+  endereco_entrega: string | null;
+  cidade_entrega: string | null;
+  codparctransp: number | null;
+  nometransp: string | null;
 };
 
 export type MetaVendedor = {

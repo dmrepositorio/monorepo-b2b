@@ -24,8 +24,9 @@ export function AdicionarAoPedido({
   empilhado?: boolean;
 }) {
   const { adicionar, definir, adicionado } = useAdicionarAoCarrinho();
-  const { qtyOf } = useCart();
+  const { qtyOf, itens } = useCart();
   const noPedido = qtyOf(produto.codprod);
+  const unidadeNoPedido = itens.find((it) => it.codprod === produto.codprod)?.unidade;
   const min = minimo(produto.agrupamento_minimo);
   const [qtd, setQtd] = useState(min);
 
@@ -57,6 +58,7 @@ export function AdicionarAoPedido({
         <span className="inline-flex w-fit items-center gap-1 rounded-pill bg-success/10 py-1 pl-2.5 pr-1.5 text-[11px] font-extrabold text-success">
           <Check size={12} weight="bold" />
           No pedido: {noPedido}
+          {unidadeNoPedido ? ` ${unidadeNoPedido}` : ''}
           <button
             type="button"
             aria-label="Tirar do pedido"

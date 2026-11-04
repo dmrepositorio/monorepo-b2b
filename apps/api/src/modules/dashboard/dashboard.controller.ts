@@ -3,8 +3,13 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, Min } from 'class-validator';
 import { DashboardService } from './dashboard.service';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import {
+  RequirePermission,
+  Sessao,
+  UsuarioLogado,
+} from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { AcessoService } from '../../common/auth/acesso.service';
 
 class MetaDto {
   @Type(() => Number)
@@ -24,18 +29,23 @@ class CompanyDto {
 @RequirePermission(PERMISSOES.DASHBOARD_VER)
 @Controller('dashboard')
 export class DashboardController {
-  constructor(private readonly dashboardService: DashboardService) {}
+  constructor(
+    private readonly dashboardService: DashboardService,
+    private readonly acesso: AcessoService,
+  ) {}
 
   @Get('company')
   @ApiOperation({ summary: 'Painel da empresa: compras, pedidos e crédito.' })
-  async company(@Query() query: CompanyDto) {
-    return this.dashboardService.resumoEmpresa(query.customer_id);
+  async company(@Query() query: CompanyDto, @UsuarioLogado() usuario: Sessao) {
+    return this.dashboardService.resumoEmpresa(
+      await this.acesso.cliente(usuario, query.customer_id),
+    );
   }
 
   @Get('goal')
   @ApiOperation({ summary: 'Meta e realizado do mês (AD_INFGERVENDIA).' })
-  async goal(@Query() query: MetaDto) {
-    return this.dashboardService.metaDoMes(query.seller_id);
+  async goal(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
+    return this.dashboardService.metaDoMes(this.acesso.vendedor(usuario, query.seller_id));
   }
 
   @Get('seller')
@@ -43,7 +53,9 @@ export class DashboardController {
     summary:
       'Home do vendedor: meta, visitas agendadas, checkups e follow-ups.',
   })
-  async seller(@Query() query: MetaDto) {
-    return this.dashboardService.resumoVendedor(query.seller_id);
+  async seller(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
+    return this.dashboardService.resumoVendedor(
+      this.acesso.vendedor(usuario, query.seller_id),
+    );
   }
 }

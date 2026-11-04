@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { NegociacaoRow, SankhyaRepository } from '../sankhya/sankhya.repository';
 
 @Injectable()
 export class NegotiationService {
@@ -17,10 +17,11 @@ export class NegotiationService {
    * confirmar (regra 209 do ERP).
    */
   async list(codvend?: number) {
-    const [doVendedor, ativas, pix] = await Promise.all([
+    const [doVendedor, ativas, pix, tolerancia] = await Promise.all([
       codvend ? this.repo.findNegociacoes(codvend, 20) : Promise.resolve([]),
       this.repo.findNegociacoesAtivas(),
       this.repo.findNegociacoesPix(),
+      this.repo.findToleranciaDesconto(),
     ]);
 
     const ehPix = new Set(pix);
@@ -28,38 +29,54 @@ export class NegotiationService {
     const ativasPorCodigo = new Map(
       ativas
         .filter((n) => !/bom\s*dia/i.test(n.descricao ?? ''))
-        .map((n) => [Number(n.codtipvenda), n.descricao?.trim() ?? '']),
+        .map((n) => [Number(n.codtipvenda), n]),
     );
 
-    const saida: {
-      codtipvenda: number;
-      descricao: string;
-      do_vendedor: boolean;
-      pix: boolean;
-    }[] = [];
+    const saida: ReturnType<typeof formatar>[] = [];
 
     // Mais usada pelo vendedor só entra se ainda estiver ativa no ERP.
     for (const n of doVendedor) {
       const codigo = Number(n.codtipvenda);
-      if (!ativasPorCodigo.has(codigo)) continue;
-      saida.push({
-        codtipvenda: codigo,
-        descricao: ativasPorCodigo.get(codigo)!,
-        do_vendedor: true,
-        pix: ehPix.has(codigo),
-      });
+      const ativa = ativasPorCodigo.get(codigo);
+      if (!ativa) continue;
+      saida.push(formatar(ativa, true, ehPix.has(codigo), tolerancia));
       ativasPorCodigo.delete(codigo);
     }
 
-    for (const [codigo, descricao] of ativasPorCodigo) {
-      saida.push({
-        codtipvenda: codigo,
-        descricao,
-        do_vendedor: false,
-        pix: ehPix.has(codigo),
-      });
+    for (const [codigo, ativa] of ativasPorCodigo) {
+      saida.push(formatar(ativa, false, ehPix.has(codigo), tolerancia));
     }
 
     return saida;
   }
+}
+
+function formatar(
+  n: NegociacaoRow,
+  doVendedor: boolean,
+  pix: boolean,
+  tolerancia: number,
+) {
+  const taxa = Number(n.taxajuro ?? 0);
+
+  return {
+    codtipvenda: Number(n.codtipvenda),
+    descricao: n.descricao?.trim() ?? '',
+    do_vendedor: doVendedor,
+    pix,
+    /**
+     * Juro que o ERP soma ao preço de tabela do item nesta negociação (taxa
+     * única incluída no preço — a 343 tem 3%). O preço do catálogo é o de
+     * tabela; o pedido sai com ele × (1 + juro/100).
+     */
+    juro_no_preco: n.tiptaxa === 'U' && n.tipjuro === 'I' ? taxa : 0,
+    /**
+     * Desconto por item até onde o ERP aceita sem liberação: a taxa da
+     * negociação mais a tolerância do evento 25. Acima disso o pedido sobe e
+     * cai na liberação do ERP.
+     */
+    desconto_maximo: Math.round((taxa + tolerancia) * 100) / 100,
+    /** Teto do total do pedido quando o vendedor aumenta preço (AD_VLRMAXVENDA). */
+    valor_maximo: Number(n.vlrmaxvenda ?? 0) || null,
+  };
 }
