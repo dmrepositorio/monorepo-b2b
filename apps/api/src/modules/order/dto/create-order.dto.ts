@@ -169,13 +169,22 @@ export class CreateOrderDto {
 
   /**
    * Pedido principal: preenchido, este pedido vira complemento dele (TOP 1008,
-   * mesmo cliente, mesma entrega).
+   * mesmo cliente, mesma entrega, mesma forma de pagamento).
    */
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'Pedido principal inválido' })
   @Min(1, { message: 'Pedido principal inválido' })
   nunota_principal?: number;
+
+  /**
+   * Observação do pedido (TGFCAB.AD_OBSPED, 4000 posições; o ERP ainda põe
+   * "** Aguardar Complemento **" na frente quando é o caso).
+   */
+  @IsOptional()
+  @IsString({ message: 'Observação inválida' })
+  @MaxLength(3900, { message: 'Observação com até 3900 caracteres' })
+  observacao?: string;
 
   /** Marca no pedido (AD_AGUARDCOMPL) que ainda vem complemento. */
   @IsOptional()

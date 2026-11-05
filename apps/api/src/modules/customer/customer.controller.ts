@@ -49,7 +49,7 @@ export class CustomerController {
   ) {
     // Vendedor busca só na carteira; empresa não busca cliente nenhum.
     const codvend = this.acesso.backOffice(usuario) ? null : this.acesso.vendedor(usuario);
-    return this.customerService.search(query.search, codvend);
+    return this.customerService.search(query.search, codvend, query.ativo);
   }
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
@@ -67,6 +67,7 @@ export class CustomerController {
     return this.customerService.findBySeller(
       this.acesso.vendedor(usuario, codvend),
       query.limit,
+      query.ativo,
     );
   }
 
