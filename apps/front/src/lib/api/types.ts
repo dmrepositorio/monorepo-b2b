@@ -376,6 +376,9 @@ export type PedidoPrincipal = {
   cidade_entrega: string | null;
   codparctransp: number | null;
   nometransp: string | null;
+  /** Forma de pagamento do principal: o complemento sai na mesma. */
+  codtipvenda: number;
+  pagamento: string | null;
 };
 
 export type MetaVendedor = {

@@ -214,6 +214,8 @@ export class OrderService {
       cidade_entrega: p.cidade_entrega,
       codparctransp: p.codparctransp ? Number(p.codparctransp) : null,
       nometransp: p.nometransp,
+      codtipvenda: Number(p.codtipvenda),
+      pagamento: p.descrtipvenda?.trim() || null,
     };
   }
 
@@ -247,8 +249,8 @@ export class OrderService {
 
   /** Grava cabeçalho + itens no ERP e devolve o NUNOTA. */
   private async gravar(dto: CreateOrderDto) {
-    // Complemento herda a entrega do principal — endereço e transportadora —
-    // e ignora o que vier do app: o campo fica travado na tela.
+    // Complemento herda do principal entrega (endereço e transportadora) e
+    // forma de pagamento, e ignora o que vier do app: o campo fica travado.
     const principal = dto.nunota_principal
       ? await this.principal(dto.nunota_principal, dto.codparc)
       : null;
@@ -260,6 +262,8 @@ export class OrderService {
       }
       dto.codcontato_entrega = principal.codcontato_entrega ?? undefined;
       dto.codparctransp = principal.codparctransp ?? dto.codparctransp;
+      // Pagamento também: principal e complemento faturam na mesma condição.
+      dto.codtipvenda = principal.codtipvenda;
     }
 
     // Antes do incluirNota: endereço inválido não pode deixar pedido no ERP.
@@ -367,6 +371,10 @@ export class OrderService {
       [MARCA_RASCUNHO]: 'S',
       AD_ORIGEM: ORIGEM[dto.origem ?? 'vendedor'],
     };
+    // "Observação Pedido [Social]": a que a equipe lê e valida no ERP
+    // (AD_VALIDAOBS) antes de liberar.
+    const observacao = dto.observacao?.trim();
+    if (observacao) campos.AD_OBSPED = observacao;
 
     // Sem redespacho a confirmação cai em "EXIGIR INFORMAR TRANSPORTADORA".
     // O ERP escolhe a transportadora pelo cadastro do parceiro; o redespacho

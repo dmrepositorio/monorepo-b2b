@@ -77,6 +77,23 @@ export class UserService {
       throw new BadRequestException('Usuário já cadastrado');
     }
 
+    // `users.email` é único: o e-mail vem do parceiro no ERP e pode já estar
+    // numa conta de outro CNPJ. Sem isto o create estourava P2002 ("Erro interno").
+    const mesmoEmail = await this.prisma.users.findFirst({
+      // `documento: null` à parte: conta de vendedor não tem documento, e o
+      // `NOT documento = x` do SQL descarta as linhas nulas.
+      where: {
+        email: { equals: parceiro.email, mode: 'insensitive' },
+        OR: [{ documento: null }, { documento: { not: documento } }],
+      },
+      select: { id: true },
+    });
+    if (mesmoEmail) {
+      throw new BadRequestException(
+        `Já existe uma conta cadastrada com o e-mail ${maskEmail(parceiro.email)}. Entre com ela ou procure o seu vendedor para atualizar o cadastro.`,
+      );
+    }
+
     const codvend =
       parceiro.codvend ?? (await this.sankhya.findFallbackSeller())?.codvend ?? null;
 

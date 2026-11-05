@@ -192,6 +192,8 @@ function FormEndereco({
   const [buscandoCep, setBuscandoCep] = useState(false);
   const [numero, setNumero] = useState('');
   const [complemento, setComplemento] = useState('');
+  const [quadra, setQuadra] = useState('');
+  const [lote, setLote] = useState('');
   const [descricao, setDescricao] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -224,6 +226,8 @@ function FormEndereco({
           cep: soDigitos(cep),
           numero: numero.trim(),
           complemento: complemento.trim() || undefined,
+          quadra: quadra.trim() || undefined,
+          lote: lote.trim() || undefined,
           descricao: descricao.trim() || undefined,
           codcid,
         },
@@ -272,14 +276,34 @@ function FormEndereco({
             .join(' · ')}
         </p>
       ) : null}
-      <input
-        value={complemento}
-        onChange={(e) => setComplemento(e.target.value)}
-        maxLength={70}
-        placeholder="Complemento (opcional)"
-        aria-label="Complemento"
-        className={campo}
-      />
+      {/* O ERP não tem quadra e lote: vão na frente do complemento ("QD 20
+          LT 05 …"), que no contato tem 30 posições ao todo. */}
+      <div className="grid grid-cols-[80px_80px_1fr] gap-2">
+        <input
+          value={quadra}
+          onChange={(e) => setQuadra(e.target.value)}
+          maxLength={6}
+          placeholder="Quadra"
+          aria-label="Quadra"
+          className={campo}
+        />
+        <input
+          value={lote}
+          onChange={(e) => setLote(e.target.value)}
+          maxLength={6}
+          placeholder="Lote"
+          aria-label="Lote"
+          className={campo}
+        />
+        <input
+          value={complemento}
+          onChange={(e) => setComplemento(e.target.value)}
+          maxLength={30}
+          placeholder="Complemento (opcional)"
+          aria-label="Complemento"
+          className={campo}
+        />
+      </div>
       <input
         value={descricao}
         onChange={(e) => setDescricao(e.target.value)}

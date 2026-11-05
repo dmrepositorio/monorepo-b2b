@@ -16,7 +16,15 @@ export class SearchCustomersDto {
   @IsString()
   @IsNotEmpty({ message: 'Informe um termo de busca' })
   search!: string;
+
+  /** Padrão 'S': só ativos. 'N' lista os inativos; 'todos', os dois. */
+  @ApiPropertyOptional({ enum: ['S', 'N', 'todos'] })
+  @IsOptional()
+  @IsIn(['S', 'N', 'todos'], { message: 'Filtro de ativo inválido' })
+  ativo?: FiltroAtivo;
 }
+
+export type FiltroAtivo = 'S' | 'N' | 'todos';
 
 export class SellerCustomersDto {
   /** A carga do app pede a carteira inteira; a tela usa o padrão. */
@@ -26,6 +34,12 @@ export class SellerCustomersDto {
   @IsInt({ message: 'Limite inválido' })
   @Min(1, { message: 'Limite inválido' })
   limit?: number;
+
+  /** Padrão 'S' (a carga do app conta com isso). 'N' = inativos; 'todos'. */
+  @ApiPropertyOptional({ enum: ['S', 'N', 'todos'] })
+  @IsOptional()
+  @IsIn(['S', 'N', 'todos'], { message: 'Filtro de ativo inválido' })
+  ativo?: FiltroAtivo;
 }
 
 export class CreateCustomerDto {
@@ -190,11 +204,28 @@ export class CreateEnderecoEntregaDto {
   @MaxLength(6)
   numero!: string;
 
-  @ApiPropertyOptional({ maxLength: 70 })
+  /** O complemento do contato (TGFCTT) tem 30 posições, quadra e lote inclusos. */
+  @ApiPropertyOptional({ maxLength: 30 })
   @IsOptional()
   @IsString()
-  @MaxLength(70)
+  @MaxLength(30, { message: 'Complemento com até 30 caracteres' })
   complemento?: string;
+
+  /**
+   * Quadra e lote. O ERP não tem campo para eles: vão no começo do
+   * complemento, "QD 20 LT 05", como o cadastro já faz.
+   */
+  @ApiPropertyOptional({ maxLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(6, { message: 'Quadra com até 6 caracteres' })
+  quadra?: string;
+
+  @ApiPropertyOptional({ maxLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(6, { message: 'Lote com até 6 caracteres' })
+  lote?: string;
 
   /** Cidade de entrega já escolhida: o CEP precisa ser dela. */
   @ApiPropertyOptional()

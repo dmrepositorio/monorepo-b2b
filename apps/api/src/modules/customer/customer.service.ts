@@ -6,6 +6,7 @@ import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
 import {
   CreateCustomerDto,
   CreateEnderecoEntregaDto,
+  FiltroAtivo,
   UpdateCustomerDto,
 } from './dto/customer.dto';
 
@@ -18,8 +19,8 @@ export class CustomerService {
   ) {}
 
   /** Busca por código, CNPJ/CPF ou razão social. */
-  async search(term: string, codvend?: number | null) {
-    const parceiros = await this.repo.searchParceiros(term, 50, codvend);
+  async search(term: string, codvend?: number | null, ativo?: FiltroAtivo) {
+    const parceiros = await this.repo.searchParceiros(term, 50, codvend, ativo);
 
     if (parceiros.length === 0) {
       throw new NotFoundException('Cliente não encontrado');
@@ -29,8 +30,8 @@ export class CustomerService {
   }
 
   /** Carteira do vendedor. */
-  async findBySeller(codvend: number, limit?: number) {
-    const parceiros = await this.repo.findParceirosBySeller(codvend, limit);
+  async findBySeller(codvend: number, limit?: number, ativo?: FiltroAtivo) {
+    const parceiros = await this.repo.findParceirosBySeller(codvend, limit, ativo);
     return parceiros.map((p) => this.format(p));
   }
 
@@ -129,6 +130,13 @@ export class CustomerService {
     const local = await this.repo.findUfDoParceiro(codparc);
     if (!local) throw new NotFoundException('Cliente sem cidade no cadastro');
 
+    const complemento = complementoComQuadraLote(dto.quadra, dto.lote, dto.complemento);
+    if (complemento.length > 30) {
+      throw new BadRequestException(
+        `Quadra, lote e complemento juntos passam de 30 caracteres ("${complemento}"). Encurte o complemento.`,
+      );
+    }
+
     const endereco = await this.findAddress(dto.cep);
 
     if (!endereco.codend || !endereco.codbai || !endereco.codcid || !endereco.logradouro) {
@@ -157,7 +165,7 @@ export class CustomerService {
       CEP: endereco.cep,
       CODEND: endereco.codend,
       NUMEND: dto.numero.trim(),
-      COMPLEMENTO: dto.complemento?.trim() || null,
+      COMPLEMENTO: complemento || null,
       CODBAI: endereco.codbai,
       CODCID: endereco.codcid,
       ATIVO: 'S',
@@ -419,4 +427,16 @@ function gravarReferencia(
   const linhas = ref ? [`${ROTULO_REFERENCIA}${ref}`, ...outras] : outras;
   // Vazio e não null: o saveRecord pula null, e aí a referência não sairia.
   return linhas.join('\n').trim().slice(0, 4000);
+}
+
+/** "QD 20 LT 05 SALA 2": quadra e lote na frente do complemento, em maiúsculas. */
+function complementoComQuadraLote(quadra?: string, lote?: string, resto?: string): string {
+  return [
+    quadra?.trim() ? `QD ${quadra.trim()}` : '',
+    lote?.trim() ? `LT ${lote.trim()}` : '',
+    resto?.trim() ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toUpperCase();
 }

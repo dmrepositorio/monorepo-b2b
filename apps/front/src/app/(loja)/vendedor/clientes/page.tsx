@@ -40,7 +40,8 @@ type Busca = { q?: string; f?: string; o?: string };
 /**
  * Carteira do vendedor. Sem termo, lista a carteira (`/customers/seller`);
  * com termo, busca em toda a base por código, CNPJ/CPF ou razão social —
- * igual ao app. Filtro e ordem são locais, na query string.
+ * igual ao app. Ativo/inativo filtra na API (sem pedir, ela só devolve os
+ * ativos); o resto do filtro e a ordem são locais, na query string.
  */
 export default async function ClientesPage({
   searchParams,
@@ -53,12 +54,16 @@ export default async function ClientesPage({
   // CNPJ colado com pontuação vira só dígitos: a API busca CNPJ por dígitos.
   const termo = /^[\d.\-/\s]+$/.test(q.trim()) ? q.replace(/\D/g, '') : q.trim();
 
+  const ativo = f === 'ativos' ? 'S' : f === 'inativos' ? 'N' : 'todos';
+
   let clientes: ClienteSessao[] = [];
   let erro: string | null = null;
   try {
     clientes = termo
-      ? await apiServer<ClienteSessao[]>(`/customers?search=${encodeURIComponent(termo)}`)
-      : await apiServer<ClienteSessao[]>(`/customers/seller/${sessao.codvend}`);
+      ? await apiServer<ClienteSessao[]>(
+          `/customers?search=${encodeURIComponent(termo)}&ativo=${ativo}`,
+        )
+      : await apiServer<ClienteSessao[]>(`/customers/seller/${sessao.codvend}?ativo=${ativo}`);
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 401) redirect('/sair');
     // A busca devolve 404 quando nada bate: é lista vazia, não erro.

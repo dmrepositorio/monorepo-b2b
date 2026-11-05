@@ -28,7 +28,7 @@ export function Pdv() {
     <>
       <div className="grid items-start gap-4 loja:grid-cols-[minmax(0,1fr)_400px]">
         <div className="grid gap-4">
-          <ClientePdv codvend={sessao.codvend} cliente={cliente} />
+          <ClientePdv codvend={sessao.codvend} codemp={sessao.empresa.codemp} cliente={cliente} />
           <ProdutosPdv codemp={sessao.empresa.codemp} codparc={cliente?.codparc ?? null} />
         </div>
         <div className="loja:sticky loja:top-[96px]">

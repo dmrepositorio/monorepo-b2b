@@ -105,8 +105,8 @@ export function CamposComplemento({
       ) : null}
       {principal ? (
         <p className="rounded-control border border-line bg-accent-soft px-3 py-2 text-[12.5px] text-ink-2">
-          Complemento do pedido <strong className="text-ink">{principal.nunota}</strong>. Entrega e
-          transportadora vêm dele.
+          Complemento do pedido <strong className="text-ink">{principal.nunota}</strong>. Entrega,
+          transportadora e forma de pagamento vêm dele.
         </p>
       ) : null}
       <label className="flex items-center gap-2 text-[13px] text-ink-2">
@@ -121,6 +121,37 @@ export function CamposComplemento({
           {preenchido ? ' (não vale para um complemento)' : ''}
         </span>
       </label>
+    </div>
+  );
+}
+
+/**
+ * Observação do pedido: vai para a "Observação Pedido" do ERP, que a equipe
+ * lê e valida antes de liberar.
+ */
+export function CampoObservacao({
+  valor,
+  onChange,
+  linhas = 3,
+}: {
+  valor: string;
+  onChange: (valor: string) => void;
+  linhas?: number;
+}) {
+  return (
+    <div>
+      <label htmlFor="observacao-pedido" className="mb-1.5 block text-[12.5px] font-bold text-ink-2">
+        Observação do pedido (opcional)
+      </label>
+      <textarea
+        id="observacao-pedido"
+        value={valor}
+        onChange={(e) => onChange(e.target.value)}
+        rows={linhas}
+        maxLength={3900}
+        placeholder="Ex.: cliente retira, entregar a partir das 14h, A/C do comprador…"
+        className="w-full rounded-control border border-line-strong bg-card px-3.5 py-2.5 text-[14px] text-ink outline-none transition focus:border-accent"
+      />
     </div>
   );
 }

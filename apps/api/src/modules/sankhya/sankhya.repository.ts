@@ -63,6 +63,9 @@ export type PedidoPrincipal = {
   cidade_entrega: string | null;
   codparctransp: number | null;
   nometransp: string | null;
+  /** Forma de pagamento: o complemento sai na mesma. */
+  codtipvenda: number;
+  descrtipvenda: string | null;
 };
 
 export type ErpVendorData = {
@@ -539,11 +542,14 @@ export class SankhyaRepository {
               c.CODCONTATOENTREGA as codcontato_entrega,
               ctt.NOMECONTATO as endereco_entrega,
               cid.NOMECID as cidade_entrega,
-              c.CODPARCTRANSP as codparctransp, t.RAZAOSOCIAL as nometransp
+              c.CODPARCTRANSP as codparctransp, t.RAZAOSOCIAL as nometransp,
+              c.CODTIPVENDA as codtipvenda, tpv.DESCRTIPVENDA as descrtipvenda
          from TGFCAB c
          left join TGFCTT ctt on ctt.CODPARC = c.CODPARC and ctt.CODCONTATO = c.CODCONTATOENTREGA
          left join TSICID cid on cid.CODCID = nvl(nullif(c.AD_CODCIDREDESPACHO, 0), ctt.CODCID)
          left join TGFPAR t on t.CODPARC = c.CODPARCTRANSP
+         -- Histórica: a versão gravada no pedido.
+         left join TGFTPV tpv on tpv.CODTIPVENDA = c.CODTIPVENDA and tpv.DHALTER = c.DHTIPVENDA
         where c.NUNOTA = ${sqlInt(nunota)} and c.TIPMOV = 'P'`,
     );
   }
@@ -624,31 +630,33 @@ export class SankhyaRepository {
    *  - termo numérico  -> tenta CODPARC; se não achar, CGC_CPF contendo os dígitos
    *  - termo textual   -> razão social ou nome fantasia contendo o termo
    *
-   * Sempre `cliente = 'S'` e `ativo = 'S'`.
+   * Sempre `cliente = 'S'`; `ativo` padrão só os ativos (ver filtroAtivo).
    */
   async searchParceiros(
     term: string,
     limit = 50,
     codvend?: number | null,
+    ativo: 'S' | 'N' | 'todos' = 'S',
   ): Promise<Parceiro[]> {
     const trimmed = term.trim();
     const digits = trimmed.replace(/\D/g, '');
     const fetch = `fetch first ${sqlInt(limit)} rows only`;
     // Vendedor só acha cliente da carteira dele.
-    const carteira = codvend ? ` and codvend = ${sqlInt(codvend)}` : '';
+    const carteira =
+      (codvend ? ` and codvend = ${sqlInt(codvend)}` : '') + filtroAtivo(ativo);
 
     if (/^\d+$/.test(trimmed)) {
       const porCodigo = await this.sankhya.query<Parceiro>(
         `select ${PARCEIRO_FIELDS} from TGFPAR
           where codparc = ${sqlInt(trimmed)}
-            and cliente = 'S' and ativo = 'S'${carteira}`,
+            and cliente = 'S'${carteira}`,
       );
       if (porCodigo.length > 0) return porCodigo;
 
       return this.sankhya.query<Parceiro>(
         `select ${PARCEIRO_FIELDS} from TGFPAR
           where cgc_cpf like ${sqlString(`%${digits}%`)}
-            and cliente = 'S' and ativo = 'S'${carteira}
+            and cliente = 'S'${carteira}
           order by nomeparc ${fetch}`,
       );
     }
@@ -657,7 +665,7 @@ export class SankhyaRepository {
       `select ${PARCEIRO_FIELDS} from TGFPAR
         where (upper(razaosocial) like ${sqlString(`%${trimmed.toUpperCase()}%`)}
                or upper(nomeparc) like ${sqlString(`%${trimmed.toUpperCase()}%`)})
-          and cliente = 'S' and ativo = 'S'${carteira}
+          and cliente = 'S'${carteira}
         order by nomeparc ${fetch}`,
     );
   }
@@ -668,11 +676,15 @@ export class SankhyaRepository {
    * O limite padrão serve à tela; a carga do app pede a carteira inteira, que
    * é o que faz o vendedor conseguir escolher cliente sem sinal.
    */
-  async findParceirosBySeller(codvend: number, limit = 50): Promise<Parceiro[]> {
+  async findParceirosBySeller(
+    codvend: number,
+    limit = 50,
+    ativo: 'S' | 'N' | 'todos' = 'S',
+  ): Promise<Parceiro[]> {
     return this.sankhya.query<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
         where codvend = ${sqlInt(codvend)}
-          and cliente = 'S' and ativo = 'S'
+          and cliente = 'S'${filtroAtivo(ativo)}
         order by nomeparc fetch first ${sqlInt(limit)} rows only`,
     );
   }
@@ -938,7 +950,9 @@ export class SankhyaRepository {
               c.CODPARCTRANSP as codparctransp, tr.NOMEPARC as nometransp,
               c.AD_CODPARCREDESPACHO as codparcredespacho,
               rd.NOMEPARC as nomeredespacho,
-              c.OBSERVACAO as observacao
+              -- "Observação Pedido [Social]" é a que o pedido usa; a padrão
+              -- do Sankhya fica de reserva para os pedidos que só têm ela.
+              nvl(c.AD_OBSPED, c.OBSERVACAO) as observacao
          from TGFCAB c
          left join TGFPAR p on p.CODPARC = c.CODPARC
          -- A negociação tem histórico: vale a versão gravada no pedido.
@@ -2447,4 +2461,10 @@ export class SankhyaRepository {
         fetch first ${sqlInt(limit)} rows only`,
     );
   }
+}
+
+/** Ativo do parceiro: 'S' e 'N' filtram; 'todos' não. */
+function filtroAtivo(ativo: 'S' | 'N' | 'todos'): string {
+  if (ativo === 'todos') return '';
+  return ativo === 'N' ? ` and ativo = 'N'` : ` and ativo = 'S'`;
 }

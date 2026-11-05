@@ -24,7 +24,7 @@ import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
 import { EnderecoEntregaPicker } from './endereco-entrega';
-import { CamposComplemento, enderecoDoPrincipal } from './complemento';
+import { CamposComplemento, CampoObservacao, enderecoDoPrincipal } from './complemento';
 import { EtapaPagamento } from './pagamento';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
@@ -41,6 +41,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [aguarda, setAguarda] = useState(false);
   const [principalEnviado, setPrincipalEnviado] = useState<number | null>(null);
   const [aguardaEnviado, setAguardaEnviado] = useState(false);
+  const [observacao, setObservacao] = useState('');
+  const [observacaoEnviada, setObservacaoEnviada] = useState('');
   const [codtipvenda, setCodtipvenda] = useState<number | null>(null);
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
   const [erroNegociacoes, setErroNegociacoes] = useState<string | null>(null);
@@ -103,6 +105,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     contato: number | null,
     nunotaPrincipal: number | null,
     aguardaComplemento: boolean,
+    obs: string,
   ) {
     setNunota(pedido.nunota);
     setRevisaoEnviada(revisao);
@@ -111,6 +114,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     setContatoEnviado(contato);
     setPrincipalEnviado(nunotaPrincipal);
     setAguardaEnviado(aguardaComplemento);
+    setObservacaoEnviada(obs);
     setItemPendente(false);
     const map: Record<number, number> = {};
     for (const it of pedido.itens ?? []) map[it.codprod] = it.sequencia;
@@ -216,8 +220,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   // Outro principal = outra entrega herdada: a transportadora escolhida
   // antes deixa de valer.
+  // Complemento sai na forma de pagamento do principal (a API garante).
   function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
     if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) setEntrega(null);
+    if (p) setCodtipvenda(p.codtipvenda);
     setPrincipal(p);
     setPrincipalInvalido(invalido);
   }
@@ -266,12 +272,14 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // Complemento: a API ignora o endereço e herda o do principal.
       const codcontato = principal ? null : (endereco?.codcontato ?? null);
       const nunotaPrincipal = principal?.nunota ?? null;
+      const obs = observacao.trim();
       const headerMudou =
         codtipvenda !== codtipvendaEnviado ||
         codparctransp !== transpEnviada ||
         codcontato !== contatoEnviado ||
         nunotaPrincipal !== principalEnviado ||
-        aguarda !== aguardaEnviado;
+        aguarda !== aguardaEnviado ||
+        obs !== observacaoEnviada;
       const precisaGravar =
         nunota == null ||
         revisaoEnviada !== cart.revisao ||
@@ -301,6 +309,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             codcontato_entrega: codcontato ?? undefined,
             nunota_principal: nunotaPrincipal ?? undefined,
             aguarda_complemento: aguarda || undefined,
+            observacao: obs || undefined,
             vlrfrete: entrega?.vlrfrete || undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
@@ -321,6 +330,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           codcontato,
           nunotaPrincipal,
           aguarda,
+          obs,
         );
       } else {
         pedido = await apiClient<Pedido>(`/orders/${nunota}`);
@@ -535,12 +545,29 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             </div>
           ) : null}
           {etapa === 'pagamento' ? (
-            <EtapaPagamento
-              negociacoes={negociacoes}
-              valor={codtipvenda}
-              onChange={setCodtipvenda}
-              erro={erroNegociacoes}
-            />
+            <div className="grid gap-4">
+              {principal ? (
+                <section className="rounded-card border border-line bg-card p-5 shadow-card">
+                  <h2 className="text-[15px] font-extrabold text-ink">Pagamento</h2>
+                  <p className="mt-3 rounded-control-lg border border-line bg-warm-4 px-4 py-3 text-[14px] font-bold text-ink">
+                    {principal.pagamento ?? `Negociação ${principal.codtipvenda}`}
+                    <span className="mt-0.5 block text-[12px] font-normal text-muted">
+                      Herdado do pedido {principal.nunota}.
+                    </span>
+                  </p>
+                </section>
+              ) : (
+                <EtapaPagamento
+                  negociacoes={negociacoes}
+                  valor={codtipvenda}
+                  onChange={setCodtipvenda}
+                  erro={erroNegociacoes}
+                />
+              )}
+              <section className="rounded-card border border-line bg-card p-5 shadow-card">
+                <CampoObservacao valor={observacao} onChange={setObservacao} />
+              </section>
+            </div>
           ) : null}
         </div>
 
