@@ -22,7 +22,11 @@ import { QtyStepper } from '@/components/ui/QtyStepper';
 import { SeletorUnidade } from '@/components/product/SeletorUnidade';
 import { quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
 import { EnderecoEntregaPicker } from '@/app/(loja)/carrinho/_carrinho/endereco-entrega';
-import { CamposComplemento, enderecoDoPrincipal } from '@/app/(loja)/carrinho/_carrinho/complemento';
+import {
+  CampoObservacao,
+  CamposComplemento,
+  enderecoDoPrincipal,
+} from '@/app/(loja)/carrinho/_carrinho/complemento';
 import { Combo } from './combo';
 
 export type Enviado = { pedido: Pedido; pix: CobrancaPix | null };
@@ -52,6 +56,7 @@ export function PedidoPdv({
   const [principal, setPrincipal] = useState<PedidoPrincipal | null>(null);
   const [principalInvalido, setPrincipalInvalido] = useState(false);
   const [aguarda, setAguarda] = useState(false);
+  const [observacao, setObservacao] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [ultimo, setUltimo] = useState<{ revisao: number; cab: string } | null>(null);
@@ -78,12 +83,14 @@ export function PedidoPdv({
     setAguarda(false);
   }, [codparc]);
   // Outro principal = outra entrega herdada: a transportadora escolhida
-  // antes deixa de valer.
+  // antes deixa de valer. A forma de pagamento é a do principal (a API
+  // garante).
   function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
     if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) {
       setEntrega(null);
       setOpcoes([]);
     }
+    if (p) setCodtipvenda(p.codtipvenda);
     setPrincipal(p);
     setPrincipalInvalido(invalido);
   }
@@ -150,7 +157,8 @@ export function PedidoPdv({
     try {
       // Mesma revisão com outro cabeçalho devolveria o rascunho antigo:
       // pagamento ou entrega mudou depois de uma tentativa, sobe a revisão.
-      const cab = `${codtipvenda}:${entrega?.codparc ?? ''}:${codcontato ?? ''}:${principal?.nunota ?? ''}:${aguarda}`;
+      const obs = observacao.trim();
+      const cab = `${codtipvenda}:${entrega?.codparc ?? ''}:${codcontato ?? ''}:${principal?.nunota ?? ''}:${aguarda}:${obs}`;
       let revisao = cart.revisao;
       if (ultimo && revisao <= ultimo.revisao && ultimo.cab !== cab) revisao = ultimo.revisao + 1;
 
@@ -170,6 +178,7 @@ export function PedidoPdv({
           codcontato_entrega: codcontato ?? undefined,
           nunota_principal: principal?.nunota ?? undefined,
           aguarda_complemento: aguarda || undefined,
+          observacao: obs || undefined,
           vlrfrete: entrega?.vlrfrete || undefined,
           // Carrinho antigo (sem `unidades`) vai sem codvol: a API usa a padrão.
           itens: cart.itens.map((i) => ({
@@ -203,6 +212,7 @@ export function PedidoPdv({
       setPrincipal(null);
       setPrincipalInvalido(false);
       setAguarda(false);
+      setObservacao('');
     } catch (err) {
       setErro(
         err instanceof ApiRequestError && err.status === 409
@@ -224,6 +234,7 @@ export function PedidoPdv({
     principal,
     principalInvalido,
     aguarda,
+    observacao,
     ultimo,
     sessao,
     onEnviado,
@@ -398,25 +409,36 @@ export function PedidoPdv({
 
         <div>
           <p className="mb-1 text-[12px] font-bold text-ink-2">Pagamento *</p>
-          <Combo
-            itens={negociacoes}
-            chave={(n) => n.codtipvenda}
-            texto={(n) => `${n.codtipvenda} ${n.descricao}`}
-            selecionado={pagamento ? pagamento.descricao : null}
-            onEscolher={(n) => setCodtipvenda(n.codtipvenda)}
-            onLimpar={() => setCodtipvenda(null)}
-            placeholder="Forma de pagamento (nome ou código)"
-            render={(n) => (
-              <span className="flex items-center justify-between gap-3">
-                <span className="truncate text-[13.5px] font-bold text-ink">{n.descricao}</span>
-                <span className="shrink-0 text-[11px] font-extrabold text-muted">
-                  {n.pix ? 'PIX · ' : ''}
-                  {n.do_vendedor ? 'USADA · ' : ''}#{n.codtipvenda}
-                </span>
+          {principal ? (
+            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] font-bold text-ink">
+              {principal.pagamento ?? `Negociação ${principal.codtipvenda}`}
+              <span className="block text-[11.5px] font-normal text-muted">
+                Herdado do pedido {principal.nunota}.
               </span>
-            )}
-          />
+            </p>
+          ) : (
+            <Combo
+              itens={negociacoes}
+              chave={(n) => n.codtipvenda}
+              texto={(n) => `${n.codtipvenda} ${n.descricao}`}
+              selecionado={pagamento ? pagamento.descricao : null}
+              onEscolher={(n) => setCodtipvenda(n.codtipvenda)}
+              onLimpar={() => setCodtipvenda(null)}
+              placeholder="Forma de pagamento (nome ou código)"
+              render={(n) => (
+                <span className="flex items-center justify-between gap-3">
+                  <span className="truncate text-[13.5px] font-bold text-ink">{n.descricao}</span>
+                  <span className="shrink-0 text-[11px] font-extrabold text-muted">
+                    {n.pix ? 'PIX · ' : ''}
+                    {n.do_vendedor ? 'USADA · ' : ''}#{n.codtipvenda}
+                  </span>
+                </span>
+              )}
+            />
+          )}
         </div>
+
+        <CampoObservacao valor={observacao} onChange={setObservacao} linhas={2} />
       </div>
 
       <footer className="border-t border-line px-4 py-3">

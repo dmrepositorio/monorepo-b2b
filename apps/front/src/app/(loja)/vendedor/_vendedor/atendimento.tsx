@@ -7,13 +7,14 @@ import { Storefront, X } from '@phosphor-icons/react';
 import { atenderCliente, pararAtendimento } from '@/features/auth/actions';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
+import { levarCarrinhoPara } from '@/features/cart/trocar-cliente';
 import { botaoPrimario, botaoSecundario } from './ui';
 import { SituacaoCliente } from './situacao-cliente';
 
 /**
  * Faixa "Atendendo": mostra o cliente da vez. Trocar de cliente reprecifica a
- * loja inteira (preço sai da tabela dele), igual ao app ao trocar o cliente
- * do rascunho.
+ * loja inteira e o carrinho (preço sai da tabela dele), igual ao app ao
+ * trocar o cliente do rascunho.
  */
 export function FaixaAtendimento() {
   const { sessao } = useSession();
@@ -62,7 +63,14 @@ export function FaixaAtendimento() {
           className={botaoSecundario}
           onClick={() =>
             iniciar(async () => {
-              if (!confirmarTroca(cart.count)) return;
+              if (
+                cart.count > 0 &&
+                !confirm(
+                  `O carrinho tem ${cart.count} ${cart.count === 1 ? 'item' : 'itens'} e será esvaziado ao encerrar o atendimento. Continuar?`,
+                )
+              ) {
+                return;
+              }
               cart.clear();
               await pararAtendimento();
               router.refresh();
@@ -108,13 +116,13 @@ export function BotaoAtender({
               if (destino) router.push(destino);
               return;
             }
-            if (!confirmarTroca(cart.count)) return;
             const r = await atenderCliente(codparc);
             if (!r.ok) {
               setErro(r.motivo);
               return;
             }
-            cart.clear();
+            // Os itens seguem para o novo cliente, com o preço dele.
+            if (sessao) await levarCarrinhoPara(cart, codparc, sessao.empresa.codemp);
             if (destino) router.push(destino);
             router.refresh();
           })
@@ -124,16 +132,5 @@ export function BotaoAtender({
       </button>
       {erro ? <span className="text-[12px] font-semibold text-danger">{erro}</span> : null}
     </span>
-  );
-}
-
-/**
- * O carrinho é de um cliente só: preço e rascunho no ERP (uuid) são dele.
- * Trocar de cliente esvazia, avisando antes quando há itens.
- */
-function confirmarTroca(itens: number): boolean {
-  if (itens === 0) return true;
-  return confirm(
-    `O carrinho tem ${itens} ${itens === 1 ? 'item' : 'itens'} do cliente atual e será esvaziado. Continuar?`,
   );
 }

@@ -57,6 +57,11 @@ export type CartContextValue = CartSnapshot & {
   setPreco: (codprod: number, preco: number | null) => void;
   qtyOf: (codprod: number) => number;
   clear: () => void;
+  /**
+   * Outro cliente: mantém os itens com o preço da tabela dele (`produtos`,
+   * já consultados para o novo cliente) e começa outro rascunho (uuid novo).
+   */
+  trocarCliente: (produtos: Produto[]) => void;
   subtotal: number;
   /** Quantidade de linhas (badge do header). */
   count: number;
@@ -277,6 +282,30 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setState(next);
   }, []);
 
+  const trocarCliente = useCallback(
+    (produtos: Produto[]) => {
+      const porCodigo = new Map(produtos.map((p) => [p.codprod, p]));
+      commit((prev) => ({
+        // Rascunho no ERP é do cliente anterior: com o mesmo uuid a API
+        // devolveria aquele pedido.
+        ...vazio(),
+        itens: prev.itens.map((it) => {
+          const p = porCodigo.get(it.codprod);
+          if (!p) return it;
+          const u = unidadeDe(p.unidades, it.unidade);
+          const padrao = !u || u.padrao;
+          return {
+            ...it,
+            preco: (padrao ? p.preco : u.preco) ?? null,
+            preco_original: (padrao ? p.preco_original : u.preco_original) ?? null,
+            unidades: p.unidades ?? it.unidades,
+          };
+        }),
+      }));
+    },
+    [commit],
+  );
+
   const subtotal = useMemo(
     () =>
       state.itens.reduce(
@@ -304,10 +333,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setPreco,
       qtyOf,
       clear,
+      trocarCliente,
       subtotal,
       count: state.itens.length,
     }),
-    [state, hydrated, add, remove, setQty, setItem, setUnidade, setPreco, qtyOf, clear, subtotal],
+    [
+      state,
+      hydrated,
+      add,
+      remove,
+      setQty,
+      setItem,
+      setUnidade,
+      setPreco,
+      qtyOf,
+      clear,
+      trocarCliente,
+      subtotal,
+    ],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

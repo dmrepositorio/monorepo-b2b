@@ -7,6 +7,7 @@ import { ApiRequestError } from '@/lib/api/unwrap';
 import type { ClienteSessao } from '@/lib/api/types';
 import { atenderCliente, pararAtendimento } from '@/features/auth/actions';
 import { useCart } from '@/features/cart/cart-provider';
+import { levarCarrinhoPara } from '@/features/cart/trocar-cliente';
 import { documentoFormatado } from '../../_vendedor/ui';
 import { Combo } from './combo';
 import { SituacaoCliente } from '../../_vendedor/situacao-cliente';
@@ -18,9 +19,11 @@ import { SituacaoCliente } from '../../_vendedor/situacao-cliente';
  */
 export function ClientePdv({
   codvend,
+  codemp,
   cliente,
 }: {
   codvend: number;
+  codemp: number;
   cliente: ClienteSessao | null;
 }) {
   const router = useRouter();
@@ -61,12 +64,6 @@ export function ClientePdv({
 
   function escolher(c: ClienteSessao) {
     if (c.codparc === cliente?.codparc) return;
-    if (
-      cart.count > 0 &&
-      !confirm(`O pedido tem ${cart.count} ${cart.count === 1 ? 'item' : 'itens'} e será esvaziado ao trocar de cliente. Continuar?`)
-    ) {
-      return;
-    }
     iniciar(async () => {
       setErro(null);
       const r = await atenderCliente(c.codparc);
@@ -74,7 +71,8 @@ export function ClientePdv({
         setErro(r.motivo);
         return;
       }
-      cart.clear();
+      // Os itens seguem para o novo cliente, com o preço da tabela dele.
+      await levarCarrinhoPara(cart, c.codparc, codemp);
       router.refresh();
     });
   }
