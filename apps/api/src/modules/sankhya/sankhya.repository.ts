@@ -615,6 +615,14 @@ export class SankhyaRepository {
    * não existe e não há CODEMP 22 no TSIEMP. Usamos o gerente ativo
    * (TIPVEND='G'), que é o fallback natural — a base tem exatamente um.
    */
+  /** Mesma regra do TRG_INC_TGFPAR para o CODVEND do parceiro. */
+  async vendedorAtivo(codvend: number): Promise<boolean> {
+    const r = await this.sankhya.queryFirst<{ n: number }>(
+      `select count(1) as n from TGFVEN where codvend = ${sqlInt(codvend)} and ativo = 'S'`,
+    );
+    return Number(r?.n ?? 0) > 0;
+  }
+
   async findFallbackSeller(): Promise<{ codvend: number } | null> {
     return this.sankhya.queryFirst<{ codvend: number }>(
       `select codvend from TGFVEN

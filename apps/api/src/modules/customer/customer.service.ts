@@ -338,6 +338,13 @@ export class CustomerService {
       );
     }
 
+    // O gatilho do TGFPAR recusa vendedor inativo com um ORA-20101 cru.
+    if (dto.seller_id && !(await this.repo.vendedorAtivo(dto.seller_id))) {
+      throw new BadRequestException(
+        `O vendedor ${dto.seller_id} está inativo ou não existe no Sankhya, e o cliente entra na carteira dele. Peça para ativar o vendedor no ERP.`,
+      );
+    }
+
     const endereco = await this.findAddress(dto.postal_code);
     const { inscricao, classificms } = this.inscricaoEstadual(
       dto.state_registration,
