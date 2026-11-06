@@ -62,6 +62,11 @@ export function Combo<T>({
   const caixa = useRef<HTMLDivElement>(null);
   const lista = useRef<HTMLUListElement>(null);
 
+  // Dentro de um painel que rola, a lista aberta pode nascer fora da vista.
+  useEffect(() => {
+    if (aberto) lista.current?.scrollIntoView({ block: 'nearest' });
+  }, [aberto]);
+
   const visiveis = (filtrarLocal && termo.trim()
     ? itens.filter((i) => bate(texto(i), termo))
     : itens

@@ -269,176 +269,180 @@ export function PedidoPdv({
         ) : null}
       </header>
 
-      <ul className="min-h-[80px] flex-1 overflow-y-auto">
-        {cart.itens.length === 0 ? (
-          <li className="px-4 py-6 text-center text-[13px] text-muted">
-            Busque um produto e tecle Enter na quantidade.
-          </li>
-        ) : (
-          cart.itens.map((i) => (
-            <li key={i.codprod} className="border-b border-line-soft px-4 py-2.5 last:border-b-0">
-              <div className="flex items-start justify-between gap-2">
-                <p className="min-w-0 text-[12.5px] font-semibold leading-snug text-ink">
-                  <span className="font-mono text-accent">{i.codprod}</span> {i.descrprod}
-                </p>
-                <button
-                  type="button"
-                  aria-label="Tirar do pedido"
-                  onClick={() => cart.remove(i.codprod)}
-                  className="shrink-0 text-muted hover:text-danger"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-              <SeletorUnidade
-                unidades={i.unidades}
-                valor={i.unidade}
-                onChange={(codvol) => cart.setUnidade(i.codprod, codvol)}
-                className="mt-1.5"
-              />
-              <div className="mt-1.5 flex items-center justify-between gap-2">
-                <QtyStepper
-                  size="row"
-                  editavel
-                  value={i.quantidade}
-                  agrupamentoMinimo={i.agrupamento_minimo}
-                  onChange={(q) => cart.setQty(i.codprod, q)}
-                />
-                {i.unidade ? <span className="text-[12px] font-bold text-ink-2">{i.unidade}</span> : null}
-                <span className="ml-auto text-right text-[12px] text-muted">
-                  {i.preco_original != null ? (
-                    <s className="mr-1">{formatBRL(i.preco_original)}</s>
-                  ) : null}
-                  {formatBRL(i.preco ?? 0)} ×{' '}
-                  <strong className="text-[13.5px] text-ink">
-                    {formatBRL(((ajustavel(i) ? i.preco_ajustado : null) ?? i.preco ?? 0) * i.quantidade)}
-                  </strong>
-                </span>
-              </div>
-              <CampoPrecoAjustado
-                item={i}
-                negociacao={pagamento}
-                onChange={(preco) => cart.setPreco(i.codprod, preco)}
-                className="mt-1.5 max-w-[260px]"
-              />
+      {/* Itens e campos rolam juntos: com a lista rolando sozinha, os campos
+          de baixo a espremiam até sobrar uma faixa de 80px com muitos itens. */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <ul>
+          {cart.itens.length === 0 ? (
+            <li className="px-4 py-6 text-center text-[13px] text-muted">
+              Busque um produto e tecle Enter na quantidade.
             </li>
-          ))
-        )}
-      </ul>
+          ) : (
+            cart.itens.map((i) => (
+              <li key={i.codprod} className="border-b border-line-soft px-4 py-2.5 last:border-b-0">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="min-w-0 text-[12.5px] font-semibold leading-snug text-ink">
+                    <span className="font-mono text-accent">{i.codprod}</span> {i.descrprod}
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Tirar do pedido"
+                    onClick={() => cart.remove(i.codprod)}
+                    className="shrink-0 text-muted hover:text-danger"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+                <SeletorUnidade
+                  unidades={i.unidades}
+                  valor={i.unidade}
+                  onChange={(codvol) => cart.setUnidade(i.codprod, codvol)}
+                  className="mt-1.5"
+                />
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <QtyStepper
+                    size="row"
+                    editavel
+                    value={i.quantidade}
+                    agrupamentoMinimo={i.agrupamento_minimo}
+                    onChange={(q) => cart.setQty(i.codprod, q)}
+                  />
+                  {i.unidade ? <span className="text-[12px] font-bold text-ink-2">{i.unidade}</span> : null}
+                  <span className="ml-auto text-right text-[12px] text-muted">
+                    {i.preco_original != null ? (
+                      <s className="mr-1">{formatBRL(i.preco_original)}</s>
+                    ) : null}
+                    {formatBRL(i.preco ?? 0)} ×{' '}
+                    <strong className="text-[13.5px] text-ink">
+                      {formatBRL(((ajustavel(i) ? i.preco_ajustado : null) ?? i.preco ?? 0) * i.quantidade)}
+                    </strong>
+                  </span>
+                </div>
+                <CampoPrecoAjustado
+                  item={i}
+                  negociacao={pagamento}
+                  onChange={(preco) => cart.setPreco(i.codprod, preco)}
+                  className="mt-1.5 max-w-[260px]"
+                />
+              </li>
+            ))
+          )}
+        </ul>
 
-      <div className="grid gap-3 border-t border-line px-4 py-3">
-        {/* `key` com o uuid: pedido enviado zera o número digitado. */}
-        <CamposComplemento
-          key={`${codparc ?? ''}:${cart.uuid}`}
-          codparc={codparc}
-          principal={principal}
-          onPrincipal={escolherPrincipal}
-          aguarda={aguarda}
-          onAguarda={setAguarda}
-        />
+        <div className="grid gap-3 border-t border-line px-4 py-3">
+          {/* `key` com o uuid: pedido enviado zera o número digitado. */}
+          <CamposComplemento
+            key={`${codparc ?? ''}:${cart.uuid}`}
+            codparc={codparc}
+            principal={principal}
+            onPrincipal={escolherPrincipal}
+            aguarda={aguarda}
+            onAguarda={setAguarda}
+          />
 
-        <div>
-          <p className="mb-1 text-[12px] font-bold text-ink-2">Entrega</p>
-          {principal ? (
-            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-ink-2">
-              {enderecoDoPrincipal(principal)}
-              <span className="block text-[11.5px] text-muted">Herdado do pedido {principal.nunota}.</span>
-            </p>
-          ) : null}
-          {/* Escondido, não desmontado: limpar o principal volta à escolha
-              que já estava feita. */}
-          <div className={principal ? 'hidden' : undefined}>
-            <EnderecoEntregaPicker codparc={codparc} valor={endereco} onChange={escolherEndereco} />
+          <div>
+            <p className="mb-1 text-[12px] font-bold text-ink-2">Entrega</p>
+            {principal ? (
+              <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-ink-2">
+                {enderecoDoPrincipal(principal)}
+                <span className="block text-[11.5px] text-muted">Herdado do pedido {principal.nunota}.</span>
+              </p>
+            ) : null}
+            {/* Escondido, não desmontado: limpar o principal volta à escolha
+                que já estava feita. */}
+            <div className={principal ? 'hidden' : undefined}>
+              <EnderecoEntregaPicker codparc={codparc} valor={endereco} onChange={escolherEndereco} />
+            </div>
           </div>
-        </div>
 
-        <div>
-          <p className="mb-1 text-[12px] font-bold text-ink-2">Transportadora</p>
-          {principal?.codparctransp != null ? (
-            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] font-bold text-ink">
-              {principal.nometransp ?? `#${principal.codparctransp}`}
-              <span className="block text-[11.5px] font-normal text-muted">
-                Herdada do pedido {principal.nunota}.
-              </span>
-            </p>
-          ) : !temEndereco ? (
-            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-muted">
-              {codparc
-                ? 'Defina a cidade e o endereço de entrega para escolher a transportadora.'
-                : 'Escolha o cliente.'}
-            </p>
-          ) : (
-            <Combo
-              itens={opcoes}
-              chave={(o) => o.codparc}
-              texto={(o) => `${o.codparc} ${o.nome} ${o.descricao ?? ''}`}
-              carregando={carregandoFrete}
-              selecionado={
-                entrega
-                  ? `${entrega.nome} — ${entrega.vlrfrete > 0 ? formatBRL(entrega.vlrfrete) : 'sem frete'}`
-                  : null
-              }
-              onEscolher={setEntrega}
-              onLimpar={() => setEntrega(null)}
-              placeholder={
-                !principal && endereco?.codcontato != null
-                  ? 'Escolha a transportadora (nome ou código)'
-                  : 'Transportadora do cadastro (ou busque nome/código)'
-              }
-              vazio="Nenhuma transportadora para a cidade de entrega."
-              render={(o) => (
-                <span className="flex items-center justify-between gap-3">
-                  <span className="min-w-0">
-                    <span className="block truncate text-[13.5px] font-bold text-ink">
-                      {o.nome}
-                      {o.padrao ? <span className="ml-1.5 text-[10.5px] font-extrabold text-muted">CADASTRO</span> : null}
-                    </span>
-                    <span className="block truncate text-[11.5px] text-muted">
-                      <span className="font-mono">#{o.codparc}</span> · {quemPaga(o)}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[13px] font-bold text-ink">
-                    {o.vlrfrete > 0 ? formatBRL(o.vlrfrete) : 'Sem frete'}
-                  </span>
+          <div>
+            <p className="mb-1 text-[12px] font-bold text-ink-2">Transportadora</p>
+            {principal?.codparctransp != null ? (
+              <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] font-bold text-ink">
+                {principal.nometransp ?? `#${principal.codparctransp}`}
+                <span className="block text-[11.5px] font-normal text-muted">
+                  Herdada do pedido {principal.nunota}.
                 </span>
-              )}
-            />
-          )}
-          {entrega ? <p className="mt-1 text-[11.5px] text-muted">{quemPaga(entrega)}</p> : null}
-        </div>
-
-        <div>
-          <p className="mb-1 text-[12px] font-bold text-ink-2">Pagamento *</p>
-          {principal ? (
-            <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] font-bold text-ink">
-              {principal.pagamento ?? `Negociação ${principal.codtipvenda}`}
-              <span className="block text-[11.5px] font-normal text-muted">
-                Herdado do pedido {principal.nunota}.
-              </span>
-            </p>
-          ) : (
-            <Combo
-              itens={negociacoes}
-              chave={(n) => n.codtipvenda}
-              texto={(n) => `${n.codtipvenda} ${n.descricao}`}
-              selecionado={pagamento ? pagamento.descricao : null}
-              onEscolher={(n) => setCodtipvenda(n.codtipvenda)}
-              onLimpar={() => setCodtipvenda(null)}
-              placeholder="Forma de pagamento (nome ou código)"
-              render={(n) => (
-                <span className="flex items-center justify-between gap-3">
-                  <span className="truncate text-[13.5px] font-bold text-ink">{n.descricao}</span>
-                  <span className="shrink-0 text-[11px] font-extrabold text-muted">
-                    {n.pix ? 'PIX · ' : ''}
-                    {n.do_vendedor ? 'USADA · ' : ''}#{n.codtipvenda}
+              </p>
+            ) : !temEndereco ? (
+              <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] text-muted">
+                {codparc
+                  ? 'Defina a cidade e o endereço de entrega para escolher a transportadora.'
+                  : 'Escolha o cliente.'}
+              </p>
+            ) : (
+              <Combo
+                itens={opcoes}
+                chave={(o) => o.codparc}
+                texto={(o) => `${o.codparc} ${o.nome} ${o.descricao ?? ''}`}
+                carregando={carregandoFrete}
+                selecionado={
+                  entrega
+                    ? `${entrega.nome} — ${entrega.vlrfrete > 0 ? formatBRL(entrega.vlrfrete) : 'sem frete'}`
+                    : null
+                }
+                onEscolher={setEntrega}
+                onLimpar={() => setEntrega(null)}
+                placeholder={
+                  !principal && endereco?.codcontato != null
+                    ? 'Escolha a transportadora (nome ou código)'
+                    : 'Transportadora do cadastro (ou busque nome/código)'
+                }
+                vazio="Nenhuma transportadora para a cidade de entrega."
+                render={(o) => (
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13.5px] font-bold text-ink">
+                        {o.nome}
+                        {o.padrao ? <span className="ml-1.5 text-[10.5px] font-extrabold text-muted">CADASTRO</span> : null}
+                      </span>
+                      <span className="block truncate text-[11.5px] text-muted">
+                        <span className="font-mono">#{o.codparc}</span> · {quemPaga(o)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[13px] font-bold text-ink">
+                      {o.vlrfrete > 0 ? formatBRL(o.vlrfrete) : 'Sem frete'}
+                    </span>
                   </span>
-                </span>
-              )}
-            />
-          )}
-        </div>
+                )}
+              />
+            )}
+            {entrega ? <p className="mt-1 text-[11.5px] text-muted">{quemPaga(entrega)}</p> : null}
+          </div>
 
-        <CampoObservacao valor={observacao} onChange={setObservacao} linhas={2} />
+          <div>
+            <p className="mb-1 text-[12px] font-bold text-ink-2">Pagamento *</p>
+            {principal ? (
+              <p className="rounded-control border border-line bg-warm-1 px-3 py-2 text-[12.5px] font-bold text-ink">
+                {principal.pagamento ?? `Negociação ${principal.codtipvenda}`}
+                <span className="block text-[11.5px] font-normal text-muted">
+                  Herdado do pedido {principal.nunota}.
+                </span>
+              </p>
+            ) : (
+              <Combo
+                itens={negociacoes}
+                chave={(n) => n.codtipvenda}
+                texto={(n) => `${n.codtipvenda} ${n.descricao}`}
+                selecionado={pagamento ? pagamento.descricao : null}
+                onEscolher={(n) => setCodtipvenda(n.codtipvenda)}
+                onLimpar={() => setCodtipvenda(null)}
+                placeholder="Forma de pagamento (nome ou código)"
+                render={(n) => (
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="truncate text-[13.5px] font-bold text-ink">{n.descricao}</span>
+                    <span className="shrink-0 text-[11px] font-extrabold text-muted">
+                      {n.pix ? 'PIX · ' : ''}
+                      {n.do_vendedor ? 'USADA · ' : ''}#{n.codtipvenda}
+                    </span>
+                  </span>
+                )}
+              />
+            )}
+          </div>
+
+          <CampoObservacao valor={observacao} onChange={setObservacao} linhas={2} />
+        </div>
       </div>
 
       <footer className="border-t border-line px-4 py-3">
