@@ -52,6 +52,7 @@ export function ProdutosPdv({
           codemp: String(codemp || 1),
           codparc: String(codparc),
           limit: '40',
+          estrito: 'true',
         });
         const r = await apiClient<ListaProdutos>(`/products?${qs}`);
         if (ativo) setProdutos(r.produtos);
