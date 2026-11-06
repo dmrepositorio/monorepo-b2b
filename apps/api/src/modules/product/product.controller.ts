@@ -63,6 +63,12 @@ class SearchProductsDto {
   @IsBoolean()
   promocao?: boolean;
 
+  /** PDV do vendedor: código traz só a peça, marca filtra exata, sem similares. */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  estrito?: boolean;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -117,6 +123,7 @@ export class ProductController {
       promocao: query.promocao,
       depoisDe: query.depois_de,
       limit: query.limit,
+      estrito: query.estrito,
     });
   }
 

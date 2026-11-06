@@ -1299,6 +1299,11 @@ export class SankhyaRepository {
     promocao?: boolean;
     depoisDe?: number;
     limit?: number;
+    /**
+     * PDV do vendedor: código/referência exata traz só aquela peça, palavra
+     * que é uma MARCA filtra por ela, e não entram os similares.
+     */
+    estrito?: boolean;
   }): Promise<ProdutoBusca[]> {
     const termo = params.termo?.trim() ?? '';
     const limit = params.limit ?? 40;
@@ -1326,6 +1331,7 @@ export class SankhyaRepository {
       quantosExatos > 0
         ? await this.produtosPorFiltro(`(${exato})`, params, quantosExatos)
         : [];
+    if (params.estrito && exatos.length > 0) return exatos;
 
     // Como a busca do Sankhya: cada palavra, sem acento e sem conectivo, pode
     // estar na descrição, na marca ou nas referências, em qualquer ordem.
@@ -1336,15 +1342,25 @@ export class SankhyaRepository {
       .split(/\s+/)
       .filter((w) => w && !CONECTIVOS.has(w));
     const termos = palavras.length > 0 ? palavras : [semAcento(alvo)];
+    // Estrito: a palavra que é exatamente uma marca vira filtro na MARCA —
+    // "fio 1.0 vermelho contact" só traz CONTACT, não as outras marcas que
+    // têm CONTACT na descrição.
+    const marcas = params.estrito ? await this.marcasEntre(termos) : new Set<string>();
     const bateDe = (t: string) =>
-      termos.map((w) => this.palavraBate(t, w)).join(' and ');
+      termos
+        .map((w) =>
+          marcas.has(w)
+            ? `translate(upper(trim(${t}.MARCA)), '${COM_ACENTO}', '${SEM_ACENTO}') = ${sqlString(w)}`
+            : this.palavraBate(t, w),
+        )
+        .join(' and ');
 
     // Busca por código traz também os similares, como o ERP: "f000zs0210"
     // acha a bobina Bosch e o ERP lista mais 11 — os alternativos dela na
     // TGFPAL e os alternativos desses (a Hella só está ligada à Magneti
     // Marelli e à MTE, não à Bosch). Só com número: numa busca por texto
     // os similares de centenas de resultados afogariam a lista.
-    const similares = /\d/.test(alvo)
+    const similares = !params.estrito && /\d/.test(alvo)
       ? await this.similaresDe(`${bateDe('q')} or ${exatoDe('q')}`)
       : [];
     const comSimilares = similares.length
@@ -1361,6 +1377,17 @@ export class SankhyaRepository {
     );
 
     return [...exatos, ...geral];
+  }
+
+  /** Quais das palavras são, sozinhas, uma marca cadastrada (TGFPRO.MARCA). */
+  private async marcasEntre(palavras: string[]): Promise<Set<string>> {
+    const rows = await this.sankhya.query<{ marca: string }>(
+      `select distinct translate(upper(trim(MARCA)), '${COM_ACENTO}', '${SEM_ACENTO}') as marca
+         from TGFPRO
+        where translate(upper(trim(MARCA)), '${COM_ACENTO}', '${SEM_ACENTO}')
+              in (${palavras.map(sqlString).join(',')})`,
+    );
+    return new Set(rows.map((r) => r.marca));
   }
 
   /**

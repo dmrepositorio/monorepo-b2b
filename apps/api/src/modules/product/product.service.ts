@@ -49,6 +49,8 @@ export class ProductService {
     limit?: number;
     /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
     semPreco?: boolean;
+    /** PDV: só a peça do código, marca exata e sem similares. */
+    estrito?: boolean;
   }) {
     const codtab = params.semPreco
       ? null
@@ -69,6 +71,7 @@ export class ProductService {
       promocao: params.promocao,
       depoisDe: params.depoisDe,
       limit,
+      estrito: params.estrito,
     });
 
     // Com preço, quem decide é o preço: promoção do grupo de desconto que não
