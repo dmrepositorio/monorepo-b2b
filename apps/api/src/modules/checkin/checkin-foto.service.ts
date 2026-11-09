@@ -5,6 +5,9 @@ import * as exifr from 'exifr';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from './storage.service';
 
+/** Brasília (-03:00), sem horário de verão desde 2019. */
+const FUSO_PADRAO_MINUTOS = -180;
+
 /** O que a foto revelou depois de aberta. */
 export type FotoAnalisada = {
   buffer: Buffer;
@@ -87,7 +90,10 @@ export class CheckinFotoService {
     }
 
     const exif = await this.lerExif(foto.buffer);
-    const capturadoEm = this.data(exif?.DateTimeOriginal ?? exif?.CreateDate);
+    const capturadoEm = this.horaDaCamera(
+      exif?.DateTimeOriginal ?? exif?.CreateDate,
+      exif?.OffsetTimeOriginal ?? exif?.OffsetTime,
+    );
 
     const atrasoSegundos =
       capturadoEm === null
@@ -234,6 +240,33 @@ export class CheckinFotoService {
 
     const data = valor instanceof Date ? valor : new Date(String(valor));
     return Number.isNaN(data.getTime()) ? null : data;
+  }
+
+  /**
+   * O EXIF grava a hora do relógio do celular, sem fuso. O exifr monta o Date
+   * no fuso do servidor (UTC no container), e a foto de agora em Goiânia
+   * chegava "3 h atrás". Os campos locais do Date são a hora da parede; o fuso
+   * vem do OffsetTime quando o aparelho grava, senão o de Brasília.
+   */
+  private horaDaCamera(valor: unknown, offset: unknown): Date | null {
+    const parede = this.data(valor);
+    if (!parede) return null;
+
+    const m = /^([+-])(\d{2}):?(\d{2})$/.exec(String(offset ?? '').trim());
+    const minutos = m
+      ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
+      : FUSO_PADRAO_MINUTOS;
+
+    const comoUtc = Date.UTC(
+      parede.getFullYear(),
+      parede.getMonth(),
+      parede.getDate(),
+      parede.getHours(),
+      parede.getMinutes(),
+      parede.getSeconds(),
+    );
+
+    return new Date(comoUtc - minutos * 60_000);
   }
 
   private texto(valor: unknown): string | null {
