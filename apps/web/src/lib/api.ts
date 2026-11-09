@@ -430,3 +430,59 @@ export async function listMailing(params?: { busca?: string; limit?: number }) {
   const res = await http.get<ApiSuccess<Mailing>>('/newsletter', { params });
   return unwrap(res);
 }
+
+export type PedidoExclusao = {
+  id: number;
+  cnpj: string;
+  email: string;
+  responsavel: string;
+  concluido_em: string | null;
+  created_at: string;
+};
+
+export async function listExclusoes() {
+  const res = await http.get<ApiSuccess<PedidoExclusao[]>>('/exclusao-dados');
+  return unwrap(res);
+}
+
+export async function concluirExclusao(id: number) {
+  const res = await http.patch<ApiSuccess<PedidoExclusao>>(`/exclusao-dados/${id}/concluir`);
+  return unwrap(res);
+}
+
+export type PaginaResumo = {
+  id: number;
+  slug: string;
+  titulo: string;
+  publicada: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Pagina = PaginaResumo & { conteudo: string };
+
+export type SalvarPagina = { slug: string; titulo: string; conteudo: string; publicada: boolean };
+
+export async function listPaginas() {
+  const res = await http.get<ApiSuccess<PaginaResumo[]>>('/paginas');
+  return unwrap(res);
+}
+
+export async function getPagina(id: number) {
+  const res = await http.get<ApiSuccess<Pagina>>(`/paginas/${id}`);
+  return unwrap(res);
+}
+
+export async function criarPagina(dados: SalvarPagina) {
+  const res = await http.post<ApiSuccess<Pagina>>('/paginas', dados);
+  return unwrap(res);
+}
+
+export async function atualizarPagina(id: number, dados: SalvarPagina) {
+  const res = await http.patch<ApiSuccess<Pagina>>(`/paginas/${id}`, dados);
+  return unwrap(res);
+}
+
+export async function removerPagina(id: number) {
+  await http.delete(`/paginas/${id}`);
+}

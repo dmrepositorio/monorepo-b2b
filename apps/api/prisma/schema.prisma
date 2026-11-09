@@ -379,6 +379,31 @@ model newsletter {
   @@index([created_at], map: "newsletter_created_at_index")
 }
 
+/// Pedido de exclusão de dados feito na página pública /excluir-dados
+/// (exigência da Google Play). Concluir marca a data; a linha fica como prova.
+model exclusao_dados {
+  id           BigInt    @id @default(autoincrement())
+  cnpj         String    @db.VarChar(14)
+  email        String    @db.VarChar(180)
+  responsavel  String    @db.VarChar(120)
+  concluido_em DateTime? @db.Timestamp(0)
+  created_at   DateTime  @default(now()) @db.Timestamp(0)
+
+  @@index([created_at], map: "exclusao_dados_created_at_index")
+}
+
+/// Página institucional editada no painel e servida na loja em /<slug>.
+/// `conteudo` é HTML já limpo pelo sanitize-html na gravação.
+model paginas {
+  id         BigInt   @id @default(autoincrement())
+  slug       String   @unique @db.VarChar(80)
+  titulo     String   @db.VarChar(160)
+  conteudo   String   @default("")
+  publicada  Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamp(0)
+  updated_at DateTime @default(now()) @db.Timestamp(0)
+}
+
 /// Resposta da APIBrasil por placa.
 ///
 /// Cada consulta custa saldo real e o cache em memória sumia a cada deploy.

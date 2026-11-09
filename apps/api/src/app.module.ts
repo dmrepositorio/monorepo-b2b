@@ -28,6 +28,8 @@ import { FavoriteModule } from './modules/favorite/favorite.module';
 import { BannerModule } from './modules/banner/banner.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { NewsletterModule } from './modules/newsletter/newsletter.module';
+import { ExclusaoDadosModule } from './modules/exclusao-dados/exclusao-dados.module';
+import { PaginasModule } from './modules/paginas/paginas.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CheckinModule } from './modules/checkin/checkin.module';
 import { PlateModule } from './modules/plate/plate.module';
@@ -68,6 +70,8 @@ import { OrcamentoAgenteModule } from './modules/orcamento-agente/orcamento-agen
     BannerModule,
     SettingsModule,
     NewsletterModule,
+    ExclusaoDadosModule,
+    PaginasModule,
     SyncModule,
     CheckinModule,
     PlateModule,

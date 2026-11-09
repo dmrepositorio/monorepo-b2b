@@ -12,6 +12,9 @@ import FichasPage from './pages/fichas/FichasPage';
 import BannersPage from './pages/banners/BannersPage';
 import MailingPage from './pages/mailing/MailingPage';
 import SettingsPage from './pages/settings/SettingsPage';
+import ExclusaoDadosPage from './pages/exclusao/ExclusaoDadosPage';
+import PaginasPage from './pages/paginas/PaginasPage';
+import PaginaEditorPage from './pages/paginas/PaginaEditorPage';
 
 export const router = createBrowserRouter([
   {
@@ -36,6 +39,10 @@ export const router = createBrowserRouter([
           { path: 'fichas', element: <FichasPage /> },
           { path: 'banners', element: <BannersPage /> },
           { path: 'mailing', element: <MailingPage /> },
+          { path: 'paginas', element: <PaginasPage /> },
+          { path: 'paginas/nova', element: <PaginaEditorPage /> },
+          { path: 'paginas/:id', element: <PaginaEditorPage /> },
+          { path: 'exclusao-dados', element: <ExclusaoDadosPage /> },
           { path: 'configuracoes', element: <SettingsPage /> },
         ],
       },

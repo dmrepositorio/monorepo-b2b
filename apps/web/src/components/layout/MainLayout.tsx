@@ -12,6 +12,8 @@ const links = [
   { to: '/fichas', label: 'Fichas de visita', icone: '▤' },
   { to: '/banners', label: 'Banners', icone: '▣' },
   { to: '/mailing', label: 'Mailing', icone: '✉' },
+  { to: '/paginas', label: 'Páginas', icone: '▧' },
+  { to: '/exclusao-dados', label: 'Exclusão de dados', icone: '⊘' },
   { to: '/configuracoes', label: 'Configurações', icone: '⚙' },
 ];
 

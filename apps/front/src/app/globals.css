@@ -39,3 +39,25 @@
     }
   }
 }
+
+/* Páginas do painel (/privacidade…): o HTML vem do editor, sem classes. */
+.pagina-conteudo { @apply text-[15px] leading-relaxed text-ink-2; }
+.pagina-conteudo > * + * { @apply mt-3; }
+.pagina-conteudo h1 { @apply mt-8 text-[26px] font-extrabold text-ink; }
+.pagina-conteudo h2 { @apply mt-8 text-[20px] font-extrabold text-ink; }
+.pagina-conteudo h3 { @apply mt-6 text-[17px] font-extrabold text-ink; }
+.pagina-conteudo h4, .pagina-conteudo h5, .pagina-conteudo h6 { @apply mt-5 text-[15px] font-bold text-ink; }
+.pagina-conteudo a { @apply font-semibold text-accent underline; }
+.pagina-conteudo ul { @apply list-disc pl-6; }
+.pagina-conteudo ol { @apply list-decimal pl-6; }
+.pagina-conteudo li + li { @apply mt-1; }
+.pagina-conteudo blockquote { @apply border-l-4 border-line pl-4 italic; }
+.pagina-conteudo hr { @apply my-6 border-line; }
+.pagina-conteudo img { @apply h-auto max-w-full rounded-card; }
+.pagina-conteudo pre { @apply overflow-x-auto rounded-control bg-warm-1 p-3 text-[13px]; }
+.pagina-conteudo code { @apply font-mono text-[13px]; }
+.pagina-conteudo mark { @apply rounded px-0.5; }
+.pagina-conteudo table { @apply block w-full overflow-x-auto border-collapse text-[14px]; }
+.pagina-conteudo th, .pagina-conteudo td { @apply border border-line px-3 py-2 text-left align-top; }
+.pagina-conteudo th { @apply bg-warm-1 font-bold text-ink; }
+.pagina-conteudo p:empty { @apply min-h-[1em]; }
