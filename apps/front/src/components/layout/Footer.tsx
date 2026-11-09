@@ -26,6 +26,8 @@ const AJUDA = [
   { label: 'Este site é seguro?', href: '/' },
   { label: 'Pagamento', href: '/' },
   { label: 'Trocas e devoluções', href: '/garantia' },
+  { label: 'Privacidade', href: '/privacidade' },
+  { label: 'Exclusão de dados', href: '/excluir-dados' },
 ];
 
 const PAGAMENTOS = ['Visa', 'Mastercard', 'Elo', 'Hipercard', 'Amex'];

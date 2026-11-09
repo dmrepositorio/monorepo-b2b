@@ -1,0 +1,37 @@
+.rich-editor { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.rich-toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); background: var(--bg); position: sticky; top: 0; z-index: 2; }
+.rich-grupo { display: flex; gap: 2px; align-items: center; padding-right: 6px; border-right: 1px solid var(--border); }
+.rich-grupo:last-child { border-right: 0; }
+.rich-toolbar button { min-width: 30px; height: 30px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+.rich-toolbar button:hover:not(:disabled) { background: var(--surface); border-color: var(--border); }
+.rich-toolbar button.ativo { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
+.rich-toolbar button:disabled { opacity: .4; cursor: default; }
+.rich-toolbar select { height: 30px; padding: 0 6px; font-size: 13px; width: auto; }
+.rich-cor { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; font-weight: 700; cursor: pointer; border-radius: 6px; }
+.rich-cor:hover { background: var(--surface); }
+.rich-cor input { position: absolute; inset: auto 3px 2px; width: 24px; height: 6px; padding: 0; border: 0; cursor: pointer; }
+.rich-editor-area .ProseMirror { min-height: 420px; padding: 16px 20px; outline: none; line-height: 1.6; }
+.rich-editor-html { display: block; width: 100%; min-height: 420px; border: 0; padding: 16px; font-family: ui-monospace, monospace; font-size: 13px; resize: vertical; background: var(--surface); color: var(--text); }
+
+/* Conteúdo dentro do editor, próximo do que a loja mostra. */
+.pagina-conteudo h1 { font-size: 26px; font-weight: 800; margin: 1em 0 .4em; }
+.pagina-conteudo h2 { font-size: 20px; font-weight: 800; margin: 1em 0 .4em; }
+.pagina-conteudo h3 { font-size: 17px; font-weight: 800; margin: .9em 0 .4em; }
+.pagina-conteudo h4 { font-size: 15px; font-weight: 700; margin: .8em 0 .3em; }
+.pagina-conteudo p { margin: .5em 0; }
+.pagina-conteudo ul { list-style: disc; padding-left: 1.5em; }
+.pagina-conteudo ol { list-style: decimal; padding-left: 1.5em; }
+.pagina-conteudo blockquote { border-left: 4px solid var(--border); padding-left: 1em; font-style: italic; }
+.pagina-conteudo a { color: var(--primary); text-decoration: underline; }
+.pagina-conteudo img { max-width: 100%; height: auto; }
+.pagina-conteudo img.ProseMirror-selectednode { outline: 3px solid var(--primary); }
+.pagina-conteudo pre { background: var(--bg); padding: 12px; border-radius: 8px; overflow-x: auto; }
+.pagina-conteudo code { font-family: ui-monospace, monospace; font-size: 13px; }
+.pagina-conteudo hr { border: 0; border-top: 1px solid var(--border); margin: 1.2em 0; }
+.pagina-conteudo table { border-collapse: collapse; width: 100%; margin: .8em 0; table-layout: fixed; }
+.pagina-conteudo th, .pagina-conteudo td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; position: relative; }
+.pagina-conteudo th { background: var(--bg); font-weight: 700; text-align: left; }
+.pagina-conteudo .selectedCell::after { content: ''; position: absolute; inset: 0; background: var(--primary-soft); pointer-events: none; }
+.pagina-conteudo .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: 0; width: 4px; background: var(--primary); pointer-events: none; }
+.rich-editor-area .tableWrapper { overflow-x: auto; }
+.rich-editor-area.resize-cursor, .rich-editor-area .resize-cursor { cursor: col-resize; }

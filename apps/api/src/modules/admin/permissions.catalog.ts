@@ -32,6 +32,8 @@ export const PERMISSOES = {
   ADMIN_BANNERS_GERENCIAR: 'admin.banners.gerenciar',
   ADMIN_CONFIG_GERENCIAR: 'admin.config.gerenciar',
   ADMIN_MAILING_VER: 'admin.mailing.ver',
+  ADMIN_EXCLUSAO_DADOS_VER: 'admin.exclusao_dados.ver',
+  ADMIN_PAGINAS_GERENCIAR: 'admin.paginas.gerenciar',
 } as const;
 
 export type Permissao = (typeof PERMISSOES)[keyof typeof PERMISSOES];
@@ -144,6 +146,14 @@ export const CATALOGO_PERMISSOES: {
         chave: PERMISSOES.ADMIN_MAILING_VER,
         descricao: 'Ver quem se cadastrou na newsletter',
       },
+      {
+        chave: PERMISSOES.ADMIN_EXCLUSAO_DADOS_VER,
+        descricao: 'Ver e concluir os pedidos de exclusão de dados',
+      },
+      {
+        chave: PERMISSOES.ADMIN_PAGINAS_GERENCIAR,
+        descricao: 'Criar e editar as páginas da loja (privacidade etc.)',
+      },
     ],
   },
 ];
@@ -181,6 +191,8 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.ADMIN_BANNERS_GERENCIAR,
     PERMISSOES.ADMIN_CONFIG_GERENCIAR,
     PERMISSOES.ADMIN_MAILING_VER,
+    PERMISSOES.ADMIN_EXCLUSAO_DADOS_VER,
+    PERMISSOES.ADMIN_PAGINAS_GERENCIAR,
   ],
   vendedor: [
     PERMISSOES.CATALOGO_VER,
