@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { type CheckinRow, listCheckins } from '../../lib/api';
+import { type CheckinRow, checkinFotoUrl, listCheckins } from '../../lib/api';
 
 /** GPS que o app mandou na batida; '0' é ausência no ERP. */
 function linkMapa(gps: CheckinRow['gps']): string | null {
@@ -64,13 +65,7 @@ export default function CheckinsPage() {
                   )}
                 </td>
                 <td>
-                  {c.foto ? (
-                    <a href={c.foto.url} target="_blank" rel="noreferrer">
-                      <img className="checkin-foto" src={c.foto.url} alt={`Fachada do check-in ${c.codchk}`} />
-                    </a>
-                  ) : (
-                    '—'
-                  )}
+                  {c.foto ? <FotoCheckin codchk={c.codchk} /> : '—'}
                 </td>
               </tr>
             ))}
@@ -78,5 +73,35 @@ export default function CheckinsPage() {
         </table>
       </div>
     </div>
+  );
+}
+
+function FotoCheckin({ codchk }: { codchk: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [falhou, setFalhou] = useState(false);
+
+  useEffect(() => {
+    let atual: string | null = null;
+    let vivo = true;
+    checkinFotoUrl(codchk)
+      .then((u) => {
+        atual = u;
+        if (vivo) setUrl(u);
+        else URL.revokeObjectURL(u);
+      })
+      .catch(() => vivo && setFalhou(true));
+    return () => {
+      vivo = false;
+      if (atual) URL.revokeObjectURL(atual);
+    };
+  }, [codchk]);
+
+  if (falhou) return <span className="muted">Foto indisponível</span>;
+  if (!url) return <span className="muted">…</span>;
+
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      <img className="checkin-foto" src={url} alt={`Fachada do check-in ${codchk}`} />
+    </a>
   );
 }

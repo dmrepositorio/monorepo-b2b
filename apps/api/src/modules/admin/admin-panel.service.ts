@@ -88,6 +88,21 @@ export class AdminPanelService {
     );
   }
 
+  /**
+   * O arquivo da foto, lido pela rede interna do MinIO. O painel não depende
+   * de URL pública nem de URL assinada com o host interno, que o navegador
+   * não alcança.
+   */
+  async fotoCheckin(codchk: number) {
+    const foto = await this.prisma.checkin_foto.findFirst({ where: { codchk } });
+    if (!foto) throw new NotFoundException('Check-in sem foto registrada');
+
+    return {
+      mime: foto.mime || 'image/jpeg',
+      conteudo: await this.storageCheckin.ler(foto.object_key),
+    };
+  }
+
   /** Um check-in com tudo que dá para conferir, inclusive o EXIF cru. */
   async checkin(codchk: number) {
     const foto = await this.prisma.checkin_foto.findFirst({ where: { codchk } });

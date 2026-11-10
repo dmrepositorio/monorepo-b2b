@@ -10,7 +10,9 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminUserService } from './admin-user.service';
@@ -141,6 +143,19 @@ export class AdminPanelController {
   })
   async checkins(@Query() query: ListAdminCheckinsDto) {
     return this.painel.checkins(query);
+  }
+
+  @Get('checkins/:codchk/foto')
+  @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
+  @ApiOperation({ summary: 'O arquivo da foto da fachada do check-in.' })
+  async checkinFoto(
+    @Param('codchk', ParseIntPipe) codchk: number,
+    @Res() res: Response,
+  ) {
+    const { mime, conteudo } = await this.painel.fotoCheckin(codchk);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    conteudo.pipe(res);
   }
 
   @Get('checkins/:codchk')
