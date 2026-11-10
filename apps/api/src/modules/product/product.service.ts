@@ -49,6 +49,8 @@ export class ProductService {
     limit?: number;
     /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
     semPreco?: boolean;
+    /** Conta de empresa: esconde os produtos de 1 centavo (ver centavo). */
+    esconderCentavo?: boolean;
     /** PDV: só a peça do código, marca exata e sem similares. */
     estrito?: boolean;
   }) {
@@ -81,7 +83,8 @@ export class ProductService {
       .map((p) => this.format(p))
       .filter(
         (p) => !params.promocao || codtab === null || p.preco_original !== null,
-      );
+      )
+      .filter((p) => !params.esconderCentavo || !centavo(p.preco));
 
     // Uma consulta só para a página inteira, em vez de uma por produto.
     const [capas, comUnidades] = await Promise.all([
@@ -112,6 +115,8 @@ export class ProductService {
     codparc?: number;
     /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
     semPreco?: boolean;
+    /** Conta de empresa: esconde os produtos de 1 centavo (ver centavo). */
+    esconderCentavo?: boolean;
   }) {
     const codtab = params.semPreco
       ? null
@@ -125,11 +130,15 @@ export class ProductService {
     );
 
     if (!produto) throw new NotFoundException('Produto não encontrado');
+    const base = this.format(produto);
+    if (params.esconderCentavo && centavo(base.preco)) {
+      throw new NotFoundException('Produto não encontrado');
+    }
 
     const [locais, galeria, [formatado]] = await Promise.all([
       this.repo.findEstoquePorLocal(params.codprod),
       this.imagens.galeria(params.codprod),
-      this.comUnidades([this.format(produto)]),
+      this.comUnidades([base]),
     ]);
 
     return {
@@ -177,6 +186,8 @@ export class ProductService {
     codemp: number;
     codparc?: number;
     semPreco?: boolean;
+    /** Conta de empresa: esconde os produtos de 1 centavo (ver centavo). */
+    esconderCentavo?: boolean;
   }) {
     const codtab = params.semPreco
       ? null
@@ -189,7 +200,9 @@ export class ProductService {
       codparc: params.codparc,
     });
 
-    const formatados = itens.map((p) => this.format(p));
+    const formatados = itens
+      .map((p) => this.format(p))
+      .filter((p) => !params.esconderCentavo || !centavo(p.preco));
     const [capas, comUnidades] = await Promise.all([
       this.imagens.capas(formatados.map((p) => p.codprod)),
       this.comUnidades(formatados),
@@ -301,6 +314,14 @@ export class ProductService {
       atualizado_em: l.dh_alteracao ?? null,
     };
   }
+}
+
+/**
+ * Preço de 1 centavo é marcador do cadastro, não preço de venda: para a conta
+ * de empresa o produto não aparece.
+ */
+function centavo(preco: number | null): boolean {
+  return preco !== null && preco <= 0.01;
 }
 
 /** Medida em mm. Zero no ERP significa "não informado", não "mede zero". */
