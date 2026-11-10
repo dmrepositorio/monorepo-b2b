@@ -295,7 +295,14 @@ export type ParceiroEndereco = {
   cep: string | null;
 };
 
-/** Um check-in gravado na AD_CHECKINVIDYA. */
+/**
+ * Onde o app B2B grava o check-in. A `AD_CHECKINVIDYA` é do app antigo, que
+ * segue gravando lá; separar as tabelas é o que deixa o painel mostrar só as
+ * visitas que passaram pela nossa API (com foto).
+ */
+export const TABELA_CHECKIN = 'AD_CHECKINB2B';
+
+/** Um check-in gravado na AD_CHECKINB2B. */
 export type Checkin = {
   codchk: number;
   dhchk: string | null;
@@ -1179,10 +1186,9 @@ export class SankhyaRepository {
   /**
    * Check-ins do vendedor, mais recente primeiro.
    *
-   * `AD_CHECKINVIDYA` é a tabela que o ERP já tem — veio do app Vidya e
-   * guarda GPS do vendedor, coordenada do cliente e a distância entre os
-   * dois. Gravar nela é o que faz o histórico sobreviver à reinstalação do
-   * app e aparecer para o gestor junto com o que já existe.
+   * Vem da `AD_CHECKINB2B`, que guarda GPS do vendedor, coordenada do
+   * cliente e a distância entre os dois. Ficar no ERP é o que faz o
+   * histórico sobreviver à reinstalação do app.
    */
   async findCheckins(codvend: number, limit = 200): Promise<Checkin[]> {
     return this.sankhya.query<Checkin>(
@@ -1191,7 +1197,7 @@ export class SankhyaRepository {
               c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
               c.DISTANCIA as distancia, c.JUSTIF as justif,
               p.NOMEPARC as nomeparc
-         from AD_CHECKINVIDYA c
+         from ${TABELA_CHECKIN} c
          left join TGFPAR p on p.CODPARC = c.CODPARC
         where c.CODVEND = ${sqlInt(codvend)}
         order by c.DHCHK desc fetch first ${sqlInt(limit)} rows only`,
@@ -1243,7 +1249,7 @@ export class SankhyaRepository {
               c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
               c.DISTANCIA as distancia, c.JUSTIF as justif,
               p.NOMEPARC as nomeparc, v.APELIDO as nomevend
-         from AD_CHECKINVIDYA c
+         from ${TABELA_CHECKIN} c
          left join TGFPAR p on p.CODPARC = c.CODPARC
          left join TGFVEN v on v.CODVEND = c.CODVEND
         ${onde}
@@ -1257,10 +1263,18 @@ export class SankhyaRepository {
    * A tabela não tem sequence nem trigger — conferido em ALL_SEQUENCES e
    * ALL_TRIGGERS. Duas gravações no mesmo instante pegariam o mesmo número,
    * e é o serviço que trata isso repetindo com o número seguinte.
+   *
+   * Conta também a `AD_CHECKINVIDYA`: as fotos no Postgres (`checkin_foto`)
+   * são chaveadas só pelo CODCHK, e as antigas usam números de lá. Começar
+   * do 1 na tabela nova faria visita nova herdar foto de visita velha.
    */
   async proximoCodchk(): Promise<number> {
     const r = await this.sankhya.queryFirst<{ proximo: number }>(
-      `select nvl(max(CODCHK), 0) + 1 as proximo from AD_CHECKINVIDYA`,
+      `select greatest(
+                nvl((select max(CODCHK) from ${TABELA_CHECKIN}), 0),
+                nvl((select max(CODCHK) from AD_CHECKINVIDYA), 0)
+              ) + 1 as proximo
+         from dual`,
     );
 
     return Number(r?.proximo ?? 1);
@@ -2485,7 +2499,7 @@ export class SankhyaRepository {
       `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
               max(c.DHCHK) as ultimo_checkin
          from TGFPAR p
-         left join AD_CHECKINVIDYA c
+         left join ${TABELA_CHECKIN} c
            on c.CODPARC = p.CODPARC and c.CODVEND = ${sqlInt(codvend)}
         where ${daCarteira('p', codvend)}
           and p.CLIENTE = 'S' and p.ATIVO = 'S'
