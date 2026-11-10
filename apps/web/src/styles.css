@@ -882,3 +882,11 @@ th {
 .imagem-botoes label.btn input {
   display: none;
 }
+
+.checkin-foto {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+}
