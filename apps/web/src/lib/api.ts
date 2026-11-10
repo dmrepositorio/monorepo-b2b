@@ -196,6 +196,14 @@ export async function listCheckins(params?: Record<string, string | number>) {
   return unwrap(res);
 }
 
+/** A foto vem da API (com o token), não de link do storage. */
+export async function checkinFotoUrl(codchk: number): Promise<string> {
+  const res = await http.get<Blob>(`/admin/checkins/${codchk}/foto`, {
+    responseType: 'blob',
+  });
+  return URL.createObjectURL(res.data);
+}
+
 export type FichaRow = {
   id: number;
   seller_code: number;
