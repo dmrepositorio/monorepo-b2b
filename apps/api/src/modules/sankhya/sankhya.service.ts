@@ -65,7 +65,12 @@ export class SankhyaService {
   async login(
     username: string,
     password: string,
-  ): Promise<{ session: string | null; invalidCredentials: boolean }> {
+  ): Promise<{
+    session: string | null;
+    invalidCredentials: boolean;
+    /** Texto da recusa do Sankhya (status 0). */
+    motivo?: string;
+  }> {
     const payload = {
       serviceName: 'MobileLoginSP.login',
       requestBody: {
@@ -84,9 +89,13 @@ export class SankhyaService {
         data: payload,
       });
 
-      // status '0' = o Sankhya recusou a credencial.
+      // status '0' = o Sankhya recusou o login. Nem sempre é senha: licença
+      // esgotada, usuário bloqueado ou senha expirada também vêm como 0, e
+      // sem o texto o caso some atrás de "Usuário ou senha inválidos".
       if (data?.status === '0') {
-        return { session: null, invalidCredentials: true };
+        const motivo = data.statusMessage ? this.decode(data.statusMessage) : '';
+        this.logger.warn(`Login de ${username} recusado pelo Sankhya: ${motivo || '(sem mensagem)'}`);
+        return { session: null, invalidCredentials: true, motivo };
       }
 
       const jsessionid =
