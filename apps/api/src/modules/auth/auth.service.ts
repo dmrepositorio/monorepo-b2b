@@ -59,13 +59,18 @@ export class AuthService {
    * TSIUSU da Social traz CODVEND = 0 e CODEMP nulo.
    */
   async loginVendor(username: string, password: string): Promise<LoginResult> {
-    const { session, invalidCredentials } = await this.sankhya.login(
+    const { session, invalidCredentials, motivo } = await this.sankhya.login(
       username,
       password,
     );
 
     if (invalidCredentials) {
-      throw new BadRequestException('Usuário ou senha inválidos');
+      // Senha errada continua genérica; outra recusa (licença, bloqueio,
+      // senha expirada) mostra o texto do Sankhya, que é o que resolve.
+      const deSenha = !motivo || /senha|inv[áa]lid|incorret|n[ãa]o encontrad/i.test(motivo);
+      throw new BadRequestException(
+        deSenha ? 'Usuário ou senha inválidos' : `O Sankhya recusou o login: ${motivo}`,
+      );
     }
 
     // Sem sessão e sem recusa explícita: o ERP não respondeu como esperado.
