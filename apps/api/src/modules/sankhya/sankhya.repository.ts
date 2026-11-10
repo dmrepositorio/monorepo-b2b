@@ -2501,12 +2501,20 @@ export class SankhyaRepository {
 /** Ativo do parceiro: 'S' e 'N' filtram; 'todos' não. */
 /**
  * Cliente da carteira. Vendedor e representante veem só os clientes com o
- * CODVEND deles; promotor (TGFVEN.TIPVEND = 'P') vê todos, inclusive os sem
- * vendedor (CODVEND 0), que só aparecem para ele.
+ * CODVEND deles; promotor vê todos, inclusive os sem vendedor (CODVEND 0),
+ * que só aparecem para ele.
+ *
+ * Promotor é quem tem TGFVEN.TIPVEND = 'P' ou, estando ativo, aparece como
+ * TGFPAR.AD_PROMOTOR de algum cliente: o BENEVAL (414) é promotor de 1.092
+ * clientes, mas está cadastrado como R.
  */
 export function daCarteira(alias: string, codvend: number): string {
   const v = sqlInt(codvend);
-  return `(${alias}.CODVEND = ${v} or exists (select 1 from TGFVEN pv where pv.CODVEND = ${v} and pv.TIPVEND = 'P'))`;
+  return (
+    `(${alias}.CODVEND = ${v} or exists (select 1 from TGFVEN pv where pv.CODVEND = ${v}` +
+    ` and (pv.TIPVEND = 'P' or (pv.ATIVO = 'S' and exists` +
+    ` (select 1 from TGFPAR pp where pp.AD_PROMOTOR = ${v})))))`
+  );
 }
 
 function filtroAtivo(ativo: 'S' | 'N' | 'todos'): string {
