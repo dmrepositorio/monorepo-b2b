@@ -76,13 +76,17 @@ export class AcessoService {
       throw new ForbiddenException('Este cliente não é a sua conta.');
     }
 
-    const parceiro = await this.sankhya.queryFirst<{ codvend: number | null }>(
-      `select codvend from tgfpar where codparc = ${sqlInt(codparc)}`,
+    const parceiro = await this.sankhya.queryFirst<{
+      codvend: number | null;
+      promotor: number | null;
+    }>(
+      `select codvend, ad_promotor as promotor from tgfpar where codparc = ${sqlInt(codparc)}`,
     );
 
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
-    if (!usuario.codvendSessao || Number(parceiro?.codvend) !== usuario.codvendSessao) {
+    const meu = usuario.codvendSessao;
+    if (!meu || (Number(parceiro?.codvend) !== meu && Number(parceiro?.promotor) !== meu)) {
       throw new ForbiddenException('Este cliente não está na sua carteira.');
     }
   }
@@ -100,8 +104,10 @@ export class AcessoService {
       codvend: number;
       codparc: number;
       codvend_cliente: number | null;
+      promotor_cliente: number | null;
     }>(
-      `select c.codvend, c.codparc, p.codvend as codvend_cliente
+      `select c.codvend, c.codparc, p.codvend as codvend_cliente,
+              p.ad_promotor as promotor_cliente
          from tgfcab c
          left join tgfpar p on p.codparc = c.codparc
         where c.nunota = ${sqlInt(nunota)}`,
@@ -112,7 +118,9 @@ export class AcessoService {
       usuario.perfil === 'empresa'
         ? !!usuario.codparc && Number(pedido?.codparc) === usuario.codparc
         : !!meu &&
-          (Number(pedido?.codvend) === meu || Number(pedido?.codvend_cliente) === meu);
+          (Number(pedido?.codvend) === meu ||
+            Number(pedido?.codvend_cliente) === meu ||
+            Number(pedido?.promotor_cliente) === meu);
 
     if (!dono) throw new ForbiddenException('Este pedido não é seu.');
   }
