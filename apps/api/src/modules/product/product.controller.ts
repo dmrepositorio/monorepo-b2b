@@ -124,6 +124,7 @@ export class ProductController {
       depoisDe: query.depois_de,
       limit: query.limit,
       estrito: query.estrito,
+      esconderCentavo: usuario.perfil === 'empresa',
     });
   }
 
@@ -156,6 +157,7 @@ export class ProductController {
       codprod,
       codemp: query.codemp,
       codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
+      esconderCentavo: usuario.perfil === 'empresa',
     });
   }
 
@@ -170,6 +172,7 @@ export class ProductController {
       codprod,
       codemp: query.codemp,
       codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
+      esconderCentavo: usuario.perfil === 'empresa',
     });
   }
 }
