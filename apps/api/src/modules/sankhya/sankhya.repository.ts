@@ -2500,13 +2500,13 @@ export class SankhyaRepository {
 
 /** Ativo do parceiro: 'S' e 'N' filtram; 'todos' não. */
 /**
- * Cliente da carteira: o vendedor (TGFPAR.CODVEND) ou o promotor
- * (TGFPAR.AD_PROMOTOR). Promotor/supervisor (TIPVEND P) não aparece no
- * CODVEND — os 3.449 clientes do REGINALDOZ (342) estão só no AD_PROMOTOR.
+ * Cliente da carteira. Vendedor e representante veem só os clientes com o
+ * CODVEND deles; promotor (TGFVEN.TIPVEND = 'P') vê todos, inclusive os sem
+ * vendedor (CODVEND 0), que só aparecem para ele.
  */
 export function daCarteira(alias: string, codvend: number): string {
   const v = sqlInt(codvend);
-  return `(${alias}.CODVEND = ${v} or ${alias}.AD_PROMOTOR = ${v})`;
+  return `(${alias}.CODVEND = ${v} or exists (select 1 from TGFVEN pv where pv.CODVEND = ${v} and pv.TIPVEND = 'P'))`;
 }
 
 function filtroAtivo(ativo: 'S' | 'N' | 'todos'): string {
