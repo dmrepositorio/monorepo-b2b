@@ -651,7 +651,7 @@ export class SankhyaRepository {
     const fetch = `fetch first ${sqlInt(limit)} rows only`;
     // Vendedor só acha cliente da carteira dele.
     const carteira =
-      (codvend ? ` and codvend = ${sqlInt(codvend)}` : '') + filtroAtivo(ativo);
+      (codvend ? ` and ${daCarteira('TGFPAR', codvend)}` : '') + filtroAtivo(ativo);
 
     if (/^\d+$/.test(trimmed)) {
       const porCodigo = await this.sankhya.query<Parceiro>(
@@ -691,7 +691,7 @@ export class SankhyaRepository {
   ): Promise<Parceiro[]> {
     return this.sankhya.query<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
-        where codvend = ${sqlInt(codvend)}
+        where ${daCarteira('TGFPAR', codvend)}
           and cliente = 'S'${filtroAtivo(ativo)}
         order by nomeparc fetch first ${sqlInt(limit)} rows only`,
     );
@@ -1170,7 +1170,7 @@ export class SankhyaRepository {
          left join TSIBAI b on b.CODBAI = p.CODBAI
          left join TSICID c on c.CODCID = p.CODCID
          left join TSIUFS u on u.CODUF = c.UF
-        where p.CODVEND = ${sqlInt(codvend)}
+        where ${daCarteira('p', codvend)}
           and p.CLIENTE = 'S' and p.ATIVO = 'S'
         order by p.CODPARC fetch first ${sqlInt(limit)} rows only`,
     );
@@ -2486,8 +2486,8 @@ export class SankhyaRepository {
               max(c.DHCHK) as ultimo_checkin
          from TGFPAR p
          left join AD_CHECKINVIDYA c
-           on c.CODPARC = p.CODPARC and c.CODVEND = p.CODVEND
-        where p.CODVEND = ${sqlInt(codvend)}
+           on c.CODPARC = p.CODPARC and c.CODVEND = ${sqlInt(codvend)}
+        where ${daCarteira('p', codvend)}
           and p.CLIENTE = 'S' and p.ATIVO = 'S'
         group by p.CODPARC, p.NOMEPARC
        having max(c.DHCHK) is null
@@ -2499,6 +2499,16 @@ export class SankhyaRepository {
 }
 
 /** Ativo do parceiro: 'S' e 'N' filtram; 'todos' não. */
+/**
+ * Cliente da carteira: o vendedor (TGFPAR.CODVEND) ou o promotor
+ * (TGFPAR.AD_PROMOTOR). Promotor/supervisor (TIPVEND P) não aparece no
+ * CODVEND — os 3.449 clientes do REGINALDOZ (342) estão só no AD_PROMOTOR.
+ */
+export function daCarteira(alias: string, codvend: number): string {
+  const v = sqlInt(codvend);
+  return `(${alias}.CODVEND = ${v} or ${alias}.AD_PROMOTOR = ${v})`;
+}
+
 function filtroAtivo(ativo: 'S' | 'N' | 'todos'): string {
   if (ativo === 'todos') return '';
   return ativo === 'N' ? ` and ativo = 'N'` : ` and ativo = 'S'`;
