@@ -184,8 +184,11 @@ export type CheckinRow = {
   registrado_em: string;
   vendedor: { codvend: number; nome: string };
   cliente: { codparc: number; nome: string };
-  distancia_metros?: number;
+  distancia_metros?: number | null;
   validado?: boolean;
+  justificativa?: string | null;
+  gps?: { latitude: string | number | null; longitude: string | number | null };
+  foto?: { url: string; capturado_em: string | null } | null;
 };
 
 export async function listCheckins(params?: Record<string, string | number>) {
