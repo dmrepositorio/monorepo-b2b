@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createTransport, Transporter } from 'nodemailer';
+import { createTransport } from 'nodemailer';
+import { SettingsService } from '../settings/settings.service';
 
 /**
  * Envio dos 3 e-mails do fluxo de conta (código de verificação, código de
@@ -7,36 +8,15 @@ import { createTransport, Transporter } from 'nodemailer';
  *
  * O original enfileirava com delay (15s/60s). Aqui o envio é direto: sem fila
  * no projeto, o delay só encurtaria a janela de validade do código.
+ *
+ * O servidor é lido a cada envio (painel > Configurações > E-mail, ou o
+ * `.env`): trocar no painel vale na hora, sem reiniciar a API.
  */
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private readonly transporter: Transporter | null;
-  private readonly from: string;
 
-  constructor() {
-    const host = process.env.MAIL_HOST;
-    const port = Number(process.env.MAIL_PORT ?? 465);
-    const user = process.env.MAIL_USERNAME;
-    const pass = process.env.MAIL_PASSWORD;
-
-    this.from = `"${process.env.MAIL_FROM_NAME ?? 'Social Distribuidora'}" <${
-      process.env.MAIL_FROM_ADDRESS ?? user
-    }>`;
-
-    this.transporter = host
-      ? createTransport({
-          host,
-          port,
-          secure: port === 465,
-          auth: user ? { user, pass } : undefined,
-        })
-      : null;
-
-    if (!this.transporter) {
-      this.logger.warn('MAIL_HOST não configurado — e-mails não serão enviados.');
-    }
-  }
+  constructor(private readonly settings: SettingsService) {}
 
   async sendVerificationCode(to: string, code: string, duration: string) {
     await this.send(
@@ -65,14 +45,18 @@ export class MailService {
     );
   }
 
-  private async send(to: string, subject: string, html: string) {
-    if (!this.transporter) {
-      this.logger.warn(`E-mail "${subject}" para ${to} não enviado (SMTP off).`);
-      return;
-    }
+  /** E-mail de teste do painel. Ao contrário dos outros, a falha sobe. */
+  async sendTest(to: string) {
+    await this.entregar(
+      to,
+      'Teste de e-mail',
+      '<p>Se você recebeu esta mensagem, o envio de e-mail do B2B está funcionando.</p>',
+    );
+  }
 
+  private async send(to: string, subject: string, html: string) {
     try {
-      await this.transporter.sendMail({ from: this.from, to, subject, html });
+      await this.entregar(to, subject, html);
     } catch (err) {
       // Não derruba o fluxo: o código já foi gravado e pode ser reenviado.
       this.logger.error(
@@ -81,5 +65,24 @@ export class MailService {
         }`,
       );
     }
+  }
+
+  private async entregar(to: string, subject: string, html: string) {
+    const c = await this.settings.credenciaisSmtp();
+    if (!c.host) throw new Error('Servidor de e-mail não configurado.');
+
+    const transporter = createTransport({
+      host: c.host,
+      port: c.porta,
+      secure: c.porta === 465,
+      auth: c.usuario ? { user: c.usuario, pass: c.senha ?? '' } : undefined,
+    });
+
+    await transporter.sendMail({
+      from: `"${c.remetente_nome}" <${c.remetente_email ?? c.usuario}>`,
+      to,
+      subject,
+      html,
+    });
   }
 }

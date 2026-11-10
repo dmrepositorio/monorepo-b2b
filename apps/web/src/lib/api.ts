@@ -412,6 +412,43 @@ export async function saveAgenteConfig(dados: { chave?: string; modelo: string }
   return unwrap(res);
 }
 
+/** Servidor de e-mail. A senha nunca volta: só se está gravada. */
+export type SmtpConfig = {
+  host: string | null;
+  porta: number;
+  usuario: string | null;
+  remetente_email: string | null;
+  remetente_nome: string;
+  senha_configurada: boolean;
+  /** `env` = valendo o .env do servidor; `painel` = gravado aqui. */
+  origem: 'painel' | 'env' | null;
+};
+
+export type SalvarSmtp = {
+  host?: string;
+  porta?: number;
+  usuario?: string;
+  /** Vazia mantém a gravada. */
+  senha?: string;
+  remetente_email?: string;
+  remetente_nome?: string;
+};
+
+export async function getSmtpConfig() {
+  const res = await http.get<ApiSuccess<SmtpConfig>>('/settings/smtp');
+  return unwrap(res);
+}
+
+export async function saveSmtpConfig(dados: SalvarSmtp) {
+  const res = await http.patch<ApiSuccess<SmtpConfig>>('/settings/smtp', dados);
+  return unwrap(res);
+}
+
+export async function testSmtp(email: string) {
+  const res = await http.post<ApiSuccess<{ enviado: boolean }>>('/settings/smtp/teste', { email });
+  return unwrap(res);
+}
+
 export async function getAgenteModelos() {
   const res = await http.get<ApiSuccess<{ modelos: { id: string; nome: string }[] }>>(
     '/orcamento-agente/modelos',

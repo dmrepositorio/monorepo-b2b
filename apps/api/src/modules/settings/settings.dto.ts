@@ -1,4 +1,4 @@
-import { IsObject, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsInt, IsObject, Max, Min, ValidateIf, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class SalvarTextosDto {
   /**
@@ -24,4 +24,44 @@ export class SalvarAgenteDto {
   @MinLength(3, { message: 'Escolha o modelo' })
   @MaxLength(120, { message: 'Modelo inválido' })
   modelo!: string;
+}
+
+export class SalvarSmtpDto {
+  /** Vazio desliga o SMTP do painel e volta ao `.env`. */
+  @IsOptional()
+  @IsString({ message: 'Servidor inválido' })
+  @MaxLength(200, { message: 'Servidor muito longo' })
+  host?: string;
+
+  @IsOptional()
+  @IsInt({ message: 'Porta inválida' })
+  @Min(1, { message: 'Porta inválida' })
+  @Max(65535, { message: 'Porta inválida' })
+  porta?: number;
+
+  @IsOptional()
+  @IsString({ message: 'Usuário inválido' })
+  @MaxLength(200, { message: 'Usuário muito longo' })
+  usuario?: string;
+
+  /** Vazio ou ausente mantém a senha atual. */
+  @IsOptional()
+  @IsString({ message: 'Senha inválida' })
+  @MaxLength(500, { message: 'Senha muito longa' })
+  senha?: string;
+
+  @IsOptional()
+  @ValidateIf((o) => !!o.remetente_email)
+  @IsEmail({}, { message: 'E-mail do remetente inválido' })
+  remetente_email?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Nome do remetente inválido' })
+  @MaxLength(120, { message: 'Nome do remetente muito longo' })
+  remetente_nome?: string;
+}
+
+export class TestarSmtpDto {
+  @IsEmail({}, { message: 'Informe um e-mail válido' })
+  email!: string;
 }
