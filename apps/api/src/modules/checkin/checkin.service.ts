@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { SankhyaService } from '../sankhya/sankhya.service';
-import { Checkin, SankhyaRepository } from '../sankhya/sankhya.repository';
+import { Checkin, SankhyaRepository, TABELA_CHECKIN } from '../sankhya/sankhya.repository';
 import { GeocodeService } from './geocode.service';
 import { CheckinFotoService } from './checkin-foto.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
@@ -8,12 +8,15 @@ import { CreateCheckinDto } from './dto/checkin.dto';
 /** Distância máxima entre o GPS do vendedor e o endereço do cliente. */
 const RAIO_METROS = 200;
 
+/** Tamanho da coluna JUSTIF na AD_CHECKINB2B (VARCHAR2(100), em bytes). */
+const JUSTIF_BYTES = 100;
+
 /**
  * Check-in de visita.
  *
- * Grava na `AD_CHECKINVIDYA`, que o ERP já tem — veio do app Vidya e guarda
- * GPS do vendedor, coordenada do cliente e a distância. Gravar lá é o que faz
- * o histórico sobreviver a desinstalar o app, que era o requisito.
+ * Grava na `AD_CHECKINB2B` do ERP: GPS do vendedor, coordenada do cliente e a
+ * distância. Gravar lá é o que faz o histórico sobreviver a desinstalar o
+ * app, que era o requisito.
  *
  * Quem decide se a visita vale é o servidor, a cada check-in: ele resolve o
  * endereço do cliente na hora e compara com o GPS que veio do aparelho. Duas
@@ -37,7 +40,7 @@ export class CheckinService {
    *   1. a foto é conferida primeiro — recusa não deixa rastro no ERP;
    *   2. depois a distância, que pode pedir justificativa;
    *   3. a foto sobe para o MinIO;
-   *   4. só então o check-in entra na AD_CHECKINVIDYA.
+   *   4. só então o check-in entra na AD_CHECKINB2B.
    *
    * Se o passo 4 falhar, a foto é apagada do MinIO. É o que garante que não
    * exista visita sem prova nem prova sem visita.
@@ -131,7 +134,7 @@ export class CheckinService {
   }
 
   /**
-   * Grava na AD_CHECKINVIDYA.
+   * Grava na AD_CHECKINB2B.
    *
    * A tabela não tem sequence nem trigger para o CODCHK (conferido em
    * ALL_SEQUENCES e ALL_TRIGGERS), então o número sai de max+1 — e duas
@@ -146,12 +149,12 @@ export class CheckinService {
       const codchk = (await this.repo.proximoCodchk()) + tentativa;
 
       try {
-        await this.sankhya.saveRecord('AD_CHECKINVIDYA', {
+        await this.sankhya.saveRecord(TABELA_CHECKIN, {
           CODCHK: codchk,
           CODPARC: dto.codparc,
           CODVEND: dto.codvend,
-          // O ERP guarda como texto, com ponto decimal — é o formato das 127
-          // linhas que já existem.
+          // O ERP guarda como texto, com ponto decimal — mesmo formato da
+          // AD_CHECKINVIDYA.
           NUMLAT: String(dto.latitude),
           NUMLONG: String(dto.longitude),
           NUMLATPARC: alvo ? String(alvo.latitude) : '0',
@@ -159,9 +162,11 @@ export class CheckinService {
           // DISTANCIA é em km na tabela existente.
           DISTANCIA: distancia === null ? 0 : Number((distancia / 1000).toFixed(4)),
           DHCHK: this.paraSankhya(dto.registrado_em),
-          JUSTIF: dto.justificativa?.trim() ?? null,
+          JUSTIF: this.cortarJustificativa(dto.justificativa),
           GERVENDA: 'N',
           CHKOUTCOMPLETED: 'N',
+          // Só chega aqui com foto: `registrar` recusa sem ela.
+          FOTO: 'S',
         });
 
         return codchk;
@@ -177,6 +182,17 @@ export class CheckinService {
     }
 
     throw new BadRequestException('Não foi possível registrar o check-in.');
+  }
+
+  /**
+   * A coluna tem 100 bytes e o app deixa digitar 255 caracteres: corta em
+   * vez de recusar a visita. Por bytes porque acento ocupa dois.
+   */
+  private cortarJustificativa(texto?: string): string | null {
+    let t = texto?.trim();
+    if (!t) return null;
+    while (Buffer.byteLength(t, 'utf8') > JUSTIF_BYTES) t = t.slice(0, -1);
+    return t.trimEnd();
   }
 
   /** Haversine. Em distância de bairro, a curvatura da Terra não muda nada,
