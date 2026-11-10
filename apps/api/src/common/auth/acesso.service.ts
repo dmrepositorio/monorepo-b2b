@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { SankhyaService, sqlInt } from '../../modules/sankhya/sankhya.service';
+import { daCarteira } from '../../modules/sankhya/sankhya.repository';
 import type { Sessao } from './session.decorator';
 
 /**
@@ -76,17 +77,16 @@ export class AcessoService {
       throw new ForbiddenException('Este cliente não é a sua conta.');
     }
 
-    const parceiro = await this.sankhya.queryFirst<{
-      codvend: number | null;
-      promotor: number | null;
-    }>(
-      `select codvend, ad_promotor as promotor from tgfpar where codparc = ${sqlInt(codparc)}`,
-    );
-
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
-    if (!meu || (Number(parceiro?.codvend) !== meu && Number(parceiro?.promotor) !== meu)) {
+    const parceiro = meu
+      ? await this.sankhya.queryFirst<{ codparc: number }>(
+          `select p.codparc from tgfpar p
+            where p.codparc = ${sqlInt(codparc)} and ${daCarteira('p', meu)}`,
+        )
+      : null;
+    if (!parceiro) {
       throw new ForbiddenException('Este cliente não está na sua carteira.');
     }
   }
@@ -100,27 +100,24 @@ export class AcessoService {
   async exigirPedido(usuario: Sessao, nunota: number): Promise<void> {
     if (this.backOffice(usuario)) return;
 
+    const meu = usuario.codvendSessao;
     const pedido = await this.sankhya.queryFirst<{
       codvend: number;
       codparc: number;
-      codvend_cliente: number | null;
-      promotor_cliente: number | null;
+      da_carteira: number;
     }>(
-      `select c.codvend, c.codparc, p.codvend as codvend_cliente,
-              p.ad_promotor as promotor_cliente
+      `select c.codvend, c.codparc,
+              case when ${meu ? daCarteira('p', meu) : '1 = 0'} then 1 else 0 end as da_carteira
          from tgfcab c
          left join tgfpar p on p.codparc = c.codparc
         where c.nunota = ${sqlInt(nunota)}`,
     );
 
-    const meu = usuario.codvendSessao;
     const dono =
       usuario.perfil === 'empresa'
         ? !!usuario.codparc && Number(pedido?.codparc) === usuario.codparc
         : !!meu &&
-          (Number(pedido?.codvend) === meu ||
-            Number(pedido?.codvend_cliente) === meu ||
-            Number(pedido?.promotor_cliente) === meu);
+          (Number(pedido?.codvend) === meu || Number(pedido?.da_carteira) === 1);
 
     if (!dono) throw new ForbiddenException('Este pedido não é seu.');
   }
