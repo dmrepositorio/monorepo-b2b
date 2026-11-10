@@ -33,6 +33,30 @@ const AGENTE_CHAVE = 'openrouter_api_key';
 const AGENTE_MODELO = 'agente_modelo';
 
 /**
+ * Servidor de e-mail. Também fora do catálogo de textos: a senha nunca sai
+ * pela rota pública nem volta para o painel.
+ */
+const SMTP = {
+  host: 'smtp_host',
+  porta: 'smtp_porta',
+  usuario: 'smtp_usuario',
+  senha: 'smtp_senha',
+  remetente_email: 'smtp_remetente_email',
+  remetente_nome: 'smtp_remetente_nome',
+} as const;
+
+export type ConfigSmtp = {
+  host: string | null;
+  porta: number;
+  usuario: string | null;
+  senha: string | null;
+  remetente_email: string | null;
+  remetente_nome: string;
+  /** De onde veio: painel (Postgres), `.env` ou nenhum. */
+  origem: 'painel' | 'env' | null;
+};
+
+/**
  * Configurações da vitrine.
  *
  * O arquivo vai para o MinIO (bucket padrão `app-b2b`, prefixo `config/`) e o
@@ -177,6 +201,98 @@ export class SettingsService {
     const valor = (c: string) =>
       linhas.find((l) => l.chave === c)?.valor?.trim() || null;
     return { chave: valor(AGENTE_CHAVE), modelo: valor(AGENTE_MODELO) };
+  }
+
+  /** O que o painel mostra do SMTP: tudo menos a senha. */
+  async smtp() {
+    const c = await this.credenciaisSmtp();
+    return {
+      host: c.host,
+      porta: c.porta,
+      usuario: c.usuario,
+      remetente_email: c.remetente_email,
+      remetente_nome: c.remetente_nome,
+      senha_configurada: c.senha !== null,
+      origem: c.origem,
+    };
+  }
+
+  /**
+   * Grava o SMTP do painel. Campo vazio apaga o ajuste; senha vazia mantém a
+   * atual (o painel não a recebe de volta). Sem host no painel, vale o `.env`.
+   */
+  async salvarSmtp(dados: {
+    host?: string;
+    porta?: number;
+    usuario?: string;
+    senha?: string;
+    remetente_email?: string;
+    remetente_nome?: string;
+  }) {
+    const valores: [string, string][] = [
+      [SMTP.host, dados.host?.trim() ?? ''],
+      [SMTP.porta, dados.porta ? String(dados.porta) : ''],
+      [SMTP.usuario, dados.usuario?.trim() ?? ''],
+      [SMTP.remetente_email, dados.remetente_email?.trim() ?? ''],
+      [SMTP.remetente_nome, dados.remetente_nome?.trim() ?? ''],
+    ];
+    const senha = dados.senha?.trim();
+    if (senha) valores.push([SMTP.senha, senha]);
+    // Sem host não há servidor: a senha antiga não pode ficar valendo sozinha.
+    if (!dados.host?.trim()) valores.push([SMTP.senha, '']);
+
+    for (const [chave, valor] of valores) {
+      if (!valor) {
+        await this.prisma.settings.deleteMany({ where: { chave } });
+        continue;
+      }
+      await this.prisma.settings.upsert({
+        where: { chave },
+        create: { chave, valor },
+        update: { valor, updated_at: new Date() },
+      });
+    }
+
+    return this.smtp();
+  }
+
+  /**
+   * Só para o envio de e-mail. Nunca vai inteira para resposta HTTP.
+   *
+   * Host gravado no painel manda em tudo; sem ele, vale o `.env` inteiro —
+   * misturar os dois daria usuário de um servidor com senha de outro.
+   */
+  async credenciaisSmtp(): Promise<ConfigSmtp> {
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: Object.values(SMTP) } },
+    });
+    const valor = (c: string) =>
+      linhas.find((l) => l.chave === c)?.valor?.trim() || null;
+
+    const host = valor(SMTP.host);
+    if (host) {
+      const usuario = valor(SMTP.usuario);
+      return {
+        host,
+        porta: Number(valor(SMTP.porta) ?? 465),
+        usuario,
+        senha: valor(SMTP.senha),
+        remetente_email: valor(SMTP.remetente_email) ?? usuario,
+        remetente_nome: valor(SMTP.remetente_nome) ?? 'Social Distribuidora',
+        origem: 'painel',
+      };
+    }
+
+    const env = process.env;
+    return {
+      host: env.MAIL_HOST || null,
+      porta: Number(env.MAIL_PORT ?? 465),
+      usuario: env.MAIL_USERNAME || null,
+      senha: env.MAIL_PASSWORD || null,
+      remetente_email: env.MAIL_FROM_ADDRESS || env.MAIL_USERNAME || null,
+      remetente_nome: env.MAIL_FROM_NAME || 'Social Distribuidora',
+      origem: env.MAIL_HOST ? 'env' : null,
+    };
   }
 
   /** O arquivo configurado e o tipo dele, para a rota de leitura entregar. */

@@ -21,7 +21,7 @@ import {
 } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
 import { chaveDoSlug, SLUGS } from './settings.catalog';
-import { SalvarAgenteDto, SalvarTextosDto } from './settings.dto';
+import { SalvarAgenteDto, SalvarSmtpDto, SalvarTextosDto } from './settings.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
@@ -78,6 +78,22 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava a chave do OpenRouter e o modelo do agente.' })
   async salvarAgente(@Body() body: SalvarAgenteDto) {
     return this.settingsService.salvarAgente(body);
+  }
+
+  @Get('smtp')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Servidor de e-mail (sem a senha).' })
+  async smtp() {
+    return this.settingsService.smtp();
+  }
+
+  @Patch('smtp')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Grava o servidor de e-mail.' })
+  async salvarSmtp(@Body() body: SalvarSmtpDto) {
+    return this.settingsService.salvarSmtp(body);
   }
 
   @Get('arquivos')

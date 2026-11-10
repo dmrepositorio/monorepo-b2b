@@ -12,6 +12,9 @@ import {
   getAgenteConfig,
   getAgenteModelos,
   saveAgenteConfig,
+  getSmtpConfig,
+  saveSmtpConfig,
+  testSmtp,
   type SettingSlug,
   type SettingTexto,
 } from '../../lib/api';
@@ -30,7 +33,7 @@ import {
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<'vitrine' | 'agente'>('vitrine');
+  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email'>('vitrine');
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -79,10 +82,18 @@ export default function SettingsPage() {
         >
           Agente IA
         </button>
+        <button
+          type="button"
+          className={aba === 'email' ? 'tab active' : 'tab'}
+          onClick={() => setAba('email')}
+        >
+          E-mail
+        </button>
       </nav>
 
       <div className="admin-content">
       {aba === 'agente' ? <CartaoAgente /> : null}
+      {aba === 'email' ? <CartaoSmtp /> : null}
       {aba === 'vitrine' ? (
         <>
 
@@ -250,6 +261,187 @@ function CartaoAgente() {
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
           {salvar.isPending ? 'Salvando…' : salvo ? 'Salvo' : 'Salvar'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Servidor de e-mail (SMTP) dos códigos de verificação e de troca de senha.
+ *
+ * A senha nunca volta do servidor; campo vazio ao salvar mantém a atual.
+ * Servidor em branco desliga o do painel e volta a valer o `.env`.
+ */
+function CartaoSmtp() {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({
+    host: '',
+    porta: '465',
+    usuario: '',
+    senha: '',
+    remetente_email: '',
+    remetente_nome: '',
+  });
+  const [teste, setTeste] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const config = useQuery({ queryKey: ['smtp-config'], queryFn: getSmtpConfig });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d || d.origem !== 'painel') return;
+    setForm({
+      host: d.host ?? '',
+      porta: String(d.porta),
+      usuario: d.usuario ?? '',
+      senha: '',
+      remetente_email: d.remetente_email ?? '',
+      remetente_nome: d.remetente_nome ?? '',
+    });
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () =>
+      saveSmtpConfig({
+        host: form.host.trim(),
+        porta: form.porta ? Number(form.porta) : undefined,
+        usuario: form.usuario.trim(),
+        senha: form.senha.trim() || undefined,
+        remetente_email: form.remetente_email.trim(),
+        remetente_nome: form.remetente_nome.trim(),
+      }),
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo.');
+      setForm((f) => ({ ...f, senha: '' }));
+      qc.invalidateQueries({ queryKey: ['smtp-config'] });
+    },
+    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível salvar')),
+  });
+
+  const testar = useMutation({
+    mutationFn: () => testSmtp(teste.trim()),
+    onSuccess: () => {
+      setErro(null);
+      setAviso(`E-mail de teste enviado para ${teste.trim()}.`);
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível enviar o teste'));
+    },
+  });
+
+  const d = config.data;
+  const mudar = (campo: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm((f) => ({ ...f, [campo]: e.target.value }));
+    setAviso(null);
+  };
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Envio de e-mail (SMTP)</h2>
+      <p className="muted">
+        Usado nos códigos de verificação e de troca de senha.{' '}
+        {d?.origem === 'painel'
+          ? 'Valendo a configuração abaixo.'
+          : d?.origem === 'env'
+            ? `Hoje vale o servidor do .env (${d.host}). Preencha abaixo para usar outro.`
+            : 'Nenhum servidor configurado: os e-mails não estão saindo.'}
+      </p>
+
+      <div className="form-grid">
+        <label>
+          Servidor
+          <input value={form.host} placeholder="smtp.exemplo.com.br" onChange={mudar('host')} />
+        </label>
+        <label>
+          Porta
+          <input
+            type="number"
+            min={1}
+            max={65535}
+            value={form.porta}
+            onChange={mudar('porta')}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            465 = SSL; 587 = STARTTLS.
+          </small>
+        </label>
+        <label>
+          Usuário
+          <input autoComplete="off" value={form.usuario} onChange={mudar('usuario')} />
+        </label>
+        <label>
+          Senha
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={form.senha}
+            placeholder={
+              d?.origem === 'painel' && d.senha_configurada
+                ? 'Configurada. Digite para trocar.'
+                : ''
+            }
+            onChange={mudar('senha')}
+          />
+        </label>
+        <label>
+          E-mail do remetente
+          <input
+            type="email"
+            value={form.remetente_email}
+            placeholder="Vazio usa o usuário"
+            onChange={mudar('remetente_email')}
+          />
+        </label>
+        <label>
+          Nome do remetente
+          <input
+            value={form.remetente_nome}
+            placeholder="Social Distribuidora"
+            onChange={mudar('remetente_nome')}
+          />
+        </label>
+      </div>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
+        </button>
+      </div>
+
+      <h2 style={{ marginTop: 24 }}>Testar envio</h2>
+      <p className="muted">Salve antes; o teste usa a configuração gravada.</p>
+      <div className="form-grid">
+        <label>
+          Enviar para
+          <input
+            type="email"
+            value={teste}
+            placeholder="voce@empresa.com.br"
+            onChange={(e) => setTeste(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button
+          type="button"
+          className="btn"
+          disabled={testar.isPending || !teste.trim()}
+          onClick={() => testar.mutate()}
+        >
+          {testar.isPending ? 'Enviando…' : 'Enviar teste'}
         </button>
       </div>
     </form>
