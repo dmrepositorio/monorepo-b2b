@@ -15,6 +15,8 @@ import {
   getSmtpConfig,
   saveSmtpConfig,
   testSmtp,
+  getAppVersaoConfig,
+  saveAppVersaoConfig,
   type SettingSlug,
   type SettingTexto,
 } from '../../lib/api';
@@ -33,7 +35,7 @@ import {
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email'>('vitrine');
+  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email' | 'app'>('vitrine');
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -89,11 +91,19 @@ export default function SettingsPage() {
         >
           E-mail
         </button>
+        <button
+          type="button"
+          className={aba === 'app' ? 'tab active' : 'tab'}
+          onClick={() => setAba('app')}
+        >
+          App
+        </button>
       </nav>
 
       <div className="admin-content">
       {aba === 'agente' ? <CartaoAgente /> : null}
       {aba === 'email' ? <CartaoSmtp /> : null}
+      {aba === 'app' ? <CartaoAppVersao /> : null}
       {aba === 'vitrine' ? (
         <>
 
@@ -261,6 +271,137 @@ function CartaoAgente() {
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
           {salvar.isPending ? 'Salvando…' : salvo ? 'Salvo' : 'Salvar'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const MENSAGEM_ATUALIZAR =
+  'Uma nova versão do aplicativo está disponível. Por favor, atualize para continuar usando.';
+
+/**
+ * Atualização obrigatória do app de vendas.
+ *
+ * O app pergunta ao abrir e ao voltar do segundo plano. Versão instalada abaixo
+ * da mínima, com "Forçar" ligado, cobre o app com o aviso e o botão da loja.
+ * Versão mínima vazia desliga.
+ */
+function CartaoAppVersao() {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({
+    versao_minima: '',
+    versao_atual: '',
+    loja_url: '',
+    mensagem: '',
+    forcar: true,
+  });
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const config = useQuery({ queryKey: ['app-versao'], queryFn: getAppVersaoConfig });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d) return;
+    setForm({
+      versao_minima: d.versao_minima ?? '',
+      versao_atual: d.versao_atual ?? '',
+      loja_url: d.loja_url ?? '',
+      mensagem: d.mensagem ?? '',
+      forcar: d.versao_minima ? d.forcar : true,
+    });
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () =>
+      saveAppVersaoConfig({
+        versao_minima: form.versao_minima.trim(),
+        versao_atual: form.versao_atual.trim(),
+        loja_url: form.loja_url.trim(),
+        mensagem: form.mensagem.trim(),
+        forcar: form.forcar,
+      }),
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo.');
+      qc.invalidateQueries({ queryKey: ['app-versao'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  const mudar = (campo: 'versao_minima' | 'versao_atual' | 'loja_url' | 'mensagem') =>
+    (e: { target: { value: string } }) => {
+      setForm((f) => ({ ...f, [campo]: e.target.value }));
+      setAviso(null);
+    };
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Atualização do app</h2>
+      <p className="muted">
+        Quem estiver com versão abaixo da mínima precisa atualizar. Com
+        &quot;Forçar atualização&quot; ligado, o app fica bloqueado até a pessoa
+        atualizar pela loja. Versão mínima vazia desliga.
+      </p>
+
+      <div className="form-grid">
+        <label>
+          Versão mínima obrigatória
+          <input value={form.versao_minima} placeholder="1.2.0" onChange={mudar('versao_minima')} />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Ex.: 1.2.0 — quem tem 1.1.0 precisa atualizar.
+          </small>
+        </label>
+        <label>
+          Versão atual na loja
+          <input value={form.versao_atual} placeholder="1.3.0" onChange={mudar('versao_atual')} />
+        </label>
+        <label style={{ gridColumn: '1 / -1' }}>
+          Link da loja (Google Play)
+          <input
+            value={form.loja_url}
+            placeholder="https://play.google.com/store/apps/details?id=…"
+            onChange={mudar('loja_url')}
+          />
+        </label>
+        <label style={{ gridColumn: '1 / -1' }}>
+          Mensagem
+          <textarea
+            rows={3}
+            value={form.mensagem}
+            placeholder={MENSAGEM_ATUALIZAR}
+            onChange={mudar('mensagem')}
+          />
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={form.forcar}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, forcar: e.target.checked }));
+              setAviso(null);
+            }}
+          />
+          Forçar atualização (bloqueia o app)
+        </label>
+      </div>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
         </button>
       </div>
     </form>

@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Put,
+  Query,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -21,7 +22,13 @@ import {
 } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
 import { chaveDoSlug, SLUGS } from './settings.catalog';
-import { SalvarAgenteDto, SalvarSmtpDto, SalvarTextosDto } from './settings.dto';
+import {
+  SalvarAgenteDto,
+  SalvarAppVersaoDto,
+  SalvarSmtpDto,
+  SalvarTextosDto,
+  VerificarAppVersaoDto,
+} from './settings.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
@@ -94,6 +101,32 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava o servidor de e-mail.' })
   async salvarSmtp(@Body() body: SalvarSmtpDto) {
     return this.settingsService.salvarSmtp(body);
+  }
+
+  /**
+   * O app pergunta ao abrir e ao voltar do segundo plano. Sem sessão (vale
+   * antes do login), mas com a X-API-KEY do build, como o resto.
+   */
+  @Get('app-versao/verificar')
+  @ApiOperation({ summary: 'Se a versão instalada do app precisa atualizar.' })
+  async verificarAppVersao(@Query() q: VerificarAppVersaoDto) {
+    return this.settingsService.verificarAppVersao(q.versao ?? '');
+  }
+
+  @Get('app-versao')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Regra de atualização obrigatória do app.' })
+  async appVersao() {
+    return this.settingsService.appVersao();
+  }
+
+  @Patch('app-versao')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Grava a regra de atualização do app.' })
+  async salvarAppVersao(@Body() body: SalvarAppVersaoDto) {
+    return this.settingsService.salvarAppVersao(body);
   }
 
   @Get('arquivos')
