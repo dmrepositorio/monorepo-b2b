@@ -449,6 +449,31 @@ export async function testSmtp(email: string) {
   return unwrap(res);
 }
 
+/** Atualização obrigatória do app de vendas. */
+export type AppVersaoConfig = {
+  versao_minima: string | null;
+  versao_atual: string | null;
+  loja_url: string | null;
+  mensagem: string | null;
+  forcar: boolean;
+};
+
+export async function getAppVersaoConfig() {
+  const res = await http.get<ApiSuccess<AppVersaoConfig>>('/settings/app-versao');
+  return unwrap(res);
+}
+
+export async function saveAppVersaoConfig(dados: {
+  versao_minima: string;
+  versao_atual: string;
+  loja_url: string;
+  mensagem: string;
+  forcar: boolean;
+}) {
+  const res = await http.patch<ApiSuccess<AppVersaoConfig>>('/settings/app-versao', dados);
+  return unwrap(res);
+}
+
 export async function getAgenteModelos() {
   const res = await http.get<ApiSuccess<{ modelos: { id: string; nome: string }[] }>>(
     '/orcamento-agente/modelos',

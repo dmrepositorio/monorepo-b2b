@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
+import * as Sentry from '@sentry/node';
 
 type ApiErrorResponse = {
   status:
@@ -134,6 +135,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
         `${req.method} ${req.originalUrl} -> ${statusCode} trace=${traceId}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
+      // Mesmo trace_id do app e do log: o erro reportado acha a linha do log.
+      Sentry.captureException(exception, {
+        tags: { trace_id: traceId, rota: `${req.method} ${req.route?.path ?? req.path}` },
+      });
     }
 
     res.status(httpStatus).json(payload);

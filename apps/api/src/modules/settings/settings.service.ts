@@ -45,6 +45,32 @@ const SMTP = {
   remetente_nome: 'smtp_remetente_nome',
 } as const;
 
+/**
+ * Atualização obrigatória do app. Fora do catálogo de textos: tem tela própria
+ * no painel e rota própria para o app perguntar.
+ */
+const APP_VERSAO = {
+  minima: 'app_versao_minima',
+  atual: 'app_versao_atual',
+  loja: 'app_versao_loja',
+  mensagem: 'app_versao_mensagem',
+  forcar: 'app_versao_forcar',
+} as const;
+
+const MENSAGEM_ATUALIZAR =
+  'Uma nova versão do aplicativo está disponível. Por favor, atualize para continuar usando.';
+
+/** -1, 0 ou 1. Parte que falta conta como 0: "1.2" == "1.2.0". */
+function compararVersoes(a: string, b: string): number {
+  const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
 export type ConfigSmtp = {
   host: string | null;
   porta: number;
@@ -292,6 +318,70 @@ export class SettingsService {
       remetente_email: env.MAIL_FROM_ADDRESS || env.MAIL_USERNAME || null,
       remetente_nome: env.MAIL_FROM_NAME || 'Social Distribuidora',
       origem: env.MAIL_HOST ? 'env' : null,
+    };
+  }
+
+  /** O que o painel edita da atualização do app. */
+  async appVersao() {
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: Object.values(APP_VERSAO) } },
+    });
+    const valor = (c: string) =>
+      linhas.find((l) => l.chave === c)?.valor?.trim() || null;
+    return {
+      versao_minima: valor(APP_VERSAO.minima),
+      versao_atual: valor(APP_VERSAO.atual),
+      loja_url: valor(APP_VERSAO.loja),
+      mensagem: valor(APP_VERSAO.mensagem),
+      forcar: valor(APP_VERSAO.forcar) === 'S',
+    };
+  }
+
+  /** Grava a regra. Campo vazio apaga o ajuste. */
+  async salvarAppVersao(dados: {
+    versao_minima?: string;
+    versao_atual?: string;
+    loja_url?: string;
+    mensagem?: string;
+    forcar: boolean;
+  }) {
+    const valores: [string, string][] = [
+      [APP_VERSAO.minima, dados.versao_minima?.trim() ?? ''],
+      [APP_VERSAO.atual, dados.versao_atual?.trim() ?? ''],
+      [APP_VERSAO.loja, dados.loja_url?.trim() ?? ''],
+      [APP_VERSAO.mensagem, dados.mensagem?.trim() ?? ''],
+      [APP_VERSAO.forcar, dados.forcar ? 'S' : ''],
+    ];
+    for (const [chave, valor] of valores) {
+      if (!valor) {
+        await this.prisma.settings.deleteMany({ where: { chave } });
+        continue;
+      }
+      await this.prisma.settings.upsert({
+        where: { chave },
+        create: { chave, valor },
+        update: { valor, updated_at: new Date() },
+      });
+    }
+    return this.appVersao();
+  }
+
+  /**
+   * O que o app pergunta ao abrir. Sem versão mínima no painel, ninguém
+   * precisa atualizar. Só bloqueia (`forcar_atualizacao`) quando a instalada
+   * está abaixo da mínima **e** o painel mandou forçar.
+   */
+  async verificarAppVersao(instalada: string) {
+    const c = await this.appVersao();
+    const precisa =
+      !!c.versao_minima && compararVersoes(instalada || '0.0.0', c.versao_minima) < 0;
+    return {
+      precisa_atualizar: precisa,
+      forcar_atualizacao: precisa && c.forcar,
+      versao_minima: c.versao_minima,
+      versao_atual: c.versao_atual,
+      mensagem: precisa ? (c.mensagem ?? MENSAGEM_ATUALIZAR) : null,
+      loja_url: c.loja_url,
     };
   }
 

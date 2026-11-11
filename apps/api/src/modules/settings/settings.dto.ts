@@ -1,4 +1,4 @@
-import { IsEmail, IsInt, IsObject, Max, Min, ValidateIf, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsUrl, Matches, IsInt, IsObject, Max, Min, ValidateIf, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class SalvarTextosDto {
   /**
@@ -64,4 +64,42 @@ export class SalvarSmtpDto {
 export class TestarSmtpDto {
   @IsEmail({}, { message: 'Informe um e-mail válido' })
   email!: string;
+}
+
+const VERSAO = /^\d+\.\d+\.\d+$/;
+
+export class SalvarAppVersaoDto {
+  /** Vazio desliga: ninguém precisa atualizar. */
+  @IsOptional()
+  @ValidateIf((o) => !!o.versao_minima)
+  @Matches(VERSAO, { message: 'Versão mínima no formato 1.2.3' })
+  versao_minima?: string;
+
+  @IsOptional()
+  @ValidateIf((o) => !!o.versao_atual)
+  @Matches(VERSAO, { message: 'Versão atual no formato 1.2.3' })
+  versao_atual?: string;
+
+  /** O app só abre link https da Google Play; outro endereço é recusado lá. */
+  @IsOptional()
+  @ValidateIf((o) => !!o.loja_url)
+  @IsUrl({ protocols: ['https'], require_protocol: true, host_whitelist: ['play.google.com'] }, {
+    message: 'Use o link https://play.google.com/… do app',
+  })
+  loja_url?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Mensagem inválida' })
+  @MaxLength(300, { message: 'Mensagem muito longa' })
+  mensagem?: string;
+
+  @IsBoolean({ message: 'Informe se a atualização é obrigatória' })
+  forcar!: boolean;
+}
+
+export class VerificarAppVersaoDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  versao?: string;
 }

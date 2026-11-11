@@ -1,3 +1,5 @@
+// Primeiro import de todos: o Sentry instrumenta o que for carregado depois.
+import './instrument';
 import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
