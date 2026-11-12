@@ -184,6 +184,7 @@ export class DashboardService {
       venda_mes: round(Number(linha.venda_mes ?? 0)),
       pedidos_faturar: round(Number(linha.pedidos_faturar ?? 0)),
       devolucao_mes: round(Number(linha.devolucao_mes ?? 0)),
+      excedente_mes: round(Number(linha.excedente_mes ?? 0)),
       datamov: linha.datamov,
       atualizado_em: linha.dt_atualizacao,
       pedidos_hoje: Number(linha.pedidos_hoje ?? 0),

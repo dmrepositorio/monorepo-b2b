@@ -393,6 +393,8 @@ export type MetaVendedor = {
   venda_mes?: number;
   pedidos_faturar?: number;
   devolucao_mes?: number;
+  /** "Donos MC" do ERP: excedente líquido acumulado no mês. */
+  excedente_mes?: number;
   datamov?: string | null;
   atualizado_em?: string | null;
   /** Pedidos digitados em qualquer status (o ERP só conta o liberado). */
