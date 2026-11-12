@@ -361,6 +361,8 @@ export type MetaVendedor = {
   venda_mes: number | null;
   pedidos_faturar: number | null;
   devolucao_mes: number | null;
+  /// "Donos MC" do painel do ERP: excedente líquido acumulado no mês.
+  excedente_mes: number | null;
   meta_dia: number | null;
   venda_dia: number | null;
   dias_restantes: number | null;
@@ -2455,7 +2457,7 @@ export class SankhyaRepository {
 
     return this.sankhya.queryFirst<MetaVendedor>(
       `select a.codvend, a.apelido, a.meta_mes, a.venda_dia, a.venda_mes,
-              a.devolucao_mes, a.dias_restantes,
+              a.devolucao_mes, a.excedente_mes, a.dias_restantes,
               a.pedidos_faturar + ${orcamentosB2b} as pedidos_faturar,
               decode(a.dias_restantes, 0, 0,
                      greatest(a.meta_mes - a.venda_mes, 0) / a.dias_restantes) as meta_dia,
@@ -2470,6 +2472,7 @@ export class SankhyaRepository {
                       sum(fc_valven_periodo_social(e.CODEMP, trunc(sysdate), trunc(sysdate), v.CODVEND)) as venda_dia,
                       sum(fc_valven_periodo_social(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND)) as venda_mes,
                       sum(fc_valdev_periodo_social(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND)) as devolucao_mes,
+                      sum(fc_acum_vlrexcliq_social2(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND)) as excedente_mes,
                       sum(fc_valped_periodo_social(e.CODEMP, trunc(sysdate) - 30, trunc(sysdate), v.CODVEND)) as pedidos_faturar,
                       max(fc_dias_uteis_venda_social(e.CODEMP, trunc(sysdate, 'MM'), last_day(trunc(sysdate)), v.CODVEND)
                           - fc_dias_uteis_venda_social(e.CODEMP, trunc(sysdate, 'MM'), trunc(sysdate), v.CODVEND))
