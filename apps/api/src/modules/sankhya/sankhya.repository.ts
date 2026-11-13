@@ -2517,9 +2517,11 @@ export class SankhyaRepository {
 
 /** Ativo do parceiro: 'S' e 'N' filtram; 'todos' não. */
 /**
- * Cliente da carteira. Vendedor e representante veem só os clientes com o
- * CODVEND deles; promotor vê todos, inclusive os sem vendedor (CODVEND 0),
- * que só aparecem para ele.
+ * Cliente da carteira. Vendedor e representante veem os clientes com o
+ * CODVEND ou o CODASSESSOR deles — é como o ERP conta a carteira no job
+ * STP_INFGER_12_VENDASDIA, e o representante costuma estar só no assessor
+ * (LUCAS.VDC, 296: 0 clientes por CODVEND, 131 por CODASSESSOR). Promotor
+ * vê todos, inclusive os sem vendedor e sem assessor.
  *
  * Promotor é quem tem TGFVEN.TIPVEND = 'P' ou, estando ativo, aparece como
  * TGFPAR.AD_PROMOTOR de algum cliente: o BENEVAL (414) é promotor de 1.092
@@ -2528,7 +2530,7 @@ export class SankhyaRepository {
 export function daCarteira(alias: string, codvend: number): string {
   const v = sqlInt(codvend);
   return (
-    `(${alias}.CODVEND = ${v} or exists (select 1 from TGFVEN pv where pv.CODVEND = ${v}` +
+    `(${alias}.CODVEND = ${v} or ${alias}.CODASSESSOR = ${v} or exists (select 1 from TGFVEN pv where pv.CODVEND = ${v}` +
     ` and (pv.TIPVEND = 'P' or (pv.ATIVO = 'S' and exists` +
     ` (select 1 from TGFPAR pp where pp.AD_PROMOTOR = ${v})))))`
   );
