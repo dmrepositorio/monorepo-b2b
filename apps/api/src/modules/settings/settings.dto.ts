@@ -61,6 +61,14 @@ export class SalvarSmtpDto {
   remetente_nome?: string;
 }
 
+export class SalvarGoogleGeocodingDto {
+  /** Vazio apaga a chave do painel e volta a valer o `.env`. */
+  @IsOptional()
+  @IsString({ message: 'Chave inválida' })
+  @MaxLength(200, { message: 'Chave muito longa' })
+  chave?: string;
+}
+
 export class TestarSmtpDto {
   @IsEmail({}, { message: 'Informe um e-mail válido' })
   email!: string;

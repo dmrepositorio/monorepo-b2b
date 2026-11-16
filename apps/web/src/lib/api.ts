@@ -191,6 +191,40 @@ export type CheckinRow = {
   foto?: { url: string; capturado_em: string | null } | null;
 };
 
+export type GoogleGeocodingConfig = {
+  configurada: boolean;
+  origem: 'painel' | 'env' | null;
+  /** Últimos 4 caracteres da chave; ela inteira nunca volta. */
+  final: string | null;
+};
+
+export async function getGoogleGeocodingConfig() {
+  const res = await http.get<ApiSuccess<GoogleGeocodingConfig>>('/settings/google-geocoding');
+  return unwrap(res);
+}
+
+/** Valida no Google antes de gravar; vazio apaga a do painel. */
+export async function saveGoogleGeocodingConfig(chave: string) {
+  const res = await http.patch<ApiSuccess<GoogleGeocodingConfig>>(
+    '/settings/google-geocoding',
+    { chave },
+  );
+  return unwrap(res);
+}
+
+export type UsoGeocoding = {
+  configurado: boolean;
+  mes: string;
+  usadas: number;
+  cota: number;
+  percentual: number;
+};
+
+export async function getUsoGeocoding() {
+  const res = await http.get<ApiSuccess<UsoGeocoding>>('/admin/geocoding/uso');
+  return unwrap(res);
+}
+
 export async function listCheckins(params?: Record<string, string | number>) {
   const res = await http.get<ApiSuccess<CheckinRow[]>>('/admin/checkins', { params });
   return unwrap(res);

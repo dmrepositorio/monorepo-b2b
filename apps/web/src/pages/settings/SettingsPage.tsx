@@ -17,6 +17,9 @@ import {
   testSmtp,
   getAppVersaoConfig,
   saveAppVersaoConfig,
+  getGoogleGeocodingConfig,
+  saveGoogleGeocodingConfig,
+  getUsoGeocoding,
   type SettingSlug,
   type SettingTexto,
 } from '../../lib/api';
@@ -35,7 +38,9 @@ import {
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email' | 'app'>('vitrine');
+  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email' | 'app' | 'google'>(
+    'vitrine',
+  );
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -98,12 +103,20 @@ export default function SettingsPage() {
         >
           App
         </button>
+        <button
+          type="button"
+          className={aba === 'google' ? 'tab active' : 'tab'}
+          onClick={() => setAba('google')}
+        >
+          Google
+        </button>
       </nav>
 
       <div className="admin-content">
       {aba === 'agente' ? <CartaoAgente /> : null}
       {aba === 'email' ? <CartaoSmtp /> : null}
       {aba === 'app' ? <CartaoAppVersao /> : null}
+      {aba === 'google' ? <CartaoGoogleGeocoding /> : null}
       {aba === 'vitrine' ? (
         <>
 
@@ -403,6 +416,111 @@ function CartaoAppVersao() {
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
           {salvar.isPending ? 'Salvando…' : 'Salvar'}
         </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Chave da Google Geocoding API: acha a coordenada do cliente pelo endereço
+ * quando o cadastro do ERP não tem, para o check-in medir a distância.
+ *
+ * A chave nunca volta do servidor (só o final). Ao salvar, a API faz uma
+ * consulta de teste e recusa chave sem faturamento ou sem a API ativada.
+ */
+function CartaoGoogleGeocoding() {
+  const qc = useQueryClient();
+  const [chave, setChave] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const config = useQuery({ queryKey: ['google-geocoding'], queryFn: getGoogleGeocodingConfig });
+  const uso = useQuery({ queryKey: ['uso-geocoding'], queryFn: getUsoGeocoding });
+
+  const salvar = useMutation({
+    mutationFn: (valor: string) => saveGoogleGeocodingConfig(valor),
+    onSuccess: (_d, valor) => {
+      setErro(null);
+      setAviso(valor ? 'Chave validada no Google e salva.' : 'Chave do painel removida.');
+      setChave('');
+      qc.invalidateQueries({ queryKey: ['google-geocoding'] });
+      qc.invalidateQueries({ queryKey: ['uso-geocoding'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar a chave'));
+    },
+  });
+
+  const d = config.data;
+  const u = uso.data;
+  const fmt = (n: number) => n.toLocaleString('pt-BR');
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (chave.trim()) salvar.mutate(chave.trim());
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Google Geocoding (check-in)</h2>
+      <p className="muted">
+        Acha o ponto do cliente pelo endereço quando o cadastro do ERP não tem coordenada.{' '}
+        {d?.origem === 'painel'
+          ? `Valendo a chave salva aqui (final …${d.final}).`
+          : d?.origem === 'env'
+            ? `Valendo a chave do .env (final …${d.final}). Salve outra abaixo para trocar.`
+            : 'Sem chave: o check-in compara com o centro do CEP (APIBrasil), com erro de ~1 km.'}
+      </p>
+
+      {u?.configurado ? (
+        <p>
+          Uso em {u.mes}: <strong>{fmt(u.usadas)}</strong> de {fmt(u.cota)} consultas grátis (
+          {fmt(u.percentual)}%).
+        </p>
+      ) : null}
+
+      <div className="form-grid">
+        <label>
+          Chave da API
+          <input
+            type="password"
+            autoComplete="off"
+            value={chave}
+            placeholder={d?.configurada ? 'Configurada. Cole outra para trocar.' : 'AIza…'}
+            onChange={(e) => {
+              setChave(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Precisa da Geocoding API ativada e de faturamento no projeto do Google Cloud.
+          </small>
+        </label>
+      </div>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={salvar.isPending || !chave.trim()}
+        >
+          {salvar.isPending ? 'Validando…' : 'Validar e salvar'}
+        </button>
+        {d?.origem === 'painel' ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={salvar.isPending}
+            onClick={() => salvar.mutate('')}
+          >
+            Remover chave
+          </button>
+        ) : null}
       </div>
     </form>
   );

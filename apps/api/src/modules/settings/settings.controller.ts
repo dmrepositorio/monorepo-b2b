@@ -26,6 +26,7 @@ import {
   SalvarAgenteDto,
   SalvarAppVersaoDto,
   SalvarSmtpDto,
+  SalvarGoogleGeocodingDto,
   SalvarTextosDto,
   VerificarAppVersaoDto,
 } from './settings.dto';
@@ -85,6 +86,22 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava a chave do OpenRouter e o modelo do agente.' })
   async salvarAgente(@Body() body: SalvarAgenteDto) {
     return this.settingsService.salvarAgente(body);
+  }
+
+  @Get('google-geocoding')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Chave do Google Geocoding (só o final dela).' })
+  async googleGeocoding() {
+    return this.settingsService.googleGeocoding();
+  }
+
+  @Patch('google-geocoding')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Valida no Google e grava a chave do Geocoding.' })
+  async salvarGoogleGeocoding(@Body() body: SalvarGoogleGeocodingDto) {
+    return this.settingsService.salvarGoogleGeocoding(body.chave);
   }
 
   @Get('smtp')

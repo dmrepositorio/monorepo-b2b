@@ -6,9 +6,10 @@ import { GeocodeService } from './geocode.service';
 import { StorageService } from './storage.service';
 import { SankhyaModule } from '../sankhya/sankhya.module';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { SettingsModule } from '../settings/settings.module';
 
 @Module({
-  imports: [SankhyaModule, PrismaModule],
+  imports: [SankhyaModule, PrismaModule, SettingsModule],
   controllers: [CheckinController],
   providers: [
     CheckinService,

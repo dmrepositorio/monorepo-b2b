@@ -1,15 +1,25 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
+import { PrismaService } from '../../prisma/prisma.service';
+import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
+import { SettingsService } from '../settings/settings.service';
 import {
   ParceiroEndereco,
   SankhyaRepository,
 } from '../sankhya/sankhya.repository';
 
+/** Precisão que vale como "porta": telhado, trecho numerado ou a própria rua. */
+const PRECISAO_GOOGLE = new Set([
+  'ROOFTOP',
+  'RANGE_INTERPOLATED',
+  'GEOMETRIC_CENTER',
+]);
+
 /** Coordenada do endereço do cliente, com a procedência. */
 export type Coordenada = {
   latitude: number;
   longitude: number;
-  origem: 'cadastro' | 'apibrasil';
+  origem: 'cadastro' | 'google' | 'apibrasil';
 };
 
 /**
@@ -18,7 +28,15 @@ export type Coordenada = {
  *
  *   1. `TGFPAR.LATITUDE/LONGITUDE` — quando alguém da casa preencheu. É o que
  *      o ERP considera verdade e sai de graça.
- *   2. APIBrasil, pelo CEP (`/api/v2/consulta/cep/credits`, R$ 0,04).
+ *   2. Google Geocoding, pelo endereço completo — com a chave salva em
+ *      Configurações → Google (ou `GOOGLE_GEOCODING_KEY` no `.env`).
+ *      Medido contra o GPS de 490 clientes visitados 3+ vezes no mesmo ponto:
+ *      mediana de 99 m (15 m quando o Google acha o telhado), contra ~1 km
+ *      do centro de CEP.
+ *      Resposta só de cidade ou CEP (APPROXIMATE) é recusada: é o mesmo
+ *      centro de cidade que levava a vários km de erro.
+ *   3. APIBrasil, pelo CEP (`/api/v2/consulta/cep/credits`, R$ 0,04) — só
+ *      sem a chave do Google ou com o Google fora do ar.
  *
  * Resolve a cada check-in, sem guardar: foi decisão do Gilliard pagar a
  * consulta toda vez em troca de comparar sempre com o cadastro do momento.
@@ -34,7 +52,11 @@ export class GeocodeService {
   private readonly logger = new Logger(GeocodeService.name);
   private readonly apiBrasil: AxiosInstance;
 
-  constructor(private readonly repo: SankhyaRepository) {
+  constructor(
+    private readonly repo: SankhyaRepository,
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+  ) {
     this.apiBrasil = axios.create({
       baseURL: process.env.APIBRASIL_URL ?? '',
       headers: {
@@ -53,6 +75,19 @@ export class GeocodeService {
 
     if (doCadastro) {
       return { ...doCadastro, origem: 'cadastro' };
+    }
+
+    const { chave: chaveGoogle } = await this.settings.chaveGoogleGeocoding();
+
+    if (chaveGoogle) {
+      const google = await this.viaGoogle(parceiro, chaveGoogle);
+
+      // `null` é resposta do Google (não achou ou só achou a cidade): não
+      // adianta perguntar o CEP à APIBrasil, que erra mais. Só a falha de
+      // rede/cota cai para ela.
+      if (google !== 'falhou') {
+        return google ? { ...google, origem: 'google' } : null;
+      }
     }
 
     const daApiBrasil = await this.viaApiBrasil(parceiro);
@@ -81,6 +116,56 @@ export class GeocodeService {
     return latitude !== null && longitude !== null
       ? { latitude, longitude }
       : null;
+  }
+
+  /**
+   * Endereço completo -> coordenada pelo Google. Toda chamada conta na cota
+   * (até a que não acha nada), por isso o contador sobe antes da resposta.
+   */
+  private async viaGoogle(
+    parceiro: ParceiroEndereco,
+    chave: string,
+  ): Promise<{ latitude: number; longitude: number } | null | 'falhou'> {
+    const endereco = this.enderecoCompleto(parceiro);
+    if (!endereco) return null;
+
+    try {
+      const data = await consultarGoogleGeocoding(this.prisma, chave, endereco);
+
+      if (data?.status === 'ZERO_RESULTS') return null;
+
+      if (data?.status !== 'OK') {
+        this.logger.warn(
+          `Google Geocoding respondeu ${data?.status}: ${data?.error_message ?? ''}`,
+        );
+        return 'falhou';
+      }
+
+      const r = data.results?.[0];
+      const tipo = r?.geometry?.location_type;
+      const ponto = r?.geometry?.location;
+      if (!tipo || !PRECISAO_GOOGLE.has(tipo) || !ponto) return null;
+
+      return { latitude: Number(ponto.lat), longitude: Number(ponto.lng) };
+    } catch (erro: any) {
+      this.logger.warn(`Google Geocoding falhou: ${erro?.message}`);
+      return 'falhou';
+    }
+  }
+
+  /** "Rua L 9, 156, Papillon Park, Aparecida de Goiania - GO, 74950110". */
+  private enderecoCompleto(p: ParceiroEndereco): string | null {
+    const rua = [p.tipo, p.logradouro].filter((v) => v?.trim()).join(' ').trim();
+    if (!p.logradouro?.trim() || !p.cidade?.trim()) return null;
+
+    const numero = p.numend?.trim();
+    const comNumero =
+      numero && !/^s\/?n$/i.test(numero) ? `${rua}, ${numero}` : rua;
+
+    return [comNumero, p.bairro, `${p.cidade} - ${p.uf ?? ''}`, p.cep]
+      .map((v) => v?.trim())
+      .filter(Boolean)
+      .join(', ');
   }
 
   /** CEP -> coordenada pela APIBrasil, que a casa já paga. */

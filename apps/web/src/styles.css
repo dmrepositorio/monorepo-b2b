@@ -345,6 +345,21 @@ p {
   color: var(--danger);
 }
 
+.aviso-cota {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.aviso-cota-estourou {
+  border-color: var(--danger);
+  border-width: 2px;
+}
+
 .page-center {
   display: grid;
   place-items: center;

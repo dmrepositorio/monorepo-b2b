@@ -1,6 +1,11 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
+import {
+  chaveUsoGoogleGeocoding,
+  cotaGoogleGeocoding,
+} from '../../common/utils/google-geocoding.util';
+import { SettingsService } from '../settings/settings.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { ListAdminCheckinsDto, ListAdminFichasDto } from './dto/admin.dto';
@@ -24,6 +29,7 @@ export class AdminPanelService {
     private readonly sankhya: SankhyaRepository,
     @Inject(STORAGE_CHECKIN) private readonly storageCheckin: StorageService,
     @Inject(STORAGE_FICHA) private readonly storageFicha: StorageService,
+    private readonly settings: SettingsService,
   ) {}
 
   /**
@@ -151,6 +157,25 @@ export class AdminPanelService {
             : { latitude: foto.exif_latitude, longitude: foto.exif_longitude },
         exif: foto.exif,
       },
+    };
+  }
+
+  /**
+   * Uso da cota grátis do Google Geocoding no mês. O painel avisa a partir de
+   * 80%; passar de 100% não trava nada, só começa a cobrar.
+   */
+  async usoGeocoding() {
+    const chave = chaveUsoGoogleGeocoding();
+    const linha = await this.prisma.settings.findUnique({ where: { chave } });
+    const usadas = Number(linha?.valor ?? 0) || 0;
+    const cota = cotaGoogleGeocoding();
+
+    return {
+      configurado: Boolean((await this.settings.chaveGoogleGeocoding()).chave),
+      mes: chave.replace('geocoding_google_uso_', ''),
+      usadas,
+      cota,
+      percentual: Math.round((usadas / cota) * 1000) / 10,
     };
   }
 
