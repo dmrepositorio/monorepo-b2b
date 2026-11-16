@@ -5,12 +5,15 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
+import { Throttle } from '@nestjs/throttler';
 import { LoginBodyDto, LoginQueryDto, LoginType } from './dto/login.dto';
+import { AlterarEmailDto, AlterarSenhaDto } from './dto/perfil.dto';
 import {
   Autenticado,
   IgnoraSessao,
@@ -77,6 +80,26 @@ export class AuthController {
   @ApiOperation({ summary: 'Dados do login da sessão atual.' })
   async sessao(@UsuarioLogado() usuario: Sessao) {
     return (await this.tokens.dados(usuario.sid)) ?? {};
+  }
+
+  /** Vendedor troca a própria senha — a do ERP (web e app). */
+  @Patch('perfil/senha')
+  @Autenticado()
+  @ApiBearerAuth()
+  // Cada tentativa é um login no Sankhya com a senha atual.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Troca a senha do vendedor no Sankhya.' })
+  async alterarSenha(@UsuarioLogado() usuario: Sessao, @Body() dto: AlterarSenhaDto) {
+    return this.authService.alterarSenhaVendedor(usuario, dto.senha_atual, dto.nova_senha);
+  }
+
+  /** Vendedor troca o próprio e-mail — no ERP e no B2B (web e app). */
+  @Patch('perfil/email')
+  @Autenticado()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Troca o e-mail do vendedor no Sankhya e no B2B.' })
+  async alterarEmail(@UsuarioLogado() usuario: Sessao, @Body() dto: AlterarEmailDto) {
+    return this.authService.alterarEmailVendedor(usuario, dto.email);
   }
 
   /** Encerra a sessão no servidor: o mesmo token passa a responder 401. */
