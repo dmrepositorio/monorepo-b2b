@@ -4,7 +4,8 @@ import { StorageService } from '../checkin/storage.service';
 import {
   chaveUsoGoogleGeocoding,
   cotaGoogleGeocoding,
-} from '../checkin/geocode.service';
+} from '../../common/utils/google-geocoding.util';
+import { SettingsService } from '../settings/settings.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { ListAdminCheckinsDto, ListAdminFichasDto } from './dto/admin.dto';
@@ -28,6 +29,7 @@ export class AdminPanelService {
     private readonly sankhya: SankhyaRepository,
     @Inject(STORAGE_CHECKIN) private readonly storageCheckin: StorageService,
     @Inject(STORAGE_FICHA) private readonly storageFicha: StorageService,
+    private readonly settings: SettingsService,
   ) {}
 
   /**
@@ -169,7 +171,7 @@ export class AdminPanelService {
     const cota = cotaGoogleGeocoding();
 
     return {
-      configurado: Boolean(process.env.GOOGLE_GEOCODING_KEY?.trim()),
+      configurado: Boolean((await this.settings.chaveGoogleGeocoding()).chave),
       mes: chave.replace('geocoding_google_uso_', ''),
       usadas,
       cota,

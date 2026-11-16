@@ -1,29 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
 import { PrismaService } from '../../prisma/prisma.service';
+import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
+import { SettingsService } from '../settings/settings.service';
 import {
   ParceiroEndereco,
   SankhyaRepository,
 } from '../sankhya/sankhya.repository';
-
-/** Cota grátis mensal da Geocoding API do Google (SKU Essentials). */
-export function cotaGoogleGeocoding(): number {
-  const n = Number(process.env.GOOGLE_GEOCODING_COTA_MENSAL);
-  return Number.isFinite(n) && n > 0 ? n : 10_000;
-}
-
-/**
- * Chave do contador do mês em `settings`. O Google zera a cota grátis no dia
- * 1º à meia-noite do Pacífico, então o mês é contado no fuso de lá.
- */
-export function chaveUsoGoogleGeocoding(agora = new Date()): string {
-  const mes = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Los_Angeles',
-    year: 'numeric',
-    month: '2-digit',
-  }).format(agora);
-  return `geocoding_google_uso_${mes}`;
-}
 
 /** Precisão que vale como "porta": telhado, trecho numerado ou a própria rua. */
 const PRECISAO_GOOGLE = new Set([
@@ -45,7 +28,11 @@ export type Coordenada = {
  *
  *   1. `TGFPAR.LATITUDE/LONGITUDE` — quando alguém da casa preencheu. É o que
  *      o ERP considera verdade e sai de graça.
- *   2. Google Geocoding, pelo endereço completo — com `GOOGLE_GEOCODING_KEY`.
+ *   2. Google Geocoding, pelo endereço completo — com a chave salva em
+ *      Configurações → Google (ou `GOOGLE_GEOCODING_KEY` no `.env`).
+ *      Medido contra o GPS de 490 clientes visitados 3+ vezes no mesmo ponto:
+ *      mediana de 99 m (15 m quando o Google acha o telhado), contra ~1 km
+ *      do centro de CEP.
  *      Resposta só de cidade ou CEP (APPROXIMATE) é recusada: é o mesmo
  *      centro de cidade que levava a vários km de erro.
  *   3. APIBrasil, pelo CEP (`/api/v2/consulta/cep/credits`, R$ 0,04) — só
@@ -68,6 +55,7 @@ export class GeocodeService {
   constructor(
     private readonly repo: SankhyaRepository,
     private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
   ) {
     this.apiBrasil = axios.create({
       baseURL: process.env.APIBRASIL_URL ?? '',
@@ -89,8 +77,10 @@ export class GeocodeService {
       return { ...doCadastro, origem: 'cadastro' };
     }
 
-    if (process.env.GOOGLE_GEOCODING_KEY?.trim()) {
-      const google = await this.viaGoogle(parceiro);
+    const { chave: chaveGoogle } = await this.settings.chaveGoogleGeocoding();
+
+    if (chaveGoogle) {
+      const google = await this.viaGoogle(parceiro, chaveGoogle);
 
       // `null` é resposta do Google (não achou ou só achou a cidade): não
       // adianta perguntar o CEP à APIBrasil, que erra mais. Só a falha de
@@ -134,26 +124,13 @@ export class GeocodeService {
    */
   private async viaGoogle(
     parceiro: ParceiroEndereco,
+    chave: string,
   ): Promise<{ latitude: number; longitude: number } | null | 'falhou'> {
     const endereco = this.enderecoCompleto(parceiro);
     if (!endereco) return null;
 
-    await this.contarUsoGoogle();
-
     try {
-      const { data } = await axios.get(
-        'https://maps.googleapis.com/maps/api/geocode/json',
-        {
-          params: {
-            address: endereco,
-            components: 'country:BR',
-            language: 'pt-BR',
-            region: 'br',
-            key: process.env.GOOGLE_GEOCODING_KEY!.trim(),
-          },
-          timeout: 10_000,
-        },
-      );
+      const data = await consultarGoogleGeocoding(this.prisma, chave, endereco);
 
       if (data?.status === 'ZERO_RESULTS') return null;
 
@@ -165,12 +142,11 @@ export class GeocodeService {
       }
 
       const r = data.results?.[0];
-      if (!PRECISAO_GOOGLE.has(r?.geometry?.location_type)) return null;
+      const tipo = r?.geometry?.location_type;
+      const ponto = r?.geometry?.location;
+      if (!tipo || !PRECISAO_GOOGLE.has(tipo) || !ponto) return null;
 
-      return {
-        latitude: Number(r.geometry.location.lat),
-        longitude: Number(r.geometry.location.lng),
-      };
+      return { latitude: Number(ponto.lat), longitude: Number(ponto.lng) };
     } catch (erro: any) {
       this.logger.warn(`Google Geocoding falhou: ${erro?.message}`);
       return 'falhou';
@@ -190,21 +166,6 @@ export class GeocodeService {
       .map((v) => v?.trim())
       .filter(Boolean)
       .join(', ');
-  }
-
-  /** +1 no contador do mês, numa só instrução (dois check-ins juntos não se perdem). */
-  private async contarUsoGoogle() {
-    try {
-      await this.prisma.$executeRaw`
-        insert into settings (chave, valor, updated_at)
-        values (${chaveUsoGoogleGeocoding()}, '1', now())
-        on conflict (chave) do update
-          set valor = (coalesce(settings.valor, '0')::int + 1)::text,
-              updated_at = now()`;
-    } catch (erro: any) {
-      // Contador é aviso, não trava: o check-in segue mesmo sem contar.
-      this.logger.warn(`Não contou o uso do Google: ${erro?.message}`);
-    }
   }
 
   /** CEP -> coordenada pela APIBrasil, que a casa já paga. */

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
 import { StorageService } from '../checkin/storage.service';
 import {
   ARQUIVOS,
@@ -31,6 +32,12 @@ const TAMANHO_MAXIMO = 2 * 1024 * 1024;
  */
 const AGENTE_CHAVE = 'openrouter_api_key';
 const AGENTE_MODELO = 'agente_modelo';
+
+/**
+ * Chave da Google Geocoding API (coordenada do cliente no check-in). Fora do
+ * catálogo de textos: nunca sai pela rota pública nem volta inteira ao painel.
+ */
+const GOOGLE_GEOCODING_KEY = 'google_geocoding_key';
 
 /**
  * Servidor de e-mail. Também fora do catálogo de textos: a senha nunca sai
@@ -227,6 +234,80 @@ export class SettingsService {
     const valor = (c: string) =>
       linhas.find((l) => l.chave === c)?.valor?.trim() || null;
     return { chave: valor(AGENTE_CHAVE), modelo: valor(AGENTE_MODELO) };
+  }
+
+  /**
+   * Chave do Google para uso interno. A do painel manda; sem ela, vale o
+   * `GOOGLE_GEOCODING_KEY` do `.env`.
+   */
+  async chaveGoogleGeocoding(): Promise<{
+    chave: string | null;
+    origem: 'painel' | 'env' | null;
+  }> {
+    const linha = await this.prisma.settings.findUnique({
+      where: { chave: GOOGLE_GEOCODING_KEY },
+    });
+    const doPainel = linha?.valor?.trim();
+    if (doPainel) return { chave: doPainel, origem: 'painel' };
+
+    const doEnv = process.env.GOOGLE_GEOCODING_KEY?.trim();
+    return doEnv ? { chave: doEnv, origem: 'env' } : { chave: null, origem: null };
+  }
+
+  /** O que o painel vê da chave: se existe, de onde vem e o final dela. */
+  async googleGeocoding() {
+    const { chave, origem } = await this.chaveGoogleGeocoding();
+    return {
+      configurada: chave !== null,
+      origem,
+      final: chave ? chave.slice(-4) : null,
+    };
+  }
+
+  /**
+   * Grava a chave do Google. Vazio apaga a do painel (volta o `.env`).
+   *
+   * Antes de gravar, faz uma consulta de verdade: chave sem faturamento ou
+   * sem a Geocoding API ativada é recusada com a mensagem do próprio Google,
+   * em vez de virar check-in comparado com o CEP em silêncio.
+   */
+  async salvarGoogleGeocoding(chave?: string) {
+    const valor = chave?.trim();
+
+    if (!valor) {
+      await this.prisma.settings.deleteMany({
+        where: { chave: GOOGLE_GEOCODING_KEY },
+      });
+      return this.googleGeocoding();
+    }
+
+    let resposta;
+    try {
+      resposta = await consultarGoogleGeocoding(
+        this.prisma,
+        valor,
+        'Praça Dr. Pedro Ludovico Teixeira, Goiânia - GO',
+      );
+    } catch (erro: any) {
+      throw new BadRequestException(
+        `Não foi possível falar com o Google: ${erro?.message ?? 'erro de rede'}`,
+      );
+    }
+
+    if (resposta.status !== 'OK') {
+      throw new BadRequestException(
+        `O Google recusou a chave (${resposta.status})` +
+          (resposta.error_message ? `: ${resposta.error_message}` : '.'),
+      );
+    }
+
+    await this.prisma.settings.upsert({
+      where: { chave: GOOGLE_GEOCODING_KEY },
+      create: { chave: GOOGLE_GEOCODING_KEY, valor },
+      update: { valor, updated_at: new Date() },
+    });
+
+    return this.googleGeocoding();
   }
 
   /** O que o painel mostra do SMTP: tudo menos a senha. */
