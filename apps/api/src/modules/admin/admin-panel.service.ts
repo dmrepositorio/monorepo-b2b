@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
@@ -17,6 +17,8 @@ const RAIO_METROS = 200;
 
 @Injectable()
 export class AdminPanelService {
+  private readonly logger = new Logger(AdminPanelService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sankhya: SankhyaRepository,
@@ -64,7 +66,7 @@ export class AdminPanelService {
           gps: { latitude: c.numlat, longitude: c.numlong },
           foto: foto
             ? {
-                url: await this.storageCheckin.url(foto.object_key),
+                url: await this.urlDaLista(foto.object_key),
                 capturado_em: foto.capturado_em?.toISOString() ?? null,
                 recebido_em: foto.recebido_em.toISOString(),
                 atraso_segundos: foto.atraso_segundos,
@@ -86,6 +88,21 @@ export class AdminPanelService {
         };
       }),
     );
+  }
+
+  /**
+   * Link da foto para a lista. Assinar o link consulta o MinIO
+   * (GetBucketLocation); se isso falhar, a visita aparece sem o link em vez
+   * de derrubar a lista inteira. O painel nem usa o link: busca a foto por
+   * `/admin/checkins/:codchk/foto`.
+   */
+  private async urlDaLista(chave: string): Promise<string | null> {
+    try {
+      return await this.storageCheckin.url(chave);
+    } catch (erro) {
+      this.logger.warn(`Sem link da foto ${chave}: ${(erro as Error).message}`);
+      return null;
+    }
   }
 
   /**
