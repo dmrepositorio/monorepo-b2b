@@ -7,6 +7,7 @@ import { UserPayloadBuilder } from './user-payload.builder';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { TokenService } from '../../common/auth/token.service';
 import { PERMISSOES_DO_PERFIL, type Perfil } from '../admin/permissions.catalog';
+import type { Sessao } from '../../common/auth/session.decorator';
 
 type LoginResult =
   | { autorizado: false; motivo: string }
@@ -125,6 +126,75 @@ export class AuthService {
     );
 
     return { autorizado: true, token: sessao.token, usuario: sessao.usuario };
+  }
+
+  /**
+   * Troca a senha do vendedor no Sankhya — é lá que ela mora, o B2B não
+   * guarda senha de vendedor.
+   *
+   * A senha atual é conferida com um login de verdade no ERP. A nova vai pelo
+   * CRUD do `Usuario` (TSIUSU.INTERNO): o Sankhya criptografa e aplica a
+   * política de senha dele (mínimo, números, sequência, repetição), e a
+   * recusa volta com o texto do próprio Sankhya. Testado na homologação:
+   * depois da troca a senha nova entra e a antiga é recusada.
+   */
+  async alterarSenhaVendedor(sessao: Sessao, atual: string, nova: string) {
+    const { nomeusu, codusu } = await this.vendedorDaSessao(sessao);
+
+    if (atual === nova) {
+      throw new BadRequestException('A nova senha precisa ser diferente da atual');
+    }
+
+    const { session, invalidCredentials } = await this.sankhya.login(nomeusu, atual);
+    if (session) this.sankhya.liberarLicenca(session, nomeusu);
+    if (invalidCredentials || !session) {
+      throw new BadRequestException('Senha atual incorreta');
+    }
+
+    await this.sankhya.saveRecord('Usuario', { INTERNO: nova }, { CODUSU: codusu });
+
+    return { alterada: true };
+  }
+
+  /**
+   * Troca o e-mail do vendedor no Sankhya (TSIUSU.EMAIL, de onde o login
+   * lê) e no B2B. A sessão aberta passa a mostrar o e-mail novo na hora.
+   *
+   * `users.email` é único: se outra conta já usa o e-mail, só o ERP muda —
+   * o e-mail do B2B é só o identificador local da conta do vendedor.
+   */
+  async alterarEmailVendedor(sessao: Sessao, email: string) {
+    const { codusu } = await this.vendedorDaSessao(sessao);
+    const novo = email.trim().toLowerCase();
+
+    await this.sankhya.saveRecord('Usuario', { EMAIL: novo }, { CODUSU: codusu });
+
+    const emUso = await this.prisma.users.findUnique({ where: { email: novo } });
+    if (!emUso) {
+      await this.prisma.users.update({
+        where: { id: BigInt(sessao.id) },
+        data: { email: novo, updated_at: new Date() },
+      });
+    }
+
+    await this.tokens.gravarDados(sessao.sid, 'email', novo);
+
+    return { email: novo };
+  }
+
+  /** NOMEUSU e CODUSU do vendedor logado; outra sessão não troca nada no ERP. */
+  private async vendedorDaSessao(sessao: Sessao) {
+    const dados = await this.tokens.dados(sessao.sid);
+    const nomeusu = String(dados?.nomeusu ?? '').trim();
+    const codusu = Number(dados?.codusu ?? 0);
+
+    if (dados?.perfil?.perfil_valor !== 'V' || !nomeusu || !codusu) {
+      throw new BadRequestException(
+        'Só o vendedor troca senha e e-mail por aqui; a senha dele é a do ERP',
+      );
+    }
+
+    return { nomeusu, codusu };
   }
 
   /**

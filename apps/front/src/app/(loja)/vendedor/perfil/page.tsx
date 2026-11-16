@@ -2,10 +2,14 @@ import type { Metadata } from 'next';
 import { requireVendedor } from '@/features/auth/session';
 import { CabecalhoVendedor, Cartao, Linha } from '../_vendedor/ui';
 import { BotaoSair } from './sair';
+import { AlterarEmail, AlterarSenha } from './conta';
 
 export const metadata: Metadata = { title: 'Meu perfil' };
 
-/** Dados do perfil, só leitura — como no app. */
+/**
+ * Perfil do vendedor. Os dados vêm do ERP e não mudam aqui; e-mail e senha
+ * mudam, e a mudança vale no ERP (TSIUSU) — a senha é a mesma do Sankhya.
+ */
 export default async function PerfilVendedorPage() {
   const sessao = await requireVendedor();
 
@@ -23,9 +27,11 @@ export default async function PerfilVendedorPage() {
             valor={sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial}
           />
         </Cartao>
+        <AlterarEmail atual={sessao.email} />
+        <AlterarSenha />
         <Cartao titulo="Conta">
           <p className="mb-4 text-[13.5px] text-muted">
-            A senha é a mesma do ERP. Para trocar ou excluir a conta, fale com o administrador.
+            Para excluir a conta, fale com o administrador.
           </p>
           <BotaoSair />
         </Cartao>
