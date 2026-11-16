@@ -136,6 +136,15 @@ export class AdminPanelController {
     return { areas: CATALOGO_PERMISSOES, perfis: PERMISSOES_DO_PERFIL };
   }
 
+  @Get('geocoding/uso')
+  @Autenticado()
+  @ApiOperation({
+    summary: 'Consultas ao Google Geocoding no mês contra a cota grátis.',
+  })
+  async usoGeocoding() {
+    return this.painel.usoGeocoding();
+  }
+
   @Get('checkins')
   @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
   @ApiOperation({

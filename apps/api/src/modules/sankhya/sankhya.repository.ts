@@ -287,6 +287,8 @@ export type ParceiroEndereco = {
   nomeparc: string | null;
   latitude: string | null;
   longitude: string | null;
+  /** TSIEND.TIPO: "RUA", "AV.", "Av" — o Google acha "Rua L 9", não "L 9". */
+  tipo?: string | null;
   logradouro: string | null;
   numend: string | null;
   bairro: string | null;
@@ -1152,7 +1154,7 @@ export class SankhyaRepository {
     return this.sankhya.queryFirst<ParceiroEndereco>(
       `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
               p.LATITUDE as latitude, p.LONGITUDE as longitude,
-              e.NOMEEND as logradouro, p.NUMEND as numend,
+              e.TIPO as tipo, e.NOMEEND as logradouro, p.NUMEND as numend,
               b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
               p.CEP as cep
          from TGFPAR p

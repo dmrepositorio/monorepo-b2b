@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { getSettings, http } from '../../lib/api';
+import { getSettings, getUsoGeocoding, http } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
 
@@ -98,9 +98,41 @@ export function MainLayout() {
           </div>
         </header>
         <main className="main">
+          <AvisoCotaGeocoding />
           <Outlet />
         </main>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Aviso de cota do Google Geocoding (coordenada do cliente no check-in).
+ * Aparece a partir de 80% das consultas grátis do mês; acima de 100% o
+ * Google passa a cobrar, mas o check-in continua funcionando.
+ */
+function AvisoCotaGeocoding() {
+  const { data } = useQuery({
+    queryKey: ['uso-geocoding'],
+    queryFn: getUsoGeocoding,
+    refetchInterval: 10 * 60_000,
+  });
+
+  if (!data?.configurado || data.percentual < 80) return null;
+
+  const fmt = (n: number) => n.toLocaleString('pt-BR');
+  const estourou = data.usadas >= data.cota;
+
+  return (
+    <div className={`aviso-cota ${estourou ? 'aviso-cota-estourou' : ''}`} role="alert">
+      <strong>
+        {estourou ? 'Cota grátis do Google esgotada' : 'Cota grátis do Google quase no fim'}
+      </strong>{' '}
+      — {fmt(data.usadas)} de {fmt(data.cota)} consultas de endereço em {data.mes} (
+      {fmt(data.percentual)}%).{' '}
+      {estourou
+        ? 'Cada check-in de cliente sem coordenada agora gera cobrança no Google Cloud até o dia 1º.'
+        : 'Passando do limite, o Google começa a cobrar até o dia 1º.'}
     </div>
   );
 }
