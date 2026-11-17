@@ -8,8 +8,10 @@ import { CreateCheckinDto } from './dto/checkin.dto';
 /** Distância máxima entre o GPS do vendedor e o endereço do cliente. */
 const RAIO_METROS = 200;
 
-/** Tamanho da coluna JUSTIF na AD_CHECKINB2B (VARCHAR2(100), em bytes). */
-const JUSTIF_BYTES = 100;
+/** Tamanho da coluna JUSTIF quando o ERP não responde: o original, 100 bytes. */
+const JUSTIF_BYTES_PADRAO = 100;
+/** A coluna pode ser aumentada no ERP; relê o tamanho a cada hora. */
+const JUSTIF_TAMANHO_TTL_MS = 60 * 60 * 1000;
 
 /**
  * Check-in de visita.
@@ -26,6 +28,7 @@ const JUSTIF_BYTES = 100;
 @Injectable()
 export class CheckinService {
   private readonly logger = new Logger(CheckinService.name);
+  private justifBytes: { valor: number; lidoEm: number } | null = null;
 
   constructor(
     private readonly repo: SankhyaRepository,
@@ -145,6 +148,11 @@ export class CheckinService {
     alvo: { latitude: number; longitude: number } | null,
     distancia: number | null,
   ): Promise<number> {
+    const justif = this.cortarJustificativa(
+      dto.justificativa,
+      await this.tamanhoJustif(),
+    );
+
     for (let tentativa = 0; tentativa < 3; tentativa++) {
       const codchk = (await this.repo.proximoCodchk()) + tentativa;
 
@@ -162,7 +170,7 @@ export class CheckinService {
           // DISTANCIA é em km na tabela existente.
           DISTANCIA: distancia === null ? 0 : Number((distancia / 1000).toFixed(4)),
           DHCHK: this.paraSankhya(dto.registrado_em),
-          JUSTIF: this.cortarJustificativa(dto.justificativa),
+          JUSTIF: justif,
           GERVENDA: 'N',
           CHKOUTCOMPLETED: 'N',
           // Só chega aqui com foto: `registrar` recusa sem ela.
@@ -185,14 +193,40 @@ export class CheckinService {
   }
 
   /**
-   * A coluna tem 100 bytes e o app deixa digitar 255 caracteres: corta em
-   * vez de recusar a visita. Por bytes porque acento ocupa dois.
+   * O app deixa digitar mais do que a coluna pode caber: corta em vez de
+   * recusar a visita. Por bytes porque acento ocupa dois.
    */
-  private cortarJustificativa(texto?: string): string | null {
+  private cortarJustificativa(texto: string | undefined, bytes: number): string | null {
     let t = texto?.trim();
     if (!t) return null;
-    while (Buffer.byteLength(t, 'utf8') > JUSTIF_BYTES) t = t.slice(0, -1);
+    while (Buffer.byteLength(t, 'utf8') > bytes) t = t.slice(0, -1);
     return t.trimEnd();
+  }
+
+  /**
+   * Tamanho real da JUSTIF no ERP. Lido do banco para que aumentar a coluna
+   * (ALTER TABLE) passe a valer sem nova versão da API, e para que a API
+   * nunca mande mais do que a coluna cabe.
+   */
+  private async tamanhoJustif(): Promise<number> {
+    const agora = Date.now();
+    if (this.justifBytes && agora - this.justifBytes.lidoEm < JUSTIF_TAMANHO_TTL_MS) {
+      return this.justifBytes.valor;
+    }
+    try {
+      const row = await this.sankhya.queryFirst<{ tamanho: number | string }>(
+        `select DATA_LENGTH as tamanho from ALL_TAB_COLUMNS
+          where TABLE_NAME = '${TABELA_CHECKIN}' and COLUMN_NAME = 'JUSTIF'`,
+      );
+      const valor = Number(row?.tamanho);
+      if (Number.isFinite(valor) && valor > 0) {
+        this.justifBytes = { valor, lidoEm: agora };
+        return valor;
+      }
+    } catch (erro: any) {
+      this.logger.warn(`Tamanho da JUSTIF não lido: ${erro?.message ?? erro}`);
+    }
+    return this.justifBytes?.valor ?? JUSTIF_BYTES_PADRAO;
   }
 
   /** Haversine. Em distância de bairro, a curvatura da Terra não muda nada,

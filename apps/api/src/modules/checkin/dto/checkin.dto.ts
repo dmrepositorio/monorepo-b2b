@@ -48,9 +48,9 @@ export class CreateCheckinDto {
   registrado_em?: string;
 
   /** Obrigatória quando o GPS não bate com o endereço. */
-  @ApiPropertyOptional({ maxLength: 255 })
+  @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
-  @MaxLength(255)
+  @MaxLength(500)
   justificativa?: string;
 }
