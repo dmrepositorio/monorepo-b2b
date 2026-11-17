@@ -1166,6 +1166,27 @@ export class SankhyaRepository {
     );
   }
 
+  /**
+   * GPS do vendedor nas últimas visitas ao cliente, dos dois apps
+   * (AD_CHECKINB2B e AD_CHECKINVIDYA). É o que mostra onde o cliente fica de
+   * fato quando a coordenada do cadastro está errada.
+   */
+  async findGpsDasVisitas(
+    codparc: number,
+  ): Promise<{ lat: string | null; lng: string | null; dia: string | null }[]> {
+    const cod = sqlInt(codparc);
+    return this.sankhya.query(
+      `select * from (
+         select to_char(NUMLAT) as lat, to_char(NUMLONG) as lng,
+                to_char(DHCHK, 'YYYY-MM-DD') as dia
+           from ${TABELA_CHECKIN} where CODPARC = ${cod}
+         union all
+         select to_char(NUMLAT), to_char(NUMLONG), to_char(DHCHK, 'YYYY-MM-DD')
+           from AD_CHECKINVIDYA where CODPARC = ${cod}
+       ) order by dia desc fetch first 30 rows only`,
+    );
+  }
+
   async findEnderecosBySeller(
     codvend: number,
     limit = 5000,
