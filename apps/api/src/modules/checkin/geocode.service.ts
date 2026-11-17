@@ -19,13 +19,18 @@ const PRECISAO_GOOGLE = new Set([
 export type Coordenada = {
   latitude: number;
   longitude: number;
-  origem: 'cadastro' | 'google' | 'apibrasil';
+  origem: 'visitas' | 'cadastro' | 'google' | 'apibrasil';
 };
 
 /**
  * Resolve o endereço do cliente em coordenada, para o check-in ter contra o
  * que comparar.
  *
+ *   0. O ponto das visitas: GPS de check-ins em 2+ dias diferentes a menos
+ *      de 150 m um do outro. Vence o cadastro porque o cadastro erra (Viação
+ *      Raissa: TGFPAR 11,8 km fora; as duas visitas, em dias diferentes,
+ *      no mesmo ponto). A primeira visita a um cliente com cadastro errado
+ *      ainda pede justificativa; da segunda em diante, não.
  *   1. `TGFPAR.LATITUDE/LONGITUDE` — quando alguém da casa preencheu. É o que
  *      o ERP considera verdade e sai de graça.
  *   2. Google Geocoding, pelo endereço completo — com a chave salva em
@@ -71,6 +76,11 @@ export class GeocodeService {
     const parceiro = await this.repo.findEnderecoByCodparc(codparc);
     if (!parceiro) return null;
 
+    const dasVisitas = await this.dasVisitas(codparc);
+    if (dasVisitas) {
+      return { ...dasVisitas, origem: 'visitas' };
+    }
+
     const doCadastro = this.doCadastro(parceiro);
 
     if (doCadastro) {
@@ -95,6 +105,57 @@ export class GeocodeService {
     return daApiBrasil
       ? { ...daApiBrasil, origem: 'apibrasil' }
       : null;
+  }
+
+  /**
+   * Maior grupo de visitas a até 150 m de uma delas, contando dias distintos
+   * (duas no mesmo dia podem ser a mesma ida). Precisa de 2+ dias. Devolve a
+   * mediana do grupo. Falha de consulta = segue sem ele (a homologação não
+   * tem a AD_CHECKINB2B).
+   */
+  private async dasVisitas(codparc: number) {
+    let linhas: { lat: string | null; lng: string | null; dia: string | null }[];
+    try {
+      linhas = await this.repo.findGpsDasVisitas(codparc);
+    } catch (error: any) {
+      this.logger.warn(`GPS das visitas de ${codparc}: ${error?.message}`);
+      return null;
+    }
+
+    const num = (v: string | null) => {
+      const n = Number(v?.trim().replace(',', '.'));
+      return Number.isFinite(n) && n !== 0 ? n : null;
+    };
+    const pontos = linhas
+      .map((l) => ({ lat: num(l.lat), lng: num(l.lng), dia: l.dia }))
+      .filter(
+        (p): p is { lat: number; lng: number; dia: string } =>
+          p.lat !== null && p.lng !== null && !!p.dia,
+      );
+
+    let melhor: typeof pontos = [];
+    let melhorDias = 0;
+    for (const centro of pontos) {
+      const grupo = pontos.filter(
+        (p) => metros(centro.lat, centro.lng, p.lat, p.lng) <= 150,
+      );
+      const dias = new Set(grupo.map((p) => p.dia)).size;
+      if (dias > melhorDias) {
+        melhor = grupo;
+        melhorDias = dias;
+      }
+    }
+    if (melhorDias < 2) return null;
+
+    const mediana = (xs: number[]) => {
+      const o = [...xs].sort((a, b) => a - b);
+      const m = Math.floor(o.length / 2);
+      return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2;
+    };
+    return {
+      latitude: mediana(melhor.map((p) => p.lat)),
+      longitude: mediana(melhor.map((p) => p.lng)),
+    };
   }
 
   /**
@@ -213,4 +274,13 @@ export class GeocodeService {
     const n = Number(String(valor).replace(',', '.'));
     return Number.isFinite(n) && n !== 0 ? n : null;
   }
+}
+
+/** Distância em metros (haversine). */
+function metros(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const rad = (g: number) => (g * Math.PI) / 180;
+  const a =
+    Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(a));
 }
