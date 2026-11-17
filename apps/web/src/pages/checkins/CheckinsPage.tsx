@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { type CheckinRow, checkinFotoUrl, listCheckins } from '../../lib/api';
 
@@ -15,6 +15,23 @@ export default function CheckinsPage() {
     queryKey: ['admin-checkins'],
     queryFn: () => listCheckins({ limit: 50 }),
   });
+  const [ordemVendedor, setOrdemVendedor] = useState<'asc' | 'desc' | null>(null);
+  const [justificativa, setJustificativa] = useState<string | null>(null);
+
+  const linhas = useMemo(() => {
+    const lista = [...(data ?? [])];
+    if (!ordemVendedor) return lista;
+    const sinal = ordemVendedor === 'asc' ? 1 : -1;
+    return lista.sort(
+      (a, b) =>
+        sinal * a.vendedor.nome.localeCompare(b.vendedor.nome, 'pt-BR') ||
+        +new Date(b.registrado_em) - +new Date(a.registrado_em),
+    );
+  }, [data, ordemVendedor]);
+
+  // Clique alterna: A→Z, Z→A, volta à ordem por data.
+  const alternarOrdem = () =>
+    setOrdemVendedor((o) => (o === null ? 'asc' : o === 'asc' ? 'desc' : null));
 
   return (
     <div className="page">
@@ -32,7 +49,11 @@ export default function CheckinsPage() {
             <tr>
               <th>#</th>
               <th>Data</th>
-              <th>Vendedor</th>
+              <th aria-sort={ordemVendedor === 'asc' ? 'ascending' : ordemVendedor === 'desc' ? 'descending' : 'none'}>
+                <button type="button" className="th-ordenar" onClick={alternarOrdem}>
+                  Vendedor {ordemVendedor === 'asc' ? '▲' : ordemVendedor === 'desc' ? '▼' : '↕'}
+                </button>
+              </th>
               <th>Cliente</th>
               <th>Distância (m)</th>
               <th>Validado</th>
@@ -42,7 +63,7 @@ export default function CheckinsPage() {
             </tr>
           </thead>
           <tbody>
-            {(data ?? []).map((c) => (
+            {linhas.map((c) => (
               <tr key={c.codchk}>
                 <td>{c.codchk}</td>
                 <td>{new Date(c.registrado_em).toLocaleString('pt-BR')}</td>
@@ -54,7 +75,20 @@ export default function CheckinsPage() {
                 </td>
                 <td>{c.distancia_metros ?? '—'}</td>
                 <td>{c.validado ? 'Sim' : 'Não'}</td>
-                <td>{c.justificativa?.trim() || '—'}</td>
+                <td>
+                  {c.justificativa?.trim() ? (
+                    <button
+                      type="button"
+                      className="justificativa-celula"
+                      title="Ver justificativa"
+                      onClick={() => setJustificativa(c.justificativa!.trim())}
+                    >
+                      {c.justificativa.trim()}
+                    </button>
+                  ) : (
+                    '—'
+                  )}
+                </td>
                 <td>
                   {linkMapa(c.gps) ? (
                     <a href={linkMapa(c.gps)!} target="_blank" rel="noreferrer">
@@ -71,6 +105,36 @@ export default function CheckinsPage() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {justificativa !== null ? (
+        <JustificativaModal texto={justificativa} aoFechar={() => setJustificativa(null)} />
+      ) : null}
+    </div>
+  );
+}
+
+function JustificativaModal({ texto, aoFechar }: { texto: string; aoFechar: () => void }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && aoFechar();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [aoFechar]);
+
+  return (
+    <div className="modal-fundo" onClick={aoFechar}>
+      <div
+        className="modal-caixa"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="justificativa-titulo"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="justificativa-titulo">Justificativa</h2>
+        <p className="modal-texto">{texto}</p>
+        <button type="button" className="btn" onClick={aoFechar} autoFocus>
+          Fechar
+        </button>
       </div>
     </div>
   );
