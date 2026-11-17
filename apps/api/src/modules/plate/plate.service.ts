@@ -34,6 +34,14 @@ export class PlateService {
     if (limpa.length !== 7) {
       throw new HttpException({ placa: ['Placa deve ter 7 caracteres'] }, 412);
     }
+    // ABC1234 (antiga) ou ABC1D23 (Mercosul). Fora disso a APIBrasil devolve
+    // 422 e virava 502 aqui, caindo no Sentry como erro do servidor.
+    if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(limpa)) {
+      throw new HttpException(
+        { placa: ['Placa inválida. Use ABC1234 (antiga) ou ABC1D23 (Mercosul).'] },
+        412,
+      );
+    }
 
     // O cache guarda a resposta crua, não a formatada: assim dá para corrigir
     // o mapeamento sem gastar consulta de novo.
@@ -84,6 +92,15 @@ export class PlateService {
           update: { payload: detalhe ?? {}, erro: mensagem, created_at: agora },
         });
         throw new HttpException(mensagem, 404);
+      }
+
+      // 422 = a APIBrasil recusou a placa (não cobra). É erro de quem digitou,
+      // não do servidor: devolve como tal, sem ir para o Sentry.
+      if (error?.response?.status === 422) {
+        throw new HttpException(
+          String(detalhe?.message ?? 'Placa inválida.').slice(0, 255),
+          422,
+        );
       }
 
       throw new HttpException(
