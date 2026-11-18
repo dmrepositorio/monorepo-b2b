@@ -15,6 +15,10 @@ import {
   getSmtpConfig,
   saveSmtpConfig,
   testSmtp,
+  getSmtpOrdem,
+  getBloqueioEmail,
+  saveBloqueioEmail,
+  saveSmtpOrdem,
   type ServidorSmtp,
   getAppVersaoConfig,
   saveAppVersaoConfig,
@@ -117,6 +121,8 @@ export default function SettingsPage() {
       {aba === 'agente' ? <CartaoAgente /> : null}
       {aba === 'email' ? (
         <>
+          <CartaoOrdemSmtp />
+          <CartaoBloqueioEmail />
           <CartaoSmtp servidor="principal" />
           <CartaoSmtp servidor="reserva" />
         </>
@@ -533,6 +539,140 @@ function CartaoGoogleGeocoding() {
 }
 
 /**
+ * Qual dos dois servidores envia primeiro. Se ele falhar ao enviar, a API
+ * tenta o outro na hora.
+ */
+function CartaoOrdemSmtp() {
+  const qc = useQueryClient();
+  const ordem = useQuery({ queryKey: ['smtp-ordem'], queryFn: getSmtpOrdem });
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  const salvar = useMutation({
+    mutationFn: (primeiro: ServidorSmtp) => saveSmtpOrdem(primeiro),
+    onSuccess: (r) => {
+      setErro(null);
+      setAviso(`Salvo: os e-mails saem primeiro pela ${r.primeiro === 'reserva' ? 'SendPulse' : 'Resend'}.`);
+      qc.invalidateQueries({ queryKey: ['smtp-ordem'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>Servidor de envio</h2>
+      <p className="muted">
+        Os e-mails saem pelo servidor escolhido. Se ele recusar o envio, a API tenta o
+        outro na hora. Atraso depois de aceito (ex.: "Delivery Delayed" no Hotmail) não
+        conta como falha.
+      </p>
+      <div className="form-grid">
+        <label>
+          Enviar primeiro por
+          <select
+            value={ordem.data?.primeiro ?? 'principal'}
+            disabled={!ordem.data || salvar.isPending}
+            onChange={(e) => salvar.mutate(e.target.value as ServidorSmtp)}
+          >
+            <option value="principal">Resend</option>
+            <option value="reserva">SendPulse</option>
+          </select>
+        </label>
+      </div>
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+    </div>
+  );
+}
+
+/**
+ * Impede vários códigos seguidos para o mesmo e-mail. Com ele ligado, quem
+ * pede de novo antes do intervalo recebe aviso para conferir a caixa.
+ */
+function CartaoBloqueioEmail() {
+  const qc = useQueryClient();
+  const config = useQuery({ queryKey: ['email-bloqueio'], queryFn: getBloqueioEmail });
+  const [ativo, setAtivo] = useState(false);
+  const [minutos, setMinutos] = useState('10');
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!config.data) return;
+    setAtivo(config.data.ativo);
+    setMinutos(String(config.data.minutos));
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () => saveBloqueioEmail({ ativo, minutos: Number(minutos) || 10 }),
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo.');
+      qc.invalidateQueries({ queryKey: ['email-bloqueio'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  return (
+    <form
+      className="card"
+      style={{ marginTop: 16 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Bloquear envios seguidos</h2>
+      <p className="muted">
+        Com o bloqueio ligado, o mesmo e-mail só recebe outro código (verificação ou troca
+        de senha) depois do intervalo. Quem pedir antes vê o aviso para conferir a caixa de
+        entrada e o spam.
+      </p>
+      <div className="form-grid">
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={ativo}
+            onChange={(e) => {
+              setAtivo(e.target.checked);
+              setAviso(null);
+            }}
+          />
+          Bloquear envios seguidos
+        </label>
+        <label>
+          Intervalo (minutos)
+          <input
+            type="number"
+            min={1}
+            max={1440}
+            value={minutos}
+            disabled={!ativo}
+            onChange={(e) => {
+              setMinutos(e.target.value);
+              setAviso(null);
+            }}
+          />
+        </label>
+      </div>
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
  * Servidor de e-mail (SMTP) dos códigos de verificação e de troca de senha.
  *
  * A senha nunca volta do servidor; campo vazio ao salvar mantém a atual.
@@ -610,21 +750,18 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
   return (
     <form
       className="card"
-      style={reserva ? { marginTop: 16 } : undefined}
+      style={{ marginTop: 16 }}
       onSubmit={(e) => {
         e.preventDefault();
         salvar.mutate();
       }}
     >
       <h2 style={{ marginTop: 0 }}>
-        {reserva ? 'Servidor de reserva (SendPulse)' : 'Envio de e-mail (SMTP)'}
+        {reserva ? 'SendPulse (SMTP)' : 'Resend (SMTP)'}
       </h2>
       {reserva ? (
         <p className="muted">
-          Usado só quando o servidor principal falha.{' '}
-          {d?.origem === 'painel'
-            ? 'Configurado: se o principal falhar, o e-mail sai por aqui.'
-            : 'Não configurado: se o principal falhar, o e-mail não sai.'}{' '}
+          {d?.origem === 'painel' ? 'Configurado.' : 'Não configurado.'}{' '}
           Na SendPulse, em SMTP → Configurações: o usuário é o login da conta e a
           senha é a senha SMTP (não a da conta). O remetente precisa estar
           verificado lá.

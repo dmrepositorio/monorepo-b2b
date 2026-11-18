@@ -26,6 +26,8 @@ import {
   SalvarAgenteDto,
   SalvarAppVersaoDto,
   SalvarSmtpDto,
+  SalvarOrdemSmtpDto,
+  SalvarBloqueioEmailDto,
   SalvarGoogleGeocodingDto,
   SalvarTextosDto,
   VerificarAppVersaoDto,
@@ -118,6 +120,38 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava o servidor de e-mail.' })
   async salvarSmtp(@Body() body: SalvarSmtpDto) {
     return this.settingsService.salvarSmtp(body);
+  }
+
+  @Get('smtp-ordem')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Qual servidor de e-mail envia primeiro.' })
+  async ordemSmtp() {
+    return this.settingsService.ordemSmtp();
+  }
+
+  @Patch('smtp-ordem')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Define qual servidor de e-mail envia primeiro.' })
+  async salvarOrdemSmtp(@Body() body: SalvarOrdemSmtpDto) {
+    return this.settingsService.salvarOrdemSmtp(body.primeiro);
+  }
+
+  @Get('email-bloqueio')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Bloqueio de códigos seguidos para o mesmo e-mail.' })
+  async bloqueioEmail() {
+    return this.settingsService.bloqueioEmail();
+  }
+
+  @Patch('email-bloqueio')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Liga/desliga o bloqueio e define o intervalo.' })
+  async salvarBloqueioEmail(@Body() body: SalvarBloqueioEmailDto) {
+    return this.settingsService.salvarBloqueioEmail(body);
   }
 
   @Get('smtp-reserva')

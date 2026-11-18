@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { createTransport } from 'nodemailer';
 import { ServidorSmtp, SettingsService } from '../settings/settings.service';
 
@@ -12,17 +12,47 @@ import { ServidorSmtp, SettingsService } from '../settings/settings.service';
  * O servidor é lido a cada envio (painel > Configurações > E-mail, ou o
  * `.env`): trocar no painel vale na hora, sem reiniciar a API.
  *
- * Se o principal (Resend) falhar por qualquer motivo, tenta o de reserva
- * (SendPulse), quando configurado.
+ * São dois servidores (Resend e SendPulse). O painel escolhe qual tenta
+ * primeiro; se ele falhar por qualquer motivo, tenta o outro, quando
+ * configurado.
  */
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
 
+  /**
+   * Último código entregue por e-mail. Em memória: reiniciar a API zera, o
+   * que no pior caso deixa passar um código a mais.
+   */
+  private readonly ultimoCodigo = new Map<string, number>();
+
   constructor(private readonly settings: SettingsService) {}
 
+  /**
+   * Com o bloqueio ligado no painel, recusa outro código para o mesmo e-mail
+   * antes do intervalo. Chamado **antes** de gerar o código novo: depois,
+   * o código que a pessoa já recebeu deixaria de valer.
+   */
+  async exigirIntervaloCodigo(email: string) {
+    const { ativo, minutos } = await this.settings.bloqueioEmail();
+    if (!ativo) return;
+
+    const ultimo = this.ultimoCodigo.get(email.trim().toLowerCase());
+    if (!ultimo) return;
+
+    const faltaMs = ultimo + minutos * 60_000 - Date.now();
+    if (faltaMs <= 0) return;
+
+    const falta = Math.ceil(faltaMs / 60_000);
+    throw new HttpException(
+      `Já enviamos um código para este e-mail. Confira a caixa de entrada e o ` +
+        `spam, ou aguarde ${falta} minuto${falta > 1 ? 's' : ''} para pedir outro.`,
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
   async sendVerificationCode(to: string, code: string, duration: string) {
-    await this.send(
+    await this.sendCodigo(
       to,
       'Código de verificação',
       `<p>Seu código de verificação é <strong>${code}</strong>.</p>
@@ -31,7 +61,7 @@ export class MailService {
   }
 
   async sendPasswordCode(to: string, code: string, duration: string) {
-    await this.send(
+    await this.sendCodigo(
       to,
       'Código para redefinição de senha',
       `<p>Seu código para redefinir a senha é <strong>${code}</strong>.</p>
@@ -61,9 +91,17 @@ export class MailService {
     );
   }
 
-  private async send(to: string, subject: string, html: string) {
+  /** Como `send`, mas marca a hora para o bloqueio — só se saiu de fato. */
+  private async sendCodigo(to: string, subject: string, html: string) {
+    if (await this.send(to, subject, html)) {
+      this.ultimoCodigo.set(to.trim().toLowerCase(), Date.now());
+    }
+  }
+
+  private async send(to: string, subject: string, html: string): Promise<boolean> {
     try {
       await this.entregar(to, subject, html);
+      return true;
     } catch (err) {
       // Não derruba o fluxo: o código já foi gravado e pode ser reenviado.
       this.logger.error(
@@ -71,27 +109,32 @@ export class MailService {
           err instanceof Error ? err.message : String(err)
         }`,
       );
+      return false;
     }
   }
 
   private async entregar(to: string, subject: string, html: string) {
+    const { primeiro } = await this.settings.ordemSmtp();
+    const segundo: ServidorSmtp = primeiro === 'principal' ? 'reserva' : 'principal';
+    const nome = (s: ServidorSmtp) => (s === 'principal' ? 'Resend' : 'SendPulse');
+
     try {
-      await this.entregarPor('principal', to, subject, html);
-    } catch (errPrincipal) {
-      const reserva = await this.settings.credenciaisSmtp('reserva');
-      if (!reserva.host) throw errPrincipal;
+      await this.entregarPor(primeiro, to, subject, html);
+    } catch (errPrimeiro) {
+      const outro = await this.settings.credenciaisSmtp(segundo);
+      if (!outro.host) throw errPrimeiro;
 
       const motivo =
-        errPrincipal instanceof Error ? errPrincipal.message : String(errPrincipal);
+        errPrimeiro instanceof Error ? errPrimeiro.message : String(errPrimeiro);
       this.logger.warn(
-        `Principal falhou em "${subject}" para ${to} (${motivo}); tentando a reserva.`,
+        `${nome(primeiro)} falhou em "${subject}" para ${to} (${motivo}); tentando ${nome(segundo)}.`,
       );
       try {
-        await this.entregarPor('reserva', to, subject, html);
-      } catch (errReserva) {
+        await this.entregarPor(segundo, to, subject, html);
+      } catch (errSegundo) {
         throw new Error(
-          `principal: ${motivo}; reserva: ${
-            errReserva instanceof Error ? errReserva.message : String(errReserva)
+          `${nome(primeiro)}: ${motivo}; ${nome(segundo)}: ${
+            errSegundo instanceof Error ? errSegundo.message : String(errSegundo)
           }`,
         );
       }
