@@ -16,6 +16,8 @@ import {
   saveSmtpConfig,
   testSmtp,
   getSmtpOrdem,
+  getBloqueioEmail,
+  saveBloqueioEmail,
   saveSmtpOrdem,
   type ServidorSmtp,
   getAppVersaoConfig,
@@ -120,6 +122,7 @@ export default function SettingsPage() {
       {aba === 'email' ? (
         <>
           <CartaoOrdemSmtp />
+          <CartaoBloqueioEmail />
           <CartaoSmtp servidor="principal" />
           <CartaoSmtp servidor="reserva" />
         </>
@@ -582,6 +585,90 @@ function CartaoOrdemSmtp() {
       {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
       {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
     </div>
+  );
+}
+
+/**
+ * Impede vários códigos seguidos para o mesmo e-mail. Com ele ligado, quem
+ * pede de novo antes do intervalo recebe aviso para conferir a caixa.
+ */
+function CartaoBloqueioEmail() {
+  const qc = useQueryClient();
+  const config = useQuery({ queryKey: ['email-bloqueio'], queryFn: getBloqueioEmail });
+  const [ativo, setAtivo] = useState(false);
+  const [minutos, setMinutos] = useState('10');
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!config.data) return;
+    setAtivo(config.data.ativo);
+    setMinutos(String(config.data.minutos));
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () => saveBloqueioEmail({ ativo, minutos: Number(minutos) || 10 }),
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo.');
+      qc.invalidateQueries({ queryKey: ['email-bloqueio'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  return (
+    <form
+      className="card"
+      style={{ marginTop: 16 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Bloquear envios seguidos</h2>
+      <p className="muted">
+        Com o bloqueio ligado, o mesmo e-mail só recebe outro código (verificação ou troca
+        de senha) depois do intervalo. Quem pedir antes vê o aviso para conferir a caixa de
+        entrada e o spam.
+      </p>
+      <div className="form-grid">
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={ativo}
+            onChange={(e) => {
+              setAtivo(e.target.checked);
+              setAviso(null);
+            }}
+          />
+          Bloquear envios seguidos
+        </label>
+        <label>
+          Intervalo (minutos)
+          <input
+            type="number"
+            min={1}
+            max={1440}
+            value={minutos}
+            disabled={!ativo}
+            onChange={(e) => {
+              setMinutos(e.target.value);
+              setAviso(null);
+            }}
+          />
+        </label>
+      </div>
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
+        </button>
+      </div>
+    </form>
   );
 }
 

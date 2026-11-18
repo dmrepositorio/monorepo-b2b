@@ -27,6 +27,7 @@ import {
   SalvarAppVersaoDto,
   SalvarSmtpDto,
   SalvarOrdemSmtpDto,
+  SalvarBloqueioEmailDto,
   SalvarGoogleGeocodingDto,
   SalvarTextosDto,
   VerificarAppVersaoDto,
@@ -135,6 +136,22 @@ export class SettingsController {
   @ApiOperation({ summary: 'Define qual servidor de e-mail envia primeiro.' })
   async salvarOrdemSmtp(@Body() body: SalvarOrdemSmtpDto) {
     return this.settingsService.salvarOrdemSmtp(body.primeiro);
+  }
+
+  @Get('email-bloqueio')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Bloqueio de códigos seguidos para o mesmo e-mail.' })
+  async bloqueioEmail() {
+    return this.settingsService.bloqueioEmail();
+  }
+
+  @Patch('email-bloqueio')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Liga/desliga o bloqueio e define o intervalo.' })
+  async salvarBloqueioEmail(@Body() body: SalvarBloqueioEmailDto) {
+    return this.settingsService.salvarBloqueioEmail(body);
   }
 
   @Get('smtp-reserva')

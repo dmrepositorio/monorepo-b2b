@@ -69,6 +69,16 @@ export class SalvarGoogleGeocodingDto {
   chave?: string;
 }
 
+export class SalvarBloqueioEmailDto {
+  @IsBoolean({ message: 'Informe se o bloqueio está ligado' })
+  ativo!: boolean;
+
+  @IsInt({ message: 'Intervalo inválido' })
+  @Min(1, { message: 'Intervalo mínimo de 1 minuto' })
+  @Max(1440, { message: 'Intervalo máximo de 1440 minutos' })
+  minutos!: number;
+}
+
 export class SalvarOrdemSmtpDto {
   /** `principal` = Resend primeiro; `reserva` = SendPulse primeiro. */
   @IsIn(['principal', 'reserva'], { message: 'Escolha o servidor' })

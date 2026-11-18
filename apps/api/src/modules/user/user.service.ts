@@ -14,7 +14,9 @@ import { PERMISSOES_DO_PERFIL } from '../admin/permissions.catalog';
 
 const BCRYPT_ROUNDS = 10;
 const VERIFICATION_TTL_MIN = 60;
-const PASSWORD_CODE_TTL_MIN = 5;
+// 15, e não 5: com o bloqueio de 10 min do painel ligado, um código de 5 min
+// venceria antes de a pessoa poder pedir outro.
+const PASSWORD_CODE_TTL_MIN = 15;
 
 @Injectable()
 export class UserService {
@@ -96,6 +98,8 @@ export class UserService {
 
     const codvend =
       parceiro.codvend ?? (await this.sankhya.findFallbackSeller())?.codvend ?? null;
+
+    await this.mail.exigirIntervaloCodigo(parceiro.email);
 
     const code = generateVerificationCode();
     const now = new Date();
@@ -188,6 +192,8 @@ export class UserService {
       );
     }
 
+    await this.mail.exigirIntervaloCodigo(user.email);
+
     const code = generateVerificationCode();
     const isVerification = !user.email_verified_at;
     const ttl = isVerification ? VERIFICATION_TTL_MIN : PASSWORD_CODE_TTL_MIN;
@@ -204,7 +210,7 @@ export class UserService {
     if (isVerification) {
       await this.mail.sendVerificationCode(user.email, code, '1 hora');
     } else {
-      await this.mail.sendPasswordCode(user.email, code, '5 minutos');
+      await this.mail.sendPasswordCode(user.email, code, '15 minutos');
     }
   }
 
@@ -222,6 +228,8 @@ export class UserService {
     }
 
     const user = integration.users;
+    await this.mail.exigirIntervaloCodigo(user.email);
+
     const code = generateVerificationCode();
 
     await this.prisma.users.update({
@@ -234,7 +242,7 @@ export class UserService {
       },
     });
 
-    await this.mail.sendPasswordCode(user.email, code, '5 minutos');
+    await this.mail.sendPasswordCode(user.email, code, '15 minutos');
 
     return {
       usuario: Number(user.id),

@@ -72,6 +72,13 @@ const CHAVES_SMTP = { principal: SMTP, reserva: SMTP_RESERVA } as const;
 /** Qual dos dois servidores tenta primeiro. Ausente = `principal` (Resend). */
 const SMTP_PRIMEIRO = 'smtp_primeiro';
 
+/** Bloqueio de códigos seguidos para o mesmo e-mail. */
+const EMAIL_BLOQUEIO = {
+  ativo: 'email_bloqueio_ativo',
+  minutos: 'email_bloqueio_minutos',
+} as const;
+const EMAIL_BLOQUEIO_MINUTOS_PADRAO = 10;
+
 /**
  * Atualização obrigatória do app. Fora do catálogo de textos: tem tela própria
  * no painel e rota própria para o app perguntar.
@@ -458,6 +465,38 @@ export class SettingsService {
       });
     }
     return this.ordemSmtp();
+  }
+
+  /** Se o mesmo e-mail pode receber outro código antes de N minutos. */
+  async bloqueioEmail(): Promise<{ ativo: boolean; minutos: number }> {
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: Object.values(EMAIL_BLOQUEIO) } },
+    });
+    const valor = (c: string) => linhas.find((l) => l.chave === c)?.valor?.trim();
+    const minutos = Number(valor(EMAIL_BLOQUEIO.minutos));
+    return {
+      ativo: valor(EMAIL_BLOQUEIO.ativo) === 'S',
+      minutos: minutos > 0 ? minutos : EMAIL_BLOQUEIO_MINUTOS_PADRAO,
+    };
+  }
+
+  async salvarBloqueioEmail(dados: { ativo: boolean; minutos: number }) {
+    const valores: [string, string][] = [
+      [EMAIL_BLOQUEIO.ativo, dados.ativo ? 'S' : ''],
+      [EMAIL_BLOQUEIO.minutos, String(dados.minutos)],
+    ];
+    for (const [chave, valor] of valores) {
+      if (!valor) {
+        await this.prisma.settings.deleteMany({ where: { chave } });
+        continue;
+      }
+      await this.prisma.settings.upsert({
+        where: { chave },
+        create: { chave, valor },
+        update: { valor, updated_at: new Date() },
+      });
+    }
+    return this.bloqueioEmail();
   }
 
   /** O que o painel edita da atualização do app. */
