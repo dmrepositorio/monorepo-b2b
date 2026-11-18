@@ -1414,6 +1414,25 @@ export class SankhyaRepository {
       ? `or p.CODPROD in (${similares.join(',')})`
       : '';
 
+    // Nível de relevância, e a descrição ordena dentro de cada nível:
+    //   0 = descrição começa com a 1ª palavra e tem todas ("CHICOTE …");
+    //   1 = descrição tem todas ("ALARME (… CHICOTE …)");
+    //   2 = só casou pela marca ou referência.
+    // Sem isso, "chicote" listava antes as ~460 ABRAÇADEIRAs da marca
+    // TC CHICOTES, que vêm antes de CHICOTE no alfabeto. Palavra que virou
+    // filtro de marca (estrito) não conta aqui.
+    const naDescricao = termos.filter((w) => !marcas.has(w));
+    const prioridade = naDescricao.length
+      ? (t: string) => {
+          const desc = `translate(upper(${t}.DESCRPROD), '${COM_ACENTO}', '${SEM_ACENTO}')`;
+          const todas = naDescricao
+            .map((w) => `${desc} like ${sqlString(`%${w}%`)}`)
+            .join(' and ');
+          return `case when ${desc} like ${sqlString(`${naDescricao[0]}%`)} and ${todas} then 0
+                       when ${todas} then 1 else 2 end`;
+        }
+      : undefined;
+
     const geral = await this.produtosPorFiltro(
       // Fora os exatos em toda página, senão reaparecem na ordem alfabética.
       `(${bateDe('p')} ${comSimilares})
@@ -1421,6 +1440,7 @@ export class SankhyaRepository {
       params,
       limit - exatos.length,
       'descricao',
+      prioridade,
     );
 
     return [...exatos, ...geral];
@@ -1529,21 +1549,36 @@ export class SankhyaRepository {
      * desempata as descrições repetidas sem pular nem repetir item.
      */
     ordem: 'codprod' | 'descricao' = 'codprod',
+    /**
+     * Só na ordem 'descricao': expressão SQL de nível (alias `t`, menor vem
+     * antes); a descrição ordena dentro de cada nível.
+     */
+    prioridade?: (t: string) => string,
   ): Promise<ProdutoBusca[]> {
     const ultimaDescricao = params.depoisDe
       ? `(select nvl(x.DESCRPROD, ' ') from TGFPRO x where x.CODPROD = ${sqlInt(params.depoisDe)})`
       : '';
+    const nivelDe = (t: string) =>
+      prioridade && ordem === 'descricao' ? prioridade(t) : null;
+    const nivelP = nivelDe('p');
+    const ultimoNivel = params.depoisDe && nivelP
+      ? `(select ${nivelDe('x')} from TGFPRO x where x.CODPROD = ${sqlInt(params.depoisDe)})`
+      : '';
+    const depoisNaDescricao = `(nvl(p.DESCRPROD, ' ') > ${ultimaDescricao}
+                or (nvl(p.DESCRPROD, ' ') = ${ultimaDescricao}
+                    and p.CODPROD > ${sqlInt(params.depoisDe ?? 0)}))`;
     const cursor = !params.depoisDe
       ? ''
       : ordem === 'codprod'
         ? `and p.CODPROD > ${sqlInt(params.depoisDe)}`
-        : `and (nvl(p.DESCRPROD, ' ') > ${ultimaDescricao}
-                or (nvl(p.DESCRPROD, ' ') = ${ultimaDescricao}
-                    and p.CODPROD > ${sqlInt(params.depoisDe)}))`;
+        : nivelP
+          ? `and (${nivelP} > ${ultimoNivel}
+                  or (${nivelP} = ${ultimoNivel} and ${depoisNaDescricao}))`
+          : `and ${depoisNaDescricao}`;
     const ordenar = (t: string) =>
       ordem === 'codprod'
         ? `${t}.CODPROD`
-        : `nvl(${t}.DESCRPROD, ' '), ${t}.CODPROD`;
+        : `${nivelP ? (t === 'b' ? 'b.NIVEL, ' : `${nivelP}, `) : ''}nvl(${t}.DESCRPROD, ' '), ${t}.CODPROD`;
 
     // A subárvore de uma categoria é faixa contínua de códigos — ver
     // faixaDoGrupo, que explica o porquê e traz a conferência. Filtrar por
@@ -1576,7 +1611,8 @@ export class SankhyaRepository {
                       nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                              from TGFEST e
                             where e.CODPROD = p.CODPROD), 0)
-                        as DISPONIVEL
+                        as DISPONIVEL${nivelP ? `,
+                      ${nivelP} as NIVEL` : ''}
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
                   and ${condicao} ${grupo} ${promocao} ${cursor}
