@@ -15,6 +15,7 @@ import {
   getSmtpConfig,
   saveSmtpConfig,
   testSmtp,
+  type ServidorSmtp,
   getAppVersaoConfig,
   saveAppVersaoConfig,
   getGoogleGeocodingConfig,
@@ -114,7 +115,12 @@ export default function SettingsPage() {
 
       <div className="admin-content">
       {aba === 'agente' ? <CartaoAgente /> : null}
-      {aba === 'email' ? <CartaoSmtp /> : null}
+      {aba === 'email' ? (
+        <>
+          <CartaoSmtp servidor="principal" />
+          <CartaoSmtp servidor="reserva" />
+        </>
+      ) : null}
       {aba === 'app' ? <CartaoAppVersao /> : null}
       {aba === 'google' ? <CartaoGoogleGeocoding /> : null}
       {aba === 'vitrine' ? (
@@ -532,10 +538,13 @@ function CartaoGoogleGeocoding() {
  * A senha nunca volta do servidor; campo vazio ao salvar mantém a atual.
  * Servidor em branco desliga o do painel e volta a valer o `.env`.
  */
-function CartaoSmtp() {
+function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
   const qc = useQueryClient();
+  const reserva = servidor === 'reserva';
+  const chave = ['smtp-config', servidor];
   const [form, setForm] = useState({
-    host: '',
+    // A reserva já vem com o servidor da SendPulse.
+    host: reserva ? 'smtp-pulse.com' : '',
     porta: '465',
     usuario: '',
     senha: '',
@@ -546,7 +555,7 @@ function CartaoSmtp() {
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
 
-  const config = useQuery({ queryKey: ['smtp-config'], queryFn: getSmtpConfig });
+  const config = useQuery({ queryKey: chave, queryFn: () => getSmtpConfig(servidor) });
 
   useEffect(() => {
     const d = config.data;
@@ -570,18 +579,18 @@ function CartaoSmtp() {
         senha: form.senha.trim() || undefined,
         remetente_email: form.remetente_email.trim(),
         remetente_nome: form.remetente_nome.trim(),
-      }),
+      }, servidor),
     onSuccess: () => {
       setErro(null);
       setAviso('Salvo.');
       setForm((f) => ({ ...f, senha: '' }));
-      qc.invalidateQueries({ queryKey: ['smtp-config'] });
+      qc.invalidateQueries({ queryKey: chave });
     },
     onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível salvar')),
   });
 
   const testar = useMutation({
-    mutationFn: () => testSmtp(teste.trim()),
+    mutationFn: () => testSmtp(teste.trim(), servidor),
     onSuccess: () => {
       setErro(null);
       setAviso(`E-mail de teste enviado para ${teste.trim()}.`);
@@ -601,25 +610,44 @@ function CartaoSmtp() {
   return (
     <form
       className="card"
+      style={reserva ? { marginTop: 16 } : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         salvar.mutate();
       }}
     >
-      <h2 style={{ marginTop: 0 }}>Envio de e-mail (SMTP)</h2>
-      <p className="muted">
-        Usado nos códigos de verificação e de troca de senha.{' '}
-        {d?.origem === 'painel'
-          ? 'Valendo a configuração abaixo.'
-          : d?.origem === 'env'
-            ? `Hoje vale o servidor do .env (${d.host}). Preencha abaixo para usar outro.`
-            : 'Nenhum servidor configurado: os e-mails não estão saindo.'}
-      </p>
+      <h2 style={{ marginTop: 0 }}>
+        {reserva ? 'Servidor de reserva (SendPulse)' : 'Envio de e-mail (SMTP)'}
+      </h2>
+      {reserva ? (
+        <p className="muted">
+          Usado só quando o servidor principal falha.{' '}
+          {d?.origem === 'painel'
+            ? 'Configurado: se o principal falhar, o e-mail sai por aqui.'
+            : 'Não configurado: se o principal falhar, o e-mail não sai.'}{' '}
+          Na SendPulse, em SMTP → Configurações: o usuário é o login da conta e a
+          senha é a senha SMTP (não a da conta). O remetente precisa estar
+          verificado lá.
+        </p>
+      ) : (
+        <p className="muted">
+          Usado nos códigos de verificação e de troca de senha.{' '}
+          {d?.origem === 'painel'
+            ? 'Valendo a configuração abaixo.'
+            : d?.origem === 'env'
+              ? `Hoje vale o servidor do .env (${d.host}). Preencha abaixo para usar outro.`
+              : 'Nenhum servidor configurado: os e-mails não estão saindo.'}
+        </p>
+      )}
 
       <div className="form-grid">
         <label>
           Servidor
-          <input value={form.host} placeholder="smtp.exemplo.com.br" onChange={mudar('host')} />
+          <input
+            value={form.host}
+            placeholder={reserva ? 'smtp-pulse.com' : 'smtp.exemplo.com.br'}
+            onChange={mudar('host')}
+          />
         </label>
         <label>
           Porta
@@ -681,7 +709,9 @@ function CartaoSmtp() {
       </div>
 
       <h2 style={{ marginTop: 24 }}>Testar envio</h2>
-      <p className="muted">Salve antes; o teste usa a configuração gravada.</p>
+      <p className="muted">
+        Salve antes; o teste usa a configuração gravada e sai só por este servidor.
+      </p>
       <div className="form-grid">
         <label>
           Enviar para

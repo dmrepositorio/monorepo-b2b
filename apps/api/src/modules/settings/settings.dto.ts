@@ -1,4 +1,4 @@
-import { IsBoolean, IsEmail, IsUrl, Matches, IsInt, IsObject, Max, Min, ValidateIf, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsUrl, Matches, IsInt, IsObject, Max, Min, ValidateIf, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class SalvarTextosDto {
   /**
@@ -72,6 +72,11 @@ export class SalvarGoogleGeocodingDto {
 export class TestarSmtpDto {
   @IsEmail({}, { message: 'Informe um e-mail válido' })
   email!: string;
+
+  /** Qual servidor testar. Ausente = principal. */
+  @IsOptional()
+  @IsIn(['principal', 'reserva'], { message: 'Servidor inválido' })
+  servidor?: 'principal' | 'reserva';
 }
 
 const VERSAO = /^\d+\.\d+\.\d+$/;

@@ -468,18 +468,27 @@ export type SalvarSmtp = {
   remetente_nome?: string;
 };
 
-export async function getSmtpConfig() {
-  const res = await http.get<ApiSuccess<SmtpConfig>>('/settings/smtp');
+/** `principal` = Resend; `reserva` = SendPulse, usado quando o principal falha. */
+export type ServidorSmtp = 'principal' | 'reserva';
+
+const rotaSmtp = (servidor: ServidorSmtp) =>
+  servidor === 'reserva' ? '/settings/smtp-reserva' : '/settings/smtp';
+
+export async function getSmtpConfig(servidor: ServidorSmtp = 'principal') {
+  const res = await http.get<ApiSuccess<SmtpConfig>>(rotaSmtp(servidor));
   return unwrap(res);
 }
 
-export async function saveSmtpConfig(dados: SalvarSmtp) {
-  const res = await http.patch<ApiSuccess<SmtpConfig>>('/settings/smtp', dados);
+export async function saveSmtpConfig(dados: SalvarSmtp, servidor: ServidorSmtp = 'principal') {
+  const res = await http.patch<ApiSuccess<SmtpConfig>>(rotaSmtp(servidor), dados);
   return unwrap(res);
 }
 
-export async function testSmtp(email: string) {
-  const res = await http.post<ApiSuccess<{ enviado: boolean }>>('/settings/smtp/teste', { email });
+export async function testSmtp(email: string, servidor: ServidorSmtp = 'principal') {
+  const res = await http.post<ApiSuccess<{ enviado: boolean }>>('/settings/smtp/teste', {
+    email,
+    servidor,
+  });
   return unwrap(res);
 }
 

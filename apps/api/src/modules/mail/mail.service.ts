@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createTransport } from 'nodemailer';
-import { SettingsService } from '../settings/settings.service';
+import { ServidorSmtp, SettingsService } from '../settings/settings.service';
 
 /**
  * Envio dos 3 e-mails do fluxo de conta (código de verificação, código de
@@ -11,6 +11,9 @@ import { SettingsService } from '../settings/settings.service';
  *
  * O servidor é lido a cada envio (painel > Configurações > E-mail, ou o
  * `.env`): trocar no painel vale na hora, sem reiniciar a API.
+ *
+ * Se o principal (Resend) falhar por qualquer motivo, tenta o de reserva
+ * (SendPulse), quando configurado.
  */
 @Injectable()
 export class MailService {
@@ -45,9 +48,13 @@ export class MailService {
     );
   }
 
-  /** E-mail de teste do painel. Ao contrário dos outros, a falha sobe. */
-  async sendTest(to: string) {
-    await this.entregar(
+  /**
+   * E-mail de teste do painel. Ao contrário dos outros, a falha sobe, e vai
+   * só pelo servidor escolhido: testar com reserva esconderia a falha.
+   */
+  async sendTest(to: string, servidor: ServidorSmtp = 'principal') {
+    await this.entregarPor(
+      servidor,
       to,
       'Teste de e-mail',
       '<p>Se você recebeu esta mensagem, o envio de e-mail do B2B está funcionando.</p>',
@@ -68,14 +75,54 @@ export class MailService {
   }
 
   private async entregar(to: string, subject: string, html: string) {
-    const c = await this.settings.credenciaisSmtp();
-    if (!c.host) throw new Error('Servidor de e-mail não configurado.');
+    try {
+      await this.entregarPor('principal', to, subject, html);
+    } catch (errPrincipal) {
+      const reserva = await this.settings.credenciaisSmtp('reserva');
+      if (!reserva.host) throw errPrincipal;
+
+      const motivo =
+        errPrincipal instanceof Error ? errPrincipal.message : String(errPrincipal);
+      this.logger.warn(
+        `Principal falhou em "${subject}" para ${to} (${motivo}); tentando a reserva.`,
+      );
+      try {
+        await this.entregarPor('reserva', to, subject, html);
+      } catch (errReserva) {
+        throw new Error(
+          `principal: ${motivo}; reserva: ${
+            errReserva instanceof Error ? errReserva.message : String(errReserva)
+          }`,
+        );
+      }
+    }
+  }
+
+  private async entregarPor(
+    servidor: ServidorSmtp,
+    to: string,
+    subject: string,
+    html: string,
+  ) {
+    const c = await this.settings.credenciaisSmtp(servidor);
+    if (!c.host) {
+      throw new Error(
+        servidor === 'reserva'
+          ? 'Servidor de reserva não configurado.'
+          : 'Servidor de e-mail não configurado.',
+      );
+    }
 
     const transporter = createTransport({
       host: c.host,
       port: c.porta,
       secure: c.porta === 465,
       auth: c.usuario ? { user: c.usuario, pass: c.senha ?? '' } : undefined,
+      // O padrão do nodemailer espera minutos; servidor travado atrasaria a
+      // reserva e o código de verificação.
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
     });
 
     await transporter.sendMail({

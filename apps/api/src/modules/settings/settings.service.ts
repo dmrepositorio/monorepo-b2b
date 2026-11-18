@@ -53,6 +53,23 @@ const SMTP = {
 } as const;
 
 /**
+ * Servidor de reserva (SendPulse): usado quando o principal falha. Só pelo
+ * painel, sem `.env`.
+ */
+const SMTP_RESERVA = {
+  host: 'smtp_reserva_host',
+  porta: 'smtp_reserva_porta',
+  usuario: 'smtp_reserva_usuario',
+  senha: 'smtp_reserva_senha',
+  remetente_email: 'smtp_reserva_remetente_email',
+  remetente_nome: 'smtp_reserva_remetente_nome',
+} as const;
+
+export type ServidorSmtp = 'principal' | 'reserva';
+
+const CHAVES_SMTP = { principal: SMTP, reserva: SMTP_RESERVA } as const;
+
+/**
  * Atualização obrigatória do app. Fora do catálogo de textos: tem tela própria
  * no painel e rota própria para o app perguntar.
  */
@@ -311,8 +328,8 @@ export class SettingsService {
   }
 
   /** O que o painel mostra do SMTP: tudo menos a senha. */
-  async smtp() {
-    const c = await this.credenciaisSmtp();
+  async smtp(servidor: ServidorSmtp = 'principal') {
+    const c = await this.credenciaisSmtp(servidor);
     return {
       host: c.host,
       porta: c.porta,
@@ -328,14 +345,18 @@ export class SettingsService {
    * Grava o SMTP do painel. Campo vazio apaga o ajuste; senha vazia mantém a
    * atual (o painel não a recebe de volta). Sem host no painel, vale o `.env`.
    */
-  async salvarSmtp(dados: {
-    host?: string;
-    porta?: number;
-    usuario?: string;
-    senha?: string;
-    remetente_email?: string;
-    remetente_nome?: string;
-  }) {
+  async salvarSmtp(
+    dados: {
+      host?: string;
+      porta?: number;
+      usuario?: string;
+      senha?: string;
+      remetente_email?: string;
+      remetente_nome?: string;
+    },
+    servidor: ServidorSmtp = 'principal',
+  ) {
+    const SMTP = CHAVES_SMTP[servidor];
     const valores: [string, string][] = [
       [SMTP.host, dados.host?.trim() ?? ''],
       [SMTP.porta, dados.porta ? String(dados.porta) : ''],
@@ -360,7 +381,7 @@ export class SettingsService {
       });
     }
 
-    return this.smtp();
+    return this.smtp(servidor);
   }
 
   /**
@@ -369,7 +390,8 @@ export class SettingsService {
    * Host gravado no painel manda em tudo; sem ele, vale o `.env` inteiro —
    * misturar os dois daria usuário de um servidor com senha de outro.
    */
-  async credenciaisSmtp(): Promise<ConfigSmtp> {
+  async credenciaisSmtp(servidor: ServidorSmtp = 'principal'): Promise<ConfigSmtp> {
+    const SMTP = CHAVES_SMTP[servidor];
     const linhas = await this.prisma.settings.findMany({
       where: { chave: { in: Object.values(SMTP) } },
     });
@@ -387,6 +409,18 @@ export class SettingsService {
         remetente_email: valor(SMTP.remetente_email) ?? usuario,
         remetente_nome: valor(SMTP.remetente_nome) ?? 'Social Distribuidora',
         origem: 'painel',
+      };
+    }
+
+    if (servidor === 'reserva') {
+      return {
+        host: null,
+        porta: 465,
+        usuario: null,
+        senha: null,
+        remetente_email: null,
+        remetente_nome: 'Social Distribuidora',
+        origem: null,
       };
     }
 
