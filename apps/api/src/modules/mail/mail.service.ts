@@ -12,8 +12,9 @@ import { ServidorSmtp, SettingsService } from '../settings/settings.service';
  * O servidor é lido a cada envio (painel > Configurações > E-mail, ou o
  * `.env`): trocar no painel vale na hora, sem reiniciar a API.
  *
- * Se o principal (Resend) falhar por qualquer motivo, tenta o de reserva
- * (SendPulse), quando configurado.
+ * São dois servidores (Resend e SendPulse). O painel escolhe qual tenta
+ * primeiro; se ele falhar por qualquer motivo, tenta o outro, quando
+ * configurado.
  */
 @Injectable()
 export class MailService {
@@ -75,23 +76,27 @@ export class MailService {
   }
 
   private async entregar(to: string, subject: string, html: string) {
+    const { primeiro } = await this.settings.ordemSmtp();
+    const segundo: ServidorSmtp = primeiro === 'principal' ? 'reserva' : 'principal';
+    const nome = (s: ServidorSmtp) => (s === 'principal' ? 'Resend' : 'SendPulse');
+
     try {
-      await this.entregarPor('principal', to, subject, html);
-    } catch (errPrincipal) {
-      const reserva = await this.settings.credenciaisSmtp('reserva');
-      if (!reserva.host) throw errPrincipal;
+      await this.entregarPor(primeiro, to, subject, html);
+    } catch (errPrimeiro) {
+      const outro = await this.settings.credenciaisSmtp(segundo);
+      if (!outro.host) throw errPrimeiro;
 
       const motivo =
-        errPrincipal instanceof Error ? errPrincipal.message : String(errPrincipal);
+        errPrimeiro instanceof Error ? errPrimeiro.message : String(errPrimeiro);
       this.logger.warn(
-        `Principal falhou em "${subject}" para ${to} (${motivo}); tentando a reserva.`,
+        `${nome(primeiro)} falhou em "${subject}" para ${to} (${motivo}); tentando ${nome(segundo)}.`,
       );
       try {
-        await this.entregarPor('reserva', to, subject, html);
-      } catch (errReserva) {
+        await this.entregarPor(segundo, to, subject, html);
+      } catch (errSegundo) {
         throw new Error(
-          `principal: ${motivo}; reserva: ${
-            errReserva instanceof Error ? errReserva.message : String(errReserva)
+          `${nome(primeiro)}: ${motivo}; ${nome(segundo)}: ${
+            errSegundo instanceof Error ? errSegundo.message : String(errSegundo)
           }`,
         );
       }

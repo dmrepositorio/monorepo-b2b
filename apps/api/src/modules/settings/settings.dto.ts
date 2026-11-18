@@ -69,6 +69,12 @@ export class SalvarGoogleGeocodingDto {
   chave?: string;
 }
 
+export class SalvarOrdemSmtpDto {
+  /** `principal` = Resend primeiro; `reserva` = SendPulse primeiro. */
+  @IsIn(['principal', 'reserva'], { message: 'Escolha o servidor' })
+  primeiro!: 'principal' | 'reserva';
+}
+
 export class TestarSmtpDto {
   @IsEmail({}, { message: 'Informe um e-mail válido' })
   email!: string;

@@ -484,6 +484,19 @@ export async function saveSmtpConfig(dados: SalvarSmtp, servidor: ServidorSmtp =
   return unwrap(res);
 }
 
+/** Qual servidor envia primeiro; o outro só se ele falhar. */
+export async function getSmtpOrdem() {
+  const res = await http.get<ApiSuccess<{ primeiro: ServidorSmtp }>>('/settings/smtp-ordem');
+  return unwrap(res);
+}
+
+export async function saveSmtpOrdem(primeiro: ServidorSmtp) {
+  const res = await http.patch<ApiSuccess<{ primeiro: ServidorSmtp }>>('/settings/smtp-ordem', {
+    primeiro,
+  });
+  return unwrap(res);
+}
+
 export async function testSmtp(email: string, servidor: ServidorSmtp = 'principal') {
   const res = await http.post<ApiSuccess<{ enviado: boolean }>>('/settings/smtp/teste', {
     email,

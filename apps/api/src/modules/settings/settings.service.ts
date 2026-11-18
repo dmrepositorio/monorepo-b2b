@@ -69,6 +69,9 @@ export type ServidorSmtp = 'principal' | 'reserva';
 
 const CHAVES_SMTP = { principal: SMTP, reserva: SMTP_RESERVA } as const;
 
+/** Qual dos dois servidores tenta primeiro. Ausente = `principal` (Resend). */
+const SMTP_PRIMEIRO = 'smtp_primeiro';
+
 /**
  * Atualização obrigatória do app. Fora do catálogo de textos: tem tela própria
  * no painel e rota própria para o app perguntar.
@@ -434,6 +437,27 @@ export class SettingsService {
       remetente_nome: env.MAIL_FROM_NAME || 'Social Distribuidora',
       origem: env.MAIL_HOST ? 'env' : null,
     };
+  }
+
+  /** Ordem de envio: o primeiro tenta; se falhar, o outro. */
+  async ordemSmtp(): Promise<{ primeiro: ServidorSmtp }> {
+    const linha = await this.prisma.settings.findUnique({
+      where: { chave: SMTP_PRIMEIRO },
+    });
+    return { primeiro: linha?.valor === 'reserva' ? 'reserva' : 'principal' };
+  }
+
+  async salvarOrdemSmtp(primeiro: ServidorSmtp) {
+    if (primeiro === 'principal') {
+      await this.prisma.settings.deleteMany({ where: { chave: SMTP_PRIMEIRO } });
+    } else {
+      await this.prisma.settings.upsert({
+        where: { chave: SMTP_PRIMEIRO },
+        create: { chave: SMTP_PRIMEIRO, valor: primeiro },
+        update: { valor: primeiro, updated_at: new Date() },
+      });
+    }
+    return this.ordemSmtp();
   }
 
   /** O que o painel edita da atualização do app. */
