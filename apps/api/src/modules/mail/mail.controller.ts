@@ -14,10 +14,10 @@ export class MailController {
   @Post('teste')
   @ApiBearerAuth()
   @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
-  @ApiOperation({ summary: 'Envia um e-mail de teste com o SMTP atual.' })
+  @ApiOperation({ summary: 'Envia um e-mail de teste pelo servidor escolhido (principal ou reserva).' })
   async testar(@Body() body: TestarSmtpDto) {
     try {
-      await this.mail.sendTest(body.email);
+      await this.mail.sendTest(body.email, body.servidor ?? 'principal');
     } catch (err) {
       throw new BadRequestException(
         `Falha no envio: ${err instanceof Error ? err.message : String(err)}`,

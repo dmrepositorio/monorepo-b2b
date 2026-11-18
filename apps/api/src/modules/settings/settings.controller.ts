@@ -120,6 +120,22 @@ export class SettingsController {
     return this.settingsService.salvarSmtp(body);
   }
 
+  @Get('smtp-reserva')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Servidor de e-mail de reserva (sem a senha).' })
+  async smtpReserva() {
+    return this.settingsService.smtp('reserva');
+  }
+
+  @Patch('smtp-reserva')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Grava o servidor de e-mail de reserva (SendPulse).' })
+  async salvarSmtpReserva(@Body() body: SalvarSmtpDto) {
+    return this.settingsService.salvarSmtp(body, 'reserva');
+  }
+
   /**
    * O app pergunta ao abrir e ao voltar do segundo plano. Sem sessão (vale
    * antes do login), mas com a X-API-KEY do build, como o resto.
