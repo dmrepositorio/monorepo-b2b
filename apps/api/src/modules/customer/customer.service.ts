@@ -241,6 +241,16 @@ export class CustomerService {
       fields.CODCID = endereco.codcid;
     }
 
+    // As duas juntas ou nenhuma: meia coordenada faria o check-in comparar o
+    // GPS com um ponto que não existe.
+    if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
+      throw new BadRequestException('Informe latitude e longitude juntas');
+    }
+    if (dto.latitude !== undefined && dto.longitude !== undefined) {
+      fields.LATITUDE = String(dto.latitude);
+      fields.LONGITUDE = String(dto.longitude);
+    }
+
     if (Object.keys(fields).length === 0) {
       throw new BadRequestException('Nenhum campo para alterar');
     }
