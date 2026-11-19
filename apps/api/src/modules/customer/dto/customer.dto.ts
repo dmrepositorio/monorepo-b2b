@@ -4,9 +4,11 @@ import {
   IsEmail,
   IsIn,
   IsInt,
+  IsNumber,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -179,6 +181,25 @@ export class UpdateCustomerDto {
   @IsString()
   @MaxLength(200)
   reference?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'GPS do vendedor na frente do cliente ("Corrigir endereço" do check-in). Vai para LATITUDE/LONGITUDE do parceiro.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Latitude inválida' })
+  @Min(-90, { message: 'Latitude inválida' })
+  @Max(90, { message: 'Latitude inválida' })
+  latitude?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Longitude inválida' })
+  @Min(-180, { message: 'Longitude inválida' })
+  @Max(180, { message: 'Longitude inválida' })
+  longitude?: number;
 }
 
 /** Cliente que o vendedor passa a atender; nulo encerra o atendimento. */

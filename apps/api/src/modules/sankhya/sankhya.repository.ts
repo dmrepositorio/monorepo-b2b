@@ -2461,7 +2461,7 @@ export class SankhyaRepository {
              where r.TIPO = 'R' and r.INSTPRINC = 'Local' and trim(r.INSTSEC) is null
                and e.CODLOCAL between i.CODINSTPRINC and nvl(i.CODINSTPRINCFIN, i.CODINSTPRINC)
                and ((c.TIPO = 'U' and c.CHAVE = (select max(u.CODUSU) from TSIUSU u
-                                                  where u.NOMEUSU = upper(${sqlString(quem.nomeusu)})))
+                                                  where upper(u.NOMEUSU) = upper(${sqlString(quem.nomeusu)})))
                  or (c.TIPO = 'V' and c.CHAVE = ${sqlInt(quem.codvend)})
                  or (c.TIPO = 'E' and c.CHAVE = e.CODEMP)
                  or c.TIPO = 'G'))`;
