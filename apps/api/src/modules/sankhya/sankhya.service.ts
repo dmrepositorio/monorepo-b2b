@@ -45,6 +45,11 @@ export class SankhyaService {
   private readonly password: string;
 
   private session: string | null = null;
+
+  /** Usuário do ERP com que a API grava (o CODUSU dos pedidos). */
+  get usuario(): string {
+    return this.username;
+  }
   private pendingLogin: Promise<string> | null = null;
 
   constructor() {

@@ -2441,18 +2441,43 @@ export class SankhyaRepository {
    * Os dois são por produto — os itens de um mesmo pedido real usam locais
    * diferentes — então não dá para fixar valor nem pedir ao app, que não tem
    * como conhecer esses códigos. O local escolhido é o de maior saldo.
+   *
+   * Fora os locais que alguma regra de restrição (TGFREG tipo 'R' por Local,
+   * ex.: "LOCAIS DESABILITADOS P/ VENDEDORES") proíbe para o usuário que grava
+   * o pedido, o vendedor ou a empresa: o gatilho TRG_INC_UPD_TGFITE_CERTIFIC
+   * recusaria o item com ORA-20101. `bloqueados` conta o saldo que sobrou só
+   * nesses locais, para o erro dizer o motivo.
    */
   async findDadosItem(
     codprod: number,
     codemp: number,
-  ): Promise<{ codvol: string | null; codlocal: number | null } | null> {
+    quem: { nomeusu: string; codvend: number },
+  ): Promise<{ codvol: string | null; codlocal: number | null; bloqueados: number } | null> {
+    const bloqueado = `exists (
+            select 1
+              from TGFREG r
+              join TGFITR i on i.CODREGRA = r.CODREGRA and i.ATIVO = 'S'
+              join TGFCER c on c.CODREGRA = r.CODREGRA and c.ATIVO = 'S'
+             where r.TIPO = 'R' and r.INSTPRINC = 'Local' and trim(r.INSTSEC) is null
+               and e.CODLOCAL between i.CODINSTPRINC and nvl(i.CODINSTPRINCFIN, i.CODINSTPRINC)
+               and ((c.TIPO = 'U' and c.CHAVE = (select max(u.CODUSU) from TSIUSU u
+                                                  where u.NOMEUSU = upper(${sqlString(quem.nomeusu)})))
+                 or (c.TIPO = 'V' and c.CHAVE = ${sqlInt(quem.codvend)})
+                 or (c.TIPO = 'E' and c.CHAVE = e.CODEMP)
+                 or c.TIPO = 'G'))`;
     return this.sankhya.queryFirst(
       `select p.CODVOL as codvol,
               (select min(e.CODLOCAL) keep (dense_rank first
                         order by e.ESTOQUE - nvl(e.RESERVADO, 0) desc)
                  from TGFEST e
                 where e.CODPROD = p.CODPROD
-                  and e.CODEMP = ${sqlInt(codemp)}) as codlocal
+                  and e.CODEMP = ${sqlInt(codemp)}
+                  and not ${bloqueado}) as codlocal,
+              (select count(*)
+                 from TGFEST e
+                where e.CODPROD = p.CODPROD
+                  and e.CODEMP = ${sqlInt(codemp)}
+                  and ${bloqueado}) as bloqueados
          from TGFPRO p
         where p.CODPROD = ${sqlInt(codprod)}`,
     );

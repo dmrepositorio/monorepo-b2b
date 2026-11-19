@@ -296,7 +296,18 @@ export class OrderService {
     const itens: Record<string, { $: string }>[] = [];
 
     for (const item of agrupados) {
-      const dados = await this.repo.findDadosItem(item.codprod, dto.codemp);
+      const dados = await this.repo.findDadosItem(item.codprod, dto.codemp, {
+        nomeusu: this.sankhya.usuario,
+        codvend: dto.codvend,
+      });
+
+      // Sem local liberado o ERP cairia no local padrão do produto, que é o
+      // bloqueado, e devolveria o ORA-20101 cru para o vendedor.
+      if (!item.codlocal && dados?.codlocal == null && Number(dados?.bloqueados) > 0) {
+        throw new BadRequestException(
+          `O produto ${item.codprod} só tem estoque em local bloqueado para vendedores. Remova-o do pedido ou fale com o estoque.`,
+        );
+      }
 
       itens.push(
         this.campos({
