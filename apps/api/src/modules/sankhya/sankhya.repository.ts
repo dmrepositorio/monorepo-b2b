@@ -2484,6 +2484,46 @@ export class SankhyaRepository {
   }
 
   /**
+   * Hora do banco antes de um incluirNota. Não o maior NUNOTA: a TGFCAB tem
+   * notas de outras séries com número muito acima da sequência dos pedidos.
+   */
+  async findAgoraDoBanco(): Promise<string> {
+    const r = await this.sankhya.queryFirst<{ agora: string }>(
+      `select to_char(sysdate, 'YYYY-MM-DD HH24:MI:SS') as agora from dual`,
+    );
+    return String(r?.agora ?? '');
+  }
+
+  /**
+   * Pedido que o incluirNota gravou depois de a API desistir de esperar.
+   * Casa pelo que a API mandou: cliente, vendedor, TOP, usuário técnico e a
+   * quantidade de itens, só entre as notas alteradas depois do marco.
+   */
+  async findPedidoRecemGravado(params: {
+    desde: string;
+    codparc: number;
+    codvend: number;
+    codtipoper: number;
+    itens: number;
+    usuario: string;
+  }): Promise<number | null> {
+    const r = await this.sankhya.queryFirst<{ nunota: number | null }>(
+      `select max(c.NUNOTA) as nunota
+         from TGFCAB c
+        where c.DTALTER >= to_date(${sqlString(params.desde)}, 'YYYY-MM-DD HH24:MI:SS')
+          and c.DTNEG >= trunc(sysdate) - 1
+          and c.TIPMOV = 'P'
+          and c.CODPARC = ${sqlInt(params.codparc)}
+          and c.CODVEND = ${sqlInt(params.codvend)}
+          and c.CODTIPOPER = ${sqlInt(params.codtipoper)}
+          and c.CODUSU = (select max(u.CODUSU) from TSIUSU u
+                           where upper(u.NOMEUSU) = upper(${sqlString(params.usuario)}))
+          and (select count(*) from TGFITE i where i.NUNOTA = c.NUNOTA) = ${sqlInt(params.itens)}`,
+    );
+    return r?.nunota ? Number(r.nunota) : null;
+  }
+
+  /**
    * Versão vigente da TOP. A PK da TGFTOP é (CODTIPOPER, DHALTER) e a 1000 tem
    * 38 versões — o pedido precisa apontar para a atual.
    *
