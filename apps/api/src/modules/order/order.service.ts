@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   ConflictException,
+  GatewayTimeoutException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -91,6 +93,8 @@ const CIF_FOB: Record<string, string> = {
 
 @Injectable()
 export class OrderService {
+  private readonly logger = new Logger(OrderService.name);
+
   constructor(
     private readonly repo: SankhyaRepository,
     private readonly sankhya: SankhyaService,
@@ -324,7 +328,11 @@ export class OrderService {
       );
     }
 
-    const cabecalho = await this.sankhya.invokeCom('CACSP.incluirNota', {
+    // Antes do incluirNota: se ele estourar o tempo, é a partir desta hora
+    // que se procura o pedido que o ERP pode ter terminado de gravar.
+    const desde = await this.repo.findAgoraDoBanco();
+
+    const incluir = this.sankhya.invokeCom('CACSP.incluirNota', {
       nota: {
         cabecalho: this.campos({
           NUNOTA: '',
@@ -354,7 +362,23 @@ export class OrderService {
       },
     });
 
-    const nunota = Number(cabecalho?.pk?.NUNOTA?.$ ?? cabecalho?.pk?.NUNOTA);
+    let nunota: number;
+    // Recuperado depois do timeout, a resposta do ERP se perdeu: sem os
+    // avisos de liberação dela, o pedido aparece na lista como os outros.
+    let cabecalho: Record<string, any> = {};
+    try {
+      cabecalho = await incluir;
+      nunota = Number(cabecalho?.pk?.NUNOTA?.$ ?? cabecalho?.pk?.NUNOTA);
+    } catch (erro) {
+      if (!ehTimeout(erro)) throw erro;
+      nunota = await this.recuperarAposTimeout({
+        desde,
+        codparc: dto.codparc,
+        codvend: dto.codvend,
+        codtipoper,
+        itens: itens.length,
+      });
+    }
 
     if (!nunota) {
       throw new BadRequestException('O ERP não devolveu o número do pedido.');
@@ -499,6 +523,40 @@ export class OrderService {
    * só no fim, dois reenvios simultâneos passariam os dois pela consulta e
    * criariam dois pedidos. Com a unique, o segundo bate no conflito.
    */
+  /**
+   * O incluirNota estourou o tempo da API, mas o ERP pode ter seguido e
+   * gravado o pedido. Devolver erro aqui soltava a reserva do uuid, e o
+   * reenvio do app criava um segundo pedido. Procura o que o ERP gravou
+   * (mesmo cliente, vendedor, TOP, usuário e quantidade de itens, alterado
+   * depois da hora de antes da chamada) por mais um minuto.
+   */
+  private async recuperarAposTimeout(params: {
+    desde: string;
+    codparc: number;
+    codvend: number;
+    codtipoper: number;
+    itens: number;
+  }): Promise<number> {
+    this.logger.warn(
+      `incluirNota estourou o tempo (cliente ${params.codparc}); procurando o pedido no ERP`,
+    );
+
+    for (let tentativa = 0; tentativa < 6; tentativa++) {
+      const nunota = await this.repo
+        .findPedidoRecemGravado({ ...params, usuario: this.sankhya.usuario })
+        .catch(() => null);
+      if (nunota) {
+        this.logger.warn(`Pedido ${nunota} encontrado no ERP depois do timeout`);
+        return nunota;
+      }
+      await new Promise((r) => setTimeout(r, 10_000));
+    }
+
+    throw new GatewayTimeoutException(
+      'O ERP demorou demais e o pedido não foi gravado. Envie de novo.',
+    );
+  }
+
   private async reservar(uuid: string) {
     try {
       await this.prisma.order_submissions.create({ data: { uuid } });
@@ -1182,4 +1240,10 @@ function formatarPercentual(valor: number) {
 
 function formatarReais(valor: number) {
   return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+/** Timeout do axios na chamada ao ERP (a API desistiu, o ERP talvez não). */
+function ehTimeout(erro: unknown): boolean {
+  const e = erro as { code?: string; message?: string } | null;
+  return e?.code === 'ECONNABORTED' || e?.code === 'ETIMEDOUT' || /timeout/i.test(e?.message ?? '');
 }
