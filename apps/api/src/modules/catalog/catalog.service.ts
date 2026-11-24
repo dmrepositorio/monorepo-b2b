@@ -97,24 +97,51 @@ export class CatalogService {
     ano?: string;
     limit?: number;
   }): Promise<CatalogItem[]> {
-    try {
-      const { data } = await this.http.get('/v1/pecas/por-veiculo', {
-        params: {
-          marca: params.marca,
-          modelo: params.modelo,
-          ...(params.ano ? { ano: params.ano } : {}),
-          limit: params.limit ?? 40,
-        },
-      });
+    const esperas = [300, 900];
+    let ultimoErro: any;
 
-      return data?.items ?? [];
-    } catch (error: any) {
-      this.logger.error(`catálogo falhou: ${error?.message}`);
-      throw new HttpException(
-        'Catálogo de peças indisponível no momento.',
-        502,
-      );
+    for (let tentativa = 0; tentativa <= esperas.length; tentativa++) {
+      try {
+        const { data } = await this.http.get('/v1/pecas/por-veiculo', {
+          params: {
+            marca: params.marca,
+            modelo: params.modelo,
+            ...(params.ano ? { ano: params.ano } : {}),
+            limit: params.limit ?? 40,
+          },
+        });
+
+        return data?.items ?? [];
+      } catch (error: any) {
+        ultimoErro = error;
+        const code = String(error?.code ?? '');
+        const status = Number(error?.response?.status ?? 0);
+        const transitorio =
+          ['EAI_AGAIN', 'EAI_FAIL', 'ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED'].includes(code) ||
+          (status >= 502 && status <= 504);
+
+        if (tentativa < esperas.length && transitorio) {
+          this.logger.warn(
+            `catálogo falhou (${code || status}); repetindo (${tentativa + 1}/${esperas.length})`,
+          );
+          await new Promise((r) => setTimeout(r, esperas[tentativa]));
+          continue;
+        }
+        break;
+      }
     }
+
+    const code = ultimoErro?.code ? ` code=${ultimoErro.code}` : '';
+    const status = ultimoErro?.response?.status
+      ? ` status=${ultimoErro.response.status}`
+      : '';
+    this.logger.error(
+      `catálogo falhou (${this.http.defaults.baseURL || 'CATALOG_API_URL vazia'}${code}${status}): ${ultimoErro?.message}`,
+    );
+    throw new HttpException(
+      'Catálogo de peças indisponível no momento.',
+      502,
+    );
   }
 
   /**

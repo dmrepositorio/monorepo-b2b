@@ -33,6 +33,13 @@ export const ARQUIVOS = [
     nome: 'Cabeçalho do orçamento',
     fundo: 'claro',
   },
+  {
+    /** Ícone da aba do navegador no painel. */
+    slug: 'favicon',
+    chave: 'favicon',
+    nome: 'Favicon',
+    fundo: 'claro',
+  },
 ] as const;
 
 export type SlugDeArquivo = (typeof ARQUIVOS)[number]['slug'];

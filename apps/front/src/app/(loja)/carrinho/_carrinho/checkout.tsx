@@ -6,10 +6,12 @@ import { ArrowClockwise } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import { quantidadeValida } from '@/lib/api/qty';
+import { compartilharOuBaixarOrcamento } from '@/lib/orcamento-pdf';
 import type {
   CobrancaPix,
   EnderecoEntrega,
   Negociacao,
+  OrcamentoDetalhe,
   Pedido,
   PedidoPrincipal,
   OpcaoEntrega,
@@ -47,6 +49,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([]);
   const [erroNegociacoes, setErroNegociacoes] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+  const [gerandoOrcamento, setGerandoOrcamento] = useState(false);
+  const [orcamentoSalvo, setOrcamentoSalvo] = useState<OrcamentoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [avisos, setAvisos] = useState<string[]>([]);
   const [nunota, setNunota] = useState<number | null>(null);
@@ -226,6 +230,50 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     if (p) setCodtipvenda(p.codtipvenda);
     setPrincipal(p);
     setPrincipalInvalido(invalido);
+  }
+
+  async function gerarOrcamento() {
+    if (!codparc) {
+      setErro('Escolha o cliente antes de gerar o orçamento.');
+      return;
+    }
+    if (cart.itens.length === 0) {
+      setErro('Inclua ao menos um item para gerar o orçamento.');
+      return;
+    }
+    setGerandoOrcamento(true);
+    setErro(null);
+    try {
+      const codcontato = principal ? null : (endereco?.codcontato ?? null);
+      const obs = observacao.trim();
+      const orcamento = await apiClient<OrcamentoDetalhe>('/orcamentos', {
+        method: 'POST',
+        body: {
+          codparc,
+          codemp: sessao.empresa.codemp,
+          codtipvenda: codtipvenda ?? undefined,
+          codparctransp: entrega?.codparc ?? undefined,
+          codcontato_entrega: codcontato ?? undefined,
+          ciffob: entrega?.cif_fob ?? undefined,
+          vlrfrete: entrega?.vlrfrete || undefined,
+          observacao: obs || undefined,
+          itens: cart.itens.map((i) => ({
+            codprod: i.codprod,
+            quantidade: i.quantidade,
+            codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+            valor_unitario: i.preco ?? undefined,
+            preco_ajustado:
+              vendedor && ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
+          })),
+        },
+      });
+      setOrcamentoSalvo(orcamento);
+      await compartilharOuBaixarOrcamento(orcamento.id, orcamento.cliente_nome);
+    } catch (err) {
+      setErro(mensagemDe(err));
+    } finally {
+      setGerandoOrcamento(false);
+    }
   }
 
   async function enviar() {
@@ -437,6 +485,32 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         </p>
       ) : null}
 
+      {orcamentoSalvo ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-control border border-line bg-accent-soft px-4 py-3 text-[13.5px] text-ink-2">
+          <span>
+            Orçamento <strong className="text-ink">#{orcamentoSalvo.id}</strong> salvo (
+            {formatBRL(orcamentoSalvo.valor_total)}).
+          </span>
+          <span className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                void compartilharOuBaixarOrcamento(
+                  orcamentoSalvo.id,
+                  orcamentoSalvo.cliente_nome,
+                )
+              }
+              className="font-bold text-accent underline"
+            >
+              Compartilhar / Baixar PDF
+            </button>
+            <Link href="/vendedor/orcamentos" className="font-bold text-ink underline">
+              Ver orçamentos
+            </Link>
+          </span>
+        </div>
+      ) : null}
+
       {avisos.length > 0 ? (
         <ul className="mb-4 space-y-1 rounded-control border border-warn-line bg-warn-bg px-4 py-3 text-[13.5px] text-ink-2">
           {/* Recados do ERP (crédito retido etc.) — não são erro de envio. */}
@@ -578,6 +652,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           loading={enviando}
           label={labelAvancar}
           onAvancar={avancar}
+          onOrcamento={vendedor ? () => void gerarOrcamento() : undefined}
+          orcamentoDisabled={!codparc || cart.itens.length === 0}
+          orcamentoLoading={gerandoOrcamento}
         />
       </div>
     </main>

@@ -216,6 +216,12 @@ export class ProductService {
     };
   }
 
+  /** Só os códigos dos similares (TGFPAL), para conferência de item duplicado/semelhante no carrinho. */
+  async findCodigosSimilares(codprod: number) {
+    const codigos = await this.repo.findCodigosSimilares(codprod);
+    return { codigos };
+  }
+
   /**
    * Só o preço, para quem já tem a lista de outro lugar: o app monta o pedido
    * com o catálogo baixado no aparelho, que não sabe de promoção. Devolve só

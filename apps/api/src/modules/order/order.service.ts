@@ -1244,6 +1244,7 @@ function formatarReais(valor: number) {
 
 /** Timeout do axios na chamada ao ERP (a API desistiu, o ERP talvez não). */
 function ehTimeout(erro: unknown): boolean {
+  if (erro instanceof GatewayTimeoutException) return true;
   const e = erro as { code?: string; message?: string } | null;
   return e?.code === 'ECONNABORTED' || e?.code === 'ETIMEDOUT' || /timeout/i.test(e?.message ?? '');
 }

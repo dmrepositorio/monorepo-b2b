@@ -18,7 +18,10 @@ export default async function VendedorLayout({ children }: { children: ReactNode
       ? [{ href: '/vendedor/clientes', label: 'Clientes' }]
       : []),
     ...(pode(sessao, 'pedidos.ver')
-      ? [{ href: '/vendedor/pedidos', label: 'Pedidos' }]
+      ? [
+          { href: '/vendedor/pedidos', label: 'Pedidos' },
+          { href: '/vendedor/orcamentos', label: 'Orçamentos' },
+        ]
       : []),
     { href: '/vendedor/perfil', label: 'Perfil' },
   ];

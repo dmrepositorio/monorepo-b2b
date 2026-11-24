@@ -415,6 +415,17 @@ function semAcento(valor: string): string {
 }
 
 /**
+ * Local de venda liberado (TGFLOC).
+ *
+ * Exclui locais de garantia (`AD_TIPOLOCAL = 'G'`), avaria (`'A'`), depósito
+ * fechado (`'D'`) e locais marcados como indisponíveis para vendedores
+ * (`AD_LOCAL_VENDAS = 'S'`, mesma lista sincronizada para a regra 10 do ERP:
+ * Sem Local `0`, Divergência Falta `970000000`, Almoxarifado `990000000`).
+ * Combina os critérios de `AD_PKG_CATALOGO_FILTROS` e `FC_GETEST_SOCIAL`.
+ */
+const LOCAL_VENDA_LIBERADO = `l.AD_TIPOLOCAL = 'V' and nvl(l.AD_LOCAL_VENDAS, 'N') <> 'S'`;
+
+/**
  * Pre\u00e7o da promo\u00e7\u00e3o vigente (TGFDES), pelas functions da pr\u00f3pria Social.
  *
  * `FC_GET_VLR_PROMO_SOCIAL` resolve a promo\u00e7\u00e3o do cliente (geral, do grupo de
@@ -1070,7 +1081,7 @@ export class SankhyaRepository {
     limit?: number;
   }): Promise<EstoqueCarga[]> {
     const limit = Math.min(params.limit ?? 5000, 5000);
-    const filtros = [`e.CODEMP = ${sqlInt(params.codemp)}`];
+    const filtros = [`e.CODEMP = ${sqlInt(params.codemp)}`, LOCAL_VENDA_LIBERADO];
 
     if (params.depoisDeProd) {
       filtros.push(
@@ -1080,11 +1091,19 @@ export class SankhyaRepository {
       );
     }
 
+    // Agrupa por (CODPROD, CODLOCAL) porque a PK da TGFEST inclui CONTROLE,
+    // CODPARC e TIPO: um mesmo local pode ter mais de uma linha (ex.: +197 e
+    // -1). Sem o GROUP BY, o SQLite do app (PK codprod+codlocal com REPLACE)
+    // sobrescrevia o saldo positivo pelo negativo e mostrava "Sem estoque",
+    // além de o cursor (depoisDeProd, depoisDeLocal) pular linhas na virada
+    // de página.
     return this.sankhya.query<EstoqueCarga>(
       `select e.CODPROD as codprod, e.CODLOCAL as codlocal,
-              e.ESTOQUE as estoque, nvl(e.RESERVADO, 0) as reservado
+              sum(e.ESTOQUE) as estoque, sum(nvl(e.RESERVADO, 0)) as reservado
          from TGFEST e
+         join TGFLOC l on l.CODLOCAL = e.CODLOCAL
         where ${filtros.join(' and ')}
+        group by e.CODPROD, e.CODLOCAL
         order by e.CODPROD, e.CODLOCAL
         fetch first ${sqlInt(limit)} rows only`,
     );
@@ -1527,6 +1546,35 @@ export class SankhyaRepository {
   }
 
   /**
+   * Só os códigos dos similares (TGFPAL, 1º e 2º nível nos dois sentidos).
+   *
+   * Consulta leve (sem preço, estoque ou imagem) usada para avisar o vendedor
+   * quando o carrinho já contém uma peça semelhante, como no ERP.
+   */
+  async findCodigosSimilares(codprod: number): Promise<number[]> {
+    const id = sqlInt(codprod);
+    const linhas = await this.sankhya.query<{ codprod: number }>(
+      `select distinct codprod
+         from (select a.CODPRODALT as codprod
+                 from TGFPAL a
+                where a.CODPROD = ${id}
+               union
+               select a.CODPROD as codprod
+                 from TGFPAL a
+                where a.CODPRODALT = ${id}
+               union
+               select a2.CODPRODALT as codprod
+                 from TGFPAL a1
+                 join TGFPAL a2 on a2.CODPROD = a1.CODPRODALT
+                where a1.CODPROD = ${id}
+                  and a2.CODPRODALT <> ${id})`,
+    );
+    return linhas
+      .map((l) => Number(l.codprod))
+      .filter((n) => Number.isFinite(n) && n !== codprod);
+  }
+
+  /**
    * Ordena e pagina por `CODPROD`, não por descrição: o cursor da rolagem
    * infinita precisa de uma chave única e estável. Com `DESCRPROD` (que repete)
    * a página seguinte pularia ou repetiria itens.
@@ -1610,7 +1658,9 @@ export class SankhyaRepository {
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
                       nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                              from TGFEST e
-                            where e.CODPROD = p.CODPROD), 0)
+                             join TGFLOC l on l.CODLOCAL = e.CODLOCAL
+                            where e.CODPROD = p.CODPROD
+                              and ${LOCAL_VENDA_LIBERADO}), 0)
                         as DISPONIVEL${nivelP ? `,
                       ${nivelP} as NIVEL` : ''}
                  from TGFPRO p
@@ -1740,8 +1790,10 @@ export class SankhyaRepository {
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
                       nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                              from TGFEST e
+                             join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                             where e.CODPROD = p.CODPROD
-                              and e.CODEMP = ${sqlInt(codemp)}), 0) as DISPONIVEL
+                              and e.CODEMP = ${sqlInt(codemp)}
+                              and ${LOCAL_VENDA_LIBERADO}), 0) as DISPONIVEL
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
                 where p.CODPROD = ${sqlInt(codprod)}) b`,
@@ -1922,15 +1974,17 @@ export class SankhyaRepository {
     return this.sankhya.query<EstoqueLocal>(
       `select e.CODEMP as codemp, emp.NOMEFANTASIA as nomeempresa,
               e.CODLOCAL as codlocal, l.DESCRLOCAL as descrlocal,
-              e.ESTOQUE as estoque, nvl(e.RESERVADO, 0) as reservado,
-              e.ESTOQUE - nvl(e.RESERVADO, 0) as disponivel,
-              to_char(e.AD_DHALTEST, 'DD/MM/YYYY HH24:MI:SS') as dh_alteracao
+              sum(e.ESTOQUE) as estoque, sum(nvl(e.RESERVADO, 0)) as reservado,
+              sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) as disponivel,
+              to_char(max(e.AD_DHALTEST), 'DD/MM/YYYY HH24:MI:SS') as dh_alteracao
          from TGFEST e
          left join TSIEMP emp on emp.CODEMP = e.CODEMP
-         left join TGFLOC l on l.CODLOCAL = e.CODLOCAL
+         join TGFLOC l on l.CODLOCAL = e.CODLOCAL
         where e.CODPROD = ${sqlInt(codprod)}
-          and e.ESTOQUE - nvl(e.RESERVADO, 0) <> 0
-        order by e.ESTOQUE - nvl(e.RESERVADO, 0) desc`,
+          and ${LOCAL_VENDA_LIBERADO}
+        group by e.CODEMP, emp.NOMEFANTASIA, e.CODLOCAL, l.DESCRLOCAL
+       having sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) <> 0
+        order by sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) desc`,
     );
   }
 
@@ -2105,8 +2159,10 @@ export class SankhyaRepository {
               p.REFERENCIA as referencia, p.CODVOL as codvol,
               nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                      from TGFEST e
+                     join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = p.CODPROD
-                      and e.CODEMP = ${sqlInt(codemp)}), 0) as disponivel
+                      and e.CODEMP = ${sqlInt(codemp)}
+                      and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel
          from TGFPRO p
         where p.ATIVO = 'S' and p.USOPROD = 'R' and (${condicoes})`,
     );
@@ -2164,8 +2220,10 @@ export class SankhyaRepository {
               (case ${chaves} end) as chave,
               nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                      from TGFEST e
+                     join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = p.CODPROD
-                      and e.CODEMP = ${sqlInt(codemp)}), 0) as disponivel
+                      and e.CODEMP = ${sqlInt(codemp)}
+                      and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel
          from TGFPRO p
         where p.ATIVO = 'S' and p.USOPROD = 'R' and (${qualquer})`,
     );
@@ -2453,7 +2511,7 @@ export class SankhyaRepository {
     codemp: number,
     quem: { nomeusu: string; codvend: number },
   ): Promise<{ codvol: string | null; codlocal: number | null; bloqueados: number } | null> {
-    const bloqueado = `exists (
+    const bloqueado = `(exists (
             select 1
               from TGFREG r
               join TGFITR i on i.CODREGRA = r.CODREGRA and i.ATIVO = 'S'
@@ -2464,7 +2522,12 @@ export class SankhyaRepository {
                                                   where upper(u.NOMEUSU) = upper(${sqlString(quem.nomeusu)})))
                  or (c.TIPO = 'V' and c.CHAVE = ${sqlInt(quem.codvend)})
                  or (c.TIPO = 'E' and c.CHAVE = e.CODEMP)
-                 or c.TIPO = 'G'))`;
+                 or c.TIPO = 'G'))
+            or not exists (
+            select 1
+              from TGFLOC l
+             where l.CODLOCAL = e.CODLOCAL
+               and ${LOCAL_VENDA_LIBERADO}))`;
     return this.sankhya.queryFirst(
       `select p.CODVOL as codvol,
               (select min(e.CODLOCAL) keep (dense_rank first
@@ -2636,6 +2699,162 @@ export class SankhyaRepository {
         order by max(c.DHCHK) nulls first
         fetch first ${sqlInt(limit)} rows only`,
     );
+  }
+
+  /** Dados completos do cliente para o cabeçalho do PDF de orçamento. */
+  async findClienteOrcamento(codparc: number): Promise<{
+    codparc: number;
+    razaosocial: string | null;
+    nomeparc: string | null;
+    cgc_cpf: string | null;
+    identinscestad: string | null;
+    email: string | null;
+    tipo_logradouro: string | null;
+    logradouro: string | null;
+    numend: string | null;
+    complemento: string | null;
+    bairro: string | null;
+    cidade: string | null;
+    uf: string | null;
+    cep: string | null;
+    codparctransp: number | null;
+    nometransp: string | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select p.CODPARC as codparc,
+              p.RAZAOSOCIAL as razaosocial,
+              p.NOMEPARC as nomeparc,
+              p.CGC_CPF as cgc_cpf,
+              p.IDENTINSCESTAD as identinscestad,
+              p.EMAIL as email,
+              e.TIPO as tipo_logradouro,
+              e.NOMEEND as logradouro,
+              p.NUMEND as numend,
+              p.COMPLEMENTO as complemento,
+              b.NOMEBAI as bairro,
+              c.NOMECID as cidade,
+              u.UF as uf,
+              p.CEP as cep,
+              p.CODPARCTRANSP as codparctransp,
+              t.NOMEPARC as nometransp
+         from TGFPAR p
+         left join TSIEND e on e.CODEND = p.CODEND
+         left join TSIBAI b on b.CODBAI = p.CODBAI
+         left join TSICID c on c.CODCID = p.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+         left join TGFPAR t on t.CODPARC = p.CODPARCTRANSP
+        where p.CODPARC = ${sqlInt(codparc)}`,
+    );
+  }
+
+  /** Perfil do parceiro (TGFTPP.DESCRTIPPARC). Opcional: retorna null se não houver. */
+  async findPerfilParceiro(codparc: number): Promise<string | null> {
+    const r = await this.sankhya
+      .queryFirst<{ perfil: string | null }>(
+        `select tp.DESCRTIPPARC as perfil
+           from TGFPAR p
+           join TGFTPP tp on tp.CODTIPPARC = p.CODTIPPARC
+          where p.CODPARC = ${sqlInt(codparc)}`,
+      )
+      .catch(() => null);
+    return r?.perfil?.trim() || null;
+  }
+
+  /** Nome e e-mail do vendedor para o cabeçalho do orçamento. */
+  async findVendedorOrcamento(codvend: number): Promise<{
+    apelido: string | null;
+    nome: string | null;
+    email: string | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select v.APELIDO as apelido,
+              coalesce(v.APELIDO, u.NOMEUSUCPLT, u.NOMEUSU) as nome,
+              coalesce(v.EMAIL, u.EMAIL) as email
+         from TGFVEN v
+         left join TSIUSU u on u.CODUSU = v.CODUSU
+        where v.CODVEND = ${sqlInt(codvend)}`,
+    );
+  }
+
+  /** Nome de uma transportadora pelo CODPARC. */
+  async findTransportadoraNome(codparctransp: number): Promise<string | null> {
+    const r = await this.sankhya.queryFirst<{ nomeparc: string | null }>(
+      `select NOMEPARC as nomeparc from TGFPAR where CODPARC = ${sqlInt(codparctransp)}`,
+    );
+    return r?.nomeparc?.trim() || null;
+  }
+
+  /**
+   * Lote de produtos com descrição, complemento (aplicação), marca, catálogo,
+   * unidade padrão e preços (tabela + promoção) para montar o orçamento.
+   */
+  async findProdutosOrcamento(params: {
+    codprods: number[];
+    codemp: number;
+    codtab: number | null;
+    codparc?: number;
+  }): Promise<
+    {
+      codprod: number;
+      descrprod: string | null;
+      compldesc: string | null;
+      referencia: string | null;
+      marca: string | null;
+      codvol: string | null;
+      preco: number | null;
+      preco_promo: number | null;
+    }[]
+  > {
+    const ids = [...new Set(params.codprods)].filter((n) => n > 0);
+    if (!ids.length) return [];
+
+    const preco =
+      params.codtab === null
+        ? 'null'
+        : `SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD)`;
+
+    // Quebra em lotes de 500 para nunca estourar o limite de 1000 itens do IN no Oracle.
+    const resultado: {
+      codprod: number;
+      descrprod: string | null;
+      compldesc: string | null;
+      referencia: string | null;
+      marca: string | null;
+      codvol: string | null;
+      preco: number | null;
+      preco_promo: number | null;
+    }[] = [];
+
+    for (let i = 0; i < ids.length; i += 500) {
+      const lote = ids.slice(i, i + 500).map(sqlInt).join(',');
+      const linhas = await this.sankhya.query<{
+        codprod: number;
+        descrprod: string | null;
+        compldesc: string | null;
+        referencia: string | null;
+        marca: string | null;
+        codvol: string | null;
+        preco: number | null;
+        preco_promo: number | null;
+      }>(
+        `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+                b.COMPLDESC as compldesc, b.REFERENCIA as referencia,
+                b.MARCA as marca, b.CODVOL as codvol,
+                ${preco} as preco,
+                ${precoPromoSql({
+                  codemp: params.codemp,
+                  codtab: params.codtab,
+                  codparc: params.codparc,
+                })} as preco_promo
+           from (select p.CODPROD, p.DESCRPROD, p.COMPLDESC, p.REFERENCIA,
+                        p.MARCA, p.CODVOL, p.CODGRUPOPROD
+                   from TGFPRO p
+                  where p.CODPROD in (${lote})) b`,
+      );
+      resultado.push(...linhas);
+    }
+
+    return resultado;
   }
 }
 

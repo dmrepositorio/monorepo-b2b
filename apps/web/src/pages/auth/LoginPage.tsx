@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Zap } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { SocialLogo } from '@/components/brand/social-logo';
 import { ArcRevealHero } from '@/components/ui/arc-reveal-hero';
 import { AuthSlidePanel } from '@/components/auth/auth-slide-panel';
@@ -10,9 +10,6 @@ import { destinoAposLogin } from '../../components/layout/AuthGuard';
 import { cn } from '@/lib/utils';
 
 const INTRO_KEY = 'social-b2b-intro-v1';
-const ADMIN_TEST_EMAIL =
-  import.meta.env.VITE_ADMIN_TEST_EMAIL ?? 'admin@socialdistribuidora.com.br';
-const ADMIN_TEST_PASSWORD = import.meta.env.VITE_ADMIN_TEST_PASSWORD ?? 'social123';
 
 function formatCnpj(value: string) {
   const digits = value.replace(/\D/g, '').slice(0, 14);
@@ -75,31 +72,6 @@ export default function LoginPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const fillTestSeller = () => {
-    const form = document.getElementById('login-form') as HTMLFormElement | null;
-    if (!form) return;
-    const user = form.elements.namedItem('username') as HTMLInputElement | null;
-    const pass = form.elements.namedItem('password') as HTMLInputElement | null;
-    if (user) user.value = 'GILLIARD.DEV';
-    if (pass) pass.value = 'social123';
-    setIsSeller(true);
-    setAdminMode(false);
-    setError('');
-    setInfo('');
-  };
-
-  const fillTestAdmin = () => {
-    const form = document.getElementById('login-form') as HTMLFormElement | null;
-    if (!form) return;
-    const email = form.elements.namedItem('email') as HTMLInputElement | null;
-    const pass = form.elements.namedItem('password') as HTMLInputElement | null;
-    if (email) email.value = ADMIN_TEST_EMAIL;
-    if (pass) pass.value = ADMIN_TEST_PASSWORD;
-    setAdminMode(true);
-    setError('');
-    setInfo('');
   };
 
   return (
@@ -203,28 +175,6 @@ export default function LoginPage() {
                   </button>
                 </div>
               </label>
-
-              {adminMode ? (
-                <button
-                  type="button"
-                  onClick={fillTestAdmin}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-social-orange/50 bg-social-orange-tint px-4 py-2.5 text-sm font-medium text-social-orange hover:border-social-orange"
-                >
-                  <Zap className="h-4 w-4" />
-                  Preencher admin (teste)
-                </button>
-              ) : null}
-
-              {!adminMode && isSeller ? (
-                <button
-                  type="button"
-                  onClick={fillTestSeller}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-social-orange/50 bg-social-orange-tint px-4 py-2.5 text-sm font-medium text-social-orange hover:border-social-orange"
-                >
-                  <Zap className="h-4 w-4" />
-                  Preencher vendedor (teste)
-                </button>
-              ) : null}
 
               {error ? <p className="text-sm text-red-600">{error}</p> : null}
               {info ? <p className="text-sm text-emerald-700">{info}</p> : null}

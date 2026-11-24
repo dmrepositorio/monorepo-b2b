@@ -441,6 +441,51 @@ model orcamentos_agente {
   @@index([user_id, created_at(sort: Desc)], map: "orcamentos_agente_user_id_created_at_index")
 }
 
+/// Orçamentos de vendas gerados pelo vendedor (app e web).
+///
+/// Fica no Postgres local porque o ERP não tem campo para orçamento fora do
+/// fluxo de pedido. Guarda o snapshot completo (cliente, vendedor, entrega,
+/// pagamento, totais e itens) para que o vendedor consulte e baixe o PDF
+/// novamente quando quiser, com os mesmos preços da emissão.
+model orcamentos {
+  id                   BigInt   @id @default(autoincrement())
+  user_id              BigInt
+  codvend              Int
+  vendedor_nome        String?  @db.VarChar(160)
+  vendedor_email       String?  @db.VarChar(180)
+  codemp               Int
+  codparc              Int
+  cliente_razao_social String?  @db.VarChar(200)
+  cliente_nome         String?  @db.VarChar(200)
+  cliente_cnpj         String?  @db.VarChar(30)
+  cliente_ie           String?  @db.VarChar(40)
+  cliente_email        String?  @db.VarChar(180)
+  cliente_perfil       String?  @db.VarChar(120)
+  cliente_endereco     String?  @db.VarChar(350)
+  codtipvenda          Int?
+  prazo_venda          String?  @db.VarChar(160)
+  codcontato_entrega   Int?
+  cidade_entrega       String?  @db.VarChar(160)
+  codparctransp        Int?
+  transportadora       String?  @db.VarChar(160)
+  tipo_frete           String?  @db.VarChar(80)
+  observacao           String?  @db.Text
+  total_itens          Int      @default(0)
+  total_pecas          Decimal  @default(0) @db.Decimal(14, 4)
+  valor_produtos       Decimal  @default(0) @db.Decimal(14, 2)
+  valor_desconto       Decimal  @default(0) @db.Decimal(14, 2)
+  valor_com_desconto   Decimal  @default(0) @db.Decimal(14, 2)
+  valor_frete          Decimal  @default(0) @db.Decimal(14, 2)
+  despesas_acessorias  Decimal  @default(0) @db.Decimal(14, 2)
+  valor_icms_st        Decimal  @default(0) @db.Decimal(14, 2)
+  valor_total          Decimal  @default(0) @db.Decimal(14, 2)
+  itens                Json     @default("[]")
+  created_at           DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([codvend, created_at(sort: Desc)], map: "orcamentos_codvend_created_at_index")
+  @@index([codparc, created_at(sort: Desc)], map: "orcamentos_codparc_created_at_index")
+}
+
 /// Operação feita no portal, com o usuário real.
 ///
 /// No ERP tudo entra pelo usuário técnico; é aqui que fica quem fez. Só

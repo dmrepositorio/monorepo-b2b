@@ -6,13 +6,18 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { Warning } from '@phosphor-icons/react';
 import { v4 as uuidv4 } from 'uuid';
+import { apiClient } from '@/lib/api/client';
 import { minimo, normalizar } from '@/lib/api/qty';
 import type { Produto, UnidadeVenda } from '@/lib/api/types';
 import { unidadeDe } from '@/lib/api/unidades';
+import { useSession } from '@/features/auth/session-provider';
+import { ehVendedor } from '@/features/auth/vendedor';
 
 const LS_CARRINHO = 'b2b-carrinho';
 
@@ -47,6 +52,13 @@ export type CartSnapshot = {
 export type CartContextValue = CartSnapshot & {
   hydrated: boolean;
   add: (produto: Produto, quantidade?: number) => void;
+  /**
+   * Adiciona ao carrinho conferindo se já existe item igual ou semelhante
+   * (TGFPAL) para sessões de vendedor — pede confirmação antes de somar.
+   */
+  adicionarComAviso: (produto: Produto, quantidade?: number) => Promise<boolean>;
+  /** Inclusão em lote com uma única confirmação se houver item já no carrinho. */
+  adicionarLoteComAviso: (itens: { produto: Produto; quantidade: number }[]) => Promise<boolean>;
   remove: (codprod: number) => void;
   setQty: (codprod: number, quantidade: number) => void;
   /** Quantidade absoluta. 0 tira o item. Cria linha se ainda não existe. */
@@ -97,14 +109,40 @@ function gravar(snapshot: CartSnapshot) {
   }
 }
 
+type AvisoDuplicado = {
+  tipo: 'igual' | 'semelhante';
+  produto: Produto;
+  conflitos: CartItem[];
+  resolver: (confirmado: boolean) => void;
+};
+
 export function CartProvider({ children }: { children: ReactNode }) {
+  const { sessao } = useSession();
+  const vendedor = ehVendedor(sessao);
   const [state, setState] = useState<CartSnapshot>(vazio);
   const [hydrated, setHydrated] = useState(false);
+  const [aviso, setAviso] = useState<AvisoDuplicado | null>(null);
+  const itensRef = useRef<CartItem[]>(state.itens);
+  itensRef.current = state.itens;
+  const similaresCacheRef = useRef<Map<number, Set<number>>>(new Map());
 
   useEffect(() => {
     setState(lerStorage());
     setHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!aviso) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        aviso?.resolver(false);
+        setAviso(null);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [aviso]);
 
   const commit = useCallback((updater: (prev: CartSnapshot) => CartSnapshot) => {
     setState((prev) => {
@@ -321,11 +359,94 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [state.itens],
   );
 
+  const buscarSimilares = useCallback(async (codprod: number): Promise<Set<number>> => {
+    const cache = similaresCacheRef.current;
+    const salvo = cache.get(codprod);
+    if (salvo) return salvo;
+    try {
+      const r = await apiClient<{ codigos: number[] }>(
+        `/products/${codprod}/similares/codigos`,
+      );
+      const set = new Set((r.codigos ?? []).map(Number).filter(Number.isFinite));
+      cache.set(codprod, set);
+      return set;
+    } catch {
+      return new Set();
+    }
+  }, []);
+
+  const pedirConfirmacao = useCallback(
+    (tipo: 'igual' | 'semelhante', produto: Produto, conflitos: CartItem[]) =>
+      new Promise<boolean>((resolver) => {
+        setAviso({ tipo, produto, conflitos, resolver });
+      }),
+    [],
+  );
+
+  const adicionarComAviso = useCallback(
+    async (produto: Produto, quantidade?: number): Promise<boolean> => {
+      const atuais = itensRef.current;
+      if (!vendedor || atuais.length === 0) {
+        add(produto, quantidade);
+        return true;
+      }
+
+      const igual = atuais.find((it) => it.codprod === produto.codprod);
+      if (igual) {
+        const ok = await pedirConfirmacao('igual', produto, [igual]);
+        if (!ok) return false;
+        add(produto, quantidade);
+        return true;
+      }
+
+      const cache = similaresCacheRef.current;
+      let semelhantes = atuais.filter(
+        (it) => it.codprod !== produto.codprod && cache.get(it.codprod)?.has(produto.codprod),
+      );
+      if (semelhantes.length === 0) {
+        const codigos = await buscarSimilares(produto.codprod);
+        const maisRecentes = itensRef.current;
+        semelhantes = maisRecentes.filter(
+          (it) => it.codprod !== produto.codprod && codigos.has(it.codprod),
+        );
+      }
+
+      if (semelhantes.length > 0) {
+        const ok = await pedirConfirmacao('semelhante', produto, semelhantes);
+        if (!ok) return false;
+      }
+
+      add(produto, quantidade);
+      return true;
+    },
+    [vendedor, add, buscarSimilares, pedirConfirmacao],
+  );
+
+  const adicionarLoteComAviso = useCallback(
+    async (novos: { produto: Produto; quantidade: number }[]): Promise<boolean> => {
+      if (novos.length === 0) return true;
+      const atuais = itensRef.current;
+      if (vendedor && atuais.length > 0) {
+        const codigos = new Set(novos.map((n) => n.produto.codprod));
+        const repetidos = atuais.filter((it) => codigos.has(it.codprod));
+        if (repetidos.length > 0) {
+          const ok = await pedirConfirmacao('igual', novos[0].produto, repetidos);
+          if (!ok) return false;
+        }
+      }
+      for (const n of novos) add(n.produto, n.quantidade);
+      return true;
+    },
+    [vendedor, add, pedirConfirmacao],
+  );
+
   const value = useMemo<CartContextValue>(
     () => ({
       ...state,
       hydrated,
       add,
+      adicionarComAviso,
+      adicionarLoteComAviso,
       remove,
       setQty,
       setItem,
@@ -341,6 +462,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       state,
       hydrated,
       add,
+      adicionarComAviso,
+      adicionarLoteComAviso,
       remove,
       setQty,
       setItem,
@@ -353,7 +476,89 @@ export function CartProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
+  function responderAviso(confirmado: boolean) {
+    if (!aviso) return;
+    const { resolver } = aviso;
+    setAviso(null);
+    resolver(confirmado);
+  }
+
+  return (
+    <CartContext.Provider value={value}>
+      {children}
+      {aviso ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="aviso-duplicado-titulo"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-ink/45 px-4"
+          onClick={() => responderAviso(false)}
+        >
+          <div
+            className="w-full max-w-[440px] rounded-card border border-line bg-card p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <Warning size={22} weight="fill" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="aviso-duplicado-titulo"
+                  className="text-[16px] font-extrabold text-ink"
+                >
+                  Confirmação
+                </h2>
+                <p className="mt-1 text-[13.5px] font-semibold text-ink-2">
+                  {aviso.tipo === 'igual'
+                    ? aviso.conflitos.length > 1
+                      ? `O carrinho já possui ${aviso.conflitos.length} itens desta lista.`
+                      : 'O carrinho já possui este item.'
+                    : 'O carrinho já possui um item semelhante.'}
+                </p>
+              </div>
+            </div>
+
+            <ul className="mt-3 max-h-[160px] space-y-1.5 overflow-y-auto rounded-control border border-line-soft bg-warm-4 p-2.5 text-[12px] text-ink-2">
+              {aviso.conflitos.map((it) => (
+                <li key={it.codprod} className="leading-snug">
+                  <span className="font-mono font-bold text-accent">#{it.codprod}</span>{' '}
+                  <span className="font-semibold text-ink">{it.descrprod ?? `Produto ${it.codprod}`}</span>
+                  {it.marca ? <span className="text-muted"> · {it.marca}</span> : null}
+                  <span className="font-semibold text-success">
+                    {' '}
+                    ({it.quantidade} {it.unidade?.trim() || 'UN'})
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <p className="mt-3 text-[13px] text-muted">
+              Deseja continuar e adicionar o item?
+            </p>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => responderAviso(false)}
+                className="inline-flex h-control items-center rounded-control border border-line px-4 text-[13px] font-bold text-ink-2 transition hover:bg-warm-2"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => responderAviso(true)}
+                className="inline-flex h-control items-center rounded-control bg-accent px-5 text-[13px] font-extrabold text-white shadow-accent-sm transition hover:brightness-95"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </CartContext.Provider>
+  );
 }
 
 export function useCart(): CartContextValue {
