@@ -1539,6 +1539,35 @@ export class SankhyaRepository {
   }
 
   /**
+   * Só os códigos dos similares (TGFPAL, 1º e 2º nível nos dois sentidos).
+   *
+   * Consulta leve (sem preço, estoque ou imagem) usada para avisar o vendedor
+   * quando o carrinho já contém uma peça semelhante, como no ERP.
+   */
+  async findCodigosSimilares(codprod: number): Promise<number[]> {
+    const id = sqlInt(codprod);
+    const linhas = await this.sankhya.query<{ codprod: number }>(
+      `select distinct codprod
+         from (select a.CODPRODALT as codprod
+                 from TGFPAL a
+                where a.CODPROD = ${id}
+               union
+               select a.CODPROD as codprod
+                 from TGFPAL a
+                where a.CODPRODALT = ${id}
+               union
+               select a2.CODPRODALT as codprod
+                 from TGFPAL a1
+                 join TGFPAL a2 on a2.CODPROD = a1.CODPRODALT
+                where a1.CODPROD = ${id}
+                  and a2.CODPRODALT <> ${id})`,
+    );
+    return linhas
+      .map((l) => Number(l.codprod))
+      .filter((n) => Number.isFinite(n) && n !== codprod);
+  }
+
+  /**
    * Ordena e pagina por `CODPROD`, não por descrição: o cursor da rolagem
    * infinita precisa de uma chave única e estável. Com `DESCRPROD` (que repete)
    * a página seguinte pularia ou repetiria itens.
@@ -2662,6 +2691,162 @@ export class SankhyaRepository {
         order by max(c.DHCHK) nulls first
         fetch first ${sqlInt(limit)} rows only`,
     );
+  }
+
+  /** Dados completos do cliente para o cabeçalho do PDF de orçamento. */
+  async findClienteOrcamento(codparc: number): Promise<{
+    codparc: number;
+    razaosocial: string | null;
+    nomeparc: string | null;
+    cgc_cpf: string | null;
+    identinscestad: string | null;
+    email: string | null;
+    tipo_logradouro: string | null;
+    logradouro: string | null;
+    numend: string | null;
+    complemento: string | null;
+    bairro: string | null;
+    cidade: string | null;
+    uf: string | null;
+    cep: string | null;
+    codparctransp: number | null;
+    nometransp: string | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select p.CODPARC as codparc,
+              p.RAZAOSOCIAL as razaosocial,
+              p.NOMEPARC as nomeparc,
+              p.CGC_CPF as cgc_cpf,
+              p.IDENTINSCESTAD as identinscestad,
+              p.EMAIL as email,
+              e.TIPO as tipo_logradouro,
+              e.NOMEEND as logradouro,
+              p.NUMEND as numend,
+              p.COMPLEMENTO as complemento,
+              b.NOMEBAI as bairro,
+              c.NOMECID as cidade,
+              u.UF as uf,
+              p.CEP as cep,
+              p.CODPARCTRANSP as codparctransp,
+              t.NOMEPARC as nometransp
+         from TGFPAR p
+         left join TSIEND e on e.CODEND = p.CODEND
+         left join TSIBAI b on b.CODBAI = p.CODBAI
+         left join TSICID c on c.CODCID = p.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+         left join TGFPAR t on t.CODPARC = p.CODPARCTRANSP
+        where p.CODPARC = ${sqlInt(codparc)}`,
+    );
+  }
+
+  /** Perfil do parceiro (TGFTPP.DESCRTIPPARC). Opcional: retorna null se não houver. */
+  async findPerfilParceiro(codparc: number): Promise<string | null> {
+    const r = await this.sankhya
+      .queryFirst<{ perfil: string | null }>(
+        `select tp.DESCRTIPPARC as perfil
+           from TGFPAR p
+           join TGFTPP tp on tp.CODTIPPARC = p.CODTIPPARC
+          where p.CODPARC = ${sqlInt(codparc)}`,
+      )
+      .catch(() => null);
+    return r?.perfil?.trim() || null;
+  }
+
+  /** Nome e e-mail do vendedor para o cabeçalho do orçamento. */
+  async findVendedorOrcamento(codvend: number): Promise<{
+    apelido: string | null;
+    nome: string | null;
+    email: string | null;
+  } | null> {
+    return this.sankhya.queryFirst(
+      `select v.APELIDO as apelido,
+              coalesce(v.APELIDO, u.NOMEUSUCPLT, u.NOMEUSU) as nome,
+              coalesce(v.EMAIL, u.EMAIL) as email
+         from TGFVEN v
+         left join TSIUSU u on u.CODUSU = v.CODUSU
+        where v.CODVEND = ${sqlInt(codvend)}`,
+    );
+  }
+
+  /** Nome de uma transportadora pelo CODPARC. */
+  async findTransportadoraNome(codparctransp: number): Promise<string | null> {
+    const r = await this.sankhya.queryFirst<{ nomeparc: string | null }>(
+      `select NOMEPARC as nomeparc from TGFPAR where CODPARC = ${sqlInt(codparctransp)}`,
+    );
+    return r?.nomeparc?.trim() || null;
+  }
+
+  /**
+   * Lote de produtos com descrição, complemento (aplicação), marca, catálogo,
+   * unidade padrão e preços (tabela + promoção) para montar o orçamento.
+   */
+  async findProdutosOrcamento(params: {
+    codprods: number[];
+    codemp: number;
+    codtab: number | null;
+    codparc?: number;
+  }): Promise<
+    {
+      codprod: number;
+      descrprod: string | null;
+      compldesc: string | null;
+      referencia: string | null;
+      marca: string | null;
+      codvol: string | null;
+      preco: number | null;
+      preco_promo: number | null;
+    }[]
+  > {
+    const ids = [...new Set(params.codprods)].filter((n) => n > 0);
+    if (!ids.length) return [];
+
+    const preco =
+      params.codtab === null
+        ? 'null'
+        : `SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD)`;
+
+    // Quebra em lotes de 500 para nunca estourar o limite de 1000 itens do IN no Oracle.
+    const resultado: {
+      codprod: number;
+      descrprod: string | null;
+      compldesc: string | null;
+      referencia: string | null;
+      marca: string | null;
+      codvol: string | null;
+      preco: number | null;
+      preco_promo: number | null;
+    }[] = [];
+
+    for (let i = 0; i < ids.length; i += 500) {
+      const lote = ids.slice(i, i + 500).map(sqlInt).join(',');
+      const linhas = await this.sankhya.query<{
+        codprod: number;
+        descrprod: string | null;
+        compldesc: string | null;
+        referencia: string | null;
+        marca: string | null;
+        codvol: string | null;
+        preco: number | null;
+        preco_promo: number | null;
+      }>(
+        `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+                b.COMPLDESC as compldesc, b.REFERENCIA as referencia,
+                b.MARCA as marca, b.CODVOL as codvol,
+                ${preco} as preco,
+                ${precoPromoSql({
+                  codemp: params.codemp,
+                  codtab: params.codtab,
+                  codparc: params.codparc,
+                })} as preco_promo
+           from (select p.CODPROD, p.DESCRPROD, p.COMPLDESC, p.REFERENCIA,
+                        p.MARCA, p.CODVOL, p.CODGRUPOPROD
+                   from TGFPRO p
+                  where p.CODPROD in (${lote})) b`,
+      );
+      resultado.push(...linhas);
+    }
+
+    return resultado;
   }
 }
 

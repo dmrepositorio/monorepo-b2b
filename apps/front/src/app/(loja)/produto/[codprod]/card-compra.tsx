@@ -56,13 +56,13 @@ export function CardCompra({
   const marca = produto.marca?.trim();
   const texto = complemento?.trim();
 
-  function comprar() {
+  async function comprar() {
     if (!logado) {
-      adicionar(produto, qty);
+      await adicionar(produto, qty);
       return;
     }
-    adicionar(produto, qty);
-    router.push('/carrinho');
+    const ok = await adicionar(produto, qty);
+    if (ok) router.push('/carrinho');
   }
 
   return (

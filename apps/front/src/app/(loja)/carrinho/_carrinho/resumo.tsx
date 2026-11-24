@@ -1,3 +1,4 @@
+import { FilePdf } from '@phosphor-icons/react';
 import { Price } from '@/components/ui/Price';
 import type { OpcaoEntrega } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
@@ -10,6 +11,9 @@ export function ResumoPedido({
   loading,
   label,
   onAvancar,
+  onOrcamento,
+  orcamentoDisabled,
+  orcamentoLoading,
 }: {
   subtotal: number;
   /** Nula = a do cadastro: o frete só sai no ERP. */
@@ -18,6 +22,9 @@ export function ResumoPedido({
   loading?: boolean;
   label: string;
   onAvancar: () => void;
+  onOrcamento?: () => void;
+  orcamentoDisabled?: boolean;
+  orcamentoLoading?: boolean;
 }) {
   // Frete do cliente (FOB) soma no total; o CIF a Social paga e a retirada
   // não tem frete.
@@ -66,7 +73,7 @@ export function ResumoPedido({
 
       <button
         type="button"
-        disabled={disabled || loading}
+        disabled={disabled || loading || orcamentoLoading}
         onClick={onAvancar}
         className={cn(
           'mt-5 flex h-control-lg w-full items-center justify-center rounded-control-lg bg-accent text-[14px] font-extrabold text-white shadow-accent transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60',
@@ -74,6 +81,18 @@ export function ResumoPedido({
       >
         {loading ? 'Enviando…' : label}
       </button>
+
+      {onOrcamento ? (
+        <button
+          type="button"
+          disabled={orcamentoDisabled || loading || orcamentoLoading}
+          onClick={onOrcamento}
+          className="mt-2.5 flex h-control w-full items-center justify-center gap-2 rounded-control-lg border border-accent bg-card text-[14px] font-extrabold text-accent transition hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <FilePdf size={18} weight="bold" />
+          {orcamentoLoading ? 'Gerando orçamento…' : 'Orçamento'}
+        </button>
+      ) : null}
     </aside>
   );
 }

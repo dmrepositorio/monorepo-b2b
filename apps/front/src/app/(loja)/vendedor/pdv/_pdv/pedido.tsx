@@ -1,17 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Trash, X } from '@phosphor-icons/react';
+import { FilePdf, Trash, X } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import { formatBRL } from '@/lib/api/money';
 import { quantidadeValida } from '@/lib/api/qty';
+import { compartilharOuBaixarOrcamento } from '@/lib/orcamento-pdf';
 import type {
   ClienteSessao,
   CobrancaPix,
   EnderecoEntrega,
   Negociacao,
   OpcaoEntrega,
+  OrcamentoDetalhe,
   Pedido,
   PedidoPrincipal,
   UsuarioSessao,
@@ -40,10 +42,12 @@ export function PedidoPdv({
   sessao,
   cliente,
   onEnviado,
+  onOrcamento,
 }: {
   sessao: UsuarioSessao;
   cliente: ClienteSessao | null;
   onEnviado: (r: Enviado) => void;
+  onOrcamento: (o: OrcamentoDetalhe) => void;
 }) {
   const cart = useCart();
   const codparc = cliente?.codparc ?? null;
@@ -58,6 +62,7 @@ export function PedidoPdv({
   const [aguarda, setAguarda] = useState(false);
   const [observacao, setObservacao] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [gerandoOrcamento, setGerandoOrcamento] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [ultimo, setUltimo] = useState<{ revisao: number; cab: string } | null>(null);
 
@@ -240,17 +245,55 @@ export function PedidoPdv({
     onEnviado,
   ]);
 
+  const gerarOrcamento = useCallback(async () => {
+    setErro(null);
+    if (!codparc) return setErro('Escolha o cliente.');
+    if (cart.itens.length === 0) return setErro('Adicione ao menos um produto.');
+
+    setGerandoOrcamento(true);
+    try {
+      const codcontato = principal ? null : (endereco?.codcontato ?? null);
+      const obs = observacao.trim();
+      const orcamento = await apiClient<OrcamentoDetalhe>('/orcamentos', {
+        method: 'POST',
+        body: {
+          codparc,
+          codemp: sessao.empresa.codemp,
+          codtipvenda: codtipvenda ?? undefined,
+          codparctransp: entrega?.codparc ?? undefined,
+          codcontato_entrega: codcontato ?? undefined,
+          ciffob: entrega?.cif_fob ?? undefined,
+          vlrfrete: entrega?.vlrfrete || undefined,
+          observacao: obs || undefined,
+          itens: cart.itens.map((i) => ({
+            codprod: i.codprod,
+            quantidade: i.quantidade,
+            codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+            valor_unitario: i.preco ?? undefined,
+            preco_ajustado: ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
+          })),
+        },
+      });
+      await compartilharOuBaixarOrcamento(orcamento.id, orcamento.cliente_nome);
+      onOrcamento(orcamento);
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Não foi possível gerar o orçamento.');
+    } finally {
+      setGerandoOrcamento(false);
+    }
+  }, [codparc, cart.itens, principal, endereco, observacao, sessao.empresa.codemp, codtipvenda, entrega, onOrcamento]);
+
   // F2 finaliza de qualquer lugar da tela, como em PDV.
   useEffect(() => {
     function tecla(e: KeyboardEvent) {
       if (e.key === 'F2') {
         e.preventDefault();
-        if (!enviando) void finalizar();
+        if (!enviando && !gerandoOrcamento) void finalizar();
       }
     }
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [finalizar, enviando]);
+  }, [finalizar, enviando, gerandoOrcamento]);
 
   return (
     <section className="flex flex-col rounded-card border border-line bg-card loja:max-h-[calc(100vh-120px)]">
@@ -468,14 +511,25 @@ export function PedidoPdv({
         {erro ? (
           <p className="mt-2 rounded-control bg-danger-soft px-3 py-2 text-[12.5px] font-semibold text-danger">{erro}</p>
         ) : null}
-        <button
-          type="button"
-          onClick={() => void finalizar()}
-          disabled={enviando}
-          className="mt-3 flex h-control-lg w-full items-center justify-center rounded-control bg-accent text-[15px] font-extrabold text-white shadow-accent-sm transition hover:brightness-95 disabled:opacity-60"
-        >
-          {enviando ? 'Enviando…' : 'Finalizar pedido (F2)'}
-        </button>
+        <div className="mt-3 grid gap-2">
+          <button
+            type="button"
+            onClick={() => void finalizar()}
+            disabled={enviando || gerandoOrcamento}
+            className="flex h-control-lg w-full items-center justify-center rounded-control bg-accent text-[15px] font-extrabold text-white shadow-accent-sm transition hover:brightness-95 disabled:opacity-60"
+          >
+            {enviando ? 'Enviando…' : 'Finalizar pedido (F2)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void gerarOrcamento()}
+            disabled={enviando || gerandoOrcamento}
+            className="flex h-control w-full items-center justify-center gap-2 rounded-control border border-accent bg-card text-[14px] font-extrabold text-accent transition hover:bg-accent-soft disabled:opacity-60"
+          >
+            <FilePdf size={18} weight="bold" />
+            {gerandoOrcamento ? 'Gerando orçamento…' : 'Orçamento'}
+          </button>
+        </div>
       </footer>
     </section>
   );

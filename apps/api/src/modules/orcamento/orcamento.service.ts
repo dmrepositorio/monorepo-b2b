@@ -1,0 +1,484 @@
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ProductImageService } from '../product-image/product-image.service';
+import { unidadesPorProduto } from '../product/unidades';
+import { CreateOrcamentoDto, ListOrcamentosDto } from './dto/create-orcamento.dto';
+import { gerarPdfOrcamento } from './orcamento-pdf.builder';
+import type { OrcamentoDados, OrcamentoItemSnapshot } from './orcamento.types';
+import type { Sessao } from '../../common/auth/session.decorator';
+import { AcessoService } from '../../common/auth/acesso.service';
+
+const TIPO_FRETE_LABEL: Record<string, string> = {
+  C: 'CIF - Contratação',
+  F: 'FOB - Por conta do destinatário',
+  S: 'Sem frete',
+  R: 'Retira na Social',
+};
+
+@Injectable()
+export class OrcamentoService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly repo: SankhyaRepository,
+    private readonly images: ProductImageService,
+    private readonly acesso: AcessoService,
+  ) {}
+
+  /**
+   * Salva o orçamento inteiro no Postgres (snapshot completo de cliente,
+   * vendedor, entrega, pagamento, totais e itens) enriquecido com os dados do
+   * ERP e as miniaturas de produto.
+   */
+  async criar(dto: CreateOrcamentoDto, usuario: Sessao): Promise<OrcamentoDados> {
+    const codvend = usuario.codvendSessao ?? 0;
+    const codparc = await this.acesso.cliente(usuario, dto.codparc);
+    const codprods = [...new Set(dto.itens.map((i) => i.codprod))];
+
+    // Consulta em paralelo tudo que enriquece o cabeçalho e os itens.
+    const [
+      cliente,
+      perfil,
+      vendedor,
+      codtab,
+      negociacoes,
+      enderecosContato,
+      unidadesRows,
+      capas,
+    ] = await Promise.all([
+      this.repo.findClienteOrcamento(codparc).catch(() => null),
+      this.repo.findPerfilParceiro(codparc),
+      codvend ? this.repo.findVendedorOrcamento(codvend).catch(() => null) : null,
+      this.repo.findCodtabDoCliente(codparc).catch(() => null),
+      dto.codtipvenda
+        ? this.repo.findNegociacoesAtivas().catch(() => [])
+        : Promise.resolve([]),
+      dto.codcontato_entrega
+        ? this.repo
+            .findEnderecosEntrega(codparc, dto.codcontato_entrega)
+            .catch(() => [])
+        : Promise.resolve([]),
+      this.repo.findUnidadesVenda({ codprods }).catch(() => []),
+      this.images.capas(codprods).catch(() => new Map<number, string>()),
+    ]);
+
+    const produtos = await this.repo
+      .findProdutosOrcamento({
+        codprods,
+        codemp: dto.codemp,
+        codtab,
+        codparc,
+      })
+      .catch(() => []);
+
+    const prodPorCod = new Map(produtos.map((p) => [Number(p.codprod), p]));
+    const unidadesMap = unidadesPorProduto(unidadesRows, () => null);
+
+    // Negociação (prazo de venda + taxa de juro no preço)
+    const negociacao = dto.codtipvenda
+      ? negociacoes.find((n) => Number(n.codtipvenda) === dto.codtipvenda) ?? null
+      : null;
+    const juroNoPreco =
+      negociacao &&
+      negociacao.tiptaxa === 'I' &&
+      Number(negociacao.taxajuro ?? 0) > 0
+        ? Number(negociacao.taxajuro)
+        : 0;
+
+    // Endereço e cidade de entrega
+    const contatoEntrega = enderecosContato[0] ?? null;
+    const cidadeEntrega = contatoEntrega?.cidade
+      ? [contatoEntrega.cidade, contatoEntrega.uf].filter(Boolean).join(' - ')
+      : cliente?.cidade
+        ? [cliente.cidade, cliente.uf].filter(Boolean).join(' - ')
+        : null;
+
+    // Transportadora (escolhida ou padrão do cliente)
+    const codparctransp = dto.codparctransp ?? cliente?.codparctransp ?? null;
+    let transportadora: string | null = null;
+    if (dto.codparctransp) {
+      transportadora = await this.repo
+        .findTransportadoraNome(dto.codparctransp)
+        .catch(() => null);
+    } else if (cliente?.nometransp) {
+      transportadora = cliente.nometransp.trim();
+    }
+
+    // Monta cada item calculando preço original, desconto e preço líquido
+    const itens: OrcamentoItemSnapshot[] = [];
+    let totalPecas = 0;
+    let valorProdutos = 0;
+    let valorDesconto = 0;
+    let valorComDesconto = 0;
+
+    dto.itens.forEach((entrada, idx) => {
+      const p = prodPorCod.get(entrada.codprod);
+      const listaUn = unidadesMap.get(entrada.codprod) ?? [];
+      const padraoUn = listaUn.find((u) => u.padrao);
+      const pedida = entrada.codvol?.trim().toUpperCase();
+      const un = pedida ? listaUn.find((u) => u.codvol === pedida) : padraoUn;
+      const unidade = un?.codvol || pedida || p?.codvol?.trim() || 'PC';
+      const fator = un?.fator ?? 1;
+
+      // Preço de tabela na unidade escolhida (com juro da negociação, se houver)
+      const precoTabelaPadrao = p?.preco != null ? Number(p.preco) : null;
+      const precoPromoPadrao =
+        p?.preco_promo != null && Number(p.preco_promo) > 0
+          ? Number(p.preco_promo)
+          : null;
+
+      const precoTabelaUn =
+        precoTabelaPadrao != null
+          ? arred2(precoTabelaPadrao * fator * (1 + juroNoPreco / 100))
+          : null;
+      const precoPromoUn =
+        precoPromoPadrao != null
+          ? arred2(precoPromoPadrao * fator * (1 + juroNoPreco / 100))
+          : null;
+
+      // Valor de referência (antes do desconto) e valor líquido (com desconto)
+      let vlrOriginal =
+        precoTabelaUn ??
+        (entrada.valor_unitario != null ? arred2(entrada.valor_unitario) : 0);
+      let vlrLiquido =
+        precoPromoUn != null && precoPromoUn < vlrOriginal
+          ? precoPromoUn
+          : vlrOriginal;
+
+      if (entrada.preco_ajustado != null && entrada.preco_ajustado > 0) {
+        const ajustado = arred2(entrada.preco_ajustado);
+        if (ajustado >= vlrOriginal) {
+          vlrOriginal = ajustado;
+          vlrLiquido = ajustado;
+        } else {
+          vlrLiquido = ajustado;
+        }
+      }
+
+      const vlrDescUnit = arred2(Math.max(0, vlrOriginal - vlrLiquido));
+      const vlrTotalItem = arred2(vlrLiquido * entrada.quantidade);
+
+      totalPecas += entrada.quantidade;
+      valorProdutos += arred2(vlrOriginal * entrada.quantidade);
+      valorDesconto += arred2(vlrDescUnit * entrada.quantidade);
+      valorComDesconto += vlrTotalItem;
+
+      const descr = (p?.descrprod || `PRODUTO ${entrada.codprod}`).trim();
+      const compl = p?.compldesc?.trim() || null;
+      const complIgual =
+        compl && compl.toUpperCase() === descr.toUpperCase() ? null : compl;
+
+      itens.push({
+        seq: idx + 1,
+        codprod: entrada.codprod,
+        marca: p?.marca?.trim() || null,
+        codigo_catalogo: p?.referencia?.trim() || null,
+        descricao_resumida: descr,
+        descricao_complementar: complIgual,
+        unidade,
+        quantidade: entrada.quantidade,
+        valor_unitario: vlrOriginal,
+        valor_desconto: vlrDescUnit,
+        valor_com_desconto: vlrLiquido,
+        valor_total: vlrTotalItem,
+        imagem_url: capas.get(entrada.codprod) ?? null,
+      });
+    });
+
+    valorProdutos = arred2(valorProdutos);
+    valorDesconto = arred2(valorDesconto);
+    valorComDesconto = arred2(valorComDesconto);
+
+    // Frete só entra no total quando o cliente paga (FOB); CIF a Social paga.
+    const ciffob = dto.ciffob ?? null;
+    const valorFrete =
+      ciffob === 'F' ? arred2(Number(dto.vlrfrete ?? 0)) : 0;
+    const tipoFrete = ciffob ? (TIPO_FRETE_LABEL[ciffob] ?? ciffob) : null;
+    const despesasAcessorias = 0;
+    const valorIcmsSt = 0;
+    const valorTotal = arred2(
+      valorComDesconto + valorFrete + despesasAcessorias + valorIcmsSt,
+    );
+
+    const enderecoCliente = formatarEnderecoCliente(cliente);
+
+    const criado = await this.prisma.orcamentos.create({
+      data: {
+        user_id: usuario.id,
+        codvend,
+        vendedor_nome:
+          vendedor?.nome?.trim() || usuario.nome?.trim() || `Vendedor ${codvend}`,
+        vendedor_email: vendedor?.email?.trim() || usuario.email?.trim() || null,
+        codemp: dto.codemp,
+        codparc,
+        cliente_razao_social: cliente?.razaosocial?.trim() || cliente?.nomeparc?.trim() || null,
+        cliente_nome: cliente?.nomeparc?.trim() || cliente?.razaosocial?.trim() || null,
+        cliente_cnpj: cliente?.cgc_cpf?.trim() || null,
+        cliente_ie: cliente?.identinscestad?.trim() || null,
+        cliente_email: cliente?.email?.trim() || null,
+        cliente_perfil: perfil,
+        cliente_endereco: enderecoCliente,
+        codtipvenda: dto.codtipvenda ?? null,
+        prazo_venda: negociacao?.descricao?.trim() || null,
+        codcontato_entrega: dto.codcontato_entrega ?? null,
+        cidade_entrega: cidadeEntrega,
+        codparctransp,
+        transportadora,
+        tipo_frete: tipoFrete,
+        observacao: dto.observacao?.trim() || null,
+        total_itens: itens.length,
+        total_pecas: totalPecas,
+        valor_produtos: valorProdutos,
+        valor_desconto: valorDesconto,
+        valor_com_desconto: valorComDesconto,
+        valor_frete: valorFrete,
+        despesas_acessorias: despesasAcessorias,
+        valor_icms_st: valorIcmsSt,
+        valor_total: valorTotal,
+        itens: itens as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    return this.formatar(criado);
+  }
+
+  /** Lista os orçamentos salvos do vendedor (ou do cliente/backoffice). */
+  async listar(query: ListOrcamentosDto, usuario: Sessao) {
+    const limit = query.limit ?? 50;
+    const pagina = query.pagina ?? 1;
+    const skip = (pagina - 1) * limit;
+
+    const where: Prisma.orcamentosWhereInput = {};
+
+    if (!this.acesso.backOffice(usuario)) {
+      if (usuario.codparc) {
+        where.codparc = usuario.codparc;
+      } else {
+        where.codvend = this.acesso.vendedor(usuario);
+      }
+    }
+
+    if (query.customer_id) {
+      where.codparc = await this.acesso.cliente(usuario, query.customer_id);
+    }
+
+    const busca = query.busca?.trim();
+    if (busca) {
+      const numero = /^\d+$/.test(busca) ? BigInt(busca) : null;
+      const digits = busca.replace(/\D/g, '');
+      where.OR = [
+        ...(numero ? [{ id: numero }] : []),
+        ...(numero && Number(busca) <= 2147483647
+          ? [{ codparc: Number(busca) }]
+          : []),
+        { cliente_nome: { contains: busca, mode: 'insensitive' } },
+        { cliente_razao_social: { contains: busca, mode: 'insensitive' } },
+        ...(digits.length >= 4
+          ? [{ cliente_cnpj: { contains: digits } }]
+          : []),
+      ];
+    }
+
+    const linhas = await this.prisma.orcamentos.findMany({
+      where,
+      orderBy: { created_at: 'desc' },
+      take: limit,
+      skip,
+      select: {
+        id: true,
+        codvend: true,
+        vendedor_nome: true,
+        codemp: true,
+        codparc: true,
+        cliente_razao_social: true,
+        cliente_nome: true,
+        cliente_cnpj: true,
+        prazo_venda: true,
+        total_itens: true,
+        total_pecas: true,
+        valor_total: true,
+        created_at: true,
+      },
+    });
+
+    return linhas.map((r) => ({
+      id: Number(r.id),
+      codvend: r.codvend,
+      vendedor_nome: r.vendedor_nome,
+      codemp: r.codemp,
+      codparc: r.codparc,
+      cliente_razao_social: r.cliente_razao_social,
+      cliente_nome: r.cliente_nome,
+      cliente_cnpj: r.cliente_cnpj,
+      prazo_venda: r.prazo_venda,
+      total_itens: r.total_itens,
+      total_pecas: Number(r.total_pecas),
+      valor_total: Number(r.valor_total),
+      created_at: r.created_at.toISOString(),
+    }));
+  }
+
+  /** Detalhe completo de um orçamento salvo (com todos os itens). */
+  async consultar(id: number, usuario: Sessao): Promise<OrcamentoDados> {
+    const registro = await this.buscarComAcesso(id, usuario);
+    return this.formatar(registro);
+  }
+
+  /** Gera o PDF do orçamento salvo para download/compartilhamento. */
+  async pdf(id: number, usuario: Sessao): Promise<{ buffer: Buffer; nome: string }> {
+    const dados = await this.consultar(id, usuario);
+    const buffer = await gerarPdfOrcamento(dados);
+    return {
+      buffer,
+      nome: `orcamento-${dados.id}.pdf`,
+    };
+  }
+
+  /** Remove um orçamento salvo do vendedor. */
+  async excluir(id: number, usuario: Sessao) {
+    await this.buscarComAcesso(id, usuario);
+    await this.prisma.orcamentos.delete({ where: { id: BigInt(id) } });
+    return { excluido: true, id };
+  }
+
+  private async buscarComAcesso(id: number, usuario: Sessao) {
+    const registro = await this.prisma.orcamentos.findUnique({
+      where: { id: BigInt(id) },
+    });
+    if (!registro) {
+      throw new NotFoundException('Orçamento não encontrado.');
+    }
+
+    if (!this.acesso.backOffice(usuario)) {
+      const dono = usuario.codparc
+        ? registro.codparc === usuario.codparc
+        : usuario.codvendSessao != null &&
+          registro.codvend === usuario.codvendSessao;
+      if (!dono) {
+        throw new ForbiddenException('Este orçamento não é seu.');
+      }
+    }
+
+    return registro;
+  }
+
+  private formatar(r: {
+    id: bigint;
+    codvend: number;
+    vendedor_nome: string | null;
+    vendedor_email: string | null;
+    codemp: number;
+    codparc: number;
+    cliente_razao_social: string | null;
+    cliente_nome: string | null;
+    cliente_cnpj: string | null;
+    cliente_ie: string | null;
+    cliente_email: string | null;
+    cliente_perfil: string | null;
+    cliente_endereco: string | null;
+    codtipvenda: number | null;
+    prazo_venda: string | null;
+    codcontato_entrega: number | null;
+    cidade_entrega: string | null;
+    codparctransp: number | null;
+    transportadora: string | null;
+    tipo_frete: string | null;
+    observacao: string | null;
+    total_itens: number;
+    total_pecas: Prisma.Decimal | number;
+    valor_produtos: Prisma.Decimal | number;
+    valor_desconto: Prisma.Decimal | number;
+    valor_com_desconto: Prisma.Decimal | number;
+    valor_frete: Prisma.Decimal | number;
+    despesas_acessorias: Prisma.Decimal | number;
+    valor_icms_st: Prisma.Decimal | number;
+    valor_total: Prisma.Decimal | number;
+    itens: Prisma.JsonValue;
+    created_at: Date;
+  }): OrcamentoDados {
+    return {
+      id: Number(r.id),
+      codvend: r.codvend,
+      vendedor_nome: r.vendedor_nome,
+      vendedor_email: r.vendedor_email,
+      codemp: r.codemp,
+      codparc: r.codparc,
+      cliente_razao_social: r.cliente_razao_social,
+      cliente_nome: r.cliente_nome,
+      cliente_cnpj: r.cliente_cnpj,
+      cliente_ie: r.cliente_ie,
+      cliente_email: r.cliente_email,
+      cliente_perfil: r.cliente_perfil,
+      cliente_endereco: r.cliente_endereco,
+      codtipvenda: r.codtipvenda,
+      prazo_venda: r.prazo_venda,
+      codcontato_entrega: r.codcontato_entrega,
+      cidade_entrega: r.cidade_entrega,
+      codparctransp: r.codparctransp,
+      transportadora: r.transportadora,
+      tipo_frete: r.tipo_frete,
+      observacao: r.observacao,
+      total_itens: r.total_itens,
+      total_pecas: Number(r.total_pecas),
+      valor_produtos: Number(r.valor_produtos),
+      valor_desconto: Number(r.valor_desconto),
+      valor_com_desconto: Number(r.valor_com_desconto),
+      valor_frete: Number(r.valor_frete),
+      despesas_acessorias: Number(r.despesas_acessorias),
+      valor_icms_st: Number(r.valor_icms_st),
+      valor_total: Number(r.valor_total),
+      itens: Array.isArray(r.itens)
+        ? (r.itens as unknown as OrcamentoItemSnapshot[])
+        : [],
+      created_at: r.created_at.toISOString(),
+    };
+  }
+}
+
+function arred2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function formatarCep(cep?: string | null): string | null {
+  if (!cep) return null;
+  const d = cep.replace(/\D/g, '');
+  if (d.length === 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}-${d.slice(5)}`;
+  return cep.trim();
+}
+
+function formatarEnderecoCliente(
+  c: {
+    tipo_logradouro: string | null;
+    logradouro: string | null;
+    numend: string | null;
+    complemento: string | null;
+    bairro: string | null;
+    cidade: string | null;
+    uf: string | null;
+    cep: string | null;
+  } | null,
+): string | null {
+  if (!c) return null;
+  const rua = [c.tipo_logradouro?.trim(), c.logradouro?.trim()]
+    .filter(Boolean)
+    .join(' ');
+  const partes: string[] = [];
+  if (rua) {
+    partes.push(c.numend?.trim() ? `${rua}, Nº ${c.numend.trim()}` : rua);
+  }
+  if (c.complemento?.trim()) partes.push(c.complemento.trim());
+  if (c.bairro?.trim()) partes.push(`Bairro: ${c.bairro.trim()}`);
+  if (c.cidade?.trim()) {
+    partes.push(
+      `Cidade: ${c.cidade.trim()}${c.uf?.trim() ? ` - ${c.uf.trim()}` : ''}`,
+    );
+  }
+  const cepFmt = formatarCep(c.cep);
+  if (cepFmt) partes.push(`CEP: ${cepFmt}`);
+  return partes.length ? partes.join(', ') : null;
+}

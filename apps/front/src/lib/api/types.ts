@@ -417,3 +417,57 @@ export type ResumoVendedor = {
   checkups_pendentes: PendenciaVendedor[];
   followups_pendentes: PendenciaVendedor[];
 };
+
+export type OrcamentoItem = {
+  seq: number;
+  codprod: number;
+  marca: string | null;
+  codigo_catalogo: string | null;
+  descricao_resumida: string;
+  descricao_complementar: string | null;
+  unidade: string;
+  quantidade: number;
+  valor_unitario: number;
+  valor_desconto: number;
+  valor_com_desconto: number;
+  valor_total: number;
+  imagem_url: string | null;
+};
+
+export type OrcamentoResumo = {
+  id: number;
+  codvend: number;
+  vendedor_nome: string | null;
+  codemp: number;
+  codparc: number;
+  cliente_razao_social: string | null;
+  cliente_nome: string | null;
+  cliente_cnpj: string | null;
+  prazo_venda: string | null;
+  total_itens: number;
+  total_pecas: number;
+  valor_total: number;
+  created_at: string;
+};
+
+export type OrcamentoDetalhe = OrcamentoResumo & {
+  vendedor_email: string | null;
+  cliente_ie: string | null;
+  cliente_email: string | null;
+  cliente_perfil: string | null;
+  cliente_endereco: string | null;
+  codtipvenda: number | null;
+  codcontato_entrega: number | null;
+  cidade_entrega: string | null;
+  codparctransp: number | null;
+  transportadora: string | null;
+  tipo_frete: string | null;
+  observacao: string | null;
+  valor_produtos: number;
+  valor_desconto: number;
+  valor_com_desconto: number;
+  valor_frete: number;
+  despesas_acessorias: number;
+  valor_icms_st: number;
+  itens: OrcamentoItem[];
+};

@@ -144,6 +144,14 @@ export class ProductController {
     });
   }
 
+  @Get(':codprod/similares/codigos')
+  @ApiOperation({
+    summary: 'Só os códigos dos similares (TGFPAL), para avisar item semelhante no carrinho.',
+  })
+  async similaresCodigos(@Param('codprod', ParseIntPipe) codprod: number) {
+    return this.productService.findCodigosSimilares(codprod);
+  }
+
   @Get(':codprod/similares')
   @ApiOperation({
     summary: 'Similares do ERP (TGFPAL, painel "Produtos alternativos"), com preço do cliente.',

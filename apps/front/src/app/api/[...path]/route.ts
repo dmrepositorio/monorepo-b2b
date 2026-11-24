@@ -65,7 +65,7 @@ async function proxy(req: NextRequest, path: string[]) {
 
   const raw = await upstream.arrayBuffer();
   const outHeaders = new Headers();
-  const pass = ['content-type', 'cache-control'];
+  const pass = ['content-type', 'content-disposition', 'cache-control'];
   for (const name of pass) {
     const v = upstream.headers.get(name);
     if (v) outHeaders.set(name, v);

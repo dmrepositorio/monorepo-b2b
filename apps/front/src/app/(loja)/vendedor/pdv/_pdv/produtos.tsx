@@ -126,7 +126,7 @@ function LinhaProduto({
   produto: Produto;
   onAdicionado: () => void;
 }) {
-  const { add, qtyOf, itens } = useCart();
+  const { adicionarComAviso, qtyOf, itens } = useCart();
   // Unidade escolhida: preço, saldo e passo passam a ser os dela.
   const [codvol, setCodvol] = useState<string | null>(null);
   const produto = produtoNaUnidade(produtoBase, codvol);
@@ -135,6 +135,7 @@ function LinhaProduto({
   const [qtd, setQtd] = useState(String(min));
   const [similares, setSimilares] = useState(false);
   const [ok, setOk] = useState(false);
+  const [adicionando, setAdicionando] = useState(false);
   const noPedido = qtyOf(produto.codprod);
   const unidadeNoPedido = itens.find((it) => it.codprod === produto.codprod)?.unidade;
 
@@ -143,14 +144,20 @@ function LinhaProduto({
     setQtd(String(minimo(produtoNaUnidade(produtoBase, novo).agrupamento_minimo)));
   }
 
-  function adicionar() {
+  async function adicionar() {
     const n = Math.max(Number(qtd) || 0, 0);
-    if (!n) return;
-    add(produto, n);
-    setQtd(String(min));
-    setOk(true);
-    setTimeout(() => setOk(false), 1200);
-    onAdicionado();
+    if (!n || adicionando) return;
+    setAdicionando(true);
+    try {
+      const confirmado = await adicionarComAviso(produto, n);
+      if (!confirmado) return;
+      setQtd(String(min));
+      setOk(true);
+      setTimeout(() => setOk(false), 1200);
+      onAdicionado();
+    } finally {
+      setAdicionando(false);
+    }
   }
 
   return (

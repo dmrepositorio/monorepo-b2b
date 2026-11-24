@@ -208,8 +208,11 @@ export function AgenteOrcamento() {
   }
 
   /** Os marcados vão para o carrinho; o vendedor fecha o pedido de lá. */
-  function criarPedido() {
-    for (const i of escolhidos) cart.add(produtoDe(i)!, quantidadeDe(i));
+  async function criarPedido() {
+    const ok = await cart.adicionarLoteComAviso(
+      escolhidos.map((i) => ({ produto: produtoDe(i)!, quantidade: quantidadeDe(i) })),
+    );
+    if (!ok) return;
     setAberto(false);
     router.push(pode(sessao, 'pedidos.criar') ? '/vendedor/pdv' : '/carrinho');
   }

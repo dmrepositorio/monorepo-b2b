@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from './cart-provider';
@@ -26,23 +26,31 @@ export function useAdicionarAoCarrinho() {
   const pathname = usePathname();
   const params = useSearchParams();
   const { logado } = useSession();
-  const { add, setItem } = useCart();
+  const { adicionarComAviso, setItem } = useCart();
   const [adicionado, setAdicionado] = useState(false);
+  const emAndamento = useRef(false);
 
   const adicionar = useCallback(
-    (produto: Produto, quantidade: number) => {
+    async (produto: Produto, quantidade: number): Promise<boolean> => {
       if (!logado) {
         const query = params.toString();
         const volta = query ? `${pathname}?${query}` : pathname;
         router.push(`/entrar?next=${encodeURIComponent(volta)}`);
-        return;
+        return false;
       }
-
-      add(produto, quantidade);
-      setAdicionado(true);
-      setTimeout(() => setAdicionado(false), 1400);
+      if (emAndamento.current) return false;
+      emAndamento.current = true;
+      try {
+        const ok = await adicionarComAviso(produto, quantidade);
+        if (!ok) return false;
+        setAdicionado(true);
+        setTimeout(() => setAdicionado(false), 1400);
+        return true;
+      } finally {
+        emAndamento.current = false;
+      }
     },
-    [logado, add, router, pathname, params],
+    [logado, adicionarComAviso, router, pathname, params],
   );
 
   const definir = useCallback(

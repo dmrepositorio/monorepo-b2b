@@ -39,6 +39,7 @@ import { CarrierModule } from './modules/carrier/carrier.module';
 import { VisitRegistrationModule } from './modules/visit-registration/visit-registration.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { OrcamentoAgenteModule } from './modules/orcamento-agente/orcamento-agente.module';
+import { OrcamentoModule } from './modules/orcamento/orcamento.module';
 
 @Module({
   imports: [
@@ -80,6 +81,7 @@ import { OrcamentoAgenteModule } from './modules/orcamento-agente/orcamento-agen
     CarrierModule,
     AdminModule,
     OrcamentoAgenteModule,
+    OrcamentoModule,
   ],
   providers: [
     {
