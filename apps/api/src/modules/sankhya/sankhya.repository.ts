@@ -1091,12 +1091,19 @@ export class SankhyaRepository {
       );
     }
 
+    // Agrupa por (CODPROD, CODLOCAL) porque a PK da TGFEST inclui CONTROLE,
+    // CODPARC e TIPO: um mesmo local pode ter mais de uma linha (ex.: +197 e
+    // -1). Sem o GROUP BY, o SQLite do app (PK codprod+codlocal com REPLACE)
+    // sobrescrevia o saldo positivo pelo negativo e mostrava "Sem estoque",
+    // além de o cursor (depoisDeProd, depoisDeLocal) pular linhas na virada
+    // de página.
     return this.sankhya.query<EstoqueCarga>(
       `select e.CODPROD as codprod, e.CODLOCAL as codlocal,
-              e.ESTOQUE as estoque, nvl(e.RESERVADO, 0) as reservado
+              sum(e.ESTOQUE) as estoque, sum(nvl(e.RESERVADO, 0)) as reservado
          from TGFEST e
          join TGFLOC l on l.CODLOCAL = e.CODLOCAL
         where ${filtros.join(' and ')}
+        group by e.CODPROD, e.CODLOCAL
         order by e.CODPROD, e.CODLOCAL
         fetch first ${sqlInt(limit)} rows only`,
     );
@@ -1967,16 +1974,17 @@ export class SankhyaRepository {
     return this.sankhya.query<EstoqueLocal>(
       `select e.CODEMP as codemp, emp.NOMEFANTASIA as nomeempresa,
               e.CODLOCAL as codlocal, l.DESCRLOCAL as descrlocal,
-              e.ESTOQUE as estoque, nvl(e.RESERVADO, 0) as reservado,
-              e.ESTOQUE - nvl(e.RESERVADO, 0) as disponivel,
-              to_char(e.AD_DHALTEST, 'DD/MM/YYYY HH24:MI:SS') as dh_alteracao
+              sum(e.ESTOQUE) as estoque, sum(nvl(e.RESERVADO, 0)) as reservado,
+              sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) as disponivel,
+              to_char(max(e.AD_DHALTEST), 'DD/MM/YYYY HH24:MI:SS') as dh_alteracao
          from TGFEST e
          left join TSIEMP emp on emp.CODEMP = e.CODEMP
          join TGFLOC l on l.CODLOCAL = e.CODLOCAL
         where e.CODPROD = ${sqlInt(codprod)}
           and ${LOCAL_VENDA_LIBERADO}
-          and e.ESTOQUE - nvl(e.RESERVADO, 0) <> 0
-        order by e.ESTOQUE - nvl(e.RESERVADO, 0) desc`,
+        group by e.CODEMP, emp.NOMEFANTASIA, e.CODLOCAL, l.DESCRLOCAL
+       having sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) <> 0
+        order by sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) desc`,
     );
   }
 

@@ -1,10 +1,28 @@
 import {
   BadRequestException,
+  GatewayTimeoutException,
   Injectable,
   InternalServerErrorException,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
+
+/** Erros antes de o pedido chegar ao ERP (DNS/conexão recusada): seguro repetir. */
+const ERROS_PRE_CONEXAO = new Set([
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'ENOTFOUND',
+  'ECONNREFUSED',
+]);
+
+/** Quedas transitórias de rede: seguro repetir em consultas somente leitura. */
+const ERROS_REDE_LEITURA = new Set([
+  ...ERROS_PRE_CONEXAO,
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+]);
 
 type SankhyaEnvelope = {
   status?: string;
@@ -86,13 +104,16 @@ export class SankhyaService {
     };
 
     try {
-      const { data } = await this.http.request<SankhyaEnvelope>({
-        method: 'POST',
-        url: this.url,
-        params: { serviceName: 'MobileLoginSP.login', outputType: 'json' },
-        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-        data: payload,
-      });
+      const data = await this.enviarHttp<SankhyaEnvelope>(
+        {
+          method: 'POST',
+          url: this.url,
+          params: { serviceName: 'MobileLoginSP.login', outputType: 'json' },
+          headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+          data: payload,
+        },
+        { somenteLeitura: true, operacao: 'MobileLoginSP.login' },
+      );
 
       // status '0' = o Sankhya recusou o login. Nem sempre é senha: licença
       // esgotada, usuário bloqueado ou senha expirada também vêm como 0, e
@@ -380,20 +401,21 @@ export class SankhyaService {
     token: string,
     extra: Record<string, string> = {},
   ) {
-    const { data } = await this.http.request<SankhyaEnvelope>({
-      method: 'POST',
-      url: this.url,
-      params: { serviceName, outputType: 'json', sessionId: token, ...extra },
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        Cookie: `JSESSIONID=${token}`,
-        JSESSIONID: token,
+    return this.enviarHttp<SankhyaEnvelope>(
+      {
+        method: 'POST',
+        url: this.url,
+        params: { serviceName, outputType: 'json', sessionId: token, ...extra },
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          Cookie: `JSESSIONID=${token}`,
+          JSESSIONID: token,
+        },
+        data: { serviceName, requestBody },
+        validateStatus: () => true,
       },
-      data: { serviceName, requestBody },
-      validateStatus: () => true,
-    });
-
-    return data;
+      { somenteLeitura: false, operacao: serviceName },
+    );
   }
 
   private async postCom(
@@ -401,22 +423,23 @@ export class SankhyaService {
     requestBody: Record<string, any>,
     token: string,
   ) {
-    const { data } = await this.http.request<SankhyaEnvelope>({
-      method: 'POST',
-      url: this.url.replace('/mge/', '/mgecom/'),
-      // `mgeSession`, não `sessionId`: com o nome errado o mgecom responde
-      // uma página HTML de login com HTTP 200, e o erro fica mudo.
-      params: { serviceName, outputType: 'json', mgeSession: token },
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        Cookie: `JSESSIONID=${token}`,
-        JSESSIONID: token,
+    return this.enviarHttp<SankhyaEnvelope>(
+      {
+        method: 'POST',
+        url: this.url.replace('/mge/', '/mgecom/'),
+        // `mgeSession`, não `sessionId`: com o nome errado o mgecom responde
+        // uma página HTML de login com HTTP 200, e o erro fica mudo.
+        params: { serviceName, outputType: 'json', mgeSession: token },
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          Cookie: `JSESSIONID=${token}`,
+          JSESSIONID: token,
+        },
+        data: { serviceName, requestBody },
+        validateStatus: () => true,
       },
-      data: { serviceName, requestBody },
-      validateStatus: () => true,
-    });
-
-    return data;
+      { somenteLeitura: false, operacao: serviceName },
+    );
   }
 
   /**
@@ -474,27 +497,89 @@ export class SankhyaService {
     sql: string,
     token: string,
   ): Promise<SankhyaEnvelope> {
-    const { data } = await this.http.request<SankhyaEnvelope>({
-      method: 'POST',
-      url: this.url,
-      params: {
-        serviceName: 'DbExplorerSP.executeQuery',
-        outputType: 'json',
-        sessionId: token,
+    const data = await this.enviarHttp<SankhyaEnvelope>(
+      {
+        method: 'POST',
+        url: this.url,
+        params: {
+          serviceName: 'DbExplorerSP.executeQuery',
+          outputType: 'json',
+          sessionId: token,
+        },
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          Cookie: `JSESSIONID=${token}`,
+          JSESSIONID: token,
+        },
+        data: {
+          serviceName: 'DbExplorerSP.executeQuery',
+          requestBody: { sql },
+        },
+        validateStatus: () => true,
       },
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        Cookie: `JSESSIONID=${token}`,
-        JSESSIONID: token,
-      },
-      data: {
-        serviceName: 'DbExplorerSP.executeQuery',
-        requestBody: { sql },
-      },
-      validateStatus: () => true,
-    });
+      { somenteLeitura: true, operacao: 'DbExplorerSP.executeQuery' },
+    );
 
     return data ?? {};
+  }
+
+  /**
+   * Executa a chamada HTTP ao Sankhya com retry curto para falhas transitórias
+   * de DNS/conexão (EAI_AGAIN, ECONNREFUSED; e em leituras também ECONNRESET/
+   * ETIMEDOUT). Escritas NUNCA repetem em timeout para não duplicar registros.
+   */
+  private async enviarHttp<T>(
+    config: AxiosRequestConfig,
+    opcoes: { somenteLeitura: boolean; operacao: string },
+  ): Promise<T> {
+    const esperas = [300, 900];
+    const codigosRepetiveis = opcoes.somenteLeitura
+      ? ERROS_REDE_LEITURA
+      : ERROS_PRE_CONEXAO;
+
+    for (let tentativa = 0; ; tentativa++) {
+      try {
+        const { data } = await this.http.request<T>(config);
+        return data;
+      } catch (err: any) {
+        const code = String(err?.code ?? '');
+        const ehTimeout =
+          code === 'ECONNABORTED' ||
+          code === 'ETIMEDOUT' ||
+          /timeout/i.test(String(err?.message ?? ''));
+
+        if (
+          tentativa < esperas.length &&
+          codigosRepetiveis.has(code)
+        ) {
+          this.logger.warn(
+            `Sankhya ${opcoes.operacao} falhou (${code}); repetindo (${tentativa + 1}/${esperas.length})`,
+          );
+          await new Promise((r) => setTimeout(r, esperas[tentativa]));
+          continue;
+        }
+
+        if (ehTimeout) {
+          this.logger.error(
+            `Sankhya ${opcoes.operacao} estourou o tempo limite: ${err?.message ?? code}`,
+          );
+          throw new GatewayTimeoutException(
+            'O ERP demorou demais para responder. Tente novamente em instantes.',
+          );
+        }
+
+        if (ERROS_REDE_LEITURA.has(code)) {
+          this.logger.error(
+            `Sankhya ${opcoes.operacao} indisponível (${code}): ${err?.message ?? ''}`,
+          );
+          throw new ServiceUnavailableException(
+            'ERP temporariamente indisponível. Tente novamente em instantes.',
+          );
+        }
+
+        throw err;
+      }
+    }
   }
 
   private isSessionError(envelope: SankhyaEnvelope): boolean {
