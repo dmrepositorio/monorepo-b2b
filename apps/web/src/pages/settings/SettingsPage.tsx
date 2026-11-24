@@ -143,7 +143,7 @@ export default function SettingsPage() {
       <section className="card">
         <h2 style={{ marginTop: 0 }}>Imagens</h2>
         <p className="muted">
-          PNG, SVG, WebP ou JPEG, até 2 MB. Prefira fundo transparente. A
+          PNG, SVG, WebP, JPEG ou ICO, até 2 MB. Prefira fundo transparente. A
           imagem sobe assim que é escolhida.
         </p>
 
@@ -180,6 +180,17 @@ export default function SettingsPage() {
           onRemover={() => remover.mutate('cabecalho-orcamento')}
           vazio="Excel sem cabeçalho"
           larga
+        />
+        <LinhaImagem
+          titulo="Favicon"
+          ajuda="Ícone da aba do navegador. Quadrado, de preferência ICO, PNG ou SVG (ex.: 64 × 64)."
+          fundo="claro"
+          slug="favicon"
+          arquivo={settings.data?.favicon ?? null}
+          ocupado={enviar.isPending || remover.isPending}
+          onEnviar={(arquivo) => enviar.mutate({ slug: 'favicon', arquivo })}
+          onRemover={() => remover.mutate('favicon')}
+          vazio="ícone padrão"
         />
       </section>
 
@@ -1033,7 +1044,7 @@ function LinhaImagem({
             {arquivo ? 'Trocar' : 'Enviar'}
             <input
               type="file"
-              accept="image/png,image/svg+xml,image/webp,image/jpeg"
+              accept="image/png,image/svg+xml,image/webp,image/jpeg,.ico"
               disabled={ocupado}
               onChange={(e) => {
                 const escolhido = e.target.files?.[0];

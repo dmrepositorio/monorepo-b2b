@@ -15,12 +15,14 @@ import {
   textoExiste,
 } from './settings.catalog';
 
-/** Formatos aceitos. SVG entra porque logo é arte vetorial. */
+/** Formatos aceitos. SVG entra porque logo é arte vetorial; ICO, pelo favicon. */
 const MIMES = new Map([
   ['image/png', 'png'],
   ['image/svg+xml', 'svg'],
   ['image/webp', 'webp'],
   ['image/jpeg', 'jpg'],
+  ['image/x-icon', 'ico'],
+  ['image/vnd.microsoft.icon', 'ico'],
 ]);
 
 const TAMANHO_MAXIMO = 2 * 1024 * 1024;
@@ -159,6 +161,7 @@ export class SettingsService {
         por.get('cabecalho_orcamento'),
         'cabecalho-orcamento',
       ),
+      favicon: this.formatar(por.get('favicon'), 'favicon'),
 
       contato: Object.fromEntries(
         CONTATO.map((c) => [c.chave, texto(c.chave)]),
@@ -582,7 +585,7 @@ export class SettingsService {
 
     const ext = MIMES.get(arquivo.mimetype);
     if (!ext) {
-      throw new BadRequestException('Use PNG, SVG, WebP ou JPEG.');
+      throw new BadRequestException('Use PNG, SVG, WebP, JPEG ou ICO.');
     }
     if (arquivo.size > TAMANHO_MAXIMO) {
       throw new BadRequestException('O arquivo passa de 2 MB.');

@@ -373,10 +373,12 @@ export type Settings = {
   logo_rodape_efetivo: ArquivoConfig;
   /** Faixa no topo do Excel do agente de orçamento. */
   cabecalho_orcamento: ArquivoConfig;
+  /** Ícone da aba do navegador. */
+  favicon: ArquivoConfig;
 };
 
 /** Slug de cada arquivo configurável — bate com `settings.catalog.ts` na API. */
-export type SettingSlug = 'logo' | 'logo-rodape' | 'cabecalho-orcamento';
+export type SettingSlug = 'logo' | 'logo-rodape' | 'cabecalho-orcamento' | 'favicon';
 
 export async function getSettings() {
   const res = await http.get<ApiSuccess<Settings>>('/settings');
