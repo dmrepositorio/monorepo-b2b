@@ -2709,6 +2709,7 @@ export class SankhyaRepository {
     cgc_cpf: string | null;
     identinscestad: string | null;
     email: string | null;
+    emailnfe: string | null;
     tipo_logradouro: string | null;
     logradouro: string | null;
     numend: string | null;
@@ -2720,6 +2721,10 @@ export class SankhyaRepository {
     codparctransp: number | null;
     nometransp: string | null;
   } | null> {
+    // TGFPAR não tem CODPARCTRANSP (ORA-00904); a transportadora padrão fica em
+    // AD_CODPARCTRANSPSOCIAL (ou AD_CODTRANSPCIF).
+    const transpCol =
+      'coalesce(nullif(p.AD_CODPARCTRANSPSOCIAL, 0), nullif(p.AD_CODTRANSPCIF, 0))';
     return this.sankhya.queryFirst(
       `select p.CODPARC as codparc,
               p.RAZAOSOCIAL as razaosocial,
@@ -2727,6 +2732,7 @@ export class SankhyaRepository {
               p.CGC_CPF as cgc_cpf,
               p.IDENTINSCESTAD as identinscestad,
               p.EMAIL as email,
+              p.EMAILNFE as emailnfe,
               e.TIPO as tipo_logradouro,
               e.NOMEEND as logradouro,
               p.NUMEND as numend,
@@ -2735,14 +2741,14 @@ export class SankhyaRepository {
               c.NOMECID as cidade,
               u.UF as uf,
               p.CEP as cep,
-              p.CODPARCTRANSP as codparctransp,
+              ${transpCol} as codparctransp,
               t.NOMEPARC as nometransp
          from TGFPAR p
          left join TSIEND e on e.CODEND = p.CODEND
          left join TSIBAI b on b.CODBAI = p.CODBAI
          left join TSICID c on c.CODCID = p.CODCID
          left join TSIUFS u on u.CODUF = c.UF
-         left join TGFPAR t on t.CODPARC = p.CODPARCTRANSP
+         left join TGFPAR t on t.CODPARC = ${transpCol}
         where p.CODPARC = ${sqlInt(codparc)}`,
     );
   }
