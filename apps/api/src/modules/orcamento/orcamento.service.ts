@@ -1,6 +1,7 @@
 import {
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
@@ -23,6 +24,8 @@ const TIPO_FRETE_LABEL: Record<string, string> = {
 
 @Injectable()
 export class OrcamentoService {
+  private readonly logger = new Logger(OrcamentoService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly repo: SankhyaRepository,
@@ -51,10 +54,27 @@ export class OrcamentoService {
       unidadesRows,
       capas,
     ] = await Promise.all([
-      this.repo.findClienteOrcamento(codparc).catch(() => null),
+      this.repo.findClienteOrcamento(codparc).catch((err: any) => {
+        this.logger.warn(
+          `Falha ao consultar cliente ${codparc} para orçamento: ${err?.message ?? err}`,
+        );
+        return null;
+      }),
       this.repo.findPerfilParceiro(codparc),
-      codvend ? this.repo.findVendedorOrcamento(codvend).catch(() => null) : null,
-      this.repo.findCodtabDoCliente(codparc).catch(() => null),
+      codvend
+        ? this.repo.findVendedorOrcamento(codvend).catch((err: any) => {
+            this.logger.warn(
+              `Falha ao consultar vendedor ${codvend} para orçamento: ${err?.message ?? err}`,
+            );
+            return null;
+          })
+        : null,
+      this.repo.findCodtabDoCliente(codparc).catch((err: any) => {
+        this.logger.warn(
+          `Falha ao consultar tabela de preço do cliente ${codparc}: ${err?.message ?? err}`,
+        );
+        return null;
+      }),
       dto.codtipvenda
         ? this.repo.findNegociacoesAtivas().catch(() => [])
         : Promise.resolve([]),
@@ -220,7 +240,7 @@ export class OrcamentoService {
         cliente_nome: cliente?.nomeparc?.trim() || cliente?.razaosocial?.trim() || null,
         cliente_cnpj: cliente?.cgc_cpf?.trim() || null,
         cliente_ie: cliente?.identinscestad?.trim() || null,
-        cliente_email: cliente?.email?.trim() || null,
+        cliente_email: resolverEmailCliente(cliente?.email, cliente?.emailnfe),
         cliente_perfil: perfil,
         cliente_endereco: enderecoCliente,
         codtipvenda: dto.codtipvenda ?? null,
@@ -326,7 +346,38 @@ export class OrcamentoService {
   /** Detalhe completo de um orçamento salvo (com todos os itens). */
   async consultar(id: number, usuario: Sessao): Promise<OrcamentoDados> {
     const registro = await this.buscarComAcesso(id, usuario);
-    return this.formatar(registro);
+    const dados = this.formatar(registro);
+
+    // Fallback de leitura para orçamentos gravados antes da correção da
+    // consulta do cliente (sem alterar dados no banco).
+    if (!dados.cliente_razao_social && !dados.cliente_nome && dados.codparc > 0) {
+      const cliente = await this.repo
+        .findClienteOrcamento(dados.codparc)
+        .catch(() => null);
+      if (cliente) {
+        dados.cliente_razao_social =
+          cliente.razaosocial?.trim() || cliente.nomeparc?.trim() || null;
+        dados.cliente_nome =
+          cliente.nomeparc?.trim() || cliente.razaosocial?.trim() || null;
+        dados.cliente_cnpj = dados.cliente_cnpj || cliente.cgc_cpf?.trim() || null;
+        dados.cliente_ie = dados.cliente_ie || cliente.identinscestad?.trim() || null;
+        dados.cliente_email =
+          dados.cliente_email ||
+          resolverEmailCliente(cliente.email, cliente.emailnfe);
+        dados.cliente_endereco =
+          dados.cliente_endereco || formatarEnderecoCliente(cliente);
+        if (!dados.cidade_entrega && cliente.cidade) {
+          dados.cidade_entrega = [cliente.cidade, cliente.uf]
+            .filter(Boolean)
+            .join(' - ');
+        }
+        if (!dados.transportadora && cliente.nometransp) {
+          dados.transportadora = cliente.nometransp.trim();
+        }
+      }
+    }
+
+    return dados;
   }
 
   /** Gera o PDF do orçamento salvo para download/compartilhamento. */
@@ -442,6 +493,20 @@ export class OrcamentoService {
 
 function arred2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function resolverEmailCliente(
+  email?: string | null,
+  emailnfe?: string | null,
+): string | null {
+  const direto = email?.trim();
+  if (direto) return direto;
+  if (!emailnfe) return null;
+  const candidatos = emailnfe
+    .split(/[;,]/)
+    .map((e) => e.trim())
+    .filter((e) => e.includes('@') && !/@socialdistribuidora\.com\.br$/i.test(e));
+  return candidatos[0] ?? null;
 }
 
 function formatarCep(cep?: string | null): string | null {
