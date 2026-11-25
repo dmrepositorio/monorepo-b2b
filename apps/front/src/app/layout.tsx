@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { Archivo, IBM_Plex_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import { getSession } from '@/features/auth/session';
 import { SessionProvider } from '@/features/auth/session-provider';
 import { CartProvider } from '@/features/cart/cart-provider';
@@ -8,17 +8,43 @@ import { carregarMarca } from '@/lib/api/marca';
 import { MarcaProvider } from '@/features/marca/marca-provider';
 import './globals.css';
 
-const archivo = Archivo({
-  subsets: ['latin', 'latin-ext'],
-  weight: ['400', '500', '600', '700', '800', '900'],
-  style: ['normal', 'italic'],
+// Fontes embutidas no repositório (next/font/local) para não depender de
+// download do Google Fonts durante o build Docker em produção.
+const archivo = localFont({
+  src: [
+    {
+      path: './fonts/archivo-latin-normal.woff2',
+      weight: '400 900',
+      style: 'normal',
+    },
+    {
+      path: './fonts/archivo-latin-italic.woff2',
+      weight: '400 900',
+      style: 'italic',
+    },
+  ],
   variable: '--font-archivo',
   display: 'swap',
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
+const ibmPlexMono = localFont({
+  src: [
+    {
+      path: './fonts/ibm-plex-mono-500.woff2',
+      weight: '500',
+      style: 'normal',
+    },
+    {
+      path: './fonts/ibm-plex-mono-600.woff2',
+      weight: '600',
+      style: 'normal',
+    },
+    {
+      path: './fonts/ibm-plex-mono-700.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+  ],
   variable: '--font-ibm-plex-mono',
   display: 'swap',
 });
