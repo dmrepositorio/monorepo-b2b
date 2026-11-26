@@ -167,6 +167,13 @@ export default function BannersPage() {
                 {Math.round(b.bytes / 1024)} kB
                 {b.link ? ` · leva para ${b.link}` : ' · sem link'}
               </p>
+              <Agenda
+                banner={b}
+                salvando={alterar.isPending}
+                onSalvar={(inicia_em, termina_em) =>
+                  alterar.mutate({ id: b.id, inicia_em, termina_em })
+                }
+              />
             </div>
 
             <div className="banner-acoes">
@@ -216,6 +223,73 @@ export default function BannersPage() {
   );
 }
 
+/** `datetime-local` trabalha sem fuso; a API guarda com fuso (ISO). */
+function paraCampo(iso: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function paraIso(campo: string) {
+  return campo ? new Date(campo).toISOString() : null;
+}
+
+function situacao(b: Banner) {
+  const agora = Date.now();
+  if (!b.ativo) return 'Desligado';
+  if (b.inicia_em && new Date(b.inicia_em).getTime() > agora) return 'Agendado';
+  if (b.termina_em && new Date(b.termina_em).getTime() <= agora) return 'Saiu do ar';
+  return 'No ar';
+}
+
+function Agenda({
+  banner,
+  salvando,
+  onSalvar,
+}: {
+  banner: Banner;
+  salvando: boolean;
+  onSalvar: (inicia_em: string | null, termina_em: string | null) => void;
+}) {
+  const [inicia, setInicia] = useState(paraCampo(banner.inicia_em));
+  const [termina, setTermina] = useState(paraCampo(banner.termina_em));
+  const mudou =
+    inicia !== paraCampo(banner.inicia_em) || termina !== paraCampo(banner.termina_em);
+
+  return (
+    <div className="toolbar" style={{ marginTop: 8 }}>
+      <strong>{situacao(banner)}</strong>
+      <label>
+        Entra no ar
+        <input
+          type="datetime-local"
+          value={inicia}
+          onChange={(e) => setInicia(e.target.value)}
+        />
+      </label>
+      <label>
+        Sai do ar
+        <input
+          type="datetime-local"
+          value={termina}
+          onChange={(e) => setTermina(e.target.value)}
+        />
+      </label>
+      {mudou ? (
+        <button
+          type="button"
+          className="btn"
+          disabled={salvando}
+          onClick={() => onSalvar(paraIso(inicia), paraIso(termina))}
+        >
+          Salvar agenda
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function FormularioNovo({
   slot,
   enviando,
@@ -228,11 +302,15 @@ function FormularioNovo({
     imagem: File;
     titulo?: string;
     link?: string;
+    inicia_em?: string;
+    termina_em?: string;
   }) => void;
 }) {
   const arquivoRef = useRef<HTMLInputElement>(null);
   const [titulo, setTitulo] = useState('');
   const [link, setLink] = useState('');
+  const [inicia, setInicia] = useState('');
+  const [termina, setTermina] = useState('');
 
   return (
     <form
@@ -246,9 +324,13 @@ function FormularioNovo({
           imagem,
           titulo: titulo.trim() || undefined,
           link: link.trim() || undefined,
+          inicia_em: paraIso(inicia) ?? undefined,
+          termina_em: paraIso(termina) ?? undefined,
         });
         setTitulo('');
         setLink('');
+        setInicia('');
+        setTermina('');
         if (arquivoRef.current) arquivoRef.current.value = '';
       }}
     >
@@ -280,13 +362,30 @@ function FormularioNovo({
             placeholder="/busca?grupo=… (opcional)"
           />
         </label>
+        <label>
+          Entra no ar
+          <input
+            type="datetime-local"
+            value={inicia}
+            onChange={(e) => setInicia(e.target.value)}
+          />
+        </label>
+        <label>
+          Sai do ar
+          <input
+            type="datetime-local"
+            value={termina}
+            onChange={(e) => setTermina(e.target.value)}
+          />
+        </label>
         <button type="submit" className="btn btn-primary" disabled={enviando}>
           {enviando ? 'Enviando…' : 'Cadastrar banner'}
         </button>
       </div>
       <p className="muted" style={{ margin: '8px 0 0' }}>
         JPEG, PNG ou WebP, até 8 MB. Pode cadastrar quantas artes quiser no mesmo
-        espaço — elas entram no fim da rotação.
+        espaço — elas entram no fim da rotação. Agenda em branco = entra já e
+        fica até desligar.
       </p>
     </form>
   );

@@ -19,10 +19,19 @@ export const BANNER_SLOTS = [
   },
   {
     id: 'home_revisao',
-    nome: 'Home — faixa de revisão',
-    descricao: 'A faixa larga abaixo dos produtos mais procurados.',
+    nome: 'Home — faixa larga',
+    descricao:
+      'Faixa de ponta a ponta da tela, abaixo dos produtos mais procurados.',
     rotativo: false,
-    proporcao: '1240 × 290',
+    proporcao: '1920 × 400 px',
+  },
+  {
+    id: 'popup',
+    nome: 'Popup ao entrar no site',
+    descricao:
+      'Quadrado que abre ao entrar ou recarregar o site e só fecha no "Continuar".',
+    rotativo: false,
+    proporcao: '1080 × 1080 px',
   },
 ] as const;
 
