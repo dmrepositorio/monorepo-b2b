@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   type CheckinRow,
   apiErrorMessage,
@@ -7,6 +7,8 @@ import {
   exportCheckinsExcel,
   listCheckins,
 } from '../../lib/api';
+
+const POR_PAGINA = 50;
 
 /** GPS que o app mandou na batida; '0' é ausência no ERP. */
 function linkMapa(gps: CheckinRow['gps']): string | null {
@@ -25,35 +27,90 @@ function nomeArquivoPadrao(): string {
 }
 
 export default function CheckinsPage() {
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['admin-checkins'],
-    queryFn: () => listCheckins({ limit: 50 }),
-  });
+  const [clienteInput, setClienteInput] = useState('');
+  const [vendedorInput, setVendedorInput] = useState('');
+  const [filtroCliente, setFiltroCliente] = useState('');
+  const [filtroVendedor, setFiltroVendedor] = useState('');
+  const [page, setPage] = useState(1);
+
   const [ordemVendedor, setOrdemVendedor] = useState<'asc' | 'desc' | null>(null);
   const [justificativa, setJustificativa] = useState<string | null>(null);
   const [exportando, setExportando] = useState(false);
   const [erroExportacao, setErroExportacao] = useState<string | null>(null);
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const c = clienteInput.trim();
+      const v = vendedorInput.trim();
+      setFiltroCliente((atual) => {
+        if (atual !== c) setPage(1);
+        return c;
+      });
+      setFiltroVendedor((atual) => {
+        if (atual !== v) setPage(1);
+        return v;
+      });
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [clienteInput, vendedorInput]);
+
+  const queryParams = useMemo(() => {
+    const params: Record<string, string | number> = { page, limit: POR_PAGINA };
+    if (filtroCliente) params.cliente = filtroCliente;
+    if (filtroVendedor) params.vendedor = filtroVendedor;
+    return params;
+  }, [page, filtroCliente, filtroVendedor]);
+
+  const { data, isLoading, isFetching, error } = useQuery({
+    queryKey: ['admin-checkins', queryParams],
+    queryFn: () => listCheckins(queryParams),
+    placeholderData: keepPreviousData,
+  });
+
   const linhas = useMemo(() => {
-    const lista = [...(data ?? [])];
+    const lista = [...(data?.items ?? [])];
     if (!ordemVendedor) return lista;
     const sinal = ordemVendedor === 'asc' ? 1 : -1;
     return lista.sort(
       (a, b) =>
-        sinal * a.vendedor.nome.localeCompare(b.vendedor.nome, 'pt-BR') ||
+        sinal * (a.vendedor.nome ?? '').localeCompare(b.vendedor.nome ?? '', 'pt-BR') ||
         +new Date(b.registrado_em) - +new Date(a.registrado_em),
     );
   }, [data, ordemVendedor]);
+
+  const total = data?.total ?? 0;
+  const totalPages = data?.total_pages ?? 1;
+  const inicio = total === 0 ? 0 : (page - 1) * POR_PAGINA + 1;
+  const fim = Math.min(page * POR_PAGINA, total);
+  const temFiltro = Boolean(clienteInput.trim() || vendedorInput.trim());
 
   // Clique alterna: A→Z, Z→A, volta à ordem por data.
   const alternarOrdem = () =>
     setOrdemVendedor((o) => (o === null ? 'asc' : o === 'asc' ? 'desc' : null));
 
+  const aplicarBuscaAgora = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFiltroCliente(clienteInput.trim());
+    setFiltroVendedor(vendedorInput.trim());
+    setPage(1);
+  };
+
+  const limparFiltros = () => {
+    setClienteInput('');
+    setVendedorInput('');
+    setFiltroCliente('');
+    setFiltroVendedor('');
+    setPage(1);
+  };
+
   const aoExportar = async () => {
     setExportando(true);
     setErroExportacao(null);
     try {
-      const { blob, filename } = await exportCheckinsExcel();
+      const params: Record<string, string | number> = {};
+      if (filtroCliente) params.cliente = filtroCliente;
+      if (filtroVendedor) params.vendedor = filtroVendedor;
+      const { blob, filename } = await exportCheckinsExcel(params);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -84,6 +141,33 @@ export default function CheckinsPage() {
         </button>
       </header>
 
+      <form className="toolbar card" onSubmit={aplicarBuscaAgora}>
+        <label>
+          Cliente
+          <input
+            value={clienteInput}
+            onChange={(e) => setClienteInput(e.target.value)}
+            placeholder="Nome, CNPJ ou código"
+          />
+        </label>
+        <label>
+          Vendedor
+          <input
+            value={vendedorInput}
+            onChange={(e) => setVendedorInput(e.target.value)}
+            placeholder="Nome ou código"
+          />
+        </label>
+        <button type="submit" className="btn btn-primary">
+          Buscar
+        </button>
+        {temFiltro ? (
+          <button type="button" className="btn" onClick={limparFiltros}>
+            Limpar
+          </button>
+        ) : null}
+      </form>
+
       {isLoading ? <p className="muted">Carregando…</p> : null}
       {error ? <p className="error">Não foi possível carregar check-ins.</p> : null}
       {erroExportacao ? <p className="error">{erroExportacao}</p> : null}
@@ -108,15 +192,22 @@ export default function CheckinsPage() {
             </tr>
           </thead>
           <tbody>
+            {!isLoading && linhas.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="muted">
+                  Nenhum check-in encontrado.
+                </td>
+              </tr>
+            ) : null}
             {linhas.map((c) => (
               <tr key={c.codchk}>
                 <td>{c.codchk}</td>
                 <td>{new Date(c.registrado_em).toLocaleString('pt-BR')}</td>
                 <td>
-                  {c.vendedor.nome} ({c.vendedor.codvend})
+                  {c.vendedor.nome ?? '—'} ({c.vendedor.codvend})
                 </td>
                 <td>
-                  {c.cliente.nome} ({c.cliente.codparc})
+                  {c.cliente.nome ?? '—'} ({c.cliente.codparc})
                 </td>
                 <td>{c.distancia_metros ?? '—'}</td>
                 <td>{c.validado ? 'Sim' : 'Não'}</td>
@@ -151,6 +242,36 @@ export default function CheckinsPage() {
           </tbody>
         </table>
       </div>
+
+      <nav className="paginacao" aria-label="Paginação de check-ins">
+        <span className="muted">
+          {total > 0
+            ? `Mostrando ${inicio}–${fim} de ${total.toLocaleString('pt-BR')} registros`
+            : '0 registros'}
+          {isFetching && !isLoading ? ' · Atualizando…' : ''}
+        </span>
+        <div className="paginacao-botoes">
+          <button
+            type="button"
+            className="btn"
+            disabled={page <= 1 || isFetching}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            Anterior
+          </button>
+          <span className="paginacao-pagina">
+            Página {page} de {totalPages}
+          </span>
+          <button
+            type="button"
+            className="btn"
+            disabled={page >= totalPages || isFetching}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+          >
+            Próxima
+          </button>
+        </div>
+      </nav>
 
       {justificativa !== null ? (
         <JustificativaModal texto={justificativa} aoFechar={() => setJustificativa(null)} />

@@ -179,16 +179,37 @@ export async function setUserPermissions(id: number, permissoes: string[]) {
   return unwrap(res);
 }
 
+export type PaginatedResponse<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  total_pages: number;
+};
+
 export type CheckinRow = {
   codchk: number;
   registrado_em: string;
-  vendedor: { codvend: number; nome: string };
-  cliente: { codparc: number; nome: string };
+  vendedor: { codvend: number; nome: string | null };
+  cliente: { codparc: number; nome: string | null };
   distancia_metros?: number | null;
   validado?: boolean;
   justificativa?: string | null;
   gps?: { latitude: string | number | null; longitude: string | number | null };
   foto?: { url: string; capturado_em: string | null } | null;
+};
+
+export type CheckoutRow = {
+  id: number;
+  registrado_em: string;
+  vendedor: { codvend: number; nome: string | null };
+  cliente: {
+    codparc: number;
+    nome: string | null;
+    cnpj?: string | null;
+    cidade?: string | null;
+  };
+  observacao: string;
 };
 
 export type GoogleGeocodingConfig = {
@@ -226,7 +247,9 @@ export async function getUsoGeocoding() {
 }
 
 export async function listCheckins(params?: Record<string, string | number>) {
-  const res = await http.get<ApiSuccess<CheckinRow[]>>('/admin/checkins', { params });
+  const res = await http.get<ApiSuccess<PaginatedResponse<CheckinRow>>>('/admin/checkins', {
+    params,
+  });
   return unwrap(res);
 }
 
@@ -235,6 +258,26 @@ export async function exportCheckinsExcel(
   params?: Record<string, string | number>,
 ): Promise<{ blob: Blob; filename: string | null }> {
   const res = await http.get<Blob>('/admin/checkins/export', {
+    params,
+    responseType: 'blob',
+  });
+  const disposition = String(res.headers['content-disposition'] ?? '');
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  return { blob: res.data, filename: match?.[1] ?? null };
+}
+
+export async function listCheckouts(params?: Record<string, string | number>) {
+  const res = await http.get<ApiSuccess<PaginatedResponse<CheckoutRow>>>('/admin/checkouts', {
+    params,
+  });
+  return unwrap(res);
+}
+
+/** Baixa a planilha Excel (.xlsx) com todos os check-outs filtrados. */
+export async function exportCheckoutsExcel(
+  params?: Record<string, string | number>,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await http.get<Blob>('/admin/checkouts/export', {
     params,
     responseType: 'blob',
   });

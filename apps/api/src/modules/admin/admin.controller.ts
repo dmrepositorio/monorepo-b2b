@@ -167,6 +167,43 @@ export class AdminPanelController {
       codvend: query.codvend,
       de: query.de,
       ate: query.ate,
+      cliente: query.cliente,
+      vendedor: query.vendedor,
+    });
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nome}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(buffer);
+  }
+
+  @Get('checkouts')
+  @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
+  @ApiOperation({
+    summary: 'Check-outs de todos os vendedores (Postgres local), com busca e paginação.',
+  })
+  async checkouts(@Query() query: ListAdminCheckinsDto) {
+    return this.painel.checkouts(query);
+  }
+
+  @Get('checkouts/export')
+  @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
+  @ApiOperation({
+    summary: 'Exporta todos os check-outs em planilha Excel (.xlsx).',
+  })
+  async exportarCheckouts(
+    @Query() query: ListAdminCheckinsDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, nome } = await this.painel.exportarCheckoutsExcel({
+      codvend: query.codvend,
+      de: query.de,
+      ate: query.ate,
+      cliente: query.cliente,
+      vendedor: query.vendedor,
     });
     res.setHeader(
       'Content-Type',
