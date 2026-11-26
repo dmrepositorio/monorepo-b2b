@@ -154,6 +154,30 @@ export class AdminPanelController {
     return this.painel.checkins(query);
   }
 
+  @Get('checkins/export')
+  @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
+  @ApiOperation({
+    summary: 'Exporta todos os check-ins em planilha Excel (.xlsx).',
+  })
+  async exportarCheckins(
+    @Query() query: ListAdminCheckinsDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, nome } = await this.painel.exportarCheckinsExcel({
+      codvend: query.codvend,
+      de: query.de,
+      ate: query.ate,
+    });
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${nome}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(buffer);
+  }
+
   @Get('checkins/:codchk/foto')
   @RequirePermission(PERMISSOES.ADMIN_CHECKINS_VER)
   @ApiOperation({ summary: 'O arquivo da foto da fachada do check-in.' })

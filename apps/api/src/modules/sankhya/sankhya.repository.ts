@@ -1302,6 +1302,69 @@ export class SankhyaRepository {
   }
 
   /**
+   * Todos os check-ins para exportação no painel, paginando por CODCHK para
+   * vencer o teto de 5.000 linhas do DbExplorerSP.executeQuery.
+   */
+  async findAllCheckinsAdmin(params: {
+    codvend?: number;
+    de?: string;
+    ate?: string;
+  }): Promise<(Checkin & { nomevend?: string | null })[]> {
+    const LOTE = 5000;
+    const filtrosBase: string[] = [];
+
+    if (params.codvend) {
+      filtrosBase.push(`c.CODVEND = ${sqlInt(params.codvend)}`);
+    }
+    if (params.de) {
+      filtrosBase.push(
+        `c.DHCHK >= to_date(${sqlString(params.de)}, 'YYYY-MM-DD')`,
+      );
+    }
+    if (params.ate) {
+      filtrosBase.push(
+        `c.DHCHK < to_date(${sqlString(params.ate)}, 'YYYY-MM-DD') + 1`,
+      );
+    }
+
+    const todos: (Checkin & { nomevend?: string | null })[] = [];
+    let cursor: number | null = null;
+
+    while (true) {
+      const filtros: string[] =
+        cursor === null
+          ? filtrosBase
+          : [...filtrosBase, `c.CODCHK < ${sqlInt(cursor)}`];
+      const onde: string = filtros.length ? `where ${filtros.join(' and ')}` : '';
+
+      const lote: (Checkin & { nomevend?: string | null })[] =
+        await this.sankhya.query<Checkin & { nomevend?: string | null }>(
+          `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
+                  c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
+                  c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
+                  c.DISTANCIA as distancia, c.JUSTIF as justif,
+                  p.NOMEPARC as nomeparc, v.APELIDO as nomevend
+             from ${TABELA_CHECKIN} c
+             left join TGFPAR p on p.CODPARC = c.CODPARC
+             left join TGFVEN v on v.CODVEND = c.CODVEND
+            ${onde}
+            order by c.CODCHK desc fetch first ${sqlInt(LOTE)} rows only`,
+        );
+
+      todos.push(...lote);
+      if (lote.length < LOTE) break;
+
+      const proximo: number = Number(lote[lote.length - 1].codchk);
+      if (!Number.isFinite(proximo) || (cursor !== null && proximo >= cursor)) {
+        break;
+      }
+      cursor = proximo;
+    }
+
+    return todos;
+  }
+
+  /**
    * Próximo CODCHK.
    *
    * A tabela não tem sequence nem trigger — conferido em ALL_SEQUENCES e

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { type CheckinRow, checkinFotoUrl, listCheckins } from '../../lib/api';
+import {
+  type CheckinRow,
+  apiErrorMessage,
+  checkinFotoUrl,
+  exportCheckinsExcel,
+  listCheckins,
+} from '../../lib/api';
 
 /** GPS que o app mandou na batida; '0' é ausência no ERP. */
 function linkMapa(gps: CheckinRow['gps']): string | null {
@@ -10,6 +16,14 @@ function linkMapa(gps: CheckinRow['gps']): string | null {
   return `https://www.google.com/maps?q=${lat},${lng}`;
 }
 
+function nomeArquivoPadrao(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `checkins-${y}-${m}-${day}.xlsx`;
+}
+
 export default function CheckinsPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['admin-checkins'],
@@ -17,6 +31,8 @@ export default function CheckinsPage() {
   });
   const [ordemVendedor, setOrdemVendedor] = useState<'asc' | 'desc' | null>(null);
   const [justificativa, setJustificativa] = useState<string | null>(null);
+  const [exportando, setExportando] = useState(false);
+  const [erroExportacao, setErroExportacao] = useState<string | null>(null);
 
   const linhas = useMemo(() => {
     const lista = [...(data ?? [])];
@@ -33,15 +49,44 @@ export default function CheckinsPage() {
   const alternarOrdem = () =>
     setOrdemVendedor((o) => (o === null ? 'asc' : o === 'asc' ? 'desc' : null));
 
+  const aoExportar = async () => {
+    setExportando(true);
+    setErroExportacao(null);
+    try {
+      const { blob, filename } = await exportCheckinsExcel();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename ?? nomeArquivoPadrao();
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErroExportacao(apiErrorMessage(err, 'Não foi possível exportar os check-ins.'));
+    } finally {
+      setExportando(false);
+    }
+  };
+
   return (
     <div className="page">
-      <header className="page-header">
-        <h1>Check-ins</h1>
-        <p className="muted">Visitas registradas com foto da fachada</p>
+      <header className="page-header row">
+        <div>
+          <h1>Check-ins</h1>
+          <p className="muted">Visitas registradas com foto da fachada</p>
+        </div>
+        <button
+          type="button"
+          className="btn"
+          disabled={exportando}
+          onClick={aoExportar}
+        >
+          {exportando ? 'Exportando…' : 'Exportar Excel'}
+        </button>
       </header>
 
       {isLoading ? <p className="muted">Carregando…</p> : null}
       {error ? <p className="error">Não foi possível carregar check-ins.</p> : null}
+      {erroExportacao ? <p className="error">{erroExportacao}</p> : null}
 
       <div className="table-wrap">
         <table>

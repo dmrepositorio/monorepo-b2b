@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
 import {
@@ -94,6 +95,188 @@ export class AdminPanelService {
         };
       }),
     );
+  }
+
+  /**
+   * Planilha Excel (.xlsx) com todos os check-ins e seus dados completos
+   * (ERP + metadados da foto no Postgres), sem corte de paginação.
+   */
+  async exportarCheckinsExcel(filtro: {
+    codvend?: number;
+    de?: string;
+    ate?: string;
+  }): Promise<{ buffer: Buffer; nome: string }> {
+    const registros = await this.sankhya.findAllCheckinsAdmin(filtro);
+
+    registros.sort((a, b) => {
+      const isoA = this.paraIso(a.dhchk) ?? '';
+      const isoB = this.paraIso(b.dhchk) ?? '';
+      return isoB.localeCompare(isoA) || Number(b.codchk) - Number(a.codchk);
+    });
+
+    const porCodchk = await this.buscarFotosPorCodchk(
+      registros.map((c) => Number(c.codchk)),
+    );
+
+    const livro = new ExcelJS.Workbook();
+    livro.creator = 'Social Distribuidora';
+    livro.created = new Date();
+
+    const aba = livro.addWorksheet('Check-ins');
+    aba.columns = [
+      { header: 'Código', key: 'codchk', width: 12 },
+      { header: 'Data/Hora', key: 'registrado_em', width: 20, style: { numFmt: 'dd/mm/yyyy hh:mm:ss' } },
+      { header: 'Cód. Vendedor', key: 'codvend', width: 15 },
+      { header: 'Vendedor', key: 'vendedor', width: 28 },
+      { header: 'Cód. Cliente', key: 'codparc', width: 14 },
+      { header: 'Cliente', key: 'cliente', width: 38 },
+      { header: 'Distância (m)', key: 'distancia_metros', width: 15, style: { numFmt: '#,##0' } },
+      { header: 'Validado', key: 'validado', width: 11 },
+      { header: 'Justificativa', key: 'justificativa', width: 45 },
+      { header: 'Latitude (check-in)', key: 'latitude', width: 19 },
+      { header: 'Longitude (check-in)', key: 'longitude', width: 20 },
+      { header: 'Latitude (cliente)', key: 'latitude_cliente', width: 18 },
+      { header: 'Longitude (cliente)', key: 'longitude_cliente', width: 19 },
+      { header: 'Local no mapa', key: 'mapa', width: 42 },
+      { header: 'Possui foto', key: 'possui_foto', width: 12 },
+      { header: 'Foto capturada em', key: 'foto_capturada_em', width: 20, style: { numFmt: 'dd/mm/yyyy hh:mm:ss' } },
+      { header: 'Foto recebida em', key: 'foto_recebida_em', width: 20, style: { numFmt: 'dd/mm/yyyy hh:mm:ss' } },
+      { header: 'Atraso foto (s)', key: 'foto_atraso_s', width: 16, style: { numFmt: '#,##0' } },
+      { header: 'Câmera', key: 'camera', width: 26 },
+      { header: 'Latitude foto (EXIF)', key: 'exif_latitude', width: 20 },
+      { header: 'Longitude foto (EXIF)', key: 'exif_longitude', width: 21 },
+      { header: 'SHA-256 foto', key: 'sha256', width: 66 },
+    ];
+
+    const cabecalho = aba.getRow(1);
+    cabecalho.height = 24;
+    cabecalho.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cabecalho.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF111827' },
+    };
+    cabecalho.alignment = { vertical: 'middle' };
+
+    aba.views = [{ state: 'frozen', ySplit: 1 }];
+    aba.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: aba.columns.length },
+    };
+
+    for (const c of registros) {
+      const codchk = Number(c.codchk);
+      const foto = porCodchk.get(codchk);
+      const distancia = c.distancia === null ? null : Number(c.distancia);
+      const metros = distancia === null ? null : Math.round(distancia * 1000);
+      const validado = !c.justif && metros !== null && metros <= RAIO_METROS;
+      const lat = this.coordenada(c.numlat);
+      const lng = this.coordenada(c.numlong);
+      const latCliente = this.coordenada(c.numlatparc);
+      const lngCliente = this.coordenada(c.numlongparc);
+      const mapaUrl =
+        lat !== null && lng !== null
+          ? `https://www.google.com/maps?q=${lat},${lng}`
+          : null;
+
+      const linha = aba.addRow({
+        codchk,
+        registrado_em: this.dataParedeExcel(this.paraIso(c.dhchk)),
+        codvend: Number(c.codvend),
+        vendedor: c.nomevend ?? '',
+        codparc: Number(c.codparc),
+        cliente: c.nomeparc ?? '',
+        distancia_metros: metros,
+        validado: validado ? 'Sim' : 'Não',
+        justificativa: c.justif?.trim() ?? '',
+        latitude: lat,
+        longitude: lng,
+        latitude_cliente: latCliente,
+        longitude_cliente: lngCliente,
+        mapa: mapaUrl ? { text: mapaUrl, hyperlink: mapaUrl } : '',
+        possui_foto: foto ? 'Sim' : 'Não',
+        foto_capturada_em: this.dataUtcParaBrasiliaExcel(foto?.capturado_em ?? null),
+        foto_recebida_em: this.dataUtcParaBrasiliaExcel(foto?.recebido_em ?? null),
+        foto_atraso_s: foto?.atraso_segundos ?? null,
+        camera: foto
+          ? [foto.camera_marca, foto.camera_modelo].filter(Boolean).join(' ')
+          : '',
+        exif_latitude: foto?.exif_latitude != null ? Number(foto.exif_latitude) : null,
+        exif_longitude: foto?.exif_longitude != null ? Number(foto.exif_longitude) : null,
+        sha256: foto?.sha256 ?? '',
+      });
+
+      linha.getCell('justificativa').alignment = { wrapText: true };
+      if (mapaUrl) {
+        linha.getCell('mapa').font = { color: { argb: 'FF0F62FE' }, underline: true };
+      }
+    }
+
+    const buffer = Buffer.from(await livro.xlsx.writeBuffer());
+    const hoje = this.dataBrasiliaHoje();
+    return { buffer, nome: `checkins-${hoje}.xlsx` };
+  }
+
+  /**
+   * Busca `checkin_foto` em blocos para não esbarrar no limite de parâmetros
+   * do Postgres quando houver dezenas de milhares de check-ins.
+   */
+  private async buscarFotosPorCodchk(codchks: number[]) {
+    const mapa = new Map<
+      number,
+      Awaited<ReturnType<PrismaService['checkin_foto']['findMany']>>[number]
+    >();
+    const BLOCO = 5000;
+
+    for (let i = 0; i < codchks.length; i += BLOCO) {
+      const fatia = codchks.slice(i, i + BLOCO);
+      const fotos = await this.prisma.checkin_foto.findMany({
+        where: { codchk: { in: fatia } },
+      });
+      for (const f of fotos) mapa.set(f.codchk, f);
+    }
+
+    return mapa;
+  }
+
+  /** Coordenada válida; '0' ou vazio vira null. */
+  private coordenada(bruto: string | number | null | undefined): number | null {
+    if (bruto === null || bruto === undefined) return null;
+    const n = Number(String(bruto).replace(',', '.').trim());
+    if (!Number.isFinite(n) || n === 0) return null;
+    return n;
+  }
+
+  /**
+   * ExcelJS serializa Date usando os getters UTC. Como `dhchk` já vem na hora
+   * local do ERP, montar o Date em UTC preserva exatamente o horário na célula
+   * independentemente do fuso do servidor.
+   */
+  private dataParedeExcel(iso: string | null): Date | string | null {
+    if (!iso) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(iso);
+    if (!m) return iso;
+    return new Date(
+      Date.UTC(
+        Number(m[1]),
+        Number(m[2]) - 1,
+        Number(m[3]),
+        Number(m[4]),
+        Number(m[5]),
+        Number(m[6]),
+      ),
+    );
+  }
+
+  /** Converte timestamp UTC do Postgres para horário de Brasília (-03:00) no Excel. */
+  private dataUtcParaBrasiliaExcel(data: Date | null): Date | null {
+    if (!data || Number.isNaN(data.getTime())) return null;
+    return new Date(data.getTime() - 3 * 60 * 60 * 1000);
+  }
+
+  private dataBrasiliaHoje(): string {
+    const agora = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    return agora.toISOString().slice(0, 10);
   }
 
   /**
