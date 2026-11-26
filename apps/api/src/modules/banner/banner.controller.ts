@@ -11,11 +11,13 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
@@ -33,6 +35,7 @@ import { BannerService } from './banner.service';
 import { BannerSlot, IDS_DE_SLOT } from './banner.slots';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { Public } from '../../common/decorators/public.decorator';
 
 /**
  * Data da agenda. Vazio (ou nulo) limpa aquele lado: "sem data para sair".
@@ -146,6 +149,23 @@ export class BannerController {
   async publicos(@Query() query: ListarBannersDto) {
     if (!query.slot) return this.bannerService.listar();
     return this.bannerService.publicos(query.slot);
+  }
+
+  /**
+   * A arte, lida do MinIO pela rede interna — mesmo esquema do logo em
+   * `/settings/:slug`. O endereço público do MinIO não tem DNS, então o link
+   * direto para o bucket não abria nem na loja nem no app.
+   */
+  // @Public(): quem carrega é <img>/Image.network, que não manda X-API-KEY.
+  @Public()
+  @Get(':id/imagem')
+  @ApiOperation({ summary: 'A imagem do banner.' })
+  async imagem(@Param('id', ParseIntPipe) id: number, @Res() res: Response) {
+    const { conteudo, mime } = await this.bannerService.lerImagem(BigInt(id));
+    res.setHeader('Content-Type', mime);
+    // A arte de um id nunca muda: trocar a imagem é cadastrar outro banner.
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    conteudo.pipe(res);
   }
 
   @Get('admin')
