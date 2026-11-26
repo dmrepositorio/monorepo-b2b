@@ -17,6 +17,7 @@ import { BannerRevisao } from './_home/banner-revisao';
 import { BannerFaixa } from './_home/banner-faixa';
 import { CarrosselCategorias } from './_home/carrossel-categorias';
 import { CarrosselMarcas } from './_home/carrossel-marcas';
+import { CarrosselProdutos } from './_home/carrossel-produtos';
 import { Newsletter } from './_home/newsletter';
 import { FaixaConfianca } from './_home/faixa-confianca';
 import { soVitrine } from '@/lib/api/produto-vitrine';
@@ -52,7 +53,7 @@ async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]
     try {
       const qs = new URLSearchParams({
         codemp: String(sessao.empresa.codemp),
-        limit: '20',
+        limit: '40',
       });
       if (sessao.customer?.codparc) {
         qs.set('codparc', String(sessao.customer.codparc));
@@ -60,16 +61,16 @@ async function carregarProdutos(sessao: UsuarioSessao | null): Promise<Produto[]
       const data = await apiServer<ListaProdutos>(`/products?${qs}`, {
         timeoutMs: SSR_VITRINE_TIMEOUT_MS,
       });
-      return soVitrine(data.produtos, 5);
+      return soVitrine(data.produtos, 18);
     } catch {
       // Token morto: cookie ainda existe, /products 401. Catálogo aberto segue.
     }
   }
   try {
-    const data = await apiServer<ListaProdutos>('/public/products?limit=20', {
+    const data = await apiServer<ListaProdutos>('/public/products?limit=40', {
       timeoutMs: SSR_VITRINE_TIMEOUT_MS,
     });
-    return soVitrine(data.produtos, 5).map((p) => {
+    return soVitrine(data.produtos, 18).map((p) => {
       const { preco, codtab, ...resto } = p;
       void preco;
       void codtab;
@@ -124,8 +125,8 @@ export default async function HomePage() {
     carregarCategorias(),
     carregarProdutos(sessao),
   ]);
-  const destaques = produtos.slice(0, 3);
-  const revisao = produtos.slice(3);
+  const destaques = produtos.slice(0, 6);
+  const revisao = produtos.slice(6);
 
   return (
     <main className="bg-white">
@@ -146,7 +147,11 @@ export default async function HomePage() {
       </Suspense>
       <div className="container-b2b mt-12 space-y-12 pb-10 loja:mt-14 loja:space-y-14 loja:pb-12">
         {revisao.length > 0 ? (
-          <Vitrine id="home-revisao-pecas" titulo="Para a revisão" produtos={revisao} />
+          <CarrosselProdutos
+            id="home-revisao-pecas"
+            titulo="Para a revisão"
+            produtos={revisao}
+          />
         ) : null}
         <BannerRevisao />
         <CarrosselMarcas />
