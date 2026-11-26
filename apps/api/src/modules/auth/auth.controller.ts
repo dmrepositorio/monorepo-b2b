@@ -34,6 +34,8 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @IgnoraSessao()
+  // Por IP real (IpRealThrottlerGuard). Antes o login só tinha o limite global.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Login de vendedor (type=seller) ou empresa (type=b2b).',
     description:

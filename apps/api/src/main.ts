@@ -25,8 +25,16 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api');
 
+  // CORS_ORIGINS = lista separada por vírgula (loja e painel). Sem a variável
+  // mantém o comportamento antigo (qualquer origem) para não quebrar o deploy;
+  // em produção ela deve estar definida (pentest 26/11: origem refletida com
+  // credentials).
+  const corsOrigins = (process.env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: true,
+    origin: corsOrigins.length ? corsOrigins : true,
     credentials: true,
   });
 
