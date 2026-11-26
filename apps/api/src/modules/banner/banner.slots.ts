@@ -33,6 +33,14 @@ export const BANNER_SLOTS = [
     rotativo: false,
     proporcao: '1080 × 1080 px',
   },
+  {
+    id: 'popup_app',
+    nome: 'Popup ao abrir o app',
+    descricao:
+      'Imagem em pé que abre ao entrar no app e só fecha no "Continuar".',
+    rotativo: false,
+    proporcao: '1080 × 1350 px',
+  },
 ] as const;
 
 export type BannerSlot = (typeof BANNER_SLOTS)[number]['id'];
