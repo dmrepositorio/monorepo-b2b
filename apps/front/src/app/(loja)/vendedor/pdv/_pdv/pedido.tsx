@@ -184,7 +184,8 @@ export function PedidoPdv({
           nunota_principal: principal?.nunota ?? undefined,
           aguarda_complemento: aguarda || undefined,
           observacao: obs || undefined,
-          vlrfrete: entrega?.vlrfrete || undefined,
+          // Só frete FOB (o cliente paga). No CIF a Social paga: não vai valor.
+          vlrfrete: entrega?.cif_fob === 'F' ? entrega.vlrfrete || undefined : undefined,
           // Carrinho antigo (sem `unidades`) vai sem codvol: a API usa a padrão.
           itens: cart.itens.map((i) => ({
             codprod: i.codprod,
@@ -263,7 +264,8 @@ export function PedidoPdv({
           codparctransp: entrega?.codparc ?? undefined,
           codcontato_entrega: codcontato ?? undefined,
           ciffob: entrega?.cif_fob ?? undefined,
-          vlrfrete: entrega?.vlrfrete || undefined,
+          // Só frete FOB (o cliente paga). No CIF a Social paga: não vai valor.
+          vlrfrete: entrega?.cif_fob === 'F' ? entrega.vlrfrete || undefined : undefined,
           observacao: obs || undefined,
           itens: cart.itens.map((i) => ({
             codprod: i.codprod,

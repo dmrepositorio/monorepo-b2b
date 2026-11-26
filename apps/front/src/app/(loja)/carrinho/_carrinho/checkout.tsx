@@ -255,7 +255,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           codparctransp: entrega?.codparc ?? undefined,
           codcontato_entrega: codcontato ?? undefined,
           ciffob: entrega?.cif_fob ?? undefined,
-          vlrfrete: entrega?.vlrfrete || undefined,
+          // Só frete FOB (o cliente paga). No CIF a Social paga: não vai valor.
+          vlrfrete: entrega?.cif_fob === 'F' ? entrega.vlrfrete || undefined : undefined,
           observacao: obs || undefined,
           itens: cart.itens.map((i) => ({
             codprod: i.codprod,
@@ -358,7 +359,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             nunota_principal: nunotaPrincipal ?? undefined,
             aguarda_complemento: aguarda || undefined,
             observacao: obs || undefined,
-            vlrfrete: entrega?.vlrfrete || undefined,
+            // Só frete FOB (o cliente paga). No CIF a Social paga: não vai valor.
+            vlrfrete: entrega?.cif_fob === 'F' ? entrega.vlrfrete || undefined : undefined,
             itens: cart.itens.map((i) => ({
               codprod: i.codprod,
               quantidade: i.quantidade,

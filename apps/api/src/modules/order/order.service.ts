@@ -16,6 +16,7 @@ import {
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
+import { planejarFrete } from './frete-pedido';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 import { unidadesPorProduto } from '../product/unidades';
 
@@ -481,36 +482,31 @@ export class OrderService {
    * com TIPFRETE 'S' (incluso) é o que os pedidos feitos no ERP mostram —
    * VLRNOTA = itens + frete. Medido no 3368984: pelo saveRecord o VLRFRETE
    * ficava 100 e o VLRNOTA 1,73; pelo serviço do cabeçalho, 101,73.
-   * Só soma quando o cliente paga (FOB); o CIF a Social paga, e fica
-   * registrado sem entrar no total.
+   * Só soma quando o cliente paga (FOB). No CIF a Social paga: o cabeçalho
+   * fica com VLRFRETE e AD_FRTCALC zerados, como o ERP grava (ver
+   * `planejarFrete`).
    *
    * Se a view não responder, cai no valor do app para o pedido não sair sem
    * frete nenhum.
    */
   private async gravarFrete(nunota: number, estimado?: number) {
     const frete = await this.repo.findFretePedido(nunota).catch(() => null);
-    const valor = frete ? Number(frete.vlrfrete ?? 0) : Number(estimado ?? 0);
-    const cifFob = frete?.cif_fob ?? null;
+    const plano = planejarFrete(frete, estimado);
 
-    if (frete) {
-      await this.sankhya.saveRecord(
-        'CabecalhoNota',
-        {
-          AD_FRTCALC: valor,
-          ...(cifFob ? { CIF_FOB: cifFob } : {}),
-          ...(frete.descrfrete ? { AD_DESCRCALCFRET: frete.descrfrete } : {}),
-          // CIF: registra o valor sem recalcular a nota.
-          ...(cifFob === 'C' ? { VLRFRETE: valor } : {}),
-        },
-        { NUNOTA: nunota },
-      );
+    if (plano.campos) {
+      await this.sankhya.saveRecord('CabecalhoNota', plano.campos, {
+        NUNOTA: nunota,
+      });
     }
 
-    if (!valor || cifFob === 'C') return;
+    if (!plano.somarNaNota) return;
 
     await this.sankhya.invokeCom('CACSP.incluirAlterarCabecalhoNota', {
       nota: {
-        cabecalho: this.campos({ NUNOTA: nunota, VLRFRETE: valor }),
+        cabecalho: this.campos({
+          NUNOTA: nunota,
+          VLRFRETE: plano.somarNaNota,
+        }),
       },
     });
   }
