@@ -190,6 +190,27 @@ export class ListAdminCheckinsDto extends FiltroPeriodoDto {
   @IsInt({ message: 'CODVEND inválido' })
   @Min(1, { message: 'CODVEND inválido' })
   codvend?: number;
+
+  @ApiPropertyOptional({ description: 'Busca por nome, razão social, CNPJ ou código do cliente.' })
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(120)
+  cliente?: string;
+
+  @ApiPropertyOptional({ description: 'Busca por nome/apelido ou código do vendedor.' })
+  @IsOptional()
+  @Transform(aparar)
+  @IsString()
+  @MaxLength(120)
+  vendedor?: string;
+
+  @ApiPropertyOptional({ description: 'Página (começa em 1).' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
 }
 
 export class ListAdminFichasDto extends FiltroPeriodoDto {

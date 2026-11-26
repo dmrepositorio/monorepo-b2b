@@ -42,6 +42,9 @@ export default function DashboardPage() {
             <a href="/checkins">Ver check-ins e fotos de fachada</a>
           </li>
           <li>
+            <a href="/checkouts">Ver check-outs de visitas</a>
+          </li>
+          <li>
             <a href="/fichas">Ver fichas de cadastro de visita</a>
           </li>
         </ul>

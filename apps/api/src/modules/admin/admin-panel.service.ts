@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
@@ -34,21 +35,32 @@ export class AdminPanelService {
   ) {}
 
   /**
-   * Check-ins de todos os vendedores, cada um com a foto da fachada.
+   * Check-ins de todos os vendedores, cada um com a foto da fachada,
+   * paginados (padrão 50 por página) e com busca por cliente e vendedor.
    *
    * O registro do check-in mora no ERP e a foto no Postgres + MinIO; a junção
    * é pelo CODCHK, aqui. Uma consulta só busca as fotos de todos os check-ins
    * da página, senão seriam N idas ao banco para montar uma tela.
    */
   async checkins(filtro: ListAdminCheckinsDto) {
-    const registros = await this.sankhya.findCheckinsAdmin({
+    const limit = Math.min(Math.max(filtro.limit ?? 50, 1), 1000);
+    const page = Math.max(filtro.page ?? 1, 1);
+
+    const { items: registros, total } = await this.sankhya.findCheckinsAdmin({
       codvend: filtro.codvend,
       de: filtro.de,
       ate: filtro.ate,
-      limit: filtro.limit,
+      cliente: filtro.cliente,
+      vendedor: filtro.vendedor,
+      page,
+      limit,
     });
 
-    if (!registros.length) return [];
+    const total_pages = Math.max(1, Math.ceil(total / limit));
+
+    if (!registros.length) {
+      return { items: [], total, page, limit, total_pages };
+    }
 
     const fotos = await this.prisma.checkin_foto.findMany({
       where: { codchk: { in: registros.map((c) => Number(c.codchk)) } },
@@ -56,7 +68,7 @@ export class AdminPanelService {
 
     const porCodchk = new Map(fotos.map((f) => [f.codchk, f]));
 
-    return Promise.all(
+    const items = await Promise.all(
       registros.map(async (c) => {
         const foto = porCodchk.get(Number(c.codchk));
         const distancia = c.distancia === null ? null : Number(c.distancia);
@@ -95,6 +107,8 @@ export class AdminPanelService {
         };
       }),
     );
+
+    return { items, total, page, limit, total_pages };
   }
 
   /**
@@ -105,6 +119,8 @@ export class AdminPanelService {
     codvend?: number;
     de?: string;
     ate?: string;
+    cliente?: string;
+    vendedor?: string;
   }): Promise<{ buffer: Buffer; nome: string }> {
     const registros = await this.sankhya.findAllCheckinsAdmin(filtro);
 
@@ -215,6 +231,165 @@ export class AdminPanelService {
     const buffer = Buffer.from(await livro.xlsx.writeBuffer());
     const hoje = this.dataBrasiliaHoje();
     return { buffer, nome: `checkins-${hoje}.xlsx` };
+  }
+
+  private filtroCheckoutsWhere(filtro: {
+    codvend?: number;
+    de?: string;
+    ate?: string;
+    cliente?: string;
+    vendedor?: string;
+  }): Prisma.checkoutsWhereInput {
+    const conds: Prisma.checkoutsWhereInput[] = [];
+
+    if (filtro.codvend) {
+      conds.push({ codvend: filtro.codvend });
+    }
+
+    if (filtro.de || filtro.ate) {
+      conds.push({
+        registrado_em: {
+          ...(filtro.de ? { gte: new Date(`${filtro.de}T00:00:00`) } : {}),
+          ...(filtro.ate ? { lt: this.diaSeguinte(filtro.ate) } : {}),
+        },
+      });
+    }
+
+    const cliente = filtro.cliente?.trim();
+    if (cliente) {
+      const orCliente: Prisma.checkoutsWhereInput[] = [
+        { nomeparc: { contains: cliente, mode: 'insensitive' } },
+      ];
+      if (/^\d{1,9}$/.test(cliente)) {
+        orCliente.push({ codparc: Number(cliente) });
+      }
+      const digits = onlyDigits(cliente);
+      if (digits.length >= 4) {
+        orCliente.push({ cliente_cnpj: { contains: digits } });
+      }
+      conds.push({ OR: orCliente });
+    }
+
+    const vendedor = filtro.vendedor?.trim();
+    if (vendedor) {
+      const orVend: Prisma.checkoutsWhereInput[] = [
+        { nomevend: { contains: vendedor, mode: 'insensitive' } },
+      ];
+      if (/^\d{1,9}$/.test(vendedor)) {
+        orVend.push({ codvend: Number(vendedor) });
+      }
+      conds.push({ OR: orVend });
+    }
+
+    return conds.length ? { AND: conds } : {};
+  }
+
+  /**
+   * Check-outs de todos os vendedores (Postgres local), paginados em 50
+   * e com busca por cliente e vendedor.
+   */
+  async checkouts(filtro: ListAdminCheckinsDto) {
+    const limit = Math.min(Math.max(filtro.limit ?? 50, 1), 1000);
+    const page = Math.max(filtro.page ?? 1, 1);
+    const where = this.filtroCheckoutsWhere(filtro);
+
+    const [total, registros] = await Promise.all([
+      this.prisma.checkouts.count({ where }),
+      this.prisma.checkouts.findMany({
+        where,
+        orderBy: [{ registrado_em: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+
+    const total_pages = Math.max(1, Math.ceil(total / limit));
+
+    return {
+      items: registros.map((c) => ({
+        id: Number(c.id),
+        registrado_em: c.registrado_em.toISOString(),
+        vendedor: { codvend: c.codvend, nome: c.nomevend ?? null },
+        cliente: {
+          codparc: c.codparc,
+          nome: c.nomeparc ?? null,
+          cnpj: c.cliente_cnpj ?? null,
+          cidade: c.cliente_cidade ?? null,
+        },
+        observacao: c.observacao,
+      })),
+      total,
+      page,
+      limit,
+      total_pages,
+    };
+  }
+
+  /** Planilha Excel (.xlsx) com todos os check-outs filtrados, sem paginação. */
+  async exportarCheckoutsExcel(filtro: {
+    codvend?: number;
+    de?: string;
+    ate?: string;
+    cliente?: string;
+    vendedor?: string;
+  }): Promise<{ buffer: Buffer; nome: string }> {
+    const where = this.filtroCheckoutsWhere(filtro);
+    const registros = await this.prisma.checkouts.findMany({
+      where,
+      orderBy: [{ registrado_em: 'desc' }, { id: 'desc' }],
+    });
+
+    const livro = new ExcelJS.Workbook();
+    livro.creator = 'Social Distribuidora';
+    livro.created = new Date();
+
+    const aba = livro.addWorksheet('Checkouts');
+    aba.columns = [
+      { header: 'Código', key: 'id', width: 12 },
+      { header: 'Data/Hora', key: 'registrado_em', width: 20, style: { numFmt: 'dd/mm/yyyy hh:mm:ss' } },
+      { header: 'Cód. Vendedor', key: 'codvend', width: 15 },
+      { header: 'Vendedor', key: 'vendedor', width: 28 },
+      { header: 'Cód. Cliente', key: 'codparc', width: 14 },
+      { header: 'Cliente', key: 'cliente', width: 38 },
+      { header: 'CNPJ/CPF', key: 'cnpj', width: 20 },
+      { header: 'Cidade', key: 'cidade', width: 24 },
+      { header: 'Observação', key: 'observacao', width: 65 },
+    ];
+
+    const cabecalho = aba.getRow(1);
+    cabecalho.height = 24;
+    cabecalho.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cabecalho.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF111827' },
+    };
+    cabecalho.alignment = { vertical: 'middle' };
+
+    aba.views = [{ state: 'frozen', ySplit: 1 }];
+    aba.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: aba.columns.length },
+    };
+
+    for (const c of registros) {
+      const linha = aba.addRow({
+        id: Number(c.id),
+        registrado_em: this.dataUtcParaBrasiliaExcel(c.registrado_em),
+        codvend: c.codvend,
+        vendedor: c.nomevend ?? '',
+        codparc: c.codparc,
+        cliente: c.nomeparc ?? '',
+        cnpj: c.cliente_cnpj ?? '',
+        cidade: c.cliente_cidade ?? '',
+        observacao: c.observacao?.trim() ?? '',
+      });
+      linha.getCell('observacao').alignment = { wrapText: true };
+    }
+
+    const buffer = Buffer.from(await livro.xlsx.writeBuffer());
+    const hoje = this.dataBrasiliaHoje();
+    return { buffer, nome: `checkouts-${hoje}.xlsx` };
   }
 
   /**

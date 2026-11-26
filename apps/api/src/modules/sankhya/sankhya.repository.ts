@@ -1249,22 +1249,59 @@ export class SankhyaRepository {
   }
 
   /**
-   * Check-ins para o painel de admin: de todos os vendedores, com filtro.
-   *
-   * Separada da `findCheckins` porque ali o CODVEND é obrigatório — é a tela
-   * do vendedor olhando o próprio histórico. Aqui ele é opcional, e sem ele a
-   * consulta varre a tabela inteira; por isso o período e o teto existem.
-   *
-   * Traz o nome do vendedor junto: no painel a coluna é "quem visitou", e
-   * resolver 200 códigos em outra consulta seria ida e volta à toa.
+   * Resumo do cliente para gravar snapshot no check-out local (Postgres).
    */
-  async findCheckinsAdmin(params: {
+  async findClienteResumoCheckout(codparc: number): Promise<{
+    nomeparc: string | null;
+    cnpj: string | null;
+    cidade: string | null;
+  } | null> {
+    const row = await this.sankhya.queryFirst<{
+      nomeparc: string | null;
+      razaosocial: string | null;
+      cgc_cpf: string | null;
+      nomecid: string | null;
+      uf: string | null;
+    }>(
+      `select p.NOMEPARC as nomeparc, p.RAZAOSOCIAL as razaosocial,
+              p.CGC_CPF as cgc_cpf, c.NOMECID as nomecid, u.UF as uf
+         from TGFPAR p
+         left join TSICID c on c.CODCID = p.CODCID
+         left join TSIUFS u on u.CODUF = c.UF
+        where p.CODPARC = ${sqlInt(codparc)}`,
+    );
+
+    if (!row) return null;
+
+    const nome = row.nomeparc?.trim() || row.razaosocial?.trim() || null;
+    const cidade = row.nomecid?.trim()
+      ? row.uf?.trim()
+        ? `${row.nomecid.trim()}/${row.uf.trim()}`
+        : row.nomecid.trim()
+      : null;
+
+    return {
+      nomeparc: nome,
+      cnpj: row.cgc_cpf?.trim() || null,
+      cidade,
+    };
+  }
+
+  /** Apelido do vendedor na TGFVEN (mesma origem exibida na tela de check-ins). */
+  async findApelidoVendedor(codvend: number): Promise<string | null> {
+    const row = await this.sankhya.queryFirst<{ apelido: string | null }>(
+      `select APELIDO as apelido from TGFVEN where CODVEND = ${sqlInt(codvend)}`,
+    );
+    return row?.apelido?.trim() || null;
+  }
+
+  private filtrosCheckinAdmin(params: {
     codvend?: number;
     de?: string;
     ate?: string;
-    limit?: number;
-  }): Promise<(Checkin & { nomevend?: string | null })[]> {
-    const limit = Math.min(params.limit ?? 200, 1000);
+    cliente?: string;
+    vendedor?: string;
+  }): string[] {
     const filtros: string[] = [];
 
     if (params.codvend) {
@@ -1285,20 +1322,91 @@ export class SankhyaRepository {
       );
     }
 
+    const cliente = params.cliente?.trim();
+    if (cliente) {
+      const like = sqlString(`%${cliente.toUpperCase()}%`);
+      const conds = [
+        `upper(p.NOMEPARC) like ${like}`,
+        `upper(p.RAZAOSOCIAL) like ${like}`,
+      ];
+      if (/^\d{1,9}$/.test(cliente)) {
+        conds.push(`c.CODPARC = ${sqlInt(cliente)}`);
+      }
+      const digits = cliente.replace(/\D/g, '');
+      if (digits.length >= 4) {
+        conds.push(`p.CGC_CPF like ${sqlString(`%${digits}%`)}`);
+      }
+      filtros.push(`(${conds.join(' or ')})`);
+    }
+
+    const vendedor = params.vendedor?.trim();
+    if (vendedor) {
+      const like = sqlString(`%${vendedor.toUpperCase()}%`);
+      const conds = [`upper(v.APELIDO) like ${like}`];
+      if (/^\d{1,9}$/.test(vendedor)) {
+        conds.push(`c.CODVEND = ${sqlInt(vendedor)}`);
+      }
+      filtros.push(`(${conds.join(' or ')})`);
+    }
+
+    return filtros;
+  }
+
+  /**
+   * Check-ins para o painel de admin: de todos os vendedores, com filtro e paginação.
+   *
+   * Separada da `findCheckins` porque ali o CODVEND é obrigatório — é a tela
+   * do vendedor olhando o próprio histórico. Aqui ele é opcional, e sem ele a
+   * consulta varre a tabela inteira; por isso a paginação e os filtros existem.
+   *
+   * Traz o nome do vendedor junto: no painel a coluna é "quem visitou", e
+   * resolver códigos em outra consulta seria ida e volta à toa.
+   */
+  async findCheckinsAdmin(params: {
+    codvend?: number;
+    de?: string;
+    ate?: string;
+    cliente?: string;
+    vendedor?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    items: (Checkin & { nomevend?: string | null })[];
+    total: number;
+  }> {
+    const limit = Math.min(Math.max(params.limit ?? 50, 1), 1000);
+    const page = Math.max(params.page ?? 1, 1);
+    const offset = (page - 1) * limit;
+    const filtros = this.filtrosCheckinAdmin(params);
     const onde = filtros.length ? `where ${filtros.join(' and ')}` : '';
 
-    return this.sankhya.query<Checkin & { nomevend?: string | null }>(
-      `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
-              c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
-              c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
-              c.DISTANCIA as distancia, c.JUSTIF as justif,
-              p.NOMEPARC as nomeparc, v.APELIDO as nomevend
-         from ${TABELA_CHECKIN} c
-         left join TGFPAR p on p.CODPARC = c.CODPARC
-         left join TGFVEN v on v.CODVEND = c.CODVEND
-        ${onde}
-        order by c.DHCHK desc fetch first ${sqlInt(limit)} rows only`,
-    );
+    const [contagem, items] = await Promise.all([
+      this.sankhya.queryFirst<{ total: number | string }>(
+        `select count(1) as total
+           from ${TABELA_CHECKIN} c
+           left join TGFPAR p on p.CODPARC = c.CODPARC
+           left join TGFVEN v on v.CODVEND = c.CODVEND
+          ${onde}`,
+      ),
+      this.sankhya.query<Checkin & { nomevend?: string | null }>(
+        `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
+                c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
+                c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
+                c.DISTANCIA as distancia, c.JUSTIF as justif,
+                p.NOMEPARC as nomeparc, v.APELIDO as nomevend
+           from ${TABELA_CHECKIN} c
+           left join TGFPAR p on p.CODPARC = c.CODPARC
+           left join TGFVEN v on v.CODVEND = c.CODVEND
+          ${onde}
+          order by c.DHCHK desc, c.CODCHK desc
+          offset ${sqlInt(offset)} rows fetch next ${sqlInt(limit)} rows only`,
+      ),
+    ]);
+
+    return {
+      items,
+      total: Number(contagem?.total ?? 0),
+    };
   }
 
   /**
@@ -1309,23 +1417,11 @@ export class SankhyaRepository {
     codvend?: number;
     de?: string;
     ate?: string;
+    cliente?: string;
+    vendedor?: string;
   }): Promise<(Checkin & { nomevend?: string | null })[]> {
     const LOTE = 5000;
-    const filtrosBase: string[] = [];
-
-    if (params.codvend) {
-      filtrosBase.push(`c.CODVEND = ${sqlInt(params.codvend)}`);
-    }
-    if (params.de) {
-      filtrosBase.push(
-        `c.DHCHK >= to_date(${sqlString(params.de)}, 'YYYY-MM-DD')`,
-      );
-    }
-    if (params.ate) {
-      filtrosBase.push(
-        `c.DHCHK < to_date(${sqlString(params.ate)}, 'YYYY-MM-DD') + 1`,
-      );
-    }
+    const filtrosBase = this.filtrosCheckinAdmin(params);
 
     const todos: (Checkin & { nomevend?: string | null })[] = [];
     let cursor: number | null = null;

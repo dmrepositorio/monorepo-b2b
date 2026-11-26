@@ -32,6 +32,7 @@ import { ExclusaoDadosModule } from './modules/exclusao-dados/exclusao-dados.mod
 import { PaginasModule } from './modules/paginas/paginas.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CheckinModule } from './modules/checkin/checkin.module';
+import { CheckoutModule } from './modules/checkout/checkout.module';
 import { PlateModule } from './modules/plate/plate.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { NegotiationModule } from './modules/negotiation/negotiation.module';
@@ -75,6 +76,7 @@ import { OrcamentoModule } from './modules/orcamento/orcamento.module';
     PaginasModule,
     SyncModule,
     CheckinModule,
+    CheckoutModule,
     PlateModule,
     DashboardModule,
     NegotiationModule,

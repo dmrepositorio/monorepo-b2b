@@ -961,3 +961,24 @@ th {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.paginacao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.paginacao-botoes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.paginacao-pagina {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
