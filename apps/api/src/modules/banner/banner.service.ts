@@ -44,8 +44,8 @@ export class BannerService {
    * O que a vitrine consome. Só peça ligada e dentro da agenda, na ordem da
    * rotação.
    *
-   * A URL é assinada na leitura (o bucket é privado), então a lista não pode
-   * ser cacheada por muito tempo — o TTL da URL é de uma hora.
+   * A URL aponta para `/banners/:id/imagem` na própria API, que lê o bucket
+   * privado pela rede interna.
    */
   async publicos(slot: BannerSlot) {
     const linhas = await this.prisma.banners.findMany({
@@ -205,6 +205,17 @@ export class BannerService {
     return { id: Number(id), removido: true };
   }
 
+  /** A arte e o tipo dela, para a rota pública entregar. */
+  async lerImagem(
+    id: bigint,
+  ): Promise<{ conteudo: NodeJS.ReadableStream; mime: string }> {
+    const banner = await this.exigir(id);
+    return {
+      conteudo: await this.storage.ler(banner.object_key),
+      mime: banner.mime,
+    };
+  }
+
   private async exigir(id: bigint) {
     const banner = await this.prisma.banners.findUnique({ where: { id } });
     if (!banner) throw new NotFoundException('Banner não encontrado');
@@ -249,11 +260,18 @@ export class BannerService {
       created_at: Date;
     }[],
   ) {
+    // Absoluta porque o app usa a URL direto; aponta para a API, que lê o
+    // MinIO pela rede interna (ver `lerImagem`).
+    const base = (
+      process.env.API_PUBLIC_URL?.trim() ||
+      'https://api-b2b.socialdistribuidora.com.br/api'
+    ).replace(/\/+$/, '');
+
     return Promise.all(
-      linhas.map(async (b) => ({
+      linhas.map((b) => ({
         id: Number(b.id),
         slot: b.slot,
-        url: await this.storage.url(b.object_key),
+        url: `${base}/banners/${b.id}/imagem`,
         mime: b.mime,
         bytes: b.bytes,
         titulo: b.titulo,
