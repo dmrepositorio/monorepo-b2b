@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthGuard, LoginPublicGate } from './components/layout/AuthGuard';
 import { MainLayout } from './components/layout/MainLayout';
+import { ExigePermissao } from './components/layout/ExigePermissao';
 import LoginPage from './pages/auth/LoginPage';
 import SignUpPage from './pages/auth/SignUpPage';
 import DashboardPage from './pages/dashboard/DashboardPage';
@@ -32,18 +33,102 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="/painel" replace /> },
           { path: 'painel', element: <DashboardPage /> },
-          { path: 'usuarios', element: <UsersPage /> },
-          { path: 'usuarios/novo', element: <UserNewPage /> },
-          { path: 'usuarios/:id', element: <UserDetailPage /> },
-          { path: 'checkins', element: <CheckinsPage /> },
-          { path: 'fichas', element: <FichasPage /> },
-          { path: 'banners', element: <BannersPage /> },
-          { path: 'mailing', element: <MailingPage /> },
-          { path: 'paginas', element: <PaginasPage /> },
-          { path: 'paginas/nova', element: <PaginaEditorPage /> },
-          { path: 'paginas/:id', element: <PaginaEditorPage /> },
-          { path: 'exclusao-dados', element: <ExclusaoDadosPage /> },
-          { path: 'configuracoes', element: <SettingsPage /> },
+          {
+            path: 'usuarios',
+            element: (
+              <ExigePermissao permissao="admin.usuarios.ver">
+                <UsersPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'usuarios/novo',
+            element: (
+              <ExigePermissao permissao="admin.usuarios.ver">
+                <UserNewPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'usuarios/:id',
+            element: (
+              <ExigePermissao permissao="admin.usuarios.ver">
+                <UserDetailPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'checkins',
+            element: (
+              <ExigePermissao permissao="admin.checkins.ver">
+                <CheckinsPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'fichas',
+            element: (
+              <ExigePermissao permissao="admin.fichas.ver">
+                <FichasPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'banners',
+            element: (
+              <ExigePermissao permissao="admin.banners.gerenciar">
+                <BannersPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'mailing',
+            element: (
+              <ExigePermissao permissao="admin.mailing.ver">
+                <MailingPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'paginas',
+            element: (
+              <ExigePermissao permissao="admin.paginas.gerenciar">
+                <PaginasPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'paginas/nova',
+            element: (
+              <ExigePermissao permissao="admin.paginas.gerenciar">
+                <PaginaEditorPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'paginas/:id',
+            element: (
+              <ExigePermissao permissao="admin.paginas.gerenciar">
+                <PaginaEditorPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'exclusao-dados',
+            element: (
+              <ExigePermissao permissao="admin.exclusao_dados.ver">
+                <ExclusaoDadosPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'configuracoes',
+            element: (
+              <ExigePermissao permissao="admin.config.gerenciar">
+                <SettingsPage />
+              </ExigePermissao>
+            ),
+          },
         ],
       },
     ],

@@ -115,7 +115,7 @@ export const CATALOGO_PERMISSOES: {
     ],
   },
   {
-    area: 'Administração',
+    area: 'Painel admin (menus)',
     itens: [
       { chave: PERMISSOES.ADMIN_USUARIOS_VER, descricao: 'Ver usuários' },
       {
