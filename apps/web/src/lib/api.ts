@@ -230,6 +230,19 @@ export async function listCheckins(params?: Record<string, string | number>) {
   return unwrap(res);
 }
 
+/** Baixa a planilha Excel (.xlsx) com todos os check-ins e seus dados completos. */
+export async function exportCheckinsExcel(
+  params?: Record<string, string | number>,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await http.get<Blob>('/admin/checkins/export', {
+    params,
+    responseType: 'blob',
+  });
+  const disposition = String(res.headers['content-disposition'] ?? '');
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  return { blob: res.data, filename: match?.[1] ?? null };
+}
+
 /** A foto vem da API (com o token), não de link do storage. */
 export async function checkinFotoUrl(codchk: number): Promise<string> {
   const res = await http.get<Blob>(`/admin/checkins/${codchk}/foto`, {
