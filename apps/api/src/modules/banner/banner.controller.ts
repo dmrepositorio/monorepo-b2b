@@ -20,6 +20,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsDate,
   IsIn,
   IsInt,
   IsOptional,
@@ -32,6 +33,19 @@ import { BannerService } from './banner.service';
 import { BannerSlot, IDS_DE_SLOT } from './banner.slots';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+
+/**
+ * Data da agenda. Vazio (ou nulo) limpa aquele lado: "sem data para sair".
+ * Chega como string ISO com fuso — no multipart e no JSON.
+ */
+const DataDaAgenda = () =>
+  Transform(({ value }: { value: unknown }) =>
+    value === '' || value === null || value === 'null'
+      ? null
+      : value === undefined
+        ? undefined
+        : new Date(String(value)),
+  );
 
 class ListarBannersDto {
   @IsOptional()
@@ -52,6 +66,16 @@ class CriarBannerDto {
   @IsString()
   @MaxLength(500, { message: 'Link deve ter no máximo 500 caracteres' })
   link?: string;
+
+  @IsOptional()
+  @DataDaAgenda()
+  @IsDate({ message: 'Data de entrada inválida' })
+  inicia_em?: Date | null;
+
+  @IsOptional()
+  @DataDaAgenda()
+  @IsDate({ message: 'Data de saída inválida' })
+  termina_em?: Date | null;
 }
 
 class AtualizarBannerDto {
@@ -76,6 +100,16 @@ class AtualizarBannerDto {
   @Transform(({ value }: { value: unknown }) => value === true || value === 'true')
   @IsBoolean({ message: 'Ativo inválido' })
   ativo?: boolean;
+
+  @IsOptional()
+  @DataDaAgenda()
+  @IsDate({ message: 'Data de entrada inválida' })
+  inicia_em?: Date | null;
+
+  @IsOptional()
+  @DataDaAgenda()
+  @IsDate({ message: 'Data de saída inválida' })
+  termina_em?: Date | null;
 }
 
 class ReordenarDto {
@@ -151,7 +185,7 @@ export class BannerController {
   @Patch(':id')
   @ApiBearerAuth()
   @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
-  @ApiOperation({ summary: 'Muda título, link, ordem ou liga/desliga.' })
+  @ApiOperation({ summary: 'Muda título, link, ordem, agenda ou liga/desliga.' })
   async atualizar(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: AtualizarBannerDto,

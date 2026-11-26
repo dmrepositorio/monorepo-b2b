@@ -4,18 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getSettings, getUsoGeocoding, http } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
-
-const links = [
-  { to: '/painel', label: 'Início', icone: '⌂', end: true },
-  { to: '/usuarios', label: 'Usuários', icone: '◎' },
-  { to: '/checkins', label: 'Check-ins', icone: '⌖' },
-  { to: '/fichas', label: 'Fichas de visita', icone: '▤' },
-  { to: '/banners', label: 'Banners', icone: '▣' },
-  { to: '/mailing', label: 'Mailing', icone: '✉' },
-  { to: '/paginas', label: 'Páginas', icone: '▧' },
-  { to: '/exclusao-dados', label: 'Exclusão de dados', icone: '⊘' },
-  { to: '/configuracoes', label: 'Configurações', icone: '⚙' },
-];
+import { MENU_PAINEL, podeVer } from '../../lib/menu';
 
 /**
  * Casca do painel no formato do 00board: barra lateral escura com o logo no
@@ -28,6 +17,7 @@ export function MainLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [tema, setTema] = useState<Tema>(temaAtual);
+  const links = MENU_PAINEL.filter((l) => podeVer(user, l.permissao));
 
   const atual = links.find((l) => (l.end ? pathname === l.to : pathname.startsWith(l.to)));
 

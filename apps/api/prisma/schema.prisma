@@ -338,6 +338,9 @@ model banners {
   ordem      Int      @default(0) @db.SmallInt
   /// Desliga a peça sem apagá-la — campanha que volta é reaproveitada.
   ativo      Boolean  @default(true)
+  /// Agenda: nulo = sem limite daquele lado. Fora dela a peça não aparece.
+  inicia_em  DateTime? @db.Timestamptz(0)
+  termina_em DateTime? @db.Timestamptz(0)
   created_at DateTime @default(now()) @db.Timestamp(0)
   updated_at DateTime @default(now()) @db.Timestamp(0)
 

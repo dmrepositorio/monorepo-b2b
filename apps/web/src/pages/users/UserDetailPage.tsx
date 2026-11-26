@@ -206,12 +206,14 @@ export default function UserDetailPage() {
           {isAdmin ? (
             <p className="muted">
               Perfil <strong>admin</strong> ignora permissões granulares — acesso total ao
-              painel e ao app.
+              painel e ao app. Para limitar os menus do painel, troque o perfil para{' '}
+              <strong>gestor</strong> e desmarque o que ele não deve ver.
             </p>
           ) : (
             <>
               <div className="row between">
-                <p className="muted">Marque o que este usuário pode ver no app.</p>
+                <p className="muted">Marque o que este usuário pode ver no app e no painel. Em
+                  "Painel admin" cada item é um menu do painel.</p>
                 <button
                   type="button"
                   className="btn"

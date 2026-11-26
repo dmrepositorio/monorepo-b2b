@@ -300,6 +300,9 @@ export type Banner = {
   link: string | null;
   ordem: number;
   ativo: boolean;
+  /** Agenda (ISO); nulo = sem limite daquele lado. */
+  inicia_em: string | null;
+  termina_em: string | null;
   created_at: string;
 };
 
@@ -328,12 +331,16 @@ export async function createBanner(payload: {
   imagem: File;
   titulo?: string;
   link?: string;
+  inicia_em?: string;
+  termina_em?: string;
 }) {
   const form = new FormData();
   form.append('slot', payload.slot);
   form.append('imagem', payload.imagem);
   if (payload.titulo) form.append('titulo', payload.titulo);
   if (payload.link) form.append('link', payload.link);
+  if (payload.inicia_em) form.append('inicia_em', payload.inicia_em);
+  if (payload.termina_em) form.append('termina_em', payload.termina_em);
 
   const res = await http.post<ApiSuccess<Banner>>('/banners', form, MULTIPART);
   return unwrap(res);
@@ -341,7 +348,15 @@ export async function createBanner(payload: {
 
 export async function updateBanner(
   id: number,
-  payload: { titulo?: string; link?: string; ordem?: number; ativo?: boolean },
+  payload: {
+    titulo?: string;
+    link?: string;
+    ordem?: number;
+    ativo?: boolean;
+    /** ISO, ou nulo para tirar o limite. */
+    inicia_em?: string | null;
+    termina_em?: string | null;
+  },
 ) {
   const res = await http.patch<ApiSuccess<Banner>>(`/banners/${id}`, payload);
   return unwrap(res);

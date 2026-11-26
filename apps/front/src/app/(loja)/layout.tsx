@@ -5,6 +5,7 @@ import { SearchBarSlot } from '@/components/layout/SearchBarSlot';
 import { Footer } from '@/components/layout/Footer';
 import { HelpFab } from '@/components/layout/HelpFab';
 import { BarraPedido } from '@/components/layout/BarraPedido';
+import { PopupLoja } from '@/components/layout/PopupLoja';
 
 export default function LojaLayout({
   children,
@@ -22,6 +23,9 @@ export default function LojaLayout({
       <Footer />
       <BarraPedido />
       <HelpFab />
+      <Suspense fallback={null}>
+        <PopupLoja />
+      </Suspense>
     </div>
   );
 }

@@ -41,14 +41,22 @@ export class BannerService {
   }
 
   /**
-   * O que a vitrine consome. Só peça ligada, na ordem da rotação.
+   * O que a vitrine consome. Só peça ligada e dentro da agenda, na ordem da
+   * rotação.
    *
    * A URL é assinada na leitura (o bucket é privado), então a lista não pode
    * ser cacheada por muito tempo — o TTL da URL é de uma hora.
    */
   async publicos(slot: BannerSlot) {
     const linhas = await this.prisma.banners.findMany({
-      where: { slot, ativo: true },
+      where: {
+        slot,
+        ativo: true,
+        AND: [
+          { OR: [{ inicia_em: null }, { inicia_em: { lte: new Date() } }] },
+          { OR: [{ termina_em: null }, { termina_em: { gt: new Date() } }] },
+        ],
+      },
       orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
     });
 
@@ -69,9 +77,12 @@ export class BannerService {
     slot: BannerSlot;
     titulo?: string;
     link?: string;
+    inicia_em?: Date | null;
+    termina_em?: Date | null;
     arquivo: Express.Multer.File;
   }) {
     const ext = this.conferirArquivo(params.arquivo);
+    this.conferirAgenda(params.inicia_em, params.termina_em);
 
     // Uma peça nova entra no fim da fila do slot, não no meio da rotação.
     const ultimo = await this.prisma.banners.findFirst({
@@ -96,6 +107,8 @@ export class BannerService {
           bytes: params.arquivo.size,
           titulo: params.titulo?.trim() || null,
           link: params.link?.trim() || null,
+          inicia_em: params.inicia_em ?? null,
+          termina_em: params.termina_em ?? null,
           ordem: (ultimo?.ordem ?? -1) + 1,
         },
       });
@@ -111,9 +124,20 @@ export class BannerService {
 
   async atualizar(
     id: bigint,
-    dados: { titulo?: string; link?: string; ordem?: number; ativo?: boolean },
+    dados: {
+      titulo?: string;
+      link?: string;
+      ordem?: number;
+      ativo?: boolean;
+      inicia_em?: Date | null;
+      termina_em?: Date | null;
+    },
   ) {
-    await this.exigir(id);
+    const atual = await this.exigir(id);
+    this.conferirAgenda(
+      dados.inicia_em !== undefined ? dados.inicia_em : atual.inicia_em,
+      dados.termina_em !== undefined ? dados.termina_em : atual.termina_em,
+    );
 
     const atualizado = await this.prisma.banners.update({
       where: { id },
@@ -126,6 +150,10 @@ export class BannerService {
           : {}),
         ...(dados.ordem !== undefined ? { ordem: dados.ordem } : {}),
         ...(dados.ativo !== undefined ? { ativo: dados.ativo } : {}),
+        ...(dados.inicia_em !== undefined ? { inicia_em: dados.inicia_em } : {}),
+        ...(dados.termina_em !== undefined
+          ? { termina_em: dados.termina_em }
+          : {}),
         updated_at: new Date(),
       },
     });
@@ -183,6 +211,14 @@ export class BannerService {
     return banner;
   }
 
+  private conferirAgenda(inicia?: Date | null, termina?: Date | null) {
+    if (inicia && termina && termina <= inicia) {
+      throw new BadRequestException(
+        'A saída do ar precisa ser depois da entrada.',
+      );
+    }
+  }
+
   private conferirArquivo(arquivo?: Express.Multer.File): string {
     if (!arquivo) throw new BadRequestException('Envie a imagem do banner.');
 
@@ -208,6 +244,8 @@ export class BannerService {
       link: string | null;
       ordem: number;
       ativo: boolean;
+      inicia_em: Date | null;
+      termina_em: Date | null;
       created_at: Date;
     }[],
   ) {
@@ -222,6 +260,8 @@ export class BannerService {
         link: b.link,
         ordem: b.ordem,
         ativo: b.ativo,
+        inicia_em: b.inicia_em,
+        termina_em: b.termina_em,
         created_at: b.created_at,
       })),
     );

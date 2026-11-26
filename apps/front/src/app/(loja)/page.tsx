@@ -14,6 +14,7 @@ import { Suspense } from 'react';
 import { SearchBar } from '@/components/layout/SearchBar';
 import { BannerCampanha } from './_home/banner-campanha';
 import { BannerRevisao } from './_home/banner-revisao';
+import { BannerFaixa } from './_home/banner-faixa';
 import { CarrosselCategorias } from './_home/carrossel-categorias';
 import { CarrosselMarcas } from './_home/carrossel-marcas';
 import { Newsletter } from './_home/newsletter';
@@ -132,17 +133,22 @@ export default async function HomePage() {
       <Suspense fallback={<div className="h-[239px] bg-dark" />}>
         <SearchBar variant="home" />
       </Suspense>
-      <div className="container-b2b space-y-12 py-10 loja:space-y-14 loja:py-12">
+      <div className="container-b2b space-y-12 pt-10 loja:space-y-14 loja:pt-12">
         <CarrosselCategorias categorias={categorias} />
         <Vitrine
           id="home-produtos"
           titulo="Mais procurados"
           produtos={destaques.length ? destaques : produtos}
         />
-        <BannerRevisao />
+      </div>
+      <Suspense fallback={null}>
+        <BannerFaixa />
+      </Suspense>
+      <div className="container-b2b mt-12 space-y-12 pb-10 loja:mt-14 loja:space-y-14 loja:pb-12">
         {revisao.length > 0 ? (
           <Vitrine id="home-revisao-pecas" titulo="Para a revisão" produtos={revisao} />
         ) : null}
+        <BannerRevisao />
         <CarrosselMarcas />
         <FaixaConfianca />
       </div>
