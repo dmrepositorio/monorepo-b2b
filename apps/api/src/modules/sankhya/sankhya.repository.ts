@@ -426,6 +426,22 @@ function semAcento(valor: string): string {
 const LOCAL_VENDA_LIBERADO = `l.AD_TIPOLOCAL = 'V' and nvl(l.AD_LOCAL_VENDAS, 'N') <> 'S'`;
 
 /**
+ * Filtro do saldo exibido: todas as empresas com a mesma matriz
+ * (`TSIEMP.CODEMPMATRIZ`) da empresa informada, como faz o ERP.
+ *
+ * Medido em produção no 70883: empresa 1 com 9, empresa 4 (MG, matriz 1)
+ * com 240 e BOMDIA (50, matriz própria) com 13. O ERP mostra 249 = 1 + 4.
+ * Só a empresa do login dava 9; sem filtro, 262.
+ */
+function empresasDoGrupo(codemp: number) {
+  return `e.CODEMP in (
+            select g.CODEMP from TSIEMP g
+             where nvl(g.CODEMPMATRIZ, g.CODEMP) = (
+                   select nvl(m.CODEMPMATRIZ, m.CODEMP) from TSIEMP m
+                    where m.CODEMP = ${sqlInt(codemp)}))`;
+}
+
+/**
  * Pre\u00e7o da promo\u00e7\u00e3o vigente (TGFDES), pelas functions da pr\u00f3pria Social.
  *
  * `FC_GET_VLR_PROMO_SOCIAL` resolve a promo\u00e7\u00e3o do cliente (geral, do grupo de
@@ -1081,7 +1097,7 @@ export class SankhyaRepository {
     limit?: number;
   }): Promise<EstoqueCarga[]> {
     const limit = Math.min(params.limit ?? 5000, 5000);
-    const filtros = [`e.CODEMP = ${sqlInt(params.codemp)}`, LOCAL_VENDA_LIBERADO];
+    const filtros = [empresasDoGrupo(params.codemp), LOCAL_VENDA_LIBERADO];
 
     if (params.depoisDeProd) {
       filtros.push(
@@ -1819,6 +1835,7 @@ export class SankhyaRepository {
                              from TGFEST e
                              join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                             where e.CODPROD = p.CODPROD
+                              and ${empresasDoGrupo(params.codemp)}
                               and ${LOCAL_VENDA_LIBERADO}), 0)
                         as DISPONIVEL${nivelP ? `,
                       ${nivelP} as NIVEL` : ''}
@@ -1951,7 +1968,7 @@ export class SankhyaRepository {
                              from TGFEST e
                              join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                             where e.CODPROD = p.CODPROD
-                              and e.CODEMP = ${sqlInt(codemp)}
+                              and ${empresasDoGrupo(codemp)}
                               and ${LOCAL_VENDA_LIBERADO}), 0) as DISPONIVEL
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
@@ -2129,7 +2146,10 @@ export class SankhyaRepository {
    * dá para afirmar que ele acompanha movimento de verdade — vai como
    * informativo, não como base de sincronismo.
    */
-  async findEstoquePorLocal(codprod: number): Promise<EstoqueLocal[]> {
+  async findEstoquePorLocal(
+    codprod: number,
+    codemp: number,
+  ): Promise<EstoqueLocal[]> {
     return this.sankhya.query<EstoqueLocal>(
       `select e.CODEMP as codemp, emp.NOMEFANTASIA as nomeempresa,
               e.CODLOCAL as codlocal, l.DESCRLOCAL as descrlocal,
@@ -2140,6 +2160,7 @@ export class SankhyaRepository {
          left join TSIEMP emp on emp.CODEMP = e.CODEMP
          join TGFLOC l on l.CODLOCAL = e.CODLOCAL
         where e.CODPROD = ${sqlInt(codprod)}
+          and ${empresasDoGrupo(codemp)}
           and ${LOCAL_VENDA_LIBERADO}
         group by e.CODEMP, emp.NOMEFANTASIA, e.CODLOCAL, l.DESCRLOCAL
        having sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) <> 0
@@ -2320,7 +2341,7 @@ export class SankhyaRepository {
                      from TGFEST e
                      join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = p.CODPROD
-                      and e.CODEMP = ${sqlInt(codemp)}
+                      and ${empresasDoGrupo(codemp)}
                       and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel
          from TGFPRO p
         where p.ATIVO = 'S' and p.USOPROD = 'R' and (${condicoes})`,
@@ -2381,7 +2402,7 @@ export class SankhyaRepository {
                      from TGFEST e
                      join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = p.CODPROD
-                      and e.CODEMP = ${sqlInt(codemp)}
+                      and ${empresasDoGrupo(codemp)}
                       and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel
          from TGFPRO p
         where p.ATIVO = 'S' and p.USOPROD = 'R' and (${qualquer})`,
