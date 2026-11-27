@@ -2685,12 +2685,23 @@ export class SankhyaRepository {
    * o pedido, o vendedor ou a empresa: o gatilho TRG_INC_UPD_TGFITE_CERTIFIC
    * recusaria o item com ORA-20101. `bloqueados` conta o saldo que sobrou só
    * nesses locais, para o erro dizer o motivo.
+   *
+   * `saldo_livre` e `saldo_bloqueado` existem porque o ERP não respeita o
+   * local mandado quando ele está vazio: troca pelo que tem saldo. Medido no
+   * 16718 (15 no GPT.04.02.1, bloqueado; 0 no ENTRADA): mandamos o ENTRADA,
+   * o item foi gravado no GPT.04.02.1 e veio o ORA-20101.
    */
   async findDadosItem(
     codprod: number,
     codemp: number,
     quem: { nomeusu: string; codvend: number },
-  ): Promise<{ codvol: string | null; codlocal: number | null; bloqueados: number } | null> {
+  ): Promise<{
+    codvol: string | null;
+    codlocal: number | null;
+    bloqueados: number;
+    saldo_livre: number | null;
+    saldo_bloqueado: number | null;
+  } | null> {
     const bloqueado = `(exists (
             select 1
               from TGFREG r
@@ -2720,7 +2731,17 @@ export class SankhyaRepository {
                  from TGFEST e
                 where e.CODPROD = p.CODPROD
                   and e.CODEMP = ${sqlInt(codemp)}
-                  and ${bloqueado}) as bloqueados
+                  and ${bloqueado}) as bloqueados,
+              (select max(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                 from TGFEST e
+                where e.CODPROD = p.CODPROD
+                  and e.CODEMP = ${sqlInt(codemp)}
+                  and not ${bloqueado}) as saldo_livre,
+              (select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                 from TGFEST e
+                where e.CODPROD = p.CODPROD
+                  and e.CODEMP = ${sqlInt(codemp)}
+                  and ${bloqueado}) as saldo_bloqueado
          from TGFPRO p
         where p.CODPROD = ${sqlInt(codprod)}`,
     );
