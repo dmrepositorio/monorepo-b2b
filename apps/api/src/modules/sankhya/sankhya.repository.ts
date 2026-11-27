@@ -2843,10 +2843,40 @@ export class SankhyaRepository {
           and cab.DTNEG between trunc(sysdate) - 30 and trunc(sysdate) + 0.99999
           and not exists (select 1 from TGFVAR var where var.NUNOTAORIG = cab.NUNOTA))`;
 
+    // Pedido do galpão (TOP 1116, "LISTAGEM GALPAO 01"): a fc_valped também o
+    // deixa de fora, e o realizado caía quando a 1002 virava 1116 — medido no
+    // 251 em 27/11: -7.050,20 pela 4013213. Aqui vai a mesma regra da função
+    // (janela pela DTFATUR, status 2/5-9, sem TGFVAR, liberação pendente vale
+    // 0), trocando só a TOP. Sem dupla contagem: nos 30 pendentes de 27/11,
+    // nenhum item de 1116 repetia item de 1002 pendente do mesmo pedido.
+    const galpao = `(select nvl(sum(case
+                when nvl(ven.TIPVEND, 'V') in ('P', 'V', 'R')
+                 and cab.CODTIPVENDA in (select p.CODTIPVENDA from AD_RELPARMTPV p
+                                          where p.NURELPARM = 181)
+                 and exists (select 1 from TSILIB l
+                              where l.NUCHAVE = cab.NUNOTA and l.TABELA = 'TGFCAB'
+                                and l.EVENTO = 1009
+                                and (l.DHLIB is null or nvl(l.REPROVADO, 'N') = 'S'))
+                then 0
+                else ite.VLRTOT - ite.VLRDESC - ite.VLRICMS
+                     - nvl((select sum(din.VALOR) from TGFDIN din
+                             where din.NUNOTA = ite.NUNOTA and din.SEQUENCIA = ite.SEQUENCIA
+                               and din.CODIMP in (6, 7)), 0)
+              end), 0)
+         from TGFCAB cab
+         join TGFVEN ven on ven.CODVEND = cab.CODVEND
+         join TGFITE ite on ite.NUNOTA = cab.NUNOTA
+         join TSIEMP e on e.CODEMP = cab.CODEMP and nvl(e.AD_DESCANAVENDA, 'N') = 'N'
+        where cab.CODVEND = ${cv} and cab.CODTIPOPER = 1116 and cab.TIPMOV = 'P'
+          and cab.STATUSNOTA = 'L' and cab.PENDENTE = 'S'
+          and cab.DTFATUR between trunc(sysdate) - 30 and trunc(sysdate) + 0.99999
+          and trim(substr(fc_status_social(cab.NUNOTA), 1, 2)) in ('2', '5', '6', '7', '8', '9')
+          and not exists (select 1 from TGFVAR var where var.NUNOTAORIG = cab.NUNOTA))`;
+
     return this.sankhya.queryFirst<MetaVendedor>(
       `select a.codvend, a.apelido, a.meta_mes, a.venda_dia, a.venda_mes,
               a.devolucao_mes, a.excedente_mes, a.dias_restantes,
-              a.pedidos_faturar + ${orcamentosB2b} as pedidos_faturar,
+              a.pedidos_faturar + ${orcamentosB2b} + ${galpao} as pedidos_faturar,
               decode(a.dias_restantes, 0, 0,
                      greatest(a.meta_mes - a.venda_mes, 0) / a.dias_restantes) as meta_dia,
               to_char(trunc(sysdate), 'YYYY-MM-DD') as datamov,
