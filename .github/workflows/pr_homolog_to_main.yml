@@ -1,0 +1,51 @@
+name: Abrir PR homolog -> main
+
+on:
+  push:
+    branches:
+      - homolog
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-homolog-to-main
+  cancel-in-progress: false
+
+jobs:
+  abrir_pr:
+    name: Criar PR de homolog para main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Garantir PR aberto de homolog para main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git fetch origin main
+
+          ahead=$(git rev-list --count origin/main..HEAD)
+          if [ "$ahead" -eq 0 ]; then
+            echo "Nenhum commit novo em homolog em relação à main."
+            exit 0
+          fi
+
+          existing=$(gh pr list --base main --head homolog --state open --json url --jq '.[0].url // empty')
+          if [ -n "$existing" ]; then
+            echo "PR já está aberto: $existing"
+            exit 0
+          fi
+
+          commits=$(git log --no-merges --pretty=format:'- %h %s' origin/main..HEAD)
+          body=$(printf 'PR aberto automaticamente após push em `homolog`.\n\n### Commits incluídos\n%s\n' "$commits")
+
+          gh pr create \
+            --base main \
+            --head homolog \
+            --title "chore: merge homolog na main" \
+            --body "$body"
