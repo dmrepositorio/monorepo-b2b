@@ -20,13 +20,17 @@ export function BuscaViva({ param, placeholder }: { param: string; placeholder: 
   const primeira = useRef(true);
 
   useEffect(() => {
+    setValor(atual);
+  }, [atual]);
+
+  useEffect(() => {
     if (primeira.current) {
       primeira.current = false;
       return;
     }
     const termo = valor.trim();
-    // Uma letra só traria a base inteira; espera a segunda.
-    if (termo.length === 1) return;
+    // Uma letra só traria a base inteira; espera a segunda (código numérico de 1 dígito passa).
+    if (termo.length === 1 && !/^\d$/.test(termo)) return;
     const t = setTimeout(() => {
       if (termo === atual) return;
       const qs = new URLSearchParams(params.toString());

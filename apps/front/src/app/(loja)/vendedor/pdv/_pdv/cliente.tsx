@@ -51,7 +51,11 @@ export function ClientePdv({
         } else {
           // CNPJ colado com pontuação: a API busca documento por dígitos.
           const q = /^[\d.\-/\s]+$/.test(t) ? t.replace(/\D/g, '') : t;
-          setLista(await apiClient<ClienteSessao[]>(`/customers?search=${encodeURIComponent(q)}`));
+          setLista(
+            await apiClient<ClienteSessao[]>(
+              `/customers?search=${encodeURIComponent(q)}&limit=100`,
+            ),
+          );
         }
       } catch (err) {
         // 404 = nenhum cliente com esse termo.

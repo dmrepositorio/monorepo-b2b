@@ -7,6 +7,7 @@ import {
   CreateCustomerDto,
   CreateEnderecoEntregaDto,
   FiltroAtivo,
+  ListCustomersDto,
   UpdateCustomerDto,
 } from './dto/customer.dto';
 
@@ -19,8 +20,14 @@ export class CustomerService {
   ) {}
 
   /** Busca por código, CNPJ/CPF ou razão social. */
-  async search(term: string, codvend?: number | null, ativo?: FiltroAtivo) {
-    const parceiros = await this.repo.searchParceiros(term, 50, codvend, ativo);
+  async search(
+    term: string,
+    codvend?: number | null,
+    ativo?: FiltroAtivo,
+    limit = 50,
+    pagina = 1,
+  ) {
+    const parceiros = await this.repo.searchParceiros(term, limit, codvend, ativo, pagina);
 
     if (parceiros.length === 0) {
       throw new NotFoundException('Cliente não encontrado');
@@ -30,9 +37,45 @@ export class CustomerService {
   }
 
   /** Carteira do vendedor. */
-  async findBySeller(codvend: number, limit?: number, ativo?: FiltroAtivo) {
-    const parceiros = await this.repo.findParceirosBySeller(codvend, limit, ativo);
+  async findBySeller(
+    codvend: number,
+    limit?: number,
+    ativo?: FiltroAtivo,
+    pagina = 1,
+    propria = false,
+  ) {
+    const parceiros = await this.repo.findParceirosBySeller(
+      codvend,
+      limit,
+      ativo,
+      pagina,
+      propria,
+    );
     return parceiros.map((p) => this.format(p));
+  }
+
+  /** Listagem e busca paginada da carteira, com total e filtros no ERP. */
+  async list(query: ListCustomersDto, codvend?: number | null) {
+    const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
+    const pagina = Math.max(query.pagina ?? 1, 1);
+    const { items, total } = await this.repo.listarParceirosPaginado({
+      codvend,
+      term: query.search,
+      ativo: query.ativo ?? 'todos',
+      tipo: query.tipo,
+      comEmail: query.com_email,
+      ordem: query.ordem ?? 'az',
+      pagina,
+      limit,
+    });
+
+    return {
+      items: items.map((p) => this.format(p)),
+      total,
+      pagina,
+      limit,
+      total_paginas: Math.max(Math.ceil(total / limit), 1),
+    };
   }
 
   /** Um cliente pelo código. */

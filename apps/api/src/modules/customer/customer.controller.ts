@@ -16,6 +16,7 @@ import {
   AtenderClienteDto,
   CreateCustomerDto,
   CreateEnderecoEntregaDto,
+  ListCustomersDto,
   SearchCustomersDto,
   SellerCustomersDto,
   UpdateCustomerDto,
@@ -49,7 +50,26 @@ export class CustomerController {
   ) {
     // Vendedor busca só na carteira; empresa não busca cliente nenhum.
     const codvend = this.acesso.backOffice(usuario) ? null : this.acesso.vendedor(usuario);
-    return this.customerService.search(query.search, codvend, query.ativo);
+    return this.customerService.search(
+      query.search,
+      codvend,
+      query.ativo,
+      query.limit,
+      query.pagina,
+    );
+  }
+
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Get('lista')
+  @ApiOperation({
+    summary: 'Lista e busca paginada de clientes da carteira, com total, filtros e ordenação.',
+  })
+  async list(
+    @Query() query: ListCustomersDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    const codvend = this.acesso.backOffice(usuario) ? null : this.acesso.vendedor(usuario);
+    return this.customerService.list(query, codvend);
   }
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
@@ -68,6 +88,8 @@ export class CustomerController {
       this.acesso.vendedor(usuario, codvend),
       query.limit,
       query.ativo,
+      query.pagina,
+      query.propria,
     );
   }
 

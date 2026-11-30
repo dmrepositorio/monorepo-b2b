@@ -670,69 +670,162 @@ export class SankhyaRepository {
   }
 
   /**
-   * Busca de clientes, com a mesma regra da API antiga
-   * (CustomerService::findByParameter):
+   * Monta cláusulas WHERE e prefixo de ordenação para busca/listagem em TGFPAR.
    *
-   *  - termo numérico  -> tenta CODPARC; se não achar, CGC_CPF contendo os dígitos
-   *  - termo textual   -> razão social ou nome fantasia contendo o termo
-   *
-   * Sempre `cliente = 'S'`; `ativo` padrão só os ativos (ver filtroAtivo).
+   *  - termo numérico (ou CNPJ/CPF com pontuação) -> casa CODPARC exato (com
+   *    prioridade na ordenação) e também CGC_CPF contendo os dígitos;
+   *  - termo textual -> normaliza acentos e exige todas as palavras em
+   *    RAZAOSOCIAL ou NOMEPARC, em qualquer ordem.
+   */
+  private filtrosParceiros(params: {
+    term?: string | null;
+    codvend?: number | null;
+    ativo?: 'S' | 'N' | 'todos';
+    tipo?: 'F' | 'J';
+    comEmail?: boolean;
+    propria?: boolean;
+  }): { where: string; ordemPrefixo: string } {
+    const condicoes: string[] = [`cliente = 'S'`];
+    let ordemPrefixo = '';
+
+    if (params.codvend) {
+      condicoes.push(
+        params.propria
+          ? carteiraPropria('TGFPAR', params.codvend)
+          : daCarteira('TGFPAR', params.codvend),
+      );
+    }
+    if (params.ativo === 'N') {
+      condicoes.push(`ativo = 'N'`);
+    } else if (params.ativo !== 'todos') {
+      condicoes.push(`ativo = 'S'`);
+    }
+    if (params.tipo === 'F') {
+      condicoes.push(`tippessoa = 'F'`);
+    } else if (params.tipo === 'J') {
+      condicoes.push(`nvl(tippessoa, 'J') <> 'F'`);
+    }
+    if (params.comEmail) {
+      condicoes.push(`trim(email) is not null`);
+    }
+
+    const trimmed = params.term?.trim() ?? '';
+    if (trimmed) {
+      const digits = trimmed.replace(/\D/g, '');
+      if (/^[\d.\-/\s]+$/.test(trimmed) && digits.length > 0) {
+        const cod = digits.length <= 10 ? Number(digits) : null;
+        if (cod !== null && Number.isInteger(cod)) {
+          condicoes.push(
+            `(codparc = ${sqlInt(cod)} or cgc_cpf like ${sqlString(`%${digits}%`)})`,
+          );
+          ordemPrefixo = `case when codparc = ${sqlInt(cod)} then 0 else 1 end, `;
+        } else {
+          condicoes.push(`cgc_cpf like ${sqlString(`%${digits}%`)}`);
+        }
+      } else {
+        const texto = `translate(upper(nvl(razaosocial, '') || ' ' || nvl(nomeparc, '')), '${COM_ACENTO}', '${SEM_ACENTO}')`;
+        const palavras = semAcento(trimmed).toUpperCase().split(/\s+/).filter(Boolean);
+        for (const palavra of palavras) {
+          condicoes.push(`${texto} like ${sqlString(`%${palavra}%`)}`);
+        }
+      }
+    }
+
+    return { where: condicoes.join(' and '), ordemPrefixo };
+  }
+
+  private ordemParceiros(ordem?: 'az' | 'za' | 'cod'): string {
+    if (ordem === 'cod') return 'codparc asc';
+    if (ordem === 'za') {
+      return 'upper(coalesce(nomeparc, razaosocial)) desc nulls last, codparc desc';
+    }
+    return 'upper(coalesce(nomeparc, razaosocial)) asc nulls last, codparc asc';
+  }
+
+  /**
+   * Busca de clientes por código, CNPJ/CPF, razão social ou nome fantasia.
+   * Sempre `cliente = 'S'`; `ativo` padrão só os ativos.
    */
   async searchParceiros(
     term: string,
     limit = 50,
     codvend?: number | null,
     ativo: 'S' | 'N' | 'todos' = 'S',
+    pagina = 1,
   ): Promise<Parceiro[]> {
-    const trimmed = term.trim();
-    const digits = trimmed.replace(/\D/g, '');
-    const fetch = `fetch first ${sqlInt(limit)} rows only`;
-    // Vendedor só acha cliente da carteira dele.
-    const carteira =
-      (codvend ? ` and ${daCarteira('TGFPAR', codvend)}` : '') + filtroAtivo(ativo);
-
-    if (/^\d+$/.test(trimmed)) {
-      const porCodigo = await this.sankhya.query<Parceiro>(
-        `select ${PARCEIRO_FIELDS} from TGFPAR
-          where codparc = ${sqlInt(trimmed)}
-            and cliente = 'S'${carteira}`,
-      );
-      if (porCodigo.length > 0) return porCodigo;
-
-      return this.sankhya.query<Parceiro>(
-        `select ${PARCEIRO_FIELDS} from TGFPAR
-          where cgc_cpf like ${sqlString(`%${digits}%`)}
-            and cliente = 'S'${carteira}
-          order by nomeparc ${fetch}`,
-      );
-    }
+    const pag = Math.max(pagina, 1);
+    const offset = (pag - 1) * limit;
+    const { where, ordemPrefixo } = this.filtrosParceiros({ term, codvend, ativo });
 
     return this.sankhya.query<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
-        where (upper(razaosocial) like ${sqlString(`%${trimmed.toUpperCase()}%`)}
-               or upper(nomeparc) like ${sqlString(`%${trimmed.toUpperCase()}%`)})
-          and cliente = 'S'${carteira}
-        order by nomeparc ${fetch}`,
+        where ${where}
+        order by ${ordemPrefixo}${this.ordemParceiros('az')}
+        offset ${sqlInt(offset)} rows fetch next ${sqlInt(limit)} rows only`,
     );
   }
 
   /**
    * Clientes da carteira do vendedor.
    *
-   * O limite padrão serve à tela; a carga do app pede a carteira inteira, que
-   * é o que faz o vendedor conseguir escolher cliente sem sinal.
+   * O limite padrão serve ao combo; a carga offline do app pede `limit` alto.
    */
   async findParceirosBySeller(
     codvend: number,
     limit = 50,
     ativo: 'S' | 'N' | 'todos' = 'S',
+    pagina = 1,
+    propria = false,
   ): Promise<Parceiro[]> {
+    const pag = Math.max(pagina, 1);
+    const offset = (pag - 1) * limit;
+    const { where } = this.filtrosParceiros({ codvend, ativo, propria });
+
     return this.sankhya.query<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
-        where ${daCarteira('TGFPAR', codvend)}
-          and cliente = 'S'${filtroAtivo(ativo)}
-        order by nomeparc fetch first ${sqlInt(limit)} rows only`,
+        where ${where}
+        order by ${this.ordemParceiros('az')}
+        offset ${sqlInt(offset)} rows fetch next ${sqlInt(limit)} rows only`,
     );
+  }
+
+  /**
+   * Listagem e busca paginada de clientes da carteira com contagem total,
+   * filtros e ordenação no ERP (evita o corte de 50 registros e vence o teto
+   * de 5.000 linhas do DbExplorerSP em carteiras grandes como promotores).
+   */
+  async listarParceirosPaginado(params: {
+    codvend?: number | null;
+    term?: string | null;
+    ativo?: 'S' | 'N' | 'todos';
+    tipo?: 'F' | 'J';
+    comEmail?: boolean;
+    ordem?: 'az' | 'za' | 'cod';
+    pagina?: number;
+    limit?: number;
+  }): Promise<{ items: Parceiro[]; total: number }> {
+    const limit = Math.min(Math.max(params.limit ?? 50, 1), 200);
+    const pagina = Math.max(params.pagina ?? 1, 1);
+    const offset = (pagina - 1) * limit;
+    const { where, ordemPrefixo } = this.filtrosParceiros(params);
+    const orderBy = `${ordemPrefixo}${this.ordemParceiros(params.ordem)}`;
+
+    const [contagem, items] = await Promise.all([
+      this.sankhya.queryFirst<{ total: number | string }>(
+        `select count(1) as total from TGFPAR where ${where}`,
+      ),
+      this.sankhya.query<Parceiro>(
+        `select ${PARCEIRO_FIELDS} from TGFPAR
+          where ${where}
+          order by ${orderBy}
+          offset ${sqlInt(offset)} rows fetch next ${sqlInt(limit)} rows only`,
+      ),
+    ]);
+
+    return {
+      items,
+      total: Number(contagem?.total ?? 0),
+    };
   }
 
   /**
@@ -3121,7 +3214,11 @@ export function daCarteira(alias: string, codvend: number): string {
   );
 }
 
-function filtroAtivo(ativo: 'S' | 'N' | 'todos'): string {
-  if (ativo === 'todos') return '';
-  return ativo === 'N' ? ` and ativo = 'N'` : ` and ativo = 'S'`;
+/**
+ * Somente clientes diretamente vinculados ao vendedor/assessor/promotor,
+ * sem expandir promotor para a base inteira. Usado pela carga offline do app.
+ */
+export function carteiraPropria(alias: string, codvend: number): string {
+  const v = sqlInt(codvend);
+  return `(${alias}.CODVEND = ${v} or ${alias}.CODASSESSOR = ${v} or ${alias}.AD_PROMOTOR = ${v})`;
 }

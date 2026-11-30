@@ -15,10 +15,13 @@ import {
   CabecalhoVendedor,
   Erro,
   botaoPrimario,
+  botaoSecundario,
   documentoFormatado,
 } from '../_vendedor/ui';
 
 export const metadata: Metadata = { title: 'Clientes' };
+
+const POR_PAGINA = 50;
 
 const FILTROS = [
   { valor: '', label: 'Todos' },
@@ -35,13 +38,19 @@ const ORDENS = [
   { valor: 'cod', label: 'Código' },
 ] as const;
 
-type Busca = { q?: string; f?: string; o?: string };
+type Busca = { q?: string; f?: string; o?: string; pagina?: string };
+
+type ListaClientes = {
+  items: ClienteSessao[];
+  total: number;
+  pagina: number;
+  limit: number;
+  total_paginas: number;
+};
 
 /**
- * Carteira do vendedor. Sem termo, lista a carteira (`/customers/seller`);
- * com termo, busca em toda a base por código, CNPJ/CPF ou razão social —
- * igual ao app. Ativo/inativo filtra na API (sem pedir, ela só devolve os
- * ativos); o resto do filtro e a ordem são locais, na query string.
+ * Carteira paginada do vendedor (`/customers/lista`). Busca, filtros e
+ * ordenação correm no ERP sobre toda a carteira — sem corte em 50 clientes.
  */
 export default async function ClientesPage({
   searchParams,
@@ -50,32 +59,48 @@ export default async function ClientesPage({
 }) {
   const sessao = await requireVendedor();
   if (!pode(sessao, 'clientes.ver')) redirect('/vendedor');
-  const { q = '', f = '', o = '' } = await searchParams;
+  const { q = '', f = '', o = '', pagina: paginaRaw } = await searchParams;
+  const pagina = Math.max(Number(paginaRaw) || 1, 1);
   // CNPJ colado com pontuação vira só dígitos: a API busca CNPJ por dígitos.
   const termo = /^[\d.\-/\s]+$/.test(q.trim()) ? q.replace(/\D/g, '') : q.trim();
 
   const ativo = f === 'ativos' ? 'S' : f === 'inativos' ? 'N' : 'todos';
+  const paramsApi = new URLSearchParams({
+    ativo,
+    ordem: o === 'za' || o === 'cod' ? o : 'az',
+    pagina: String(pagina),
+    limit: String(POR_PAGINA),
+  });
+  if (termo) paramsApi.set('search', termo);
+  if (f === 'pf') paramsApi.set('tipo', 'F');
+  else if (f === 'pj') paramsApi.set('tipo', 'J');
+  else if (f === 'email') paramsApi.set('com_email', 'true');
 
-  let clientes: ClienteSessao[] = [];
+  let lista: ClienteSessao[] = [];
+  let total = 0;
+  let totalPaginas = 1;
   let erro: string | null = null;
   try {
-    clientes = termo
-      ? await apiServer<ClienteSessao[]>(
-          `/customers?search=${encodeURIComponent(termo)}&ativo=${ativo}`,
-        )
-      : await apiServer<ClienteSessao[]>(`/customers/seller/${sessao.codvend}?ativo=${ativo}`);
+    const res = await apiServer<ListaClientes>(`/customers/lista?${paramsApi}`);
+    lista = res.items;
+    total = res.total;
+    totalPaginas = res.total_paginas;
   } catch (err) {
     if (err instanceof ApiRequestError && err.status === 401) redirect('/sair');
-    // A busca devolve 404 quando nada bate: é lista vazia, não erro.
-    if (!(err instanceof ApiRequestError && err.status === 404)) {
-      erro = err instanceof Error ? err.message : 'Não foi possível listar os clientes.';
-    }
+    erro = err instanceof Error ? err.message : 'Não foi possível listar os clientes.';
   }
 
-  const lista = ordenar(filtrar(clientes, f), o);
   const qs = (mudar: Partial<Busca>) => {
     const p = new URLSearchParams();
-    const v = { q: termo, f, o, ...mudar };
+    const mudouFiltro = 'q' in mudar || 'f' in mudar || 'o' in mudar;
+    const v = {
+      q: termo,
+      f,
+      o,
+      pagina: mudouFiltro ? '' : pagina > 1 ? String(pagina) : '',
+      ...mudar,
+    };
+    if (v.pagina === '1') v.pagina = '';
     for (const [k, val] of Object.entries(v)) if (val) p.set(k, val);
     const s = p.toString();
     return s ? `/vendedor/clientes?${s}` : '/vendedor/clientes';
@@ -121,8 +146,9 @@ export default async function ClientesPage({
       </div>
 
       <p className="mb-3 text-[12.5px] text-muted">
-        {termo ? `Resultado da busca por "${termo}"` : 'Sua carteira'} · {lista.length}{' '}
-        {lista.length === 1 ? 'cliente' : 'clientes'}
+        {termo ? `Resultado da busca por "${termo}"` : 'Sua carteira'} ·{' '}
+        {total.toLocaleString('pt-BR')} {total === 1 ? 'cliente' : 'clientes'}
+        {totalPaginas > 1 ? ` · Página ${pagina} de ${totalPaginas.toLocaleString('pt-BR')}` : null}
         {termo ? (
           <>
             {' · '}
@@ -168,33 +194,30 @@ export default async function ClientesPage({
           ))}
         </ul>
       )}
+
+      {!erro && (pagina > 1 || pagina < totalPaginas) ? (
+        <nav className="mt-4 flex items-center justify-between gap-3">
+          {pagina > 1 ? (
+            <Link href={qs({ pagina: String(pagina - 1) })} className={botaoSecundario}>
+              ← Anterior
+            </Link>
+          ) : (
+            <span />
+          )}
+          <span className="text-[13px] font-semibold text-muted">
+            Página {pagina} de {totalPaginas.toLocaleString('pt-BR')}
+          </span>
+          {pagina < totalPaginas ? (
+            <Link href={qs({ pagina: String(pagina + 1) })} className={botaoSecundario}>
+              Próxima →
+            </Link>
+          ) : (
+            <span />
+          )}
+        </nav>
+      ) : null}
     </>
   );
-}
-
-function filtrar(lista: ClienteSessao[], f: string) {
-  switch (f) {
-    case 'ativos':
-      return lista.filter((c) => c.ativo !== false);
-    case 'inativos':
-      return lista.filter((c) => c.ativo === false);
-    case 'pj':
-      return lista.filter((c) => c.tippessoa !== 'F');
-    case 'pf':
-      return lista.filter((c) => c.tippessoa === 'F');
-    case 'email':
-      return lista.filter((c) => !!c.email?.trim());
-    default:
-      return lista;
-  }
-}
-
-function ordenar(lista: ClienteSessao[], o: string) {
-  const nome = (c: ClienteSessao) => (c.nomeparc ?? c.razaosocial ?? '').toLocaleLowerCase('pt-BR');
-  const copia = [...lista];
-  if (o === 'cod') return copia.sort((a, b) => a.codparc - b.codparc);
-  copia.sort((a, b) => nome(a).localeCompare(nome(b), 'pt-BR'));
-  return o === 'za' ? copia.reverse() : copia;
 }
 
 function Pilula({ href, ativo, children }: { href: string; ativo: boolean; children: string }) {
