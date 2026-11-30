@@ -27,12 +27,14 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
 import { BannerService } from './banner.service';
 import { BannerSlot, IDS_DE_SLOT } from './banner.slots';
+import { LINK_PERMITIDO, MENSAGEM_LINK } from './banner.link';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { Public } from '../../common/decorators/public.decorator';
@@ -68,6 +70,7 @@ class CriarBannerDto {
   @IsOptional()
   @IsString()
   @MaxLength(500, { message: 'Link deve ter no máximo 500 caracteres' })
+  @Matches(LINK_PERMITIDO, { message: MENSAGEM_LINK })
   link?: string;
 
   @IsOptional()
@@ -90,6 +93,7 @@ class AtualizarBannerDto {
   @IsOptional()
   @IsString()
   @MaxLength(500, { message: 'Link deve ter no máximo 500 caracteres' })
+  @Matches(LINK_PERMITIDO, { message: MENSAGEM_LINK })
   link?: string;
 
   @IsOptional()
@@ -129,9 +133,10 @@ class ReordenarDto {
 /**
  * Cadastro dos banners da vitrine.
  *
- * `GET /api/banners/slots` e `GET /api/banners` (com `slot`) são **públicos** —
+ * `GET /api/banners/slots` e `GET /api/banners` são **públicos** (só API key) —
  * é o que a home consome antes de qualquer login, como `/companies` e
- * `/product-groups`. O resto exige `admin.banners.gerenciar`.
+ * `/product-groups`. `GET /api/banners`, com ou sem `slot`, devolve só peça
+ * ligada e dentro da agenda. O resto exige `admin.banners.gerenciar`.
  */
 @ApiTags('banners')
 @Controller('banners')
@@ -147,7 +152,7 @@ export class BannerController {
   @Get()
   @ApiOperation({ summary: 'Banners ativos de um espaço, na ordem da rotação.' })
   async publicos(@Query() query: ListarBannersDto) {
-    if (!query.slot) return this.bannerService.listar();
+    if (!query.slot) return this.bannerService.vitrine();
     return this.bannerService.publicos(query.slot);
   }
 

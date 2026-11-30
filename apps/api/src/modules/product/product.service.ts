@@ -136,7 +136,7 @@ export class ProductService {
     }
 
     const [locais, galeria, [formatado]] = await Promise.all([
-      this.repo.findEstoquePorLocal(params.codprod),
+      this.repo.findEstoquePorLocal(params.codprod, params.codemp),
       this.imagens.galeria(params.codprod),
       this.comUnidades([base]),
     ]);

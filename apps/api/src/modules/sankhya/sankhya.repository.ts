@@ -426,6 +426,22 @@ function semAcento(valor: string): string {
 const LOCAL_VENDA_LIBERADO = `l.AD_TIPOLOCAL = 'V' and nvl(l.AD_LOCAL_VENDAS, 'N') <> 'S'`;
 
 /**
+ * Filtro do saldo exibido: todas as empresas com a mesma matriz
+ * (`TSIEMP.CODEMPMATRIZ`) da empresa informada, como faz o ERP.
+ *
+ * Medido em produção no 70883: empresa 1 com 9, empresa 4 (MG, matriz 1)
+ * com 240 e BOMDIA (50, matriz própria) com 13. O ERP mostra 249 = 1 + 4.
+ * Só a empresa do login dava 9; sem filtro, 262.
+ */
+function empresasDoGrupo(codemp: number) {
+  return `e.CODEMP in (
+            select g.CODEMP from TSIEMP g
+             where nvl(g.CODEMPMATRIZ, g.CODEMP) = (
+                   select nvl(m.CODEMPMATRIZ, m.CODEMP) from TSIEMP m
+                    where m.CODEMP = ${sqlInt(codemp)}))`;
+}
+
+/**
  * Pre\u00e7o da promo\u00e7\u00e3o vigente (TGFDES), pelas functions da pr\u00f3pria Social.
  *
  * `FC_GET_VLR_PROMO_SOCIAL` resolve a promo\u00e7\u00e3o do cliente (geral, do grupo de
@@ -1081,7 +1097,7 @@ export class SankhyaRepository {
     limit?: number;
   }): Promise<EstoqueCarga[]> {
     const limit = Math.min(params.limit ?? 5000, 5000);
-    const filtros = [`e.CODEMP = ${sqlInt(params.codemp)}`, LOCAL_VENDA_LIBERADO];
+    const filtros = [empresasDoGrupo(params.codemp), LOCAL_VENDA_LIBERADO];
 
     if (params.depoisDeProd) {
       filtros.push(
@@ -1819,6 +1835,7 @@ export class SankhyaRepository {
                              from TGFEST e
                              join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                             where e.CODPROD = p.CODPROD
+                              and ${empresasDoGrupo(params.codemp)}
                               and ${LOCAL_VENDA_LIBERADO}), 0)
                         as DISPONIVEL${nivelP ? `,
                       ${nivelP} as NIVEL` : ''}
@@ -1951,7 +1968,7 @@ export class SankhyaRepository {
                              from TGFEST e
                              join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                             where e.CODPROD = p.CODPROD
-                              and e.CODEMP = ${sqlInt(codemp)}
+                              and ${empresasDoGrupo(codemp)}
                               and ${LOCAL_VENDA_LIBERADO}), 0) as DISPONIVEL
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
@@ -2129,7 +2146,10 @@ export class SankhyaRepository {
    * dá para afirmar que ele acompanha movimento de verdade — vai como
    * informativo, não como base de sincronismo.
    */
-  async findEstoquePorLocal(codprod: number): Promise<EstoqueLocal[]> {
+  async findEstoquePorLocal(
+    codprod: number,
+    codemp: number,
+  ): Promise<EstoqueLocal[]> {
     return this.sankhya.query<EstoqueLocal>(
       `select e.CODEMP as codemp, emp.NOMEFANTASIA as nomeempresa,
               e.CODLOCAL as codlocal, l.DESCRLOCAL as descrlocal,
@@ -2140,6 +2160,7 @@ export class SankhyaRepository {
          left join TSIEMP emp on emp.CODEMP = e.CODEMP
          join TGFLOC l on l.CODLOCAL = e.CODLOCAL
         where e.CODPROD = ${sqlInt(codprod)}
+          and ${empresasDoGrupo(codemp)}
           and ${LOCAL_VENDA_LIBERADO}
         group by e.CODEMP, emp.NOMEFANTASIA, e.CODLOCAL, l.DESCRLOCAL
        having sum(e.ESTOQUE - nvl(e.RESERVADO, 0)) <> 0
@@ -2320,7 +2341,7 @@ export class SankhyaRepository {
                      from TGFEST e
                      join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = p.CODPROD
-                      and e.CODEMP = ${sqlInt(codemp)}
+                      and ${empresasDoGrupo(codemp)}
                       and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel
          from TGFPRO p
         where p.ATIVO = 'S' and p.USOPROD = 'R' and (${condicoes})`,
@@ -2381,7 +2402,7 @@ export class SankhyaRepository {
                      from TGFEST e
                      join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = p.CODPROD
-                      and e.CODEMP = ${sqlInt(codemp)}
+                      and ${empresasDoGrupo(codemp)}
                       and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel
          from TGFPRO p
         where p.ATIVO = 'S' and p.USOPROD = 'R' and (${qualquer})`,
@@ -2664,12 +2685,23 @@ export class SankhyaRepository {
    * o pedido, o vendedor ou a empresa: o gatilho TRG_INC_UPD_TGFITE_CERTIFIC
    * recusaria o item com ORA-20101. `bloqueados` conta o saldo que sobrou só
    * nesses locais, para o erro dizer o motivo.
+   *
+   * `saldo_livre` e `saldo_bloqueado` existem porque o ERP não respeita o
+   * local mandado quando ele está vazio: troca pelo que tem saldo. Medido no
+   * 16718 (15 no GPT.04.02.1, bloqueado; 0 no ENTRADA): mandamos o ENTRADA,
+   * o item foi gravado no GPT.04.02.1 e veio o ORA-20101.
    */
   async findDadosItem(
     codprod: number,
     codemp: number,
     quem: { nomeusu: string; codvend: number },
-  ): Promise<{ codvol: string | null; codlocal: number | null; bloqueados: number } | null> {
+  ): Promise<{
+    codvol: string | null;
+    codlocal: number | null;
+    bloqueados: number;
+    saldo_livre: number | null;
+    saldo_bloqueado: number | null;
+  } | null> {
     const bloqueado = `(exists (
             select 1
               from TGFREG r
@@ -2699,7 +2731,17 @@ export class SankhyaRepository {
                  from TGFEST e
                 where e.CODPROD = p.CODPROD
                   and e.CODEMP = ${sqlInt(codemp)}
-                  and ${bloqueado}) as bloqueados
+                  and ${bloqueado}) as bloqueados,
+              (select max(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                 from TGFEST e
+                where e.CODPROD = p.CODPROD
+                  and e.CODEMP = ${sqlInt(codemp)}
+                  and not ${bloqueado}) as saldo_livre,
+              (select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                 from TGFEST e
+                where e.CODPROD = p.CODPROD
+                  and e.CODEMP = ${sqlInt(codemp)}
+                  and ${bloqueado}) as saldo_bloqueado
          from TGFPRO p
         where p.CODPROD = ${sqlInt(codprod)}`,
     );
@@ -2801,10 +2843,40 @@ export class SankhyaRepository {
           and cab.DTNEG between trunc(sysdate) - 30 and trunc(sysdate) + 0.99999
           and not exists (select 1 from TGFVAR var where var.NUNOTAORIG = cab.NUNOTA))`;
 
+    // Pedido do galpão (TOP 1116, "LISTAGEM GALPAO 01"): a fc_valped também o
+    // deixa de fora, e o realizado caía quando a 1002 virava 1116 — medido no
+    // 251 em 27/11: -7.050,20 pela 4013213. Aqui vai a mesma regra da função
+    // (janela pela DTFATUR, status 2/5-9, sem TGFVAR, liberação pendente vale
+    // 0), trocando só a TOP. Sem dupla contagem: nos 30 pendentes de 27/11,
+    // nenhum item de 1116 repetia item de 1002 pendente do mesmo pedido.
+    const galpao = `(select nvl(sum(case
+                when nvl(ven.TIPVEND, 'V') in ('P', 'V', 'R')
+                 and cab.CODTIPVENDA in (select p.CODTIPVENDA from AD_RELPARMTPV p
+                                          where p.NURELPARM = 181)
+                 and exists (select 1 from TSILIB l
+                              where l.NUCHAVE = cab.NUNOTA and l.TABELA = 'TGFCAB'
+                                and l.EVENTO = 1009
+                                and (l.DHLIB is null or nvl(l.REPROVADO, 'N') = 'S'))
+                then 0
+                else ite.VLRTOT - ite.VLRDESC - ite.VLRICMS
+                     - nvl((select sum(din.VALOR) from TGFDIN din
+                             where din.NUNOTA = ite.NUNOTA and din.SEQUENCIA = ite.SEQUENCIA
+                               and din.CODIMP in (6, 7)), 0)
+              end), 0)
+         from TGFCAB cab
+         join TGFVEN ven on ven.CODVEND = cab.CODVEND
+         join TGFITE ite on ite.NUNOTA = cab.NUNOTA
+         join TSIEMP e on e.CODEMP = cab.CODEMP and nvl(e.AD_DESCANAVENDA, 'N') = 'N'
+        where cab.CODVEND = ${cv} and cab.CODTIPOPER = 1116 and cab.TIPMOV = 'P'
+          and cab.STATUSNOTA = 'L' and cab.PENDENTE = 'S'
+          and cab.DTFATUR between trunc(sysdate) - 30 and trunc(sysdate) + 0.99999
+          and trim(substr(fc_status_social(cab.NUNOTA), 1, 2)) in ('2', '5', '6', '7', '8', '9')
+          and not exists (select 1 from TGFVAR var where var.NUNOTAORIG = cab.NUNOTA))`;
+
     return this.sankhya.queryFirst<MetaVendedor>(
       `select a.codvend, a.apelido, a.meta_mes, a.venda_dia, a.venda_mes,
               a.devolucao_mes, a.excedente_mes, a.dias_restantes,
-              a.pedidos_faturar + ${orcamentosB2b} as pedidos_faturar,
+              a.pedidos_faturar + ${orcamentosB2b} + ${galpao} as pedidos_faturar,
               decode(a.dias_restantes, 0, 0,
                      greatest(a.meta_mes - a.venda_mes, 0) / a.dias_restantes) as meta_dia,
               to_char(trunc(sysdate), 'YYYY-MM-DD') as datamov,
