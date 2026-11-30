@@ -49,18 +49,37 @@ export class BannerService {
    */
   async publicos(slot: BannerSlot) {
     const linhas = await this.prisma.banners.findMany({
-      where: {
-        slot,
-        ativo: true,
-        AND: [
-          { OR: [{ inicia_em: null }, { inicia_em: { lte: new Date() } }] },
-          { OR: [{ termina_em: null }, { termina_em: { gt: new Date() } }] },
-        ],
-      },
+      where: { slot, ...this.noAr() },
       orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
     });
 
     return { slot, banners: await this.comUrl(linhas) };
+  }
+
+  /**
+   * `GET /banners` sem `slot`: o mesmo filtro de `publicos`, em todos os
+   * espaços. A rota só pede a API key, então não pode devolver peça desligada
+   * nem fora da agenda — a lista completa fica em `/banners/admin`.
+   */
+  async vitrine() {
+    const linhas = await this.prisma.banners.findMany({
+      where: this.noAr(),
+      orderBy: [{ slot: 'asc' }, { ordem: 'asc' }, { id: 'asc' }],
+    });
+
+    return { banners: await this.comUrl(linhas) };
+  }
+
+  /** Ligado e dentro da agenda: entrada vencida (ou sem) e saída por vir (ou sem). */
+  private noAr() {
+    const agora = new Date();
+    return {
+      ativo: true,
+      AND: [
+        { OR: [{ inicia_em: null }, { inicia_em: { lte: agora } }] },
+        { OR: [{ termina_em: null }, { termina_em: { gt: agora } }] },
+      ],
+    };
   }
 
   /** A listagem do painel: mostra também o que está desligado. */

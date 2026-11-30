@@ -308,7 +308,14 @@ export class OrderService {
 
       // Sem local liberado o ERP cairia no local padrão do produto, que é o
       // bloqueado, e devolveria o ORA-20101 cru para o vendedor.
-      if (!item.codlocal && dados?.codlocal == null && Number(dados?.bloqueados) > 0) {
+      // Local liberado vazio também: o ERP o trocaria pelo bloqueado com saldo.
+      const soNoBloqueado =
+        Number(dados?.saldo_bloqueado ?? 0) > 0 &&
+        Number(dados?.saldo_livre ?? 0) <= 0;
+      if (
+        !item.codlocal &&
+        ((dados?.codlocal == null && Number(dados?.bloqueados) > 0) || soNoBloqueado)
+      ) {
         throw new BadRequestException(
           `O produto ${item.codprod} só tem estoque em local bloqueado para vendedores. Remova-o do pedido ou fale com o estoque.`,
         );
