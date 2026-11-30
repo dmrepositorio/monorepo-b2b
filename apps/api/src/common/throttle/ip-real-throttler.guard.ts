@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { resolverIpReal } from './ip-real';
 
 /**
  * Rate limit por IP real do cliente.
@@ -11,16 +12,12 @@ import { ThrottlerGuard } from '@nestjs/throttler';
  *
  * O `CF-Connecting-IP` só é confiável enquanto a origem aceitar tráfego apenas
  * da Cloudflare (firewall da VPS). Com THROTTLE_CONFIAR_CF=false volta ao
- * `req.ip`.
+ * `req.ip`. A loja (Next) chama a API pela rede interna e repassa o IP do
+ * visitante nesse mesmo cabeçalho (apps/front/src/lib/api/ip-real.ts).
  */
 @Injectable()
 export class IpRealThrottlerGuard extends ThrottlerGuard {
   protected async getTracker(req: Record<string, any>): Promise<string> {
-    if (process.env.THROTTLE_CONFIAR_CF !== 'false') {
-      const cf = req.headers?.['cf-connecting-ip'];
-      const ip = Array.isArray(cf) ? cf[0] : cf;
-      if (typeof ip === 'string' && ip.trim()) return ip.trim();
-    }
-    return req.ip ?? req.socket?.remoteAddress ?? 'desconhecido';
+    return resolverIpReal(req);
   }
 }

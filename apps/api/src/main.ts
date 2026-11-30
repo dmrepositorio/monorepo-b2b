@@ -6,6 +6,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ResponseWrapInterceptor } from './common/interceptors/response-wrap.interceptor';
+import { parseCorsOrigins } from './common/cors-origins';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 // Os ids do Postgres são bigint e o JSON.stringify não sabe serializá-los.
@@ -29,12 +30,8 @@ async function bootstrap() {
   // mantém o comportamento antigo (qualquer origem) para não quebrar o deploy;
   // em produção ela deve estar definida (pentest 26/11: origem refletida com
   // credentials).
-  const corsOrigins = (process.env.CORS_ORIGINS ?? '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
   app.enableCors({
-    origin: corsOrigins.length ? corsOrigins : true,
+    origin: parseCorsOrigins(process.env.CORS_ORIGINS),
     credentials: true,
   });
 

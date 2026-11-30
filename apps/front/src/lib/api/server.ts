@@ -1,6 +1,7 @@
 import 'server-only';
 
-import { cookies } from 'next/headers';
+import { cookies, headers as headersDaRequisicao } from 'next/headers';
+import { repassarIp } from './ip-real';
 import { tokenDoCookie, COOKIE_SESSAO } from './session-cookie';
 import { normalizeError, unwrap } from './unwrap';
 
@@ -67,6 +68,13 @@ export async function apiServer<T>(path: string, init: ServerFetchInit = {}): Pr
   headers.set('X-API-KEY', apiKey());
   headers.set('Accept', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  // Repassa o IP real do visitante (rate limit por IP na API). Fora de uma
+  // requisição (build, script) não há cabeçalhos: segue sem.
+  try {
+    repassarIp(await headersDaRequisicao(), headers);
+  } catch {
+    /* sem contexto de requisição */
+  }
 
   let body: BodyInit | undefined;
   if (init.body !== undefined && init.body !== null) {

@@ -6,6 +6,7 @@ import {
   tokenDoCookie,
 } from '@/lib/api/session-cookie';
 import type { LoginApiResponse } from '@/lib/api/types';
+import { repassarIp } from '@/lib/api/ip-real';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +37,10 @@ async function proxy(req: NextRequest, path: string[]) {
   const headers = new Headers();
   headers.set('X-API-KEY', key);
   headers.set('Accept', req.headers.get('accept') ?? 'application/json');
+
+  // IP real do visitante: sem isto a API enxerga só o container do front e o
+  // limite (login incluso) vira um balde único para toda a loja.
+  repassarIp(req.headers, headers);
 
   const contentType = req.headers.get('content-type');
   if (contentType) headers.set('Content-Type', contentType);
