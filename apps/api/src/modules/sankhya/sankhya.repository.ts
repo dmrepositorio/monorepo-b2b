@@ -1611,10 +1611,12 @@ export class SankhyaRepository {
     // Nível de relevância, e a descrição ordena dentro de cada nível:
     //   0 = descrição começa com a 1ª palavra e tem todas ("CHICOTE …");
     //   1 = descrição tem todas ("ALARME (… CHICOTE …)");
-    //   2 = só casou pela marca ou referência.
+    //   2 = só casou pela marca ou referência;
+    //   3 = só entrou como similar (TGFPAL).
     // Sem isso, "chicote" listava antes as ~460 ABRAÇADEIRAs da marca
-    // TC CHICOTES, que vêm antes de CHICOTE no alfabeto. Palavra que virou
-    // filtro de marca (estrito) não conta aqui.
+    // TC CHICOTES, que vêm antes de CHICOTE no alfabeto. E "ge1032" punha o
+    // GAGE1032 no meio dos seus similares, abaixo do IK9032 e do CE2450.
+    // Palavra que virou filtro de marca (estrito) não conta aqui.
     const naDescricao = termos.filter((w) => !marcas.has(w));
     const prioridade = naDescricao.length
       ? (t: string) => {
@@ -1622,8 +1624,11 @@ export class SankhyaRepository {
           const todas = naDescricao
             .map((w) => `${desc} like ${sqlString(`%${w}%`)}`)
             .join(' and ');
+          const soSimilar = similares.length
+            ? `when not (${bateDe(t)}) then 3 `
+            : '';
           return `case when ${desc} like ${sqlString(`${naDescricao[0]}%`)} and ${todas} then 0
-                       when ${todas} then 1 else 2 end`;
+                       when ${todas} then 1 ${soSimilar}else 2 end`;
         }
       : undefined;
 
