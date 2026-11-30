@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsInt,
@@ -24,9 +25,68 @@ export class SearchCustomersDto {
   @IsOptional()
   @IsIn(['S', 'N', 'todos'], { message: 'Filtro de ativo inválido' })
   ativo?: FiltroAtivo;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Limite inválido' })
+  @Min(1, { message: 'Limite inválido' })
+  @Max(500, { message: 'Limite inválido' })
+  limit?: number;
+
+  @ApiPropertyOptional({ minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Página inválida' })
+  @Min(1, { message: 'Página inválida' })
+  pagina?: number;
 }
 
 export type FiltroAtivo = 'S' | 'N' | 'todos';
+export type OrdemClientes = 'az' | 'za' | 'cod';
+
+export class ListCustomersDto {
+  @ApiPropertyOptional({ description: 'Código, CNPJ/CPF, nome fantasia ou razão social.' })
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({ enum: ['S', 'N', 'todos'] })
+  @IsOptional()
+  @IsIn(['S', 'N', 'todos'], { message: 'Filtro de ativo inválido' })
+  ativo?: FiltroAtivo;
+
+  @ApiPropertyOptional({ enum: ['F', 'J'] })
+  @IsOptional()
+  @IsIn(['F', 'J'], { message: 'Tipo de pessoa inválido' })
+  tipo?: 'F' | 'J';
+
+  @ApiPropertyOptional({ description: 'Somente clientes com e-mail cadastrado.' })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  com_email?: boolean;
+
+  @ApiPropertyOptional({ enum: ['az', 'za', 'cod'] })
+  @IsOptional()
+  @IsIn(['az', 'za', 'cod'], { message: 'Ordenação inválida' })
+  ordem?: OrdemClientes;
+
+  @ApiPropertyOptional({ minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Página inválida' })
+  @Min(1, { message: 'Página inválida' })
+  pagina?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Limite inválido' })
+  @Min(1, { message: 'Limite inválido' })
+  @Max(200, { message: 'Limite inválido' })
+  limit?: number;
+}
 
 export class SellerCustomersDto {
   /** A carga do app pede a carteira inteira; a tela usa o padrão. */
@@ -37,11 +97,28 @@ export class SellerCustomersDto {
   @Min(1, { message: 'Limite inválido' })
   limit?: number;
 
+  @ApiPropertyOptional({ minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Página inválida' })
+  @Min(1, { message: 'Página inválida' })
+  pagina?: number;
+
   /** Padrão 'S' (a carga do app conta com isso). 'N' = inativos; 'todos'. */
   @ApiPropertyOptional({ enum: ['S', 'N', 'todos'] })
   @IsOptional()
   @IsIn(['S', 'N', 'todos'], { message: 'Filtro de ativo inválido' })
   ativo?: FiltroAtivo;
+
+  /**
+   * Quando true, restringe à carteira própria (CODVEND, CODASSESSOR ou
+   * AD_PROMOTOR) sem expandir promotor para a base inteira.
+   */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  propria?: boolean;
 }
 
 export class CreateCustomerDto {
