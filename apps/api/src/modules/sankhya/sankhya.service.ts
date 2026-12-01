@@ -24,6 +24,9 @@ const ERROS_REDE_LEITURA = new Set([
   'ETIMEDOUT',
 ]);
 
+/** Espera antes da única nova tentativa do login técnico em indisponibilidade. */
+const ESPERA_NOVA_TENTATIVA_LOGIN_MS = 1_000;
+
 type SankhyaEnvelope = {
   status?: string;
   statusMessage?: string;
@@ -93,6 +96,8 @@ export class SankhyaService {
     invalidCredentials: boolean;
     /** Texto da recusa do Sankhya (status 0). */
     motivo?: string;
+    /** True quando a chamada falhou por indisponibilidade (rede, timeout, HTTP). */
+    indisponivel?: boolean;
   }> {
     const payload = {
       serviceName: 'MobileLoginSP.login',
@@ -135,7 +140,7 @@ export class SankhyaService {
       this.logger.error(
         `Falha no MobileLoginSP.login: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return { session: null, invalidCredentials: false };
+      return { session: null, invalidCredentials: false, indisponivel: true };
     }
   }
 
@@ -176,21 +181,40 @@ export class SankhyaService {
     if (this.session && !force) return this.session;
     if (this.pendingLogin && !force) return this.pendingLogin;
 
-    this.pendingLogin = (async () => {
-      const { session } = await this.login(this.username, this.password);
-      if (!session) {
+    const tentativa = (async () => {
+      let resultado = await this.login(this.username, this.password);
+
+      if (!resultado.session && resultado.indisponivel) {
+        this.logger.warn(
+          'Login técnico no Sankhya falhou por indisponibilidade; repetindo uma vez',
+        );
+        await new Promise((r) => setTimeout(r, ESPERA_NOVA_TENTATIVA_LOGIN_MS));
+        resultado = await this.login(this.username, this.password);
+      }
+
+      if (!resultado.session) {
+        if (resultado.indisponivel) {
+          throw new ServiceUnavailableException(
+            'ERP temporariamente indisponível. Tente novamente em instantes.',
+          );
+        }
         throw new InternalServerErrorException(
           'Não foi possível autenticar no Sankhya',
         );
       }
-      this.session = session;
-      return session;
+
+      this.session = resultado.session;
+      return resultado.session;
     })();
 
+    this.pendingLogin = tentativa;
+
     try {
-      return await this.pendingLogin;
+      return await tentativa;
     } finally {
-      this.pendingLogin = null;
+      if (this.pendingLogin === tentativa) {
+        this.pendingLogin = null;
+      }
     }
   }
 
