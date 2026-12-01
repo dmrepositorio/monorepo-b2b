@@ -1,5 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { GrupoProduto, SankhyaRepository } from '../sankhya/sankhya.repository';
+
+type ListaGrupos = { grau: number; categorias: Categoria[] };
+type Categoria = { nome: string; codigos: number[]; codigo: number };
 
 /**
  * Categorias de produto — o carrossel da home e o filtro da busca.
@@ -16,25 +19,83 @@ import { GrupoProduto, SankhyaRepository } from '../sankhya/sankhya.repository';
  * (ACESSÓRIOS existe embaixo de cada uma das 8 linhas), então a listagem
  * agrupa por nome e devolve os códigos juntos — é isso que deixa a tela
  * mostrar "Acessórios" uma vez e ainda filtrar todas as linhas.
+ *
+ * A rota é pública (carrossel da home), então cada visitante disparava a
+ * consulta no ERP — e ela já estourou os 60s do axios (B2B-7). A lista muda
+ * pouco, então o resultado agrupado fica em memória no mesmo padrão do
+ * BrandService (Map+TTL de 12h, Promise compartilhada enquanto carrega,
+ * enche na primeira chamada e não no boot; o projeto não tem Redis).
+ *
+ * - Falha não entra no cache: a próxima requisição tenta de novo.
+ * - Se o ERP falhar e houver valor vencido da mesma chave, devolve o vencido
+ *   em vez do erro (com `warn`). Sem valor, o erro sobe como antes (504).
+ * - `codgrupai` vem livre do query string, então o Map guarda no máximo
+ *   200 chaves; ao passar, sai a mais antiga.
  */
 @Injectable()
 export class ProductGroupService {
+  private readonly logger = new Logger(ProductGroupService.name);
+  private readonly cache = new Map<string, { at: number; valor: ListaGrupos }>();
+  private readonly pending = new Map<string, Promise<ListaGrupos>>();
+  private readonly TTL = 12 * 60 * 60 * 1000;
+  private readonly MAX_CHAVES = 200;
+
   constructor(private readonly repo: SankhyaRepository) {}
 
   async list(params: {
     grau?: number;
     codgrupai?: number;
     somenteCatalogo?: boolean;
-  }) {
+  }): Promise<ListaGrupos> {
     const grau = params.grau ?? 2;
+    const chave = `${grau}|${params.codgrupai ?? ''}|${params.somenteCatalogo ?? ''}`;
 
-    const grupos = await this.repo.listarGruposProduto({
+    const guardado = this.cache.get(chave);
+    if (guardado && Date.now() - guardado.at < this.TTL) return guardado.valor;
+
+    const emCurso = this.pending.get(chave);
+    if (emCurso) return emCurso;
+
+    const carga = this.carregar(chave, {
       grau,
       codgrupai: params.codgrupai,
       somenteCatalogo: params.somenteCatalogo,
     });
+    this.pending.set(chave, carga);
+    try {
+      return await carga;
+    } finally {
+      this.pending.delete(chave);
+    }
+  }
 
-    return { grau, categorias: this.agrupar(grupos) };
+  private async carregar(
+    chave: string,
+    filtro: { grau: number; codgrupai?: number; somenteCatalogo?: boolean },
+  ): Promise<ListaGrupos> {
+    try {
+      const grupos = await this.repo.listarGruposProduto(filtro);
+      const valor = { grau: filtro.grau, categorias: this.agrupar(grupos) };
+      this.guardar(chave, valor);
+      return valor;
+    } catch (err) {
+      const vencido = this.cache.get(chave);
+      if (!vencido) throw err;
+      this.logger.warn(
+        `categorias [${chave}]: ERP falhou (${(err as Error)?.message ?? err}); servindo cache vencido de ${new Date(vencido.at).toISOString()}`,
+      );
+      return vencido.valor;
+    }
+  }
+
+  /** Reinsere no fim (ordem de inserção do Map) e corta a mais antiga. */
+  private guardar(chave: string, valor: ListaGrupos) {
+    this.cache.delete(chave);
+    this.cache.set(chave, { at: Date.now(), valor });
+    while (this.cache.size > this.MAX_CHAVES) {
+      const maisAntiga = this.cache.keys().next().value as string;
+      this.cache.delete(maisAntiga);
+    }
   }
 
   /**
@@ -44,11 +105,8 @@ export class ProductGroupService {
    * a tela que quiser "Acessórios de todas as linhas" precisa saber que são
    * vários nós.
    */
-  private agrupar(grupos: GrupoProduto[]) {
-    const porNome = new Map<
-      string,
-      { nome: string; codigos: number[]; codigo: number }
-    >();
+  private agrupar(grupos: GrupoProduto[]): Categoria[] {
+    const porNome = new Map<string, Categoria>();
 
     for (const g of grupos) {
       const nome = g.descrgrupoprod?.trim();
