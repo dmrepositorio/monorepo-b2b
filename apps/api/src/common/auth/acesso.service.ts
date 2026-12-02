@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaService, sqlInt } from '../../modules/sankhya/sankhya.service';
 import { daCarteira } from '../../modules/sankhya/sankhya.repository';
 import { isCnpj, onlyDigits } from '../utils/documento.util';
@@ -22,7 +23,10 @@ import type { Sessao } from './session.decorator';
  */
 @Injectable()
 export class AcessoService {
-  constructor(private readonly sankhya: SankhyaService) {}
+  constructor(
+    private readonly sankhya: SankhyaService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
 
   /** Admin e gestor trabalham pelo painel e enxergam todos. */
   backOffice(usuario: Sessao) {
@@ -111,6 +115,24 @@ export class AcessoService {
     opcoes?: { escrita?: boolean },
   ): Promise<void> {
     if (this.backOffice(usuario)) return;
+
+    // T5: pedidos de teste usam NUNOTA sintético negativo e existem apenas
+    // localmente em `mercadopago_orders` (nunca consultam o ERP).
+    if (nunota < 0) {
+      if (!this.prisma) {
+        throw new ForbiddenException('Acesso negado.');
+      }
+      const pedidoTeste = await this.prisma.mercadopago_orders.findUnique({
+        where: { nunota },
+        select: { codparc: true },
+      });
+      const donoTeste =
+        (usuario.perfil === 'empresa' || usuario.codparc != null) &&
+        !!usuario.codparc &&
+        Number(pedidoTeste?.codparc) === usuario.codparc;
+      if (!donoTeste) throw new ForbiddenException('Acesso negado.');
+      return;
+    }
 
     const escrita = opcoes?.escrita ?? false;
     const meu = usuario.codvendSessao;

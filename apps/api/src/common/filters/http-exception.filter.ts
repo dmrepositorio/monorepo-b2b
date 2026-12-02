@@ -21,6 +21,7 @@ type ApiErrorResponse = {
   trace_id: string;
   show: boolean;
   error: unknown;
+  pagamento_pendente?: unknown;
 };
 
 /**
@@ -224,12 +225,26 @@ export class HttpExceptionFilter implements ExceptionFilter {
       // pelo mesmo trace_id que o app recebe.
       const mensagemNossa =
         exception instanceof HttpException && typeof error === 'string';
+      const respObj =
+        exception instanceof HttpException
+          ? (exception.getResponse() as Record<string, unknown> | string)
+          : null;
+      const pagamentoPendente =
+        statusCode === HttpStatus.CONFLICT &&
+        respObj &&
+        typeof respObj === 'object' &&
+        'pagamento_pendente' in respObj
+          ? respObj.pagamento_pendente
+          : undefined;
 
       payload = {
         status: 'exception',
         trace_id: traceId,
         show: false,
         error: mensagemNossa ? error : 'Erro interno',
+        ...(pagamentoPendente !== undefined
+          ? { pagamento_pendente: pagamentoPendente }
+          : {}),
       };
     }
 

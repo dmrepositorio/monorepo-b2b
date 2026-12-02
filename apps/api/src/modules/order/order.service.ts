@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import {
   FiltroPedidos,
   Pedido,
@@ -15,6 +16,8 @@ import {
 } from '../sankhya/sankhya.repository';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { Sessao } from '../../common/auth/session.decorator';
+import { onlyDigits } from '../../common/utils/documento.util';
 import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 import { unidadesPorProduto } from '../product/unidades';
@@ -92,6 +95,24 @@ const CIF_FOB: Record<string, string> = {
   R: 'Retira',
 };
 
+/** Status de `mercadopago_orders` que bloqueiam edição/descarte do rascunho (F1). */
+const STATUS_MP_ORDER_BLOQUEIA_EDICAO = new Set([
+  'aguardando_pagamento',
+  'confirmando_erp',
+  'erro_confirmacao_erp',
+  'confirmado_erp',
+  'confirmado_teste',
+  'revisao_manual',
+]);
+
+/** Status de `mercadopago_payments` que bloqueiam edição/descarte do rascunho (F1). */
+const STATUS_MP_PAYMENT_BLOQUEIA_EDICAO = [
+  'creating',
+  'pending',
+  'in_process',
+  'approved',
+];
+
 @Injectable()
 export class OrderService {
   private readonly logger = new Logger(OrderService.name);
@@ -119,7 +140,11 @@ export class OrderService {
    * Não confirma a nota: nasce em aberto e marcado como rascunho. Quem confirma
    * é o `confirmar()`, quando o vendedor decide enviar de verdade.
    */
-  async create(dto: CreateOrderDto, exigirDono: (nunota: number) => Promise<void>) {
+  async create(
+    dto: CreateOrderDto,
+    exigirDono: (nunota: number) => Promise<void>,
+    usuario?: Sessao,
+  ) {
     let codtipvendaOnline: number | null = null;
     if (dto.pagamento_online) {
       if (dto.nunota_principal) {
@@ -127,6 +152,25 @@ export class OrderService {
           'Pedido complemento não suporta pagamento online.',
         );
       }
+
+      const config = await this.settings.credenciaisMercadoPago();
+      if (!config.ativo) {
+        throw new ConflictException('meio de pagamento indisponível');
+      }
+
+      if (config.modo === 'teste') {
+        const cnpjSessao = onlyDigits(usuario?.documento ?? '');
+        if (
+          !config.cnpj_teste ||
+          cnpjSessao !== config.cnpj_teste ||
+          !config.meios_disponiveis[dto.pagamento_online]
+        ) {
+          throw new ConflictException('meio de pagamento indisponível');
+        }
+        return this.criarPedidoTeste(dto, exigirDono);
+      }
+
+      // Modo produção: T2 (409 enquanto não liberado) + D5 (CODTIPVENDA obrigatório).
       codtipvendaOnline = await this.settings.codtipvendaMercadoPago(
         dto.pagamento_online,
       );
@@ -135,6 +179,15 @@ export class OrderService {
       }
       // Ignora qualquer codtipvenda enviado no corpo quando pagamento_online é usado (D4).
       dto.codtipvenda = codtipvendaOnline;
+    } else if (dto.codtipvenda != null) {
+      // F4: bloqueia uso de CODTIPVENDA do Mercado Pago sem pagamento_online,
+      // com a chave mercadopago_ativo ligada OU desligada.
+      const codigosMp = await this.settings.codtipvendasMercadoPagoConfigurados();
+      if (codigosMp.has(Number(dto.codtipvenda))) {
+        throw new ConflictException(
+          'Esta forma de pagamento exige pagamento online via Mercado Pago.',
+        );
+      }
     }
 
     if (!dto.uuid) {
@@ -151,6 +204,7 @@ export class OrderService {
         ...(await this.montarResposta(nunota, false)),
         avisos,
         bloqueado,
+        ...(dto.pagamento_online ? { teste: false } : {}),
       };
     }
 
@@ -165,23 +219,16 @@ export class OrderService {
       await exigirDono(anterior.nunota);
 
       if (revisao <= anterior.revisao) {
-        return this.montarResposta(anterior.nunota, true);
+        return {
+          ...(await this.montarResposta(anterior.nunota, true)),
+          ...(dto.pagamento_online ? { teste: anterior.nunota < 0 } : {}),
+        };
       }
 
-      const onlineAnterior = await this.prisma.mercadopago_orders.findUnique({
-        where: { nunota: anterior.nunota },
-        select: { status: true, confirmado_erp_em: true },
-      });
-      if (
-        onlineAnterior &&
-        (onlineAnterior.confirmado_erp_em !== null ||
-          onlineAnterior.status === 'confirmando_erp' ||
-          onlineAnterior.status === 'confirmado_erp')
-      ) {
-        throw new ConflictException(
-          'Este pedido já possui pagamento aprovado e não pode ser alterado.',
-        );
-      }
+      await this.exigirPedidoSemPagamentoOnlineBloqueante(
+        anterior.nunota,
+        'alterado',
+      );
 
       await this.descartarRascunho(anterior.nunota);
     }
@@ -207,6 +254,7 @@ export class OrderService {
         ...(await this.montarResposta(nunota, false)),
         avisos,
         bloqueado,
+        ...(dto.pagamento_online ? { teste: false } : {}),
       };
     } catch (erro) {
       // Solta a reserva: o pedido não existe, então o reenvio precisa poder
@@ -216,6 +264,227 @@ export class OrderService {
         .deleteMany({ where: { uuid: dto.uuid, nunota: null } })
         .catch(() => undefined);
       throw erro;
+    }
+  }
+
+  /**
+   * T5: Cria um pedido sintético de teste SOMENTE no Postgres local, usando
+   * NUNOTA negativo vindo da SEQUENCE `mercadopago_teste_nunota_seq` e preços
+   * obtidos do ERP exclusivamente por LEITURA (`SNK_PRECO` + promoções).
+   *
+   * NUNCA chama `CACSP.incluirNota`, `CACSP.confirmarNota`, `saveRecord` nem
+   * qualquer operação de escrita no ERP Sankhya.
+   */
+  private async criarPedidoTeste(
+    dto: CreateOrderDto,
+    exigirDono: (nunota: number) => Promise<void>,
+  ) {
+    const metodo = dto.pagamento_online!;
+    const revisao = dto.revisao ?? 0;
+
+    if (dto.uuid) {
+      const anterior = await this.reservar(dto.uuid);
+      if (anterior?.nunota) {
+        await exigirDono(anterior.nunota);
+        if (revisao <= anterior.revisao) {
+          return {
+            ...(await this.findByNunota(anterior.nunota)),
+            duplicado: true,
+            avisos: [],
+            bloqueado: false,
+            teste: true,
+          };
+        }
+        await this.exigirPedidoSemPagamentoOnlineBloqueante(
+          anterior.nunota,
+          'alterado',
+        );
+      }
+    }
+
+    try {
+      const agrupados = await this.agrupar(dto.itens);
+      const codtab = await this.repo.findCodtabDoCliente(dto.codparc);
+      const precos = await this.repo.findPrecosPromocao({
+        codprods: agrupados.map((i) => i.codprod),
+        codemp: dto.codemp,
+        codtab,
+        codparc: dto.codparc,
+      });
+      const precoPorProd = new Map(precos.map((p) => [Number(p.codprod), p]));
+
+      const itensFormatados = agrupados.map((item, idx) => {
+        const linha = precoPorProd.get(item.codprod);
+        const tabela = Number(linha?.preco ?? 0);
+        const promo = Number(linha?.preco_promo ?? 0);
+        const emPromocao = tabela > 0 && promo > 0 && promo < tabela;
+        const unitPadrao = emPromocao ? promo : tabela;
+
+        if (!(unitPadrao > 0)) {
+          throw new BadRequestException(
+            `Produto ${item.codprod} sem preço disponível para este cliente.`,
+          );
+        }
+
+        const valorUnitario =
+          Math.round(unitPadrao * item.fator * item.multiplicador * 100) / 100;
+        const valorTotal = Math.round(valorUnitario * item.quantidade * 100) / 100;
+        const precoBase =
+          Math.round(tabela * item.fator * item.multiplicador * 100) / 100;
+        const descontoPercentual =
+          emPromocao && tabela > 0
+            ? Math.round((1 - promo / tabela) * 100 * 100) / 100
+            : 0;
+
+        return {
+          sequencia: idx + 1,
+          codprod: item.codprod,
+          descrprod: null as string | null,
+          referencia: null as string | null,
+          quantidade: item.quantidade,
+          valor_unitario: valorUnitario,
+          valor_total: valorTotal,
+          preco_base: precoBase,
+          desconto_percentual: descontoPercentual,
+          unidade: item.codvol,
+        };
+      });
+
+      const valor =
+        Math.round(
+          itensFormatados.reduce((acc, i) => acc + i.valor_total, 0) * 100,
+        ) / 100;
+
+      if (!(valor > 0)) {
+        throw new BadRequestException(
+          'O pedido de teste não possui valor válido para pagamento.',
+        );
+      }
+
+      const seqRows = await this.prisma.$queryRawUnsafe<
+        Array<{ nextval: bigint | number | string }>
+      >(`SELECT nextval('mercadopago_teste_nunota_seq') AS nextval`);
+      const seqVal = Number(seqRows?.[0]?.nextval ?? 0);
+      if (!Number.isInteger(seqVal) || seqVal < 1) {
+        throw new BadRequestException(
+          'Não foi possível gerar identificador para o pedido de teste.',
+        );
+      }
+      const nunota = -seqVal;
+
+      const observacao = dto.observacao?.trim() || null;
+
+      await this.prisma.mercadopago_orders.create({
+        data: {
+          nunota,
+          codparc: dto.codparc,
+          metodo,
+          codtipvenda: 0,
+          status: 'aguardando_pagamento',
+        },
+      });
+
+      await this.prisma.mercadopago_test_orders.create({
+        data: {
+          nunota,
+          codparc: dto.codparc,
+          codemp: dto.codemp,
+          codvend: dto.codvend,
+          valor,
+          observacao,
+          itens: itensFormatados as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      if (dto.uuid) {
+        await this.prisma.order_submissions.update({
+          where: { uuid: dto.uuid },
+          data: { nunota, revisao, updated_at: new Date() },
+        });
+      }
+
+      return {
+        nunota,
+        numnota: null,
+        dtneg: this.hojeIso(),
+        codparc: dto.codparc,
+        nomeparc: null,
+        cgc_cpf: null,
+        valor,
+        status: 'A',
+        status_desc: STATUS.A,
+        pendente: true,
+        codtipoper: TOP.empresa,
+        codemp: dto.codemp,
+        codvend: dto.codvend,
+        rascunho: true,
+        qtd_itens: itensFormatados.length,
+        frete: {
+          valor: 0,
+          cif_fob: null,
+          cif_fob_desc: null,
+          tipfrete: dto.tipfrete ?? 'S',
+        },
+        pagamento: null,
+        transportadora: null,
+        redespacho: null,
+        desconto: 0,
+        observacao,
+        itens: itensFormatados,
+        duplicado: false,
+        avisos: [],
+        bloqueado: false,
+        teste: true,
+      };
+    } catch (erro) {
+      if (dto.uuid) {
+        await this.prisma.order_submissions
+          .deleteMany({ where: { uuid: dto.uuid, nunota: null } })
+          .catch(() => undefined);
+      }
+      throw erro;
+    }
+  }
+
+  /**
+   * F1: Bloqueia alteração ou descarte de rascunho enquanto houver pagamento
+   * online `creating`, `pending`, `in_process` ou `approved`, ou linha em
+   * `mercadopago_orders` em estado bloqueante (`aguardando_pagamento`,
+   * `confirmando_erp`, `erro_confirmacao_erp`, `confirmado_erp`,
+   * `confirmado_teste`, `revisao_manual`).
+   */
+  private async exigirPedidoSemPagamentoOnlineBloqueante(
+    nunota: number,
+    acao: 'alterado' | 'descartado',
+  ) {
+    const [pedidoOnline, pagamentoAtivo] = await Promise.all([
+      this.prisma.mercadopago_orders.findUnique({
+        where: { nunota },
+        select: {
+          status: true,
+          confirmado_erp_em: true,
+          mp_payment_id_aprovado: true,
+        },
+      }),
+      this.prisma.mercadopago_payments.findFirst({
+        where: {
+          nunota,
+          status: { in: STATUS_MP_PAYMENT_BLOQUEIA_EDICAO },
+        },
+        select: { id: true, status: true },
+      }),
+    ]);
+
+    const orderBloqueia =
+      pedidoOnline !== null &&
+      (pedidoOnline.confirmado_erp_em !== null ||
+        pedidoOnline.mp_payment_id_aprovado !== null ||
+        STATUS_MP_ORDER_BLOQUEIA_EDICAO.has(pedidoOnline.status));
+
+    if (pagamentoAtivo || orderBloqueia) {
+      throw new ConflictException(
+        `Este pedido possui pagamento online em andamento ou aprovado e não pode ser ${acao}.`,
+      );
     }
   }
 
@@ -346,6 +615,15 @@ export class OrderService {
 
     if (!dto.codtipvenda) {
       throw new BadRequestException('Negociação inválida.');
+    }
+
+    if (!dto.pagamento_online) {
+      const codigosMp = await this.settings.codtipvendasMercadoPagoConfigurados();
+      if (codigosMp.has(Number(dto.codtipvenda))) {
+        throw new ConflictException(
+          'Esta forma de pagamento exige pagamento online via Mercado Pago.',
+        );
+      }
     }
 
     // Antes do incluirNota: endereço inválido não pode deixar pedido no ERP.
@@ -684,7 +962,7 @@ export class OrderService {
 
     const porProduto = new Map<
       number,
-      CreateOrderItemDto & { codvol: string; fator: number }
+      CreateOrderItemDto & { codvol: string; fator: number; multiplicador: number }
     >();
 
     for (const item of itens) {
@@ -722,6 +1000,7 @@ export class OrderService {
           ...item,
           codvol: unidade.codvol,
           fator: unidade.fator,
+          multiplicador: unidade.multiplicador,
         });
       } else if (atual.codvol === unidade.codvol) {
         atual.quantidade += item.quantidade;
@@ -730,6 +1009,7 @@ export class OrderService {
           atual.quantidade * atual.fator + item.quantidade * unidade.fator;
         atual.codvol = padrao.codvol;
         atual.fator = 1;
+        atual.multiplicador = padrao.multiplicador;
       }
     }
 
@@ -763,6 +1043,11 @@ export class OrderService {
    * cobrado 126,507. Errado por fora é pior que não fazer.
    */
   async alterarQuantidade(nunota: number, dto: SaveOrderItemDto) {
+    // F1: bloqueia alteração enquanto houver pagamento online em andamento ou aprovado.
+    await this.exigirPedidoSemPagamentoOnlineBloqueante(nunota, 'alterado');
+    if (nunota < 0) {
+      throw new ConflictException('Pedidos de teste não podem ser alterados.');
+    }
     await this.exigirRascunho(nunota);
 
     const item = await this.repo.findItemNota(nunota, dto.sequencia);
@@ -967,6 +1252,11 @@ export class OrderService {
 
   /** Remove um item do rascunho. `CACSP.excluirItemNota` (`/ExcAltItemPedido`). */
   async removerItem(nunota: number, sequencia: number) {
+    // F1: bloqueia remoção de item enquanto houver pagamento online em andamento ou aprovado.
+    await this.exigirPedidoSemPagamentoOnlineBloqueante(nunota, 'alterado');
+    if (nunota < 0) {
+      throw new ConflictException('Pedidos de teste não podem ser alterados.');
+    }
     await this.exigirRascunho(nunota);
 
     const itens = await this.repo.findItensByNunota(nunota);
@@ -994,19 +1284,10 @@ export class OrderService {
    * documento e o `exigirRascunho` recusa.
    */
   async descartar(nunota: number) {
-    const online = await this.prisma.mercadopago_orders.findUnique({
-      where: { nunota },
-      select: { status: true, confirmado_erp_em: true },
-    });
-    if (
-      online &&
-      (online.confirmado_erp_em !== null ||
-        online.status === 'confirmando_erp' ||
-        online.status === 'confirmado_erp')
-    ) {
-      throw new ConflictException(
-        'Este pedido possui pagamento aprovado e não pode ser descartado.',
-      );
+    // F1: bloqueia descarte enquanto houver pagamento online em andamento ou aprovado.
+    await this.exigirPedidoSemPagamentoOnlineBloqueante(nunota, 'descartado');
+    if (nunota < 0) {
+      throw new ConflictException('Pedidos de teste não podem ser descartados.');
     }
 
     await this.exigirRascunho(nunota);
@@ -1033,6 +1314,12 @@ export class OrderService {
    * `CACSP.confirmarNota` não está no Swagger público.
    */
   async confirmar(nunota: number) {
+    if (nunota < 0) {
+      throw new ConflictException(
+        'Pedido com pagamento online só pode ser confirmado após aprovação no Mercado Pago.',
+      );
+    }
+
     // D4: pedido com pagamento online nunca pode ser confirmado por rota manual.
     const [pedidoOnline, pagamentoOnline] = await Promise.all([
       this.prisma.mercadopago_orders.findUnique({
@@ -1051,6 +1338,19 @@ export class OrderService {
     }
 
     const rascunho = await this.exigirRascunho(nunota);
+
+    // F4: mesmo sem linha em mercadopago_orders, se o CODTIPVENDA do pedido
+    // estiver entre os configurados para o Mercado Pago (com chave ligada OU
+    // desligada), a confirmação manual é bloqueada com 409.
+    const codigosMp = await this.settings.codtipvendasMercadoPagoConfigurados();
+    if (
+      rascunho.codtipvenda != null &&
+      codigosMp.has(Number(rascunho.codtipvenda))
+    ) {
+      throw new ConflictException(
+        'Pedido com forma de pagamento do Mercado Pago só pode ser confirmado após aprovação no Mercado Pago.',
+      );
+    }
 
     const itens = await this.repo.findItensByNunota(nunota);
 
@@ -1126,13 +1426,39 @@ export class OrderService {
    * chama este método depois de confirmar `status === 'approved'` na API do MP.
    */
   async confirmarPagamentoOnline(nunota: number) {
+    if (nunota < 0) {
+      throw new BadRequestException(
+        'Pedidos de teste não são confirmados no ERP.',
+      );
+    }
+
     const pedidoAtual = await this.repo.findPedidoByNunota(nunota);
     if (!pedidoAtual) {
       throw new NotFoundException('Pedido não encontrado');
     }
 
-    // Idempotência no ERP: se já deixou de ser rascunho, não reenvia confirmarNota.
+    const jaConfirmadaNoErp =
+      pedidoAtual.statusnota === 'L' || Boolean(pedidoAtual.dtfatur?.trim());
+
+    // F6 / Idempotência no ERP: se já deixou de ser rascunho, não reenvia
+    // confirmarNota nem saveRecord.
     if (pedidoAtual.ad_offline !== 'S') {
+      return {
+        nunota,
+        ja_confirmado: true,
+        pedido: await this.findByNunota(nunota),
+      };
+    }
+
+    // F6: Se o confirmarNota anterior já confirmou a nota (STATUSNOTA = 'L' ou
+    // faturada) e só o saveRecord de AD_OFFLINE falhou, NÃO chama confirmarNota
+    // de novo — apenas remove a marca AD_OFFLINE.
+    if (jaConfirmadaNoErp) {
+      await this.sankhya.saveRecord(
+        'CabecalhoNota',
+        { [MARCA_RASCUNHO]: '' },
+        { NUNOTA: nunota },
+      );
       return {
         nunota,
         ja_confirmado: true,
@@ -1289,6 +1615,13 @@ export class OrderService {
     return `${dia}/${mes}/${agora.getFullYear()}`;
   }
 
+  private hojeIso() {
+    const agora = new Date();
+    const dia = String(agora.getDate()).padStart(2, '0');
+    const mes = String(agora.getMonth() + 1).padStart(2, '0');
+    return `${agora.getFullYear()}-${mes}-${dia}`;
+  }
+
   async findBySeller(codvend: number, limit?: number, filtro?: FiltroPedidos) {
     const pedidos = await this.repo.findPedidosBySeller(codvend, limit, filtro);
     return pedidos.map((p) => this.format(p));
@@ -1309,6 +1642,43 @@ export class OrderService {
   }
 
   async findByNunota(nunota: number) {
+    if (nunota < 0) {
+      const [teste, online] = await Promise.all([
+        this.prisma.mercadopago_test_orders.findUnique({ where: { nunota } }),
+        this.prisma.mercadopago_orders.findUnique({ where: { nunota } }),
+      ]);
+      if (!teste || !online) {
+        throw new NotFoundException('Pedido não encontrado');
+      }
+      const itens = Array.isArray(teste.itens) ? teste.itens : [];
+      const confirmadoTeste = online.status === 'confirmado_teste';
+      return {
+        nunota: teste.nunota,
+        numnota: null,
+        dtneg: teste.created_at.toISOString().slice(0, 10),
+        codparc: teste.codparc,
+        nomeparc: null,
+        cgc_cpf: null,
+        valor: Number(teste.valor),
+        status: confirmadoTeste ? 'L' : 'A',
+        status_desc: confirmadoTeste ? STATUS.L : STATUS.A,
+        pendente: !confirmadoTeste,
+        codtipoper: TOP.empresa,
+        codemp: teste.codemp,
+        codvend: teste.codvend,
+        rascunho: !confirmadoTeste,
+        qtd_itens: itens.length,
+        frete: { valor: 0, cif_fob: null, cif_fob_desc: null, tipfrete: 'S' },
+        pagamento: null,
+        transportadora: null,
+        redespacho: null,
+        desconto: 0,
+        observacao: teste.observacao ?? null,
+        itens,
+        teste: true,
+      };
+    }
+
     const pedido = await this.repo.findPedidoByNunota(nunota);
 
     if (!pedido) throw new NotFoundException('Pedido não encontrado');

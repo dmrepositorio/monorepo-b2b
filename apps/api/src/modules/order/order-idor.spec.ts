@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
+import { SettingsService } from '../settings/settings.service';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { AcessoService } from '../../common/auth/acesso.service';
@@ -444,6 +445,12 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         return { count: 1 };
       }),
     },
+    mercadopago_orders: {
+      findUnique: jest.fn(async () => null),
+    },
+    mercadopago_payments: {
+      findFirst: jest.fn(async () => null),
+    },
   };
 
   const tokens = {
@@ -466,6 +473,19 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         { provide: SankhyaService, useValue: sankhya },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
+        {
+          provide: SettingsService,
+          useValue: {
+            codtipvendasMercadoPagoConfigurados: jest.fn(async () => new Set()),
+            codtipvendaMercadoPago: jest.fn(async () => null),
+            credenciaisMercadoPago: jest.fn(async () => ({
+              ativo: false,
+              modo: 'teste',
+              cnpj_teste: null,
+              meios_disponiveis: { cartao: false, pix: false, boleto: false },
+            })),
+          },
+        },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
         { provide: APP_GUARD, useClass: SessionGuard },
         { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },

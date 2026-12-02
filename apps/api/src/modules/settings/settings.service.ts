@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
+import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
 import { StorageService } from '../checkin/storage.service';
 import { NegotiationService } from '../negotiation/negotiation.service';
 import {
@@ -15,6 +17,7 @@ import {
   CONTATO,
   MERCADOPAGO_CHAVES,
   MeioPagamentoMercadoPago,
+  ModoMercadoPago,
   SOCIAIS,
   textoExiste,
 } from './settings.catalog';
@@ -124,6 +127,12 @@ export type ConfigSmtp = {
 };
 
 export type ConfigMercadoPago = {
+  ativo: boolean;
+  modo: ModoMercadoPago;
+  cnpj_teste: string | null;
+  teste_access_token: string | null;
+  teste_public_key: string | null;
+  teste_webhook_secret: string | null;
   access_token: string | null;
   access_token_origem: 'painel' | 'env' | null;
   public_key: string | null;
@@ -573,11 +582,27 @@ export class SettingsService {
   }
 
   /**
-   * Credenciais e CODTIPVENDA do Mercado Pago para uso interno da API.
+   * Trava de release do modo produção (T2).
+   *
+   * Nesta entrega o modo produção NÃO está liberado (sempre `false` em runtime,
+   * sem fallback em variável de ambiente). Liberar produção exige decisão e PR
+   * próprios. Mantido como método para que testes automatizados com mock possam
+   * exercitar as travas F1-F4 do ramo de produção (R3).
+   */
+  modoProducaoLiberado(): boolean {
+    return false;
+  }
+
+  /**
+   * Credenciais, modo teste e CODTIPVENDA do Mercado Pago para uso interno da API.
    * Nunca retornar este objeto diretamente em resposta HTTP.
    *
-   * Precedência: valor salvo no painel (Postgres) tem prioridade sobre `.env`.
-   * Os `CODTIPVENDA` não possuem padrão no código: vazio = meio indisponível.
+   * Regras:
+   * - `ativo`, `modo`, `cnpj_teste`, credenciais de teste e `CODTIPVENDA`:
+   *   exclusivamente do painel (tabela `settings`), SEM fallback em `.env` (T1-T4, T6).
+   * - Credenciais de produção (`access_token`, `public_key`, `webhook_secret`):
+   *   painel (Postgres) tem prioridade sobre `.env` (D11).
+   * - `ativo` ausente = `false`; `modo` ausente = `'teste'`.
    */
   async credenciaisMercadoPago(): Promise<ConfigMercadoPago> {
     const linhas = await this.prisma.settings.findMany({
@@ -586,7 +611,7 @@ export class SettingsService {
     const doPainel = (chave: string) =>
       linhas.find((l) => l.chave === chave)?.valor?.trim() || null;
 
-    const resolverTexto = (
+    const resolverTextoComEnv = (
       chave: string,
       envKey: string,
     ): { valor: string | null; origem: 'painel' | 'env' | null } => {
@@ -596,42 +621,84 @@ export class SettingsService {
       return env ? { valor: env, origem: 'env' } : { valor: null, origem: null };
     };
 
-    const resolverCodtipvenda = (chave: string, envKey: string): number | null => {
-      const bruto = doPainel(chave) ?? process.env[envKey]?.trim() ?? '';
+    // T6: CODTIPVENDA vem SOMENTE das settings (sem fallback em .env).
+    const resolverCodtipvenda = (chave: string): number | null => {
+      const bruto = doPainel(chave) ?? '';
       if (!bruto) return null;
       const n = Number(bruto);
       return Number.isInteger(n) && n >= 1 ? n : null;
     };
 
-    const accessToken = resolverTexto(
+    const ativo = doPainel(MERCADOPAGO_CHAVES.ativo) === 'S';
+    const modoBruto = doPainel(MERCADOPAGO_CHAVES.modo);
+    const modo: ModoMercadoPago = modoBruto === 'producao' ? 'producao' : 'teste';
+
+    const cnpjBruto = onlyDigits(doPainel(MERCADOPAGO_CHAVES.cnpj_teste) ?? '');
+    const cnpj_teste = isCnpj(cnpjBruto) ? cnpjBruto : null;
+
+    const teste_access_token = doPainel(MERCADOPAGO_CHAVES.teste_access_token);
+    const teste_public_key = doPainel(MERCADOPAGO_CHAVES.teste_public_key);
+    const teste_webhook_secret = doPainel(MERCADOPAGO_CHAVES.teste_webhook_secret);
+
+    const accessToken = resolverTextoComEnv(
       MERCADOPAGO_CHAVES.access_token,
       'MERCADOPAGO_ACCESS_TOKEN',
     );
-    const publicKey = resolverTexto(
+    const publicKey = resolverTextoComEnv(
       MERCADOPAGO_CHAVES.public_key,
       'MERCADOPAGO_PUBLIC_KEY',
     );
-    const webhookSecret = resolverTexto(
+    const webhookSecret = resolverTextoComEnv(
       MERCADOPAGO_CHAVES.webhook_secret,
       'MERCADOPAGO_WEBHOOK_SECRET',
     );
 
     const codtipvenda_cartao = resolverCodtipvenda(
       MERCADOPAGO_CHAVES.codtipvenda_cartao,
-      'MERCADOPAGO_CODTIPVENDA_CARTAO',
     );
-    const codtipvenda_pix = resolverCodtipvenda(
-      MERCADOPAGO_CHAVES.codtipvenda_pix,
-      'MERCADOPAGO_CODTIPVENDA_PIX',
-    );
+    const codtipvenda_pix = resolverCodtipvenda(MERCADOPAGO_CHAVES.codtipvenda_pix);
     const codtipvenda_boleto = resolverCodtipvenda(
       MERCADOPAGO_CHAVES.codtipvenda_boleto,
-      'MERCADOPAGO_CODTIPVENDA_BOLETO',
     );
 
-    const credenciaisBaseOk = Boolean(accessToken.valor && webhookSecret.valor);
+    let meios_disponiveis: Record<MeioPagamentoMercadoPago, boolean> = {
+      cartao: false,
+      pix: false,
+      boleto: false,
+    };
+
+    if (ativo) {
+      if (modo === 'teste') {
+        // T6: em modo teste não exige CODTIPVENDA — depende só de ativo +
+        // 3 credenciais de teste + cnpj_teste.
+        const testePronto = Boolean(
+          teste_access_token &&
+            teste_public_key &&
+            teste_webhook_secret &&
+            cnpj_teste,
+        );
+        meios_disponiveis = {
+          cartao: testePronto,
+          pix: testePronto,
+          boleto: testePronto,
+        };
+      } else if (this.modoProducaoLiberado()) {
+        const credenciaisBaseOk = Boolean(accessToken.valor && webhookSecret.valor);
+        meios_disponiveis = {
+          cartao: Boolean(credenciaisBaseOk && publicKey.valor && codtipvenda_cartao),
+          pix: Boolean(credenciaisBaseOk && codtipvenda_pix),
+          boleto: Boolean(credenciaisBaseOk && codtipvenda_boleto),
+        };
+      }
+    }
 
     return {
+      ativo,
+      modo,
+      cnpj_teste,
+      teste_access_token,
+      teste_public_key,
+      teste_webhook_secret,
       access_token: accessToken.valor,
       access_token_origem: accessToken.origem,
       public_key: publicKey.valor,
@@ -641,21 +708,30 @@ export class SettingsService {
       codtipvenda_cartao,
       codtipvenda_pix,
       codtipvenda_boleto,
-      meios_disponiveis: {
-        cartao: Boolean(credenciaisBaseOk && publicKey.valor && codtipvenda_cartao),
-        pix: Boolean(credenciaisBaseOk && codtipvenda_pix),
-        boleto: Boolean(credenciaisBaseOk && codtipvenda_boleto),
-      },
+      meios_disponiveis,
     };
   }
 
   /**
    * O que o painel admin vê do Mercado Pago: nunca retorna segredos em claro
-   * (`access_token` e `webhook_secret` saem apenas como flag + últimos 4 caracteres).
+   * (`access_token`, `webhook_secret` e equivalentes de teste saem apenas como
+   * flag + últimos 4 caracteres).
    */
   async mercadoPago() {
     const c = await this.credenciaisMercadoPago();
     return {
+      ativo: c.ativo,
+      modo: c.modo,
+      cnpj_teste: c.cnpj_teste,
+      teste_access_token_configurado: c.teste_access_token !== null,
+      teste_access_token_final: c.teste_access_token
+        ? `…${c.teste_access_token.slice(-4)}`
+        : null,
+      teste_public_key: c.teste_public_key,
+      teste_webhook_secret_configurado: c.teste_webhook_secret !== null,
+      teste_webhook_secret_final: c.teste_webhook_secret
+        ? `…${c.teste_webhook_secret.slice(-4)}`
+        : null,
       access_token_configurado: c.access_token !== null,
       access_token_final: c.access_token ? `…${c.access_token.slice(-4)}` : null,
       access_token_origem: c.access_token_origem,
@@ -672,14 +748,42 @@ export class SettingsService {
   }
 
   /**
-   * Resolve o CODTIPVENDA configurado para um meio de pagamento online.
-   * Devolve `null` se o meio não tiver CODTIPVENDA ou se as credenciais
-   * obrigatórias do Mercado Pago estiverem ausentes.
+   * F4: Retorna o conjunto de CODTIPVENDA configurados para o Mercado Pago
+   * (cartão, Pix, boleto), independentemente da chave `mercadopago_ativo`
+   * estar ligada ou desligada.
+   */
+  async codtipvendasMercadoPagoConfigurados(): Promise<Set<number>> {
+    const linhas = await this.prisma.settings.findMany({
+      where: {
+        chave: {
+          in: [
+            MERCADOPAGO_CHAVES.codtipvenda_cartao,
+            MERCADOPAGO_CHAVES.codtipvenda_pix,
+            MERCADOPAGO_CHAVES.codtipvenda_boleto,
+          ],
+        },
+      },
+    });
+    const set = new Set<number>();
+    for (const l of linhas) {
+      const n = Number(l.valor?.trim() ?? '');
+      if (Number.isInteger(n) && n >= 1) set.add(n);
+    }
+    return set;
+  }
+
+  /**
+   * Resolve o CODTIPVENDA configurado para um meio de pagamento online em
+   * produção. Devolve `null` se desligado, em modo teste, sem liberação de
+   * produção, sem CODTIPVENDA ou sem credenciais obrigatórias.
    */
   async codtipvendaMercadoPago(
     metodo: MeioPagamentoMercadoPago,
   ): Promise<number | null> {
     const c = await this.credenciaisMercadoPago();
+    if (!c.ativo || c.modo !== 'producao' || !this.modoProducaoLiberado()) {
+      return null;
+    }
     if (!c.meios_disponiveis[metodo]) return null;
     if (metodo === 'cartao') return c.codtipvenda_cartao;
     if (metodo === 'pix') return c.codtipvenda_pix;
@@ -687,14 +791,36 @@ export class SettingsService {
   }
 
   /**
-   * Grava credenciais e CODTIPVENDA do Mercado Pago no painel admin.
+   * Grava configurações, credenciais (teste e produção) e CODTIPVENDA do
+   * Mercado Pago no painel admin.
    *
+   * - T2: `modo: 'producao'` retorna 409 `'modo produção ainda não liberado'`.
+   * - T4: `cnpj_teste` preenchido valida 14 dígitos e dígitos verificadores.
    * - Segredos vazios/ausentes preservam o valor salvo (para remover, usar
-   *   `limpar_access_token` / `limpar_webhook_secret`).
+   *   `limpar_*`).
    * - Todo `CODTIPVENDA` preenchido é validado contra as negociações ativas do
    *   ERP (mesma leitura de `GET /negotiations`). Vazio/null limpa e desliga o meio.
    */
   async salvarMercadoPago(dados: SalvarMercadoPagoDto) {
+    // T2: modo produção bloqueado nesta entrega.
+    if (dados.modo === 'producao') {
+      throw new ConflictException('modo produção ainda não liberado');
+    }
+
+    // T4: valida CNPJ da empresa de teste quando informado.
+    let cnpjTesteNormalizado: string | null | undefined = undefined;
+    if (dados.cnpj_teste !== undefined) {
+      if (dados.cnpj_teste === null || dados.cnpj_teste.trim() === '') {
+        cnpjTesteNormalizado = null;
+      } else {
+        const digitos = onlyDigits(dados.cnpj_teste);
+        if (!isCnpj(digitos)) {
+          throw new BadRequestException('CNPJ de teste inválido.');
+        }
+        cnpjTesteNormalizado = digitos;
+      }
+    }
+
     const codigosInformados: { rotulo: string; chave: string; valor: number }[] = [];
 
     const checarCodigo = (
@@ -735,6 +861,41 @@ export class SettingsService {
         update: { valor, updated_at: new Date() },
       });
     };
+
+    if (dados.ativo !== undefined) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.ativo, dados.ativo ? 'S' : null);
+    }
+
+    if (dados.modo !== undefined) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.modo, dados.modo);
+    }
+
+    if (cnpjTesteNormalizado !== undefined) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.cnpj_teste, cnpjTesteNormalizado);
+    }
+
+    if (dados.limpar_teste_access_token) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.teste_access_token, null);
+    } else if (dados.teste_access_token?.trim()) {
+      await gravarOuRemover(
+        MERCADOPAGO_CHAVES.teste_access_token,
+        dados.teste_access_token.trim(),
+      );
+    }
+
+    if (dados.teste_public_key !== undefined) {
+      const pubTeste = dados.teste_public_key?.trim() || null;
+      await gravarOuRemover(MERCADOPAGO_CHAVES.teste_public_key, pubTeste);
+    }
+
+    if (dados.limpar_teste_webhook_secret) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.teste_webhook_secret, null);
+    } else if (dados.teste_webhook_secret?.trim()) {
+      await gravarOuRemover(
+        MERCADOPAGO_CHAVES.teste_webhook_secret,
+        dados.teste_webhook_secret.trim(),
+      );
+    }
 
     if (dados.limpar_access_token) {
       await gravarOuRemover(MERCADOPAGO_CHAVES.access_token, null);
