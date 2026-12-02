@@ -49,6 +49,15 @@ export class NegotiationService {
 
     return saida;
   }
+
+  /**
+   * Negociações ativas no ERP indexadas por `CODTIPVENDA` (mesma fonte do
+   * `GET /negotiations`: `TGFTPV.ATIVO = 'S'` na versão mais recente).
+   */
+  async findAtivasPorCodigo(): Promise<Map<number, NegociacaoRow>> {
+    const ativas = await this.repo.findNegociacoesAtivas();
+    return new Map(ativas.map((n) => [Number(n.codtipvenda), n]));
+  }
 }
 
 function formatar(

@@ -61,6 +61,8 @@ export type Sessao = {
   origemPedido: OrigemPedido | null;
   /** Somente sessão de vendedor pode ajustar preço unitário no pedido. */
   podeAjustarPreco: boolean;
+  /** CNPJ/documento cadastrado em `users.documento` (14 dígitos para empresa). */
+  documento?: string | null;
   permissoes: Permissao[];
 };
 

@@ -8,6 +8,7 @@ import { onlyDigits } from '../../common/utils/documento.util';
 import { TokenService } from '../../common/auth/token.service';
 import { PERMISSOES_DO_PERFIL, type Perfil } from '../admin/permissions.catalog';
 import type { Sessao } from '../../common/auth/session.decorator';
+import { LoginLockoutService } from './login-lockout.service';
 
 type LoginResult =
   | { autorizado: false; motivo: string }
@@ -21,6 +22,7 @@ export class AuthService {
     private readonly sankhyaRepo: SankhyaRepository,
     private readonly payload: UserPayloadBuilder,
     private readonly tokens: TokenService,
+    private readonly lockout: LoginLockoutService,
   ) {}
 
   /**
@@ -59,13 +61,21 @@ export class AuthService {
    * verdade. O vínculo CODVEND/CODEMP vem de user_integrations, porque o
    * TSIUSU da Social traz CODVEND = 0 e CODEMP nulo.
    */
-  async loginVendor(username: string, password: string): Promise<LoginResult> {
+  async loginVendor(
+    username: string,
+    password: string,
+    clientIp: string,
+  ): Promise<LoginResult> {
+    const lockoutKey = LoginLockoutService.vendorKey(username, clientIp);
+    this.lockout.assertNotBlocked(lockoutKey);
+
     const { session, invalidCredentials, motivo } = await this.sankhya.login(
       username,
       password,
     );
 
     if (invalidCredentials) {
+      this.lockout.recordFailure(lockoutKey);
       // Senha errada continua genérica; outra recusa (licença, bloqueio,
       // senha expirada) mostra o texto do Sankhya, que é o que resolve.
       const deSenha = !motivo || /senha|inv[áa]lid|incorret|n[ãa]o encontrad/i.test(motivo);
@@ -124,6 +134,8 @@ export class AuthService {
       integration.seller_code ?? null,
       usuario,
     );
+
+    this.lockout.clear(lockoutKey);
 
     return { autorizado: true, token: sessao.token, usuario: sessao.usuario };
   }
@@ -267,8 +279,14 @@ export class AuthService {
    * A conta é local: senha bcrypt na tabela `users`. Os dados cadastrais e o
    * vendedor de atendimento continuam vindo do Sankhya (TGFPAR/TGFVEN).
    */
-  async loginCompany(cgcCpf: string, password: string): Promise<LoginResult> {
+  async loginCompany(
+    cgcCpf: string,
+    password: string,
+    clientIp: string,
+  ): Promise<LoginResult> {
     const documento = onlyDigits(cgcCpf);
+    const lockoutKey = LoginLockoutService.companyKey(documento, clientIp);
+    this.lockout.assertNotBlocked(lockoutKey);
 
     const integration = await this.prisma.user_integrations.findFirst({
       where: { type: 'company', users: { documento } },
@@ -278,6 +296,7 @@ export class AuthService {
     // A antiga distinguia "não é parceiro no ERP" de "é parceiro mas não tem
     // conta". As mensagens são diferentes na tela, então vale a consulta extra.
     if (!integration?.users?.password) {
+      this.lockout.recordFailure(lockoutKey);
       const parceiro = await this.sankhyaRepo.findParceiroByDocumento(documento);
       throw new BadRequestException(
         parceiro ? 'Usuário não cadastrado' : 'Cliente não cadastrado',
@@ -302,6 +321,7 @@ export class AuthService {
     }
 
     if (!(await bcrypt.compare(password, passwordHash))) {
+      this.lockout.recordFailure(lockoutKey);
       throw new BadRequestException('Usuário ou senha inválidos');
     }
 
@@ -360,6 +380,8 @@ export class AuthService {
     usuario.customer = this.payload.formatCustomer(parceiro);
 
     const sessao = await this.abrirSessao(integration.user_id, codvend, usuario);
+
+    this.lockout.clear(lockoutKey);
 
     return { autorizado: true, token: sessao.token, usuario: sessao.usuario };
   }

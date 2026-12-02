@@ -15,6 +15,7 @@ import { NegotiationController } from '../../modules/negotiation/negotiation.con
 import { NegotiationService } from '../../modules/negotiation/negotiation.service';
 import { CustomerController } from '../../modules/customer/customer.controller';
 import { CustomerService } from '../../modules/customer/customer.service';
+import { SettingsService } from '../../modules/settings/settings.service';
 import { PERMISSOES } from '../../modules/admin/permissions.catalog';
 import { TokenService } from './token.service';
 import { SessionGuard } from './session.guard';
@@ -239,6 +240,13 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
       update: jest.fn(async () => ({})),
       deleteMany: jest.fn(async () => ({ count: 0 })),
     },
+    mercadopago_orders: {
+      findUnique: jest.fn(async () => null),
+      upsert: jest.fn(async () => ({})),
+    },
+    mercadopago_payments: {
+      findFirst: jest.fn(async () => null),
+    },
   };
 
   const tokens = {
@@ -268,6 +276,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         { provide: SankhyaRepository, useValue: repo },
         { provide: NegotiationService, useValue: negotiationService },
         { provide: CustomerService, useValue: customerService },
+        { provide: SettingsService, useValue: { codtipvendaMercadoPago: jest.fn(async () => null) } },
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },

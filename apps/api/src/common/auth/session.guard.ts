@@ -23,6 +23,7 @@ type UsuarioBancoSessao = {
   id: bigint | number;
   name: string;
   email: string;
+  documento?: string | null;
   role: string;
   permissions: { permission: string }[];
   user_integrations: {
@@ -83,6 +84,7 @@ export function derivarSessao(params: {
     codparc,
     origemPedido,
     podeAjustarPreco: ehVendedor,
+    documento: usuario.documento ?? null,
     permissoes: usuario.permissions.map((p) => p.permission as Permissao),
   };
 }
@@ -192,6 +194,7 @@ export class SessionGuard implements CanActivate {
         id: true,
         name: true,
         email: true,
+        documento: true,
         role: true,
         released: true,
         permissions: { select: { permission: true } },

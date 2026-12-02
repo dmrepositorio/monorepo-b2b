@@ -7,5 +7,6 @@ import { SankhyaModule } from '../sankhya/sankhya.module';
   imports: [SankhyaModule],
   controllers: [NegotiationController],
   providers: [NegotiationService],
+  exports: [NegotiationService],
 })
 export class NegotiationModule {}

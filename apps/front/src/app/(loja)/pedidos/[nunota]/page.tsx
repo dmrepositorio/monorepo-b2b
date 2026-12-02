@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireSession } from '@/features/auth/session';
-import { ehVendedor } from '@/features/auth/vendedor';
+import { ehEmpresaComCnpj, ehVendedor } from '@/features/auth/vendedor';
 import { formatBRL } from '@/lib/api/money';
 import { apiServer } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
@@ -10,6 +10,7 @@ import type { Pedido } from '@/lib/api/types';
 import { Price } from '@/components/ui/Price';
 import { ProductImage } from '@/components/product/ProductImage';
 import { Pill } from '@/components/ui/Pill';
+import { PagamentoOnlinePedido } from './pagamento-pedido';
 
 type Props = { params: Promise<{ nunota: string }> };
 
@@ -151,6 +152,10 @@ export default async function PedidoDetalhePage({ params }: Props) {
       </section>
 
       <aside className="grid gap-4">
+        {pedido.rascunho && ehEmpresaComCnpj(sessao) ? (
+          <PagamentoOnlinePedido nunota={pedido.nunota} />
+        ) : null}
+
         <Bloco titulo="Cliente">
           <Dado rotulo="Nome" valor={pedido.nomeparc} />
           <Dado rotulo="Código" valor={String(pedido.codparc)} />
