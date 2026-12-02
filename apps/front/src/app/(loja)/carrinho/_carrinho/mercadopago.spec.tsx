@@ -11,6 +11,8 @@ import type {
 import { ehEmpresaComCnpj } from '@/features/auth/vendedor';
 import * as vendedorMod from '@/features/auth/vendedor';
 import { ApiRequestError, normalizeError } from '@/lib/api/unwrap';
+import { SessionProvider } from '@/features/auth/session-provider';
+import { projetarSessaoPublica } from '@/features/auth/session-publica';
 import { Checkout } from './checkout';
 import { PagamentoPixMercadoPago } from './pagamento-pix-mp';
 import { TEXTO_FAIXA_PEDIDO_TESTE } from './faixa-teste-mp';
@@ -27,21 +29,16 @@ vi.mock('@/lib/api/client', () => ({
   apiClient: (...args: unknown[]) => mockApiClient(...args),
 }));
 
-// Simula o formato de SessaoPublica do PR #89 (sem codparc nem cgc_cpf):
-// garante que, se Checkout passar a ler useSession() no lugar de
-// useSessionDetalhe(), os testes de Mercado Pago falhem imediatamente.
-vi.mock('@/features/auth/session-provider', () => ({
-  useSession: () => ({
-    sessao: {
-      nomeusu: 'AUTOPECAS',
-      nomeusucplt: 'Auto Peças Exemplo Ltda',
-      perfil: { perfil_valor: 'E' },
-      customer: { nomeparc: 'Auto Peças Exemplo Ltda' },
-    },
-    setSessao: vi.fn(),
-    recarregar: vi.fn(),
-  }),
-}));
+let sessaoDetalheMock: UsuarioSessao = sessaoEmpresa();
+
+function renderCheckout(sessao: UsuarioSessao) {
+  sessaoDetalheMock = sessao;
+  return render(
+    <SessionProvider initialSessao={projetarSessaoPublica(sessao)}>
+      <Checkout filial={sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial ?? null} />
+    </SessionProvider>,
+  );
+}
 
 vi.mock('@/features/cart/cart-provider', () => ({
   useCart: () => ({
@@ -162,6 +159,7 @@ function instalarMockApiBasico(
         const custom = await extras(path, init);
         if (custom !== undefined) return custom;
       }
+      if (path === '/gateway/sessao') return sessaoDetalheMock;
       if (path.startsWith('/negotiations')) return NEGOCIACOES_MOCK;
       if (path.includes('/cidades')) {
         return {
@@ -201,6 +199,11 @@ function instalarMockApiBasico(
 }
 
 async function irParaEtapaPagamento() {
+  await waitFor(() => {
+    expect((screen.getByRole('button', { name: 'Avançar' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Avançar' }));
   await waitFor(() => {
     expect(screen.getByText('Entrega')).toBeTruthy();
@@ -278,7 +281,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       meios: { cartao: true, pix: true, boleto: true },
     });
 
-    render(<Checkout sessao={sessaoVendedor()} />);
+    renderCheckout(sessaoVendedor());
     await irParaEtapaPagamento();
 
     expect(screen.queryByText(/Pagamento online \(Mercado Pago\)/i)).toBeNull();
@@ -294,7 +297,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       meios: { cartao: true, pix: true, boleto: true },
     });
 
-    render(<Checkout sessao={sessaoEmpresa('12345678901')} />);
+    renderCheckout(sessaoEmpresa('12345678901'));
     await irParaEtapaPagamento();
 
     expect(screen.queryByText(/Pagamento online \(Mercado Pago\)/i)).toBeNull();
@@ -311,7 +314,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       teste: false,
     });
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     expect(screen.queryByText(/Pagamento online \(Mercado Pago\)/i)).toBeNull();
@@ -327,7 +330,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       teste: true,
     });
 
-    const { unmount } = render(<Checkout sessao={sessaoEmpresa()} />);
+    const { unmount } = renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
@@ -341,7 +344,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       teste: false,
     });
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     expect(screen.getByText(/Pagamento online \(Mercado Pago\)/i)).toBeTruthy();
@@ -382,7 +385,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     // Faixa visível na etapa de pagamento
@@ -451,7 +454,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
@@ -476,7 +479,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
   it('exibe aviso amigável se falhar rede ao carregar config, mantendo negociações tradicionais', async () => {
     instalarMockApiBasico(new Error('Falha de conexão'));
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     expect(
@@ -512,7 +515,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     expect(document.querySelector(`script[src="${MERCADOPAGO_SDK_URL}"]`)).toBeNull();
@@ -634,7 +637,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Cartão de crédito/i }));
@@ -701,18 +704,20 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
     });
   });
 
-  it('item 3: Checkout passa sessão completa com codparc e cgc_cpf para ehEmpresaComCnpj (não SessaoPublica)', async () => {
+  it('item 3: Checkout passa detalhe completo (useSessionDetalhe) com codparc e cgc_cpf para ehEmpresaComCnpj (nunca SessaoPublica)', async () => {
     const spyElegivel = vi.spyOn(vendedorMod, 'ehEmpresaComCnpj');
     instalarMockApiBasico({
       public_key: 'TEST-PUB-KEY',
       meios: { cartao: true, pix: true, boleto: false },
     });
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     expect(spyElegivel).toHaveBeenCalled();
-    for (const [arg] of spyElegivel.mock.calls) {
+    const chamadasNaoNulas = spyElegivel.mock.calls.filter(([arg]) => arg != null);
+    expect(chamadasNaoNulas.length).toBeGreaterThan(0);
+    for (const [arg] of chamadasNaoNulas) {
       expect(arg?.customer).toBeTruthy();
       expect(typeof arg?.customer?.codparc).toBe('number');
       expect(arg?.customer?.cgc_cpf).toBe('12345678000199');
@@ -747,7 +752,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
@@ -797,7 +802,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
@@ -833,7 +838,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
@@ -869,7 +874,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: 'Enviar pedido' }));
@@ -901,7 +906,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
@@ -949,7 +954,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
@@ -1007,7 +1012,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
@@ -1042,7 +1047,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
@@ -1123,7 +1128,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       },
     );
 
-    render(<Checkout sessao={sessaoEmpresa()} />);
+    renderCheckout(sessaoEmpresa());
     await irParaEtapaPagamento();
 
     fireEvent.click(screen.getByRole('button', { name: /Cartão de crédito/i }));
@@ -1208,13 +1213,15 @@ describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expi
       );
 
     render(
-      <PagamentoPixMercadoPago
-        pedido={PEDIDO_MOCK}
-        inicial={PIX_INICIAL}
-        onAprovado={onAprovado}
-        intervaloMs={1000}
-        maxTentativas={10}
-      />,
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoEmpresa())}>
+        <PagamentoPixMercadoPago
+          pedido={PEDIDO_MOCK}
+          inicial={PIX_INICIAL}
+          onAprovado={onAprovado}
+          intervaloMs={1000}
+          maxTentativas={10}
+        />
+      </SessionProvider>,
     );
 
     expect(screen.getByAltText('QR Code Pix')).toBeTruthy();
@@ -1246,13 +1253,15 @@ describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expi
     mockApiClient.mockResolvedValue(envelopePedido({ ...PIX_INICIAL, status: 'pending' }, false));
 
     const { unmount } = render(
-      <PagamentoPixMercadoPago
-        pedido={PEDIDO_MOCK}
-        inicial={PIX_INICIAL}
-        onAprovado={vi.fn()}
-        intervaloMs={1000}
-        maxTentativas={10}
-      />,
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoEmpresa())}>
+        <PagamentoPixMercadoPago
+          pedido={PEDIDO_MOCK}
+          inicial={PIX_INICIAL}
+          onAprovado={vi.fn()}
+          intervaloMs={1000}
+          maxTentativas={10}
+        />
+      </SessionProvider>,
     );
 
     await act(async () => {
@@ -1288,13 +1297,15 @@ describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expi
     });
 
     render(
-      <PagamentoPixMercadoPago
-        pedido={PEDIDO_MOCK}
-        inicial={PIX_INICIAL}
-        onAprovado={vi.fn()}
-        intervaloMs={1000}
-        maxTentativas={10}
-      />,
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoEmpresa())}>
+        <PagamentoPixMercadoPago
+          pedido={PEDIDO_MOCK}
+          inicial={PIX_INICIAL}
+          onAprovado={vi.fn()}
+          intervaloMs={1000}
+          maxTentativas={10}
+        />
+      </SessionProvider>,
     );
 
     await act(async () => {
@@ -1325,13 +1336,15 @@ describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expi
     mockApiClient.mockResolvedValue(envelopePedido({ ...PIX_INICIAL, status: 'pending' }, false));
 
     render(
-      <PagamentoPixMercadoPago
-        pedido={PEDIDO_MOCK}
-        inicial={PIX_INICIAL}
-        onAprovado={vi.fn()}
-        intervaloMs={500}
-        maxTentativas={3}
-      />,
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoEmpresa())}>
+        <PagamentoPixMercadoPago
+          pedido={PEDIDO_MOCK}
+          inicial={PIX_INICIAL}
+          onAprovado={vi.fn()}
+          intervaloMs={500}
+          maxTentativas={3}
+        />
+      </SessionProvider>,
     );
 
     await act(async () => {
@@ -1349,13 +1362,15 @@ describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expi
     const pixTeste: PagamentoMercadoPago = { ...PIX_INICIAL, nunota: -303, teste: true };
 
     render(
-      <PagamentoPixMercadoPago
-        pedido={pedidoTeste}
-        inicial={pixTeste}
-        onAprovado={vi.fn()}
-        intervaloMs={1000}
-        maxTentativas={3}
-      />,
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoEmpresa())}>
+        <PagamentoPixMercadoPago
+          pedido={pedidoTeste}
+          inicial={pixTeste}
+          onAprovado={vi.fn()}
+          intervaloMs={1000}
+          maxTentativas={3}
+        />
+      </SessionProvider>,
     );
 
     expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();

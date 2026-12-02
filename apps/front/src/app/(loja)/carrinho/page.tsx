@@ -9,5 +9,6 @@ export const metadata: Metadata = {
 
 export default async function CarrinhoPage() {
   const sessao = await requireSession();
-  return <Checkout sessao={sessao} />;
+  const filial = sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial ?? null;
+  return <Checkout filial={filial} />;
 }
