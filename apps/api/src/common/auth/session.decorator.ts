@@ -54,6 +54,11 @@ export type Sessao = {
    * preço e só compra como ele mesmo.
    */
   codparc: number | null;
+  /**
+   * CODEMP vinculado à sessão no login (`user_sessions.dados.empresa.codemp`
+   * ou `user_integrations.meta.codemp`). Nulo quando a sessão não definiu um.
+   */
+  codemp: number | null;
   permissoes: Permissao[];
 };
 

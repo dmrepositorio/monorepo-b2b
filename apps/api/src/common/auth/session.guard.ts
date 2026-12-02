@@ -115,7 +115,12 @@ export class SessionGuard implements CanActivate {
       throw new UnauthorizedException('Faça login para continuar.');
     }
 
-    const { sid, userId, codvend: codvendSessao } = await this.validarToken(token);
+    const {
+      sid,
+      userId,
+      codvend: codvendSessao,
+      codemp: codempSessao,
+    } = await this.validarToken(token);
 
     const usuario = await this.prisma.users.findUnique({
       where: { id: userId },
@@ -128,7 +133,7 @@ export class SessionGuard implements CanActivate {
         permissions: { select: { permission: true } },
         user_integrations: {
           where: { type: { in: ['vendor', 'company'] } },
-          select: { type: true, seller_code: true, erp_sync_id: true },
+          select: { type: true, seller_code: true, erp_sync_id: true, meta: true },
         },
       },
     });
@@ -141,6 +146,11 @@ export class SessionGuard implements CanActivate {
       throw new ForbiddenException('Conta bloqueada. Fale com o administrador.');
     }
 
+    const vendor = usuario.user_integrations.find((i) => i.type === 'vendor');
+    const codempMeta = codempPositivo(
+      (vendor?.meta as Record<string, unknown> | null)?.codemp,
+    );
+
     return {
       id: Number(usuario.id),
       sid,
@@ -148,14 +158,18 @@ export class SessionGuard implements CanActivate {
       nome: usuario.name,
       email: usuario.email,
       perfil: usuario.role as Perfil,
-      codvend:
-        usuario.user_integrations.find((i) => i.type === 'vendor')?.seller_code ??
-        null,
+      codvend: vendor?.seller_code ?? null,
       codparc:
         Number(
           usuario.user_integrations.find((i) => i.type === 'company')?.erp_sync_id,
         ) || null,
+      codemp: codempPositivo(codempSessao) ?? codempMeta,
       permissoes: usuario.permissions.map((p) => p.permission as Permissao),
     };
   }
+}
+
+function codempPositivo(valor: unknown): number | null {
+  const n = Number(valor);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
