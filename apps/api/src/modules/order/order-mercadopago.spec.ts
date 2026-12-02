@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -40,6 +41,7 @@ function criarSessao(overrides: Partial<Sessao> = {}): Sessao {
     codvendSessao: 5,
     codvend: null,
     codparc: 1234,
+    codemp: null,
     documento: CNPJ_TESTE,
     permissoes: [PERMISSOES.PEDIDOS_CRIAR, PERMISSOES.PEDIDOS_VER],
     ...overrides,
@@ -176,10 +178,10 @@ function criarDepsOrder(opcoes?: {
       }),
     },
     order_submissions: {
-      create: jest.fn(),
-      findUnique: jest.fn(),
-      update: jest.fn(),
-      deleteMany: jest.fn(),
+      create: jest.fn(async () => ({})),
+      findUnique: jest.fn(async () => null),
+      update: jest.fn(async () => ({})),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
     },
     mercadopago_orders: {
       create: jest.fn(async ({ data }: any) => {
@@ -275,6 +277,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
 
     const resp = await controller.create(
       {
+        uuid: randomUUID(),
         codparc: 9999, // sobrescrito pela sessão
         codvend: 99, // sobrescrito pela sessão
         codemp: 1,
@@ -322,6 +325,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -342,6 +346,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -370,6 +375,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
 
     const resp = await controller.create(
       {
+        uuid: randomUUID(),
         codparc: 1234,
         codvend: 5,
         codemp: 1,
@@ -436,6 +442,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 9999,
           codvend: 5,
           codemp: 1,
@@ -451,6 +458,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -470,6 +478,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -496,6 +505,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -510,6 +520,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -528,6 +539,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
 
     await controller.create(
       {
+        uuid: randomUUID(),
         codparc: 1234,
         codvend: 5,
         codemp: 1,
@@ -609,6 +621,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       ligado.controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -631,6 +644,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       desligado.controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -789,6 +803,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     await expect(
       orderService.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -799,6 +814,8 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
         async () => undefined,
         criarSessao(),
       ),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toThrow(
+      new BadRequestException('Pedido complemento não suporta pagamento online.'),
+    );
   });
 });

@@ -6,6 +6,7 @@ import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import type { ClienteSessao } from '@/lib/api/types';
 import { atenderCliente, pararAtendimento } from '@/features/auth/actions';
+import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { levarCarrinhoPara } from '@/features/cart/trocar-cliente';
 import { documentoFormatado } from '../../_vendedor/ui';
@@ -27,6 +28,7 @@ export function ClientePdv({
   cliente: ClienteSessao | null;
 }) {
   const router = useRouter();
+  const { invalidarSessaoDetalhe } = useSession();
   const cart = useCart();
   const [lista, setLista] = useState<ClienteSessao[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -81,6 +83,7 @@ export function ClientePdv({
         setErro(r.motivo);
         return;
       }
+      invalidarSessaoDetalhe();
       // Os itens seguem para o novo cliente, com o preço da tabela dele.
       await levarCarrinhoPara(cart, c.codparc, codemp);
       router.refresh();
@@ -92,6 +95,7 @@ export function ClientePdv({
     iniciar(async () => {
       cart.clear();
       await pararAtendimento();
+      invalidarSessaoDetalhe();
       router.refresh();
     });
   }

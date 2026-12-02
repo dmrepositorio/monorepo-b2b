@@ -17,42 +17,64 @@ export function SimilaresStrip({
   codprod: number;
   iniciais?: Produto[];
 }) {
-  const { logado, sessao } = useSession();
+  const { logado, sessao, carregarSessaoDetalhe } = useSession();
   const [produtos, setProdutos] = useState<Produto[]>(iniciais);
   const [carregando, setCarregando] = useState(iniciais.length === 0);
+  const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
     if (iniciais.length > 0) {
       setProdutos(iniciais);
+      setErro(null);
       setCarregando(false);
       return;
     }
     let cancel = false;
-    const qs = new URLSearchParams();
-    if (sessao?.empresa.codemp) qs.set('codemp', String(sessao.empresa.codemp));
-    if (sessao?.customer?.codparc) {
-      qs.set('codparc', String(sessao.customer.codparc));
+    setCarregando(true);
+    setErro(null);
+
+    async function carregar() {
+      const qs = new URLSearchParams();
+      if (logado) {
+        const detalhe = await carregarSessaoDetalhe();
+        if (detalhe.empresa.codemp) {
+          qs.set('codemp', String(detalhe.empresa.codemp));
+        }
+        if (detalhe.customer?.codparc) {
+          qs.set('codparc', String(detalhe.customer.codparc));
+        }
+      }
+      const path = logado
+        ? `/products/${codprod}/similares?${qs}`
+        : `/public/products/${codprod}/similares`;
+      const data = await apiClient<{ produtos: Produto[] }>(path);
+      if (!cancel) setProdutos(data.produtos ?? []);
     }
-    const path = logado
-      ? `/products/${codprod}/similares?${qs}`
-      : `/public/products/${codprod}/similares`;
-    apiClient<{ produtos: Produto[] }>(path)
-      .then((data) => {
-        if (!cancel) setProdutos(data.produtos ?? []);
-      })
-      .catch(() => {
-        if (!cancel) setProdutos([]);
+
+    carregar()
+      .catch((err) => {
+        if (!cancel) {
+          setErro(
+            err instanceof Error && err.message
+              ? err.message
+              : 'Não foi possível carregar os similares.',
+          );
+        }
       })
       .finally(() => {
         if (!cancel) setCarregando(false);
       });
+
     return () => {
       cancel = true;
     };
-  }, [codprod, iniciais, logado, sessao]);
+  }, [codprod, iniciais, logado, sessao, carregarSessaoDetalhe]);
 
   if (carregando) {
     return <p className="px-3 pb-3 text-[12px] text-muted">Carregando similares…</p>;
+  }
+  if (erro) {
+    return <p className="px-3 pb-3 text-[12px] font-semibold text-danger">{erro}</p>;
   }
   if (produtos.length === 0) {
     return (
