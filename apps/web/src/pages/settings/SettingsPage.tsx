@@ -655,6 +655,7 @@ function CartaoMercadoPago() {
   });
 
   const d = config.data;
+  const configPronta = Boolean(d) && !config.isLoading && !config.isError;
   const webhookUrl = mercadoPagoWebhookUrl();
 
   function alternarAtivo(proximo: boolean) {
@@ -669,6 +670,7 @@ function CartaoMercadoPago() {
   }
 
   function enviarFormulario() {
+    if (!configPronta) return;
     setErro(null);
     setAviso(null);
 
@@ -1105,14 +1107,18 @@ function CartaoMercadoPago() {
       {aviso ? <p style={{ color: '#1E8E3E', marginTop: 12 }}>{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={salvar.isPending || !configPronta}
+        >
           {salvar.isPending ? 'Salvando…' : 'Salvar'}
         </button>
         {d?.teste_access_token_configurado ? (
           <button
             type="button"
             className="btn"
-            disabled={salvar.isPending}
+            disabled={salvar.isPending || !configPronta}
             onClick={() => salvar.mutate({ limpar_teste_access_token: true })}
           >
             Limpar Access Token de teste
@@ -1122,7 +1128,7 @@ function CartaoMercadoPago() {
           <button
             type="button"
             className="btn"
-            disabled={salvar.isPending}
+            disabled={salvar.isPending || !configPronta}
             onClick={() => salvar.mutate({ limpar_teste_webhook_secret: true })}
           >
             Limpar segredo do webhook de teste

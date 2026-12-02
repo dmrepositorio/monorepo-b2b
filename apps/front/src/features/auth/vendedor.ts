@@ -9,6 +9,10 @@ export function ehVendedor(sessao: UsuarioSessao | null | undefined): boolean {
  * Sessão de empresa B2B com CNPJ (14 dígitos).
  * Vendedor (mesmo montando pedido para um cliente), usuário sem CNPJ ou
  * sessão anônima não são elegíveis ao pagamento online.
+ *
+ * ATENÇÃO (PR #89 / B2B-22): exige `UsuarioSessao` completa (com `codparc` e
+ * `cgc_cpf`). Nunca passar `SessaoPublica` — se o Checkout migrar para
+ * `SessaoPublica`, passar o detalhe de `useSessionDetalhe`.
  */
 export function ehEmpresaComCnpj(sessao: UsuarioSessao | null | undefined): boolean {
   if (!sessao || ehVendedor(sessao)) return false;

@@ -9,6 +9,8 @@ import type {
   UsuarioSessao,
 } from '@/lib/api/types';
 import { ehEmpresaComCnpj } from '@/features/auth/vendedor';
+import * as vendedorMod from '@/features/auth/vendedor';
+import { ApiRequestError, normalizeError } from '@/lib/api/unwrap';
 import { Checkout } from './checkout';
 import { PagamentoPixMercadoPago } from './pagamento-pix-mp';
 import { TEXTO_FAIXA_PEDIDO_TESTE } from './faixa-teste-mp';
@@ -25,9 +27,17 @@ vi.mock('@/lib/api/client', () => ({
   apiClient: (...args: unknown[]) => mockApiClient(...args),
 }));
 
+// Simula o formato de SessaoPublica do PR #89 (sem codparc nem cgc_cpf):
+// garante que, se Checkout passar a ler useSession() no lugar de
+// useSessionDetalhe(), os testes de Mercado Pago falhem imediatamente.
 vi.mock('@/features/auth/session-provider', () => ({
   useSession: () => ({
-    sessao: sessaoEmpresa(),
+    sessao: {
+      nomeusu: 'AUTOPECAS',
+      nomeusucplt: 'Auto Peças Exemplo Ltda',
+      perfil: { perfil_valor: 'E' },
+      customer: { nomeparc: 'Auto Peças Exemplo Ltda' },
+    },
     setSessao: vi.fn(),
     recarregar: vi.fn(),
   }),
@@ -233,6 +243,19 @@ describe('ehEmpresaComCnpj', () => {
     expect(ehEmpresaComCnpj(sessaoEmpresa(null))).toBe(false);
     expect(ehEmpresaComCnpj(null)).toBe(false);
   });
+
+  it('recusa SessaoPublica (PR #89, sem codparc/cgc_cpf) em tipo e em runtime', () => {
+    const sessaoPublica = {
+      nomeusu: 'AUTOPECAS',
+      nomeusucplt: 'Auto Peças Exemplo Ltda',
+      perfil: { perfil_valor: 'E' },
+      customer: { nomeparc: 'Auto Peças Exemplo Ltda' },
+    };
+
+    // @ts-expect-error SessaoPublica (PR #89) não traz codparc/cgc_cpf; exige UsuarioSessao completa (useSessionDetalhe)
+    const elegivel = ehEmpresaComCnpj(sessaoPublica);
+    expect(elegivel).toBe(false);
+  });
 });
 
 describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
@@ -387,6 +410,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       String(path).startsWith('/orders/'),
     );
     expect(buscouNoErp).toBe(false);
+    expect(mockClearCart).toHaveBeenCalledTimes(1);
   });
 
   it('boleto em modo teste (nunota negativo) exibe faixa e não gera link para /pedidos/:nunota', async () => {
@@ -675,6 +699,462 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       issuer_id: '24',
       installments: 3,
     });
+  });
+
+  it('item 3: Checkout passa sessão completa com codparc e cgc_cpf para ehEmpresaComCnpj (não SessaoPublica)', async () => {
+    const spyElegivel = vi.spyOn(vendedorMod, 'ehEmpresaComCnpj');
+    instalarMockApiBasico({
+      public_key: 'TEST-PUB-KEY',
+      meios: { cartao: true, pix: true, boleto: false },
+    });
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    expect(spyElegivel).toHaveBeenCalled();
+    for (const [arg] of spyElegivel.mock.calls) {
+      expect(arg?.customer).toBeTruthy();
+      expect(typeof arg?.customer?.codparc).toBe('number');
+      expect(arg?.customer?.cgc_cpf).toBe('12345678000199');
+    }
+    expect(screen.getByText(/Pagamento online \(Mercado Pago\)/i)).toBeTruthy();
+    spyElegivel.mockRestore();
+  });
+
+  it('item 1: gerar Pix pendente limpa o carrinho e mantém link /pedidos/:nunota para pedido normal', async () => {
+    const pixPendente = criarPagamentoMock({
+      id: 51,
+      metodo: 'pix',
+      status: 'pending',
+      status_detail: 'pending_waiting_transfer',
+      pix: {
+        qr_code: '000201-pix-pendente-normal',
+        qr_code_base64: null,
+        expira_em: '2026-12-02T20:30:00.000Z',
+      },
+    });
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: false },
+      },
+      (path, init) => {
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          return pixPendente;
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar com Pix' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Pague com Pix')).toBeTruthy();
+    });
+
+    expect(mockClearCart).toHaveBeenCalledTimes(1);
+    const linkPedido = screen.getByRole('link', { name: /Ver pedido/i });
+    expect(linkPedido.getAttribute('href')).toBe(`/pedidos/${PEDIDO_MOCK.nunota}`);
+  });
+
+  it('item 1: gerar Pix pendente em pedido de teste (nunota < 0) limpa o carrinho e não gera link /pedidos/:nunota', async () => {
+    const pedidoTeste: Pedido = {
+      ...PEDIDO_MOCK,
+      nunota: -305,
+      teste: true,
+    };
+    const pixPendenteTeste = criarPagamentoMock({
+      id: 52,
+      nunota: -305,
+      metodo: 'pix',
+      status: 'pending',
+      status_detail: 'pending_waiting_transfer',
+      teste: true,
+      pix: {
+        qr_code: '000201-pix-pendente-teste',
+        qr_code_base64: null,
+        expira_em: '2026-12-02T20:30:00.000Z',
+      },
+    });
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: false },
+        teste: true,
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') return pedidoTeste;
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          return pixPendenteTeste;
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar com Pix' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Pague com Pix')).toBeTruthy();
+    });
+
+    expect(mockClearCart).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
+    const linksPedidos = screen
+      .queryAllByRole('link')
+      .filter((a) => (a.getAttribute('href') ?? '').startsWith('/pedidos/'));
+    expect(linksPedidos).toHaveLength(0);
+  });
+
+  it('item 1 e 5: erro 409 exibe mensagem devolvida pela API (não a frase fixa) e oferece /pedidos/:nunota', async () => {
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: false },
+      },
+      (path, init) => {
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          throw normalizeError(409, {
+            status: 'exception',
+            error: 'Este rascunho foi criado com outro CODTIPVENDA.',
+            nunota: PEDIDO_MOCK.nunota,
+          });
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar com Pix' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Este rascunho foi criado com outro CODTIPVENDA.'),
+      ).toBeTruthy();
+    });
+
+    expect(screen.queryByText(/Este pedido já está sendo enviado/i)).toBeNull();
+    const linkPedido = screen.getByRole('link', {
+      name: new RegExp(`Ver pedido ${PEDIDO_MOCK.nunota}`),
+    });
+    expect(linkPedido.getAttribute('href')).toBe(`/pedidos/${PEDIDO_MOCK.nunota}`);
+  });
+
+  it('item 1 e 5: erro 409 no envio tradicional mostra mensagem da API e não a frase fixa', async () => {
+    instalarMockApiBasico(
+      {
+        public_key: null,
+        meios: { cartao: false, pix: false, boleto: false },
+      },
+      (path, init) => {
+        if (path === `/orders/${PEDIDO_MOCK.nunota}/confirmar` && init?.method === 'POST') {
+          throw new ApiRequestError({
+            status: 409,
+            message: 'Este pedido já foi confirmado no ERP.',
+          });
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar pedido' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Este pedido já foi confirmado no ERP.')).toBeTruthy();
+    });
+    expect(screen.queryByText(/Este pedido já está sendo enviado/i)).toBeNull();
+  });
+
+  it('item 5: erro 409 em pedido de teste (nunota < 0) mostra mensagem da API sem link /pedidos/:nunota', async () => {
+    const pedidoTeste: Pedido = { ...PEDIDO_MOCK, nunota: -501, teste: true };
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: false },
+        teste: true,
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') return pedidoTeste;
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          throw normalizeError(409, {
+            status: 'exception',
+            error: 'Já existe pagamento em andamento para este pedido de teste.',
+            nunota: -501,
+          });
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar com Pix' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Já existe pagamento em andamento para este pedido de teste.'),
+      ).toBeTruthy();
+    });
+    const linksPedidos = screen
+      .queryAllByRole('link')
+      .filter((a) => (a.getAttribute('href') ?? '').startsWith('/pedidos/'));
+    expect(linksPedidos).toHaveLength(0);
+  });
+
+  it('item 5: erro 409 com pagamento pendente devolvido pela API exibe o pendente e permite abri-lo', async () => {
+    const pixPendente = criarPagamentoMock({
+      id: 77,
+      metodo: 'pix',
+      status: 'pending',
+      status_detail: 'pending_waiting_transfer',
+      pix: {
+        qr_code: '000201-pix-pendente-do-409',
+        qr_code_base64: null,
+        expira_em: '2026-12-02T20:30:00.000Z',
+      },
+    });
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: true },
+      },
+      (path, init) => {
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          throw normalizeError(409, {
+            status: 'exception',
+            error: 'Já existe um Pix pendente válido para este pedido.',
+            nunota: PEDIDO_MOCK.nunota,
+            pagamento_pendente: pixPendente,
+          });
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar boleto' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Já existe um Pix pendente válido para este pedido.'),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText('000201-pix-pendente-do-409')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: new RegExp(`Ver pedido ${PEDIDO_MOCK.nunota}`) }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver pagamento pendente' }));
+    await waitFor(() => {
+      expect(screen.getByText('Pague com Pix')).toBeTruthy();
+    });
+  });
+
+  it('item 5: após reload (nunota null), nunca envia POST /payments/mercadopago com método diferente do pedido duplicado', async () => {
+    const pixPendenteExistente = criarPagamentoMock({
+      id: 88,
+      metodo: 'pix',
+      status: 'pending',
+      status_detail: 'pending_waiting_transfer',
+      pix: {
+        qr_code: '000201-pix-ja-criado-antes-reload',
+        qr_code_base64: null,
+        expira_em: '2026-12-02T20:30:00.000Z',
+      },
+    });
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: true },
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') {
+          return { ...PEDIDO_MOCK, duplicado: true };
+        }
+        if (path === `/payments/mercadopago/orders/${PEDIDO_MOCK.nunota}`) {
+          return {
+            nunota: PEDIDO_MOCK.nunota,
+            status_pedido: 'aguardando_pagamento',
+            pedido_confirmado: false,
+            confirmado_erp_em: null,
+            ultimo_pagamento: pixPendenteExistente,
+            pagamentos: [pixPendenteExistente],
+          } satisfies PagamentosPedidoMercadoPago;
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar boleto' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('conflito-checkout')).toBeTruthy();
+    });
+
+    const chamouPostMp = mockApiClient.mock.calls.some(
+      ([path, init]) =>
+        path === '/payments/mercadopago' && (init as { method?: string })?.method === 'POST',
+    );
+    expect(chamouPostMp).toBe(false);
+    expect(screen.getByText('000201-pix-ja-criado-antes-reload')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: new RegExp(`Ver pedido ${PEDIDO_MOCK.nunota}`) }),
+    ).toBeTruthy();
+  });
+
+  it('item 5: quando POST /orders devolve pedido com pagamento_online diferente do escolhido, não chama POST /payments/mercadopago', async () => {
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: true },
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') {
+          return { ...PEDIDO_MOCK, duplicado: true, pagamento_online: 'pix' };
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar boleto' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('conflito-checkout')).toBeTruthy();
+    });
+
+    const chamouPostMp = mockApiClient.mock.calls.some(
+      ([path, init]) =>
+        path === '/payments/mercadopago' && (init as { method?: string })?.method === 'POST',
+    );
+    expect(chamouPostMp).toBe(false);
+  });
+
+  it('item 4: parcelas exibem "valor estimado" antes do rascunho e atualizam para pedido.valor da API após rascunho (normal e pedido de teste)', async () => {
+    let binChangeCb: ((data: { bin?: string }) => void) | null = null;
+    const getInstallments = vi.fn().mockImplementation(async ({ amount }: { amount: string }) => [
+      {
+        payment_method_id: 'visa',
+        payer_costs: [
+          { installments: 1, recommended_message: `1x de R$ ${amount}` },
+        ],
+      },
+    ]);
+
+    const mpInstanceMock: MercadoPagoInstance = {
+      fields: {
+        create: vi.fn((type) => ({
+          mount: vi.fn().mockReturnThis(),
+          unmount: vi.fn(),
+          update: vi.fn(),
+          on: vi.fn((ev: string, cb: (data: { bin?: string }) => void) => {
+            if (type === 'cardNumber' && ev === 'binChange') binChangeCb = cb;
+          }),
+        })),
+        createCardToken: vi.fn().mockResolvedValue({ id: 'tok_mock_parcelas' }),
+      },
+      getPaymentMethods: vi.fn().mockResolvedValue({
+        results: [{ id: 'visa', name: 'Visa', issuer: { id: '24', name: 'Banco' } }],
+      }),
+      getIssuers: vi.fn().mockResolvedValue([{ id: '24', name: 'Banco' }]),
+      getInstallments,
+      getIdentificationTypes: vi.fn().mockResolvedValue([{ id: 'CNPJ', name: 'CNPJ' }]),
+    };
+
+    window.MercadoPago = vi.fn(function () {
+      return mpInstanceMock;
+    }) as unknown as typeof window.MercadoPago;
+
+    const pedidoTesteComImposto: Pedido = {
+      ...PEDIDO_MOCK,
+      nunota: -404,
+      valor: 278.4,
+      teste: true,
+    };
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: true, pix: false, boleto: false },
+        teste: true,
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') return pedidoTesteComImposto;
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          return criarPagamentoMock({
+            id: 61,
+            nunota: -404,
+            metodo: 'cartao',
+            status: 'rejected',
+            status_detail: 'cc_rejected_other_reason',
+            teste: true,
+          });
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Cartão de crédito/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('mp-secure-card-number')).toBeTruthy();
+    });
+
+    // Antes de criar rascunho na API: indica claramente "valor estimado" e usa subtotal (250.00).
+    expect(screen.getByText(/^valor estimado$/i)).toBeTruthy();
+
+    await act(async () => {
+      binChangeCb?.({ bin: '411111' });
+    });
+    await waitFor(() => {
+      expect(getInstallments).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: '250.00', bin: '411111' }),
+      );
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('Como aparece no cartão'), {
+      target: { value: 'MARIA TESTE' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar com cartão' }));
+
+    // Depois que POST /orders devolve pedido.valor (278.40), parcelas atualizam para o valor oficial da API.
+    await waitFor(() => {
+      expect(getInstallments).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: '278.40', bin: '411111' }),
+      );
+    });
+    expect(screen.queryByText(/^valor estimado$/i)).toBeNull();
   });
 });
 
