@@ -92,6 +92,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   const [avisos, setAvisos] = useState<string[]>([]);
   const [nunota, setNunota] = useState<number | null>(null);
   const [revisaoEnviada, setRevisaoEnviada] = useState<number | null>(null);
+  const [revisaoCartEnviada, setRevisaoCartEnviada] = useState<number | null>(null);
   const [codtipvendaEnviado, setCodtipvendaEnviado] = useState<number | null>(
     null,
   );
@@ -211,6 +212,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     setNunota(pedido.nunota);
     setPedidoRascunho(pedido);
     setRevisaoEnviada(revisao);
+    setRevisaoCartEnviada(cart.revisao);
     setCodtipvendaEnviado(pagamento);
     setMeioOnlineEnviado(pedido.pagamento_online ?? online);
     setTranspEnviada(transp);
@@ -225,6 +227,19 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     if (pedido.avisos?.length) setAvisos(pedido.avisos);
   }
 
+  // Ao sair de um rascunho de teste (nunota < 0) para envio tradicional,
+  // esquece o rascunho de teste mantendo `revisaoEnviada` para que o novo
+  // POST /orders suba com revisão+1 e nunca tente confirmar nunota negativo.
+  function limparRascunhoTesteSeHouver() {
+    if ((nunota != null && nunota < 0) || pedidoRascunho?.teste) {
+      setNunota(null);
+      setPedidoRascunho(null);
+      setMeioOnlineEnviado(null);
+      setCodtipvendaEnviado(null);
+      setSeqPorProd({});
+    }
+  }
+
   async function onQty(codprod: number, quantidade: number) {
     cart.setQty(codprod, quantidade);
     const seq = seqPorProd[codprod];
@@ -234,7 +249,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
         method: 'PATCH',
         body: { sequencia: seq, quantidade },
       });
-      setRevisaoEnviada(cart.revisao + 1);
+      setRevisaoCartEnviada(cart.revisao + 1);
     } catch {
       // Falhou o PATCH: o POST com revisão maior no envio refaz o rascunho.
     }
@@ -266,7 +281,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     if (!nunota || nunota < 0 || pedidoRascunho?.teste || seq == null) return;
     try {
       await apiClient(`/orders/${nunota}/itens/${seq}`, { method: 'DELETE' });
-      setRevisaoEnviada(cart.revisao + 1);
+      setRevisaoCartEnviada(cart.revisao + 1);
       setSeqPorProd((prev) => {
         const next = { ...prev };
         delete next[codprod];
@@ -336,6 +351,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
     if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) setEntrega(null);
     if (p) {
+      limparRascunhoTesteSeHouver();
       setCodtipvenda(p.codtipvenda);
       setMeioOnline(null);
     }
@@ -391,42 +407,28 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     }
   }
 
-  async function garantirRascunho(pagamentoOnline: MeioPagamentoOnline | null): Promise<Pedido> {
+  function montarContextoRascunho(pagamentoOnline: MeioPagamentoOnline | null) {
     const codparctransp = entrega?.codparc ?? null;
     // Complemento: a API ignora o endereço e herda o do principal.
     const codcontato = principal ? null : (endereco?.codcontato ?? null);
     const nunotaPrincipal = principal?.nunota ?? null;
     const obs = observacao.trim();
     const codtipvendaEfetivo = pagamentoOnline ? null : codtipvenda;
+    return {
+      codparctransp,
+      codcontato,
+      nunotaPrincipal,
+      obs,
+      codtipvendaEfetivo,
+    };
+  }
 
-    const headerMudou =
-      codtipvendaEfetivo !== codtipvendaEnviado ||
-      pagamentoOnline !== meioOnlineEnviado ||
-      codparctransp !== transpEnviada ||
-      codcontato !== contatoEnviado ||
-      nunotaPrincipal !== principalEnviado ||
-      aguarda !== aguardaEnviado ||
-      obs !== observacaoEnviada;
-    const precisaGravar =
-      nunota == null ||
-      revisaoEnviada !== cart.revisao ||
-      headerMudou ||
-      itemPendente;
-
-    if (!precisaGravar) {
-      if (pedidoRascunho && pedidoRascunho.nunota === nunota) {
-        return pedidoRascunho;
-      }
-      if (nunota != null && nunota > 0 && !pedidoRascunho?.teste) {
-        return apiClient<Pedido>(`/orders/${nunota}`);
-      }
-    }
-
-    let revisao = cart.revisao;
-    if (revisaoEnviada != null && revisao <= revisaoEnviada) {
-      revisao = revisaoEnviada + 1;
-    }
-
+  async function criarOuAtualizarRascunho(
+    pagamentoOnline: MeioPagamentoOnline | null,
+    revisao: number,
+    lembrar: boolean,
+  ): Promise<Pedido> {
+    const ctx = montarContextoRascunho(pagamentoOnline);
     const body: Record<string, unknown> = {
       uuid: cart.uuid,
       revisao,
@@ -437,12 +439,12 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
       // O ERP decide CIF/FOB pela transportadora e o total; o valor
       // vai só como estimativa — a API grava o frete calculado.
       tipfrete: 'S',
-      codparctransp: codparctransp ?? undefined,
+      codparctransp: ctx.codparctransp ?? undefined,
       // Só endereço salvo; o do cadastro o ERP já usa sozinho.
-      codcontato_entrega: codcontato ?? undefined,
-      nunota_principal: nunotaPrincipal ?? undefined,
+      codcontato_entrega: ctx.codcontato ?? undefined,
+      nunota_principal: ctx.nunotaPrincipal ?? undefined,
       aguarda_complemento: aguarda || undefined,
-      observacao: obs || undefined,
+      observacao: ctx.obs || undefined,
       vlrfrete: entrega?.vlrfrete || undefined,
       itens: cart.itens.map((i) => ({
         codprod: i.codprod,
@@ -466,18 +468,65 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
       method: 'POST',
       body,
     });
-    lembrarRascunho(
-      pedido,
-      revisao,
-      codtipvendaEfetivo,
-      pagamentoOnline,
-      codparctransp,
-      codcontato,
-      nunotaPrincipal,
-      aguarda,
-      obs,
-    );
+    if (lembrar) {
+      lembrarRascunho(
+        pedido,
+        revisao,
+        ctx.codtipvendaEfetivo,
+        pagamentoOnline,
+        ctx.codparctransp,
+        ctx.codcontato,
+        ctx.nunotaPrincipal,
+        aguarda,
+        ctx.obs,
+      );
+    }
     return pedido;
+  }
+
+  async function garantirRascunho(
+    pagamentoOnline: MeioPagamentoOnline | null,
+    opcoes?: { forcarNovaRevisao?: boolean; lembrar?: boolean },
+  ): Promise<{ pedido: Pedido; revisaoUsada: number; gravou: boolean }> {
+    const ctx = montarContextoRascunho(pagamentoOnline);
+
+    const headerMudou =
+      ctx.codtipvendaEfetivo !== codtipvendaEnviado ||
+      pagamentoOnline !== meioOnlineEnviado ||
+      ctx.codparctransp !== transpEnviada ||
+      ctx.codcontato !== contatoEnviado ||
+      ctx.nunotaPrincipal !== principalEnviado ||
+      aguarda !== aguardaEnviado ||
+      ctx.obs !== observacaoEnviada;
+    const precisaGravar =
+      Boolean(opcoes?.forcarNovaRevisao) ||
+      nunota == null ||
+      revisaoCartEnviada !== cart.revisao ||
+      headerMudou ||
+      itemPendente;
+
+    if (!precisaGravar) {
+      const revisaoAtual = revisaoEnviada ?? cart.revisao;
+      if (pedidoRascunho && pedidoRascunho.nunota === nunota) {
+        return { pedido: pedidoRascunho, revisaoUsada: revisaoAtual, gravou: false };
+      }
+      if (nunota != null && nunota > 0 && !pedidoRascunho?.teste) {
+        const pedido = await apiClient<Pedido>(`/orders/${nunota}`);
+        return { pedido, revisaoUsada: revisaoAtual, gravou: false };
+      }
+    }
+
+    let revisao = cart.revisao;
+    if (revisaoEnviada != null && revisao <= revisaoEnviada) {
+      revisao = revisaoEnviada + 1;
+    }
+
+    const pedido = await criarOuAtualizarRascunho(
+      pagamentoOnline,
+      revisao,
+      opcoes?.lembrar ?? true,
+    );
+    return { pedido, revisaoUsada: revisao, gravou: true };
   }
 
   function validarAntesDeEnviar(exigirCodtipvenda: boolean): boolean {
@@ -538,6 +587,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
             rascunho: true,
             teste: Boolean(pagamento.teste || pagamento.nunota < 0),
           };
+    cart.clear();
     setConflito(null);
     setErro(null);
     setErroCartao(null);
@@ -571,8 +621,27 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
 
     try {
       // Pedido nasce rascunho no ERP; front NÃO chama `/confirmar` no pagamento online.
-      const pedido = await garantirRascunho(meio);
+      const inicial = await garantirRascunho(meio, { lembrar: false });
+      let pedido = inicial.pedido;
+      let revisaoUsada = inicial.revisaoUsada;
+      let gravouRascunho = inicial.gravou;
       pedidoAtual = pedido;
+
+      const lembrarPedidoAtual = () => {
+        if (!gravouRascunho) return;
+        const ctx = montarContextoRascunho(meio);
+        lembrarRascunho(
+          pedido,
+          revisaoUsada,
+          ctx.codtipvendaEfetivo,
+          meio,
+          ctx.codparctransp,
+          ctx.codcontato,
+          ctx.nunotaPrincipal,
+          aguarda,
+          ctx.obs,
+        );
+      };
 
       // Nunca enviar POST /payments/mercadopago com método diferente do pedido.
       if (pedido.pagamento_online && pedido.pagamento_online !== meio) {
@@ -590,12 +659,13 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
         pedido.duplicado &&
         nunotaAntes != null &&
         pedido.nunota === nunotaAntes &&
-        meioAntes != null &&
         meioAntes !== meio
       ) {
         setMeioOnlineEnviado(meioAntes);
         setConflito({
-          mensagem: `Este pedido já foi criado para pagamento com ${ROTULO_MEIO_ONLINE[meioAntes]}. Não é possível cobrar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo rascunho.`,
+          mensagem: meioAntes
+            ? `Este pedido já foi criado para pagamento com ${ROTULO_MEIO_ONLINE[meioAntes]}. Não é possível cobrar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo rascunho.`
+            : `Este pedido já foi criado como pagamento tradicional. Não é possível cobrar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo rascunho.`,
           nunota: pedido.nunota,
           teste: ehPedidoTeste(pedido),
           pagamentoPendente: null,
@@ -608,43 +678,86 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
       // existente (`duplicado: true`). Conferimos antes de cobrar para nunca
       // enviar método diferente ou duplicar cobrança pendente válida.
       if (pedido.duplicado && !ehPedidoTeste(pedido)) {
+        let consulta: PagamentosPedidoMercadoPago;
         try {
-          const consulta = await apiClient<PagamentosPedidoMercadoPago>(
+          consulta = await apiClient<PagamentosPedidoMercadoPago>(
             `/payments/mercadopago/orders/${pedido.nunota}`,
           );
-          const ultimo = consulta?.ultimo_pagamento ?? null;
-          if (consulta?.pedido_confirmado || (ultimo && ehStatusAprovado(ultimo.status))) {
-            cart.clear();
-            setSubtituloConfirmacao('Pagamento aprovado pelo Mercado Pago');
-            setPix(null);
-            setPagamentoConfirmado(ultimo);
-            setConfirmado({
-              ...pedido,
-              rascunho: false,
-              teste: Boolean(pedido.teste || ultimo?.teste),
-            });
-            return;
+        } catch (errConsulta) {
+          const msgConsulta = mensagemConsultaDuplicado(errConsulta);
+          if (meio === 'cartao') {
+            setErroCartao(msgConsulta);
+          } else {
+            setErro(msgConsulta);
           }
-          if (ultimo && ultimo.metodo !== meio) {
-            setMeioOnlineEnviado(ultimo.metodo);
+          return;
+        }
+
+        const ultimo = consulta?.ultimo_pagamento ?? null;
+        if (consulta?.pedido_confirmado || (ultimo && ehStatusAprovado(ultimo.status))) {
+          cart.clear();
+          setSubtituloConfirmacao('Pagamento aprovado pelo Mercado Pago');
+          setPix(null);
+          setPagamentoConfirmado(ultimo);
+          setConfirmado({
+            ...pedido,
+            rascunho: false,
+            teste: Boolean(pedido.teste || ultimo?.teste),
+          });
+          return;
+        }
+        if (ultimo && ultimo.metodo !== meio) {
+          setMeioOnlineEnviado(ultimo.metodo);
+          setConflito({
+            mensagem: `Este pedido já possui um pagamento iniciado via ${ROTULO_MEIO_ONLINE[ultimo.metodo]}. Não é possível pagar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo pedido.`,
+            nunota: pedido.nunota,
+            teste: ehPedidoTeste(pedido, ultimo),
+            pagamentoPendente: ehStatusPendente(ultimo.status) ? ultimo : null,
+            pedido,
+          });
+          return;
+        }
+        if (ultimo && ultimo.metodo === meio && ehStatusPendente(ultimo.status)) {
+          abrirPagamentoPendente(ultimo, pedido);
+          return;
+        }
+
+        // Após reload (nunotaAntes == null), rascunho duplicado sem pagamento_online
+        // e sem ultimo_pagamento no GET não pode ser cobrado (pode ter sido criado
+        // com CODTIPVENDA de outro meio): refaz o rascunho com revisão+1.
+        if (nunotaAntes == null && !pedido.pagamento_online && !ultimo) {
+          const novaRevisao = revisaoUsada + 1;
+          const novoPedido = await criarOuAtualizarRascunho(meio, novaRevisao, false);
+          pedido = novoPedido;
+          revisaoUsada = novaRevisao;
+          gravouRascunho = true;
+          pedidoAtual = novoPedido;
+
+          if (novoPedido.pagamento_online && novoPedido.pagamento_online !== meio) {
             setConflito({
-              mensagem: `Este pedido já possui um pagamento iniciado via ${ROTULO_MEIO_ONLINE[ultimo.metodo]}. Não é possível pagar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo pedido.`,
-              nunota: pedido.nunota,
-              teste: ehPedidoTeste(pedido, ultimo),
-              pagamentoPendente: ehStatusPendente(ultimo.status) ? ultimo : null,
-              pedido,
+              mensagem: `Este pedido já foi criado para pagamento com ${ROTULO_MEIO_ONLINE[novoPedido.pagamento_online]}. Conclua o pagamento no meio original ou acompanhe o pedido.`,
+              nunota: novoPedido.nunota,
+              teste: ehPedidoTeste(novoPedido),
+              pagamentoPendente: null,
+              pedido: novoPedido,
             });
             return;
           }
-          if (ultimo && ultimo.metodo === meio && ehStatusPendente(ultimo.status)) {
-            cart.clear();
-            abrirPagamentoPendente(ultimo, pedido);
+          if (novoPedido.duplicado && novoPedido.pagamento_online !== meio) {
+            setConflito({
+              mensagem:
+                'Não foi possível confirmar o meio de pagamento do pedido duplicado. Acompanhe o pedido ou tente novamente.',
+              nunota: novoPedido.nunota,
+              teste: ehPedidoTeste(novoPedido),
+              pagamentoPendente: null,
+              pedido: novoPedido,
+            });
             return;
           }
-        } catch {
-          // Consulta auxiliar indisponível ou sem cobrança prévia: segue para a API decidir.
         }
       }
+
+      lembrarPedidoAtual();
 
       const payloadPagamento: Record<string, unknown> = {
         nunota: pedido.nunota,
@@ -739,6 +852,12 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   async function enviar() {
     if (!validarAntesDeEnviar(true)) return;
 
+    const eraPedidoTeste =
+      (nunota != null && nunota < 0) || Boolean(pedidoRascunho?.teste);
+    if (eraPedidoTeste) {
+      limparRascunhoTesteSeHouver();
+    }
+
     let pedidoAtual: Pedido | null = null;
     setEnviando(true);
     setErro(null);
@@ -746,8 +865,40 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     setAvisos([]);
 
     try {
-      const pedido = await garantirRascunho(null);
+      const { pedido, revisaoUsada, gravou } = await garantirRascunho(null, {
+        forcarNovaRevisao: eraPedidoTeste,
+        lembrar: false,
+      });
       pedidoAtual = pedido;
+
+      // Nunca chamar POST /orders/{nunota}/confirmar com nunota negativo ou pedido de teste.
+      if (pedido.nunota < 0 || ehPedidoTeste(pedido)) {
+        setRevisaoEnviada(revisaoUsada);
+        setNunota(null);
+        setPedidoRascunho(null);
+        setMeioOnlineEnviado(null);
+        setCodtipvendaEnviado(null);
+        setSeqPorProd({});
+        setErro(
+          'Não é possível confirmar um pedido de teste pelo envio tradicional. Tente novamente.',
+        );
+        return;
+      }
+
+      if (gravou) {
+        const ctx = montarContextoRascunho(null);
+        lembrarRascunho(
+          pedido,
+          revisaoUsada,
+          ctx.codtipvendaEfetivo,
+          null,
+          ctx.codparctransp,
+          ctx.codcontato,
+          ctx.nunotaPrincipal,
+          aguarda,
+          ctx.obs,
+        );
+      }
 
       // Pix: a API gera no confirmar, na ordem que a TOP exige, e devolve a
       // cobrança junto.
@@ -890,7 +1041,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     pedidoRascunho != null &&
     nunota != null &&
     pedidoRascunho.nunota === nunota &&
-    revisaoEnviada === cart.revisao &&
+    revisaoCartEnviada === cart.revisao &&
     !itemPendente &&
     meioOnline === meioOnlineEnviado &&
     (entrega?.codparc ?? null) === transpEnviada &&
@@ -1204,6 +1355,9 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
                   onMeioOnline={
                     podePagarOnline
                       ? (novoMeio) => {
+                          if (novoMeio === null) {
+                            limparRascunhoTesteSeHouver();
+                          }
                           setMeioOnline(novoMeio);
                           setErroCartao(null);
                           setErro(null);
@@ -1251,6 +1405,18 @@ function mensagemDe(err: unknown): string {
   if (err instanceof ApiRequestError) return err.message;
   if (err instanceof Error) return err.message;
   return 'Não foi possível concluir. Tente de novo.';
+}
+
+function mensagemConsultaDuplicado(err: unknown): string {
+  if (err instanceof ApiRequestError) {
+    const msg = err.message.trim();
+    if (msg && msg !== 'Erro inesperado') return msg;
+    return 'Não foi possível verificar o estado do pedido anterior. Tente novamente.';
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  return 'Não foi possível verificar o estado do pedido anterior. Tente novamente.';
 }
 
 function ehPagamentoMercadoPago(v: unknown): v is PagamentoMercadoPago {
