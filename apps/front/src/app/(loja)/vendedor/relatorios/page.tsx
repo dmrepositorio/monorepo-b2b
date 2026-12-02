@@ -14,14 +14,18 @@ import {
   Cartao,
   Linha,
   botaoSecundario,
-  dataBr,
 } from '../_vendedor/ui';
 import { BotaoTentarNovamente } from './_relatorios/botao-tentar-novamente';
 import {
+  ERRO_PADRAO_RELATORIO,
   calcularResumoMeta,
   formatarPercentual,
+  linhasDetalhamento,
+  mensagemErroRelatorio,
   mesSemDados,
   rotuloMes,
+  rotuloVisitas,
+  textoAtualizacao,
   ultimosDozeMeses,
 } from './_relatorios/meses';
 import { SeletorMes } from './_relatorios/seletor-mes';
@@ -65,10 +69,7 @@ export default async function RelatoriosVendedorPage({
       resumo = await apiServer<ResumoVendedorResposta>(`/dashboard/seller?${qs}`);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 401) redirect('/sair');
-      erro =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Não foi possível carregar os relatórios.';
+      erro = mensagemErroRelatorio(err);
     }
   }
 
@@ -85,7 +86,7 @@ export default async function RelatoriosVendedorPage({
 
       {erro || !resumo ? (
         <EstadoErro
-          mensagem={erro ?? 'Não foi possível carregar os relatórios.'}
+          mensagem={erro ?? ERRO_PADRAO_RELATORIO}
           mesEhAtual={mesEhAtual}
         />
       ) : mesSemDados(resumo) ? (
@@ -108,8 +109,9 @@ export default async function RelatoriosVendedorPage({
           <CartaoMeta
             meta={resumo.meta!}
             visitasAgendadas={resumo.visitas_agendadas ?? 0}
+            mesEhAtual={mesEhAtual}
           />
-          <CartaoDetalhes meta={resumo.meta!} />
+          <CartaoDetalhes meta={resumo.meta!} mesEhAtual={mesEhAtual} />
         </div>
       )}
     </>
@@ -156,12 +158,14 @@ function EstadoErro({
 function CartaoMeta({
   meta,
   visitasAgendadas,
+  mesEhAtual,
 }: {
   meta: MetaVendedor;
   visitasAgendadas: number;
+  mesEhAtual: boolean;
 }) {
   const resumo = calcularResumoMeta(meta);
-  const avisoAtualizacao = textoAtualizacao(meta);
+  const avisoAtualizacao = textoAtualizacao(meta, mesEhAtual);
 
   return (
     <Cartao titulo="Meta do mês">
@@ -201,7 +205,7 @@ function CartaoMeta({
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
         <span className="inline-flex items-center gap-1.5 rounded-pill bg-accent-soft px-3 py-1.5 text-[12.5px] text-ink-2">
           <CalendarCheck size={15} className="text-accent" aria-hidden />
-          <span>Visitas agendadas:</span>
+          <span>{rotuloVisitas(mesEhAtual)}:</span>
           <strong className="font-extrabold text-accent">
             {visitasAgendadas}
           </strong>
@@ -215,72 +219,26 @@ function CartaoMeta({
   );
 }
 
-function CartaoDetalhes({ meta }: { meta: MetaVendedor }) {
-  const pedidosHoje = formatarPedidos(meta.pedidos_hoje, meta.pedidos_hoje_valor);
-  const pedidosMes = formatarPedidos(meta.pedidos_mes, meta.pedidos_mes_valor);
+function CartaoDetalhes({
+  meta,
+  mesEhAtual,
+}: {
+  meta: MetaVendedor;
+  mesEhAtual: boolean;
+}) {
+  const linhas = linhasDetalhamento(meta, mesEhAtual);
 
   return (
     <Cartao titulo="Detalhamento">
-      <Linha rotulo="Pedidos hoje" valor={pedidosHoje} />
-      <Linha rotulo="Pedidos no mês" valor={pedidosMes} />
-      <Linha rotulo="Venda hoje (faturada)" valor={moedaOuTraco(meta.venda_dia)} />
-      <Linha rotulo="Meta do dia" valor={moedaOuTraco(meta.meta_dia)} />
-      <Linha rotulo="Venda no mês (faturada)" valor={moedaOuTraco(meta.venda_mes)} />
-      <Linha
-        rotulo="A faturar (liberados)"
-        valor={moedaOuTraco(meta.pedidos_faturar)}
-      />
-      <Linha
-        rotulo="Devoluções no mês"
-        valor={moedaOuTraco(meta.devolucao_mes)}
-      />
-      <Linha rotulo="Donos MC" valor={moedaOuTraco(meta.excedente_mes)} />
-      {meta.dias_restantes !== undefined &&
-      meta.dias_restantes !== null &&
-      meta.dias_restantes > 0 ? (
-        <Linha rotulo="Dias úteis restantes" valor={String(meta.dias_restantes)} />
+      {linhas.map((linha) => (
+        <Linha key={linha.rotulo} rotulo={linha.rotulo} valor={linha.valor} />
+      ))}
+      {mesEhAtual ? (
+        <p className="mt-3 text-[11.5px] leading-snug text-muted">
+          Regra do ERP: pedido entra em &quot;a faturar&quot; quando é liberado, e em
+          &quot;venda&quot; quando a nota é emitida.
+        </p>
       ) : null}
-      {meta.datamov ? (
-        <Linha rotulo="Carga ERP" valor={dataBr(meta.datamov)} />
-      ) : null}
-      <p className="mt-3 text-[11.5px] leading-snug text-muted">
-        Regra do ERP: pedido entra em &quot;a faturar&quot; quando é liberado, e em
-        &quot;venda&quot; quando a nota é emitida.
-      </p>
     </Cartao>
   );
-}
-
-function moedaOuTraco(valor: number | null | undefined): string {
-  return typeof valor === 'number' && !Number.isNaN(valor) ? formatBRL(valor) : '—';
-}
-
-function formatarPedidos(
-  qtd: number | null | undefined,
-  valor: number | null | undefined,
-): string {
-  if (qtd === undefined && valor === undefined) return '—';
-  if (qtd === null && valor === null) return '—';
-  return `${qtd ?? 0} · ${formatBRL(valor ?? 0)}`;
-}
-
-/** Mesma regra do app e da home do vendedor: avisa quando a carga do ERP não é de hoje. */
-function textoAtualizacao(meta: MetaVendedor): string {
-  const hoje = new Date().toLocaleDateString('sv-SE', {
-    timeZone: 'America/Sao_Paulo',
-  });
-  if (meta.datamov && meta.datamov.slice(0, 10) !== hoje) {
-    return `Atualizado em ${dataBr(meta.datamov)}`;
-  }
-  if (meta.atualizado_em) {
-    const dataAtualizado = meta.atualizado_em.slice(0, 10);
-    const hora = meta.atualizado_em.slice(11, 16);
-    if (dataAtualizado === hoje && hora) {
-      return `Atualizado hoje, ${hora}`;
-    }
-    if (dataAtualizado) {
-      return `Atualizado em ${dataBr(dataAtualizado)}`;
-    }
-  }
-  return '';
 }
