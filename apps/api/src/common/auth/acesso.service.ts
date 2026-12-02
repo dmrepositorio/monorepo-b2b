@@ -30,6 +30,26 @@ export class AcessoService {
   }
 
   /**
+   * A empresa (CODEMP) que a operação deve usar.
+   *
+   *  - admin/gestor (back office): aceita a filial válida informada ou usa a
+   *    empresa da sessão / padrão quando omitida;
+   *  - vendedor e empresa: restritos à única empresa vinculada à sessão (ou
+   *    `EMPRESA_PADRAO_CODEMP` quando a sessão não definir uma). Omitido usa a
+   *    da sessão; diferente lança 403 com mensagem neutra.
+   */
+  empresa(usuario: Sessao, enviado?: number | null): number {
+    const padrao =
+      usuario.codemp && usuario.codemp > 0 ? usuario.codemp : empresaPadrao();
+
+    if (enviado == null) return padrao;
+    if (this.backOffice(usuario)) return enviado;
+    if (enviado === padrao) return padrao;
+
+    throw new ForbiddenException('Empresa não autorizada para esta sessão.');
+  }
+
+  /**
    * O vendedor que a operação deve usar. Empresa não consulta dado de
    * vendedor (meta, agenda, check-in).
    */
@@ -161,4 +181,10 @@ export class AcessoService {
     }
     return { codparc: usuario.codparc, cnpj };
   }
+}
+
+/** Empresa padrão quando a sessão não tem vínculo explícito (mesma do login). */
+function empresaPadrao(): number {
+  const n = Number(process.env.EMPRESA_PADRAO_CODEMP ?? 1);
+  return Number.isInteger(n) && n > 0 ? n : 1;
 }

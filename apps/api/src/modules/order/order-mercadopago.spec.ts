@@ -33,6 +33,7 @@ function criarSessao(overrides: Partial<Sessao> = {}): Sessao {
     codvendSessao: 5,
     codvend: null,
     codparc: 1234,
+    codemp: null,
     documento: CNPJ_VALIDO,
     permissoes: [PERMISSOES.PEDIDOS_CRIAR, PERMISSOES.PEDIDOS_VER],
     ...overrides,

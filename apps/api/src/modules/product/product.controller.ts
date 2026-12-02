@@ -38,10 +38,12 @@ class SearchProductsDto {
   @Min(1, { message: 'Cursor inválido' })
   depois_de?: number;
 
+  /** Filial da consulta; ausente usa a empresa da sessão. */
+  @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'Empresa inválida' })
   @Min(1, { message: 'Empresa inválida' })
-  codemp!: number;
+  codemp?: number;
 
   /** Cliente, para o preço sair da tabela dele. Sem ele vale a tabela 0. */
   @IsOptional()
@@ -78,10 +80,12 @@ class SearchProductsDto {
 }
 
 class ProductDetailDto {
+  /** Filial da consulta; ausente usa a empresa da sessão. */
+  @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'Empresa inválida' })
   @Min(1, { message: 'Empresa inválida' })
-  codemp!: number;
+  codemp?: number;
 
   @IsOptional()
   @Type(() => Number)
@@ -114,9 +118,10 @@ export class ProductController {
     @Query() query: SearchProductsDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
+    const codemp = this.acesso.empresa(usuario, query.codemp);
     return this.productService.search({
       termo: query.search,
-      codemp: query.codemp,
+      codemp,
       // Conta de cliente vê só a própria tabela, mande o que mandar na URL.
       codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
       codgrupoprod: query.codgrupoprod,
@@ -137,9 +142,10 @@ export class ProductController {
     @Query() query: PromocoesDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
+    const codemp = this.acesso.empresa(usuario, query.codemp);
     return this.productService.promocoes({
       codprods: query.codprods.split(',').map(Number),
-      codemp: query.codemp,
+      codemp,
       codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
     });
   }
@@ -161,9 +167,10 @@ export class ProductController {
     @Query() query: ProductDetailDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
+    const codemp = this.acesso.empresa(usuario, query.codemp);
     return this.productService.findSimilares({
       codprod,
-      codemp: query.codemp,
+      codemp,
       codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
       esconderCentavo: usuario.perfil === 'empresa',
     });
@@ -176,9 +183,10 @@ export class ProductController {
     @Query() query: ProductDetailDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
+    const codemp = this.acesso.empresa(usuario, query.codemp);
     return this.productService.findOne({
       codprod,
-      codemp: query.codemp,
+      codemp,
       codparc: await this.acesso.clienteOpcional(usuario, query.codparc),
       esconderCentavo: usuario.perfil === 'empresa',
     });
