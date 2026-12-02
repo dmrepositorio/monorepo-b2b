@@ -41,11 +41,13 @@ export type Enviado = { pedido: Pedido; pix: CobrancaPix | null };
 export function PedidoPdv({
   sessao,
   cliente,
+  carregando = false,
   onEnviado,
   onOrcamento,
 }: {
   sessao: UsuarioSessao;
   cliente: ClienteSessao | null;
+  carregando?: boolean;
   onEnviado: (r: Enviado) => void;
   onOrcamento: (o: OrcamentoDetalhe) => void;
 }) {
@@ -139,6 +141,7 @@ export function PedidoPdv({
   const estouro = acimaDoMaximo(cart.itens, pagamento);
 
   const finalizar = useCallback(async () => {
+    if (carregando || enviando || gerandoOrcamento) return;
     setErro(null);
     if (!codparc) return setErro('Escolha o cliente.');
     if (cart.itens.length === 0) return setErro('Adicione ao menos um produto.');
@@ -230,6 +233,9 @@ export function PedidoPdv({
       setEnviando(false);
     }
   }, [
+    carregando,
+    enviando,
+    gerandoOrcamento,
     codparc,
     cart,
     invalidos.length,
@@ -246,6 +252,7 @@ export function PedidoPdv({
   ]);
 
   const gerarOrcamento = useCallback(async () => {
+    if (carregando || enviando || gerandoOrcamento) return;
     setErro(null);
     if (!codparc) return setErro('Escolha o cliente.');
     if (cart.itens.length === 0) return setErro('Adicione ao menos um produto.');
@@ -281,19 +288,32 @@ export function PedidoPdv({
     } finally {
       setGerandoOrcamento(false);
     }
-  }, [codparc, cart.itens, principal, endereco, observacao, sessao.empresa.codemp, codtipvenda, entrega, onOrcamento]);
+  }, [
+    carregando,
+    enviando,
+    gerandoOrcamento,
+    codparc,
+    cart.itens,
+    principal,
+    endereco,
+    observacao,
+    sessao.empresa.codemp,
+    codtipvenda,
+    entrega,
+    onOrcamento,
+  ]);
 
   // F2 finaliza de qualquer lugar da tela, como em PDV.
   useEffect(() => {
     function tecla(e: KeyboardEvent) {
       if (e.key === 'F2') {
         e.preventDefault();
-        if (!enviando && !gerandoOrcamento) void finalizar();
+        if (!carregando && !enviando && !gerandoOrcamento) void finalizar();
       }
     }
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [finalizar, enviando, gerandoOrcamento]);
+  }, [finalizar, carregando, enviando, gerandoOrcamento]);
 
   return (
     <section className="flex flex-col rounded-card border border-line bg-card loja:max-h-[calc(100vh-120px)]">
@@ -515,7 +535,7 @@ export function PedidoPdv({
           <button
             type="button"
             onClick={() => void finalizar()}
-            disabled={enviando || gerandoOrcamento}
+            disabled={carregando || enviando || gerandoOrcamento}
             className="flex h-control-lg w-full items-center justify-center rounded-control bg-accent text-[15px] font-extrabold text-white shadow-accent-sm transition hover:brightness-95 disabled:opacity-60"
           >
             {enviando ? 'Enviando…' : 'Finalizar pedido (F2)'}
@@ -523,7 +543,7 @@ export function PedidoPdv({
           <button
             type="button"
             onClick={() => void gerarOrcamento()}
-            disabled={enviando || gerandoOrcamento}
+            disabled={carregando || enviando || gerandoOrcamento}
             className="flex h-control w-full items-center justify-center gap-2 rounded-control border border-accent bg-card text-[14px] font-extrabold text-accent transition hover:bg-accent-soft disabled:opacity-60"
           >
             <FilePdf size={18} weight="bold" />

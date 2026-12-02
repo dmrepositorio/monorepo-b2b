@@ -87,6 +87,7 @@ export function Pdv() {
           <PedidoPdv
             sessao={detalhe}
             cliente={cliente}
+            carregando={carregando}
             onEnviado={setEnviado}
             onOrcamento={setOrcamento}
           />
