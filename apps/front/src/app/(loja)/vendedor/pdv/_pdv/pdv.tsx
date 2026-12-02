@@ -5,12 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { DownloadSimple, FilePdf, ShareNetwork } from '@phosphor-icons/react';
 import { pararAtendimento } from '@/features/auth/actions';
-import { useSession } from '@/features/auth/session-provider';
+import { useSession, useSessionDetalhe } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { formatBRL } from '@/lib/api/money';
 import type { OrcamentoDetalhe } from '@/lib/api/types';
 import { compartilharOuBaixarOrcamento } from '@/lib/orcamento-pdf';
 import { ConfirmacaoPedido } from '@/app/(loja)/carrinho/_carrinho/confirmacao';
+import { Erro, botaoSecundario } from '../../_vendedor/ui';
 import { ClientePdv } from './cliente';
 import { ProdutosPdv } from './produtos';
 import { PedidoPdv, type Enviado } from './pedido';
@@ -21,7 +22,8 @@ import { PedidoPdv, type Enviado } from './pedido';
  * passar pelo carrinho.
  */
 export function Pdv() {
-  const { sessao } = useSession();
+  const { sessao, invalidarSessaoDetalhe } = useSession();
+  const { detalhe, carregando, erro: erroSessao, recarregar } = useSessionDetalhe(Boolean(sessao));
   const cart = useCart();
   const router = useRouter();
   const [enviado, setEnviado] = useState<Enviado | null>(null);
@@ -30,7 +32,26 @@ export function Pdv() {
   const [, iniciar] = useTransition();
 
   if (!sessao) return null;
-  const cliente = sessao.customer;
+  if (erroSessao) {
+    return (
+      <div className="grid gap-3 rounded-card border border-line bg-card p-5">
+        <Erro>{erroSessao}</Erro>
+        <div>
+          <button type="button" onClick={recarregar} className={botaoSecundario}>
+            Tentar novamente
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (carregando || !detalhe) {
+    return (
+      <section className="rounded-card border border-line bg-card p-6 text-[13.5px] text-muted">
+        Carregando dados do atendimento…
+      </section>
+    );
+  }
+  const cliente = detalhe.customer;
 
   async function acaoPdf(apenasDownload: boolean) {
     if (!orcamento) return;
@@ -50,12 +71,12 @@ export function Pdv() {
     <>
       <div className="grid items-start gap-4 loja:grid-cols-[minmax(0,1fr)_400px]">
         <div className="grid gap-4">
-          <ClientePdv codvend={sessao.codvend} codemp={sessao.empresa.codemp} cliente={cliente} />
-          <ProdutosPdv codemp={sessao.empresa.codemp} codparc={cliente?.codparc ?? null} />
+          <ClientePdv codvend={detalhe.codvend} codemp={detalhe.empresa.codemp} cliente={cliente} />
+          <ProdutosPdv codemp={detalhe.empresa.codemp} codparc={cliente?.codparc ?? null} />
         </div>
         <div className="loja:sticky loja:top-[96px]">
           <PedidoPdv
-            sessao={sessao}
+            sessao={detalhe}
             cliente={cliente}
             onEnviado={setEnviado}
             onOrcamento={setOrcamento}
@@ -162,6 +183,7 @@ export function Pdv() {
                     onClick={() =>
                       iniciar(async () => {
                         await pararAtendimento();
+                        invalidarSessaoDetalhe();
                         setEnviado(null);
                         router.refresh();
                       })

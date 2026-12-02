@@ -15,8 +15,8 @@ import type {
   Pedido,
   PedidoPrincipal,
   OpcaoEntrega,
-  UsuarioSessao,
 } from '@/lib/api/types';
+import { useSession, useSessionDetalhe } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
 import { formatBRL } from '@/lib/api/money';
@@ -31,7 +31,14 @@ import { EtapaPagamento } from './pagamento';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
 
-export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
+export function Checkout({ filial: filialInicial }: { filial: string | null }) {
+  const { sessao } = useSession();
+  const {
+    detalhe,
+    carregando: carregandoSessao,
+    erro: erroSessao,
+    recarregar: recarregarSessao,
+  } = useSessionDetalhe(Boolean(sessao));
   const cart = useCart();
   const [etapa, setEtapa] = useState<EtapaCheckout>('itens');
   const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
@@ -66,23 +73,29 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [pix, setPix] = useState<CobrancaPix | null>(null);
 
   const filial =
-    sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial ?? null;
-  const codparc = sessao.customer?.codparc ?? null;
+    filialInicial ??
+    detalhe?.empresa.nomefantasia ??
+    detalhe?.empresa.razaosocial ??
+    null;
+  const codparc = detalhe?.customer?.codparc ?? null;
+  const codvend = detalhe?.codvend ?? null;
+  const codemp = detalhe?.empresa.codemp ?? null;
   // Vendedor envia pelo cliente em atendimento, com a TOP de vendedor.
   const vendedor = ehVendedor(sessao);
 
   const carregarNegociacoes = useCallback(async () => {
+    if (codvend == null) return;
     setErroNegociacoes(null);
     try {
       const lista = await apiClient<Negociacao[]>(
-        `/negotiations?seller_id=${sessao.codvend}`,
+        `/negotiations?seller_id=${codvend}`,
       );
       setNegociacoes(lista);
       setCodtipvenda((atual) => atual ?? lista[0]?.codtipvenda ?? null);
     } catch (err) {
       setErroNegociacoes(mensagemDe(err));
     }
-  }, [sessao.codvend]);
+  }, [codvend]);
 
   useEffect(() => {
     void carregarNegociacoes();
@@ -90,6 +103,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   async function atualizar() {
     setErro(null);
+    if (!detalhe) {
+      recarregarSessao();
+      return;
+    }
     await carregarNegociacoes();
     if (nunota) {
       try {
@@ -233,6 +250,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   }
 
   async function gerarOrcamento() {
+    if (carregandoSessao || codemp == null) {
+      setErro('Aguarde o carregamento dos dados da sessão.');
+      return;
+    }
     if (!codparc) {
       setErro('Escolha o cliente antes de gerar o orçamento.');
       return;
@@ -250,7 +271,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         method: 'POST',
         body: {
           codparc,
-          codemp: sessao.empresa.codemp,
+          codemp,
           codtipvenda: codtipvenda ?? undefined,
           codparctransp: entrega?.codparc ?? undefined,
           codcontato_entrega: codcontato ?? undefined,
@@ -277,6 +298,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   }
 
   async function enviar() {
+    if (carregandoSessao || codvend == null || codemp == null) {
+      setErro('Aguarde o carregamento dos dados da sessão.');
+      return;
+    }
     if (!codparc) {
       setErro(
         vendedor
@@ -346,8 +371,8 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             revisao,
             origem: vendedor ? 'vendedor' : 'empresa',
             codparc,
-            codvend: sessao.codvend,
-            codemp: sessao.empresa.codemp,
+            codvend,
+            codemp,
             codtipvenda,
             // O ERP decide CIF/FOB pela transportadora e o total; o valor
             // vai só como estimativa — a API grava o frete calculado.
@@ -433,7 +458,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const estouro = vendedor ? acimaDoMaximo(cart.itens, negociacao) : null;
 
   const bloquearEnvio =
-    !codparc || (etapa === 'pagamento' && !codtipvenda);
+    carregandoSessao || !!erroSessao || !codparc || (etapa === 'pagamento' && !codtipvenda);
 
   return (
     <main className="container-b2b py-8 loja:py-10">
@@ -451,18 +476,36 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
       {vendedor ? (
         <p className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-accent-soft px-4 py-3 text-[13.5px] text-ink-2">
-          {sessao.customer ? (
+          {sessao?.customer ? (
             <span>
-              Pedido para <strong className="text-ink">{sessao.customer.nomeparc}</strong>{' '}
-              <span className="font-mono text-muted">#{sessao.customer.codparc}</span>
+              Pedido para <strong className="text-ink">{sessao.customer.nomeparc}</strong>
+              {codparc != null ? (
+                <>
+                  {' '}
+                  <span className="font-mono text-muted">#{codparc}</span>
+                </>
+              ) : null}
             </span>
           ) : (
             <strong className="text-ink">Nenhum cliente em atendimento.</strong>
           )}
           <Link href="/vendedor/clientes" className="font-bold text-accent">
-            {sessao.customer ? 'Trocar cliente' : 'Escolher cliente'}
+            {sessao?.customer ? 'Trocar cliente' : 'Escolher cliente'}
           </Link>
         </p>
+      ) : null}
+
+      {erroSessao ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-control bg-danger-soft px-4 py-3 text-[13.5px] font-semibold text-danger">
+          <span>{erroSessao}</span>
+          <button
+            type="button"
+            onClick={recarregarSessao}
+            className="underline hover:brightness-90"
+          >
+            Tentar novamente
+          </button>
+        </div>
       ) : null}
 
       <div className="mb-6">
