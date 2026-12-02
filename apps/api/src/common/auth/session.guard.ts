@@ -12,11 +12,80 @@ import { TokenService } from './token.service';
 import {
   AUTENTICADO_KEY,
   IGNORA_SESSAO_KEY,
+  OrigemPedido,
   PERMISSOES_KEY,
   PERMISSOES_QUALQUER_KEY,
   Sessao,
 } from './session.decorator';
 import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog';
+
+type UsuarioBancoSessao = {
+  id: bigint | number;
+  name: string;
+  email: string;
+  role: string;
+  permissions: { permission: string }[];
+  user_integrations: {
+    type: string;
+    seller_code: number | null;
+    erp_sync_id: string | null;
+  }[];
+};
+
+/**
+ * Deriva papel, `codvend`, `codparc`, `origemPedido` e permissão de ajuste de
+ * preço exclusivamente dos dados persistidos no servidor (`users`,
+ * `user_integrations` e `user_sessions`).
+ *
+ * Conta `empresa` nunca herda vínculo de vendedor (mesmo que exista linha
+ * residual em `user_integrations`), e conta `vendedor` nunca fica presa a
+ * `codparc` de empresa. Perfis desconhecidos falham fechado.
+ */
+export function derivarSessao(params: {
+  sid: string;
+  codvendSessao: number | null;
+  usuario: UsuarioBancoSessao;
+}): Sessao {
+  const { sid, codvendSessao, usuario } = params;
+  const perfil = usuario.role as Perfil;
+
+  const codvendVinculo =
+    usuario.user_integrations.find((i) => i.type === 'vendor')?.seller_code ??
+    null;
+  const codparcVinculo =
+    Number(
+      usuario.user_integrations.find((i) => i.type === 'company')?.erp_sync_id,
+    ) || null;
+
+  const ehEmpresa = perfil === 'empresa';
+  const ehVendedor =
+    (perfil === 'vendedor' && codvendSessao != null) ||
+    ((perfil === 'admin' || perfil === 'gestor') &&
+      codvendVinculo != null &&
+      codvendSessao != null);
+
+  const codvend = ehEmpresa ? null : codvendVinculo;
+  const codparc = ehEmpresa ? codparcVinculo : null;
+  const origemPedido: OrigemPedido | null = ehEmpresa
+    ? 'empresa'
+    : ehVendedor
+      ? 'vendedor'
+      : null;
+
+  return {
+    id: Number(usuario.id),
+    sid,
+    codvendSessao,
+    nome: usuario.name,
+    email: usuario.email,
+    perfil,
+    codvend,
+    codparc,
+    origemPedido,
+    podeAjustarPreco: ehVendedor,
+    permissoes: usuario.permissions.map((p) => p.permission as Permissao),
+  };
+}
 
 /**
  * Sessão e permissão.
@@ -141,21 +210,6 @@ export class SessionGuard implements CanActivate {
       throw new ForbiddenException('Conta bloqueada. Fale com o administrador.');
     }
 
-    return {
-      id: Number(usuario.id),
-      sid,
-      codvendSessao,
-      nome: usuario.name,
-      email: usuario.email,
-      perfil: usuario.role as Perfil,
-      codvend:
-        usuario.user_integrations.find((i) => i.type === 'vendor')?.seller_code ??
-        null,
-      codparc:
-        Number(
-          usuario.user_integrations.find((i) => i.type === 'company')?.erp_sync_id,
-        ) || null,
-      permissoes: usuario.permissions.map((p) => p.permission as Permissao),
-    };
+    return derivarSessao({ sid, codvendSessao, usuario });
   }
 }
