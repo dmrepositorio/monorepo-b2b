@@ -11,6 +11,7 @@ import type {
 import { ehEmpresaComCnpj } from '@/features/auth/vendedor';
 import { Checkout } from './checkout';
 import { PagamentoPixMercadoPago } from './pagamento-pix-mp';
+import { TEXTO_FAIXA_PEDIDO_TESTE } from './faixa-teste-mp';
 import {
   MERCADOPAGO_SDK_URL,
   _resetarLoaderMercadoPagoParaTeste,
@@ -284,14 +285,168 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
     instalarMockApiBasico({
       public_key: null,
       meios: { cartao: false, pix: false, boleto: false },
+      teste: false,
     });
 
     render(<Checkout sessao={sessaoEmpresa()} />);
     await irParaEtapaPagamento();
 
     expect(screen.queryByText(/Pagamento online \(Mercado Pago\)/i)).toBeNull();
+    expect(screen.queryByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeNull();
     expect(screen.queryByText(/Não foi possível carregar as opções/i)).toBeNull();
     expect(screen.getByText('28 dias boleto ERP')).toBeTruthy();
+  });
+
+  it('exibe faixa PEDIDO DE TESTE na etapa de pagamento somente quando teste === true', async () => {
+    instalarMockApiBasico({
+      public_key: 'TEST-PUB-KEY',
+      meios: { cartao: true, pix: true, boleto: false },
+      teste: true,
+    });
+
+    const { unmount } = render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
+
+    unmount();
+    mockApiClient.mockReset();
+
+    instalarMockApiBasico({
+      public_key: 'APP_USR-PUB-KEY',
+      meios: { cartao: true, pix: true, boleto: false },
+      teste: false,
+    });
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    expect(screen.getByText(/Pagamento online \(Mercado Pago\)/i)).toBeTruthy();
+    expect(screen.queryByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeNull();
+  });
+
+  it('pedido de teste (nunota negativo) aprovado mostra faixa e "pedido de teste aprovado", sem link nem busca no ERP', async () => {
+    const pedidoTeste: Pedido = {
+      ...PEDIDO_MOCK,
+      nunota: -101,
+      teste: true,
+    };
+
+    const pixAprovadoTeste = criarPagamentoMock({
+      id: 91,
+      nunota: -101,
+      metodo: 'pix',
+      status: 'approved',
+      status_detail: 'accredited',
+      pedido_confirmado: false,
+      teste: true,
+    });
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: true, boleto: false },
+        teste: true,
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') {
+          return pedidoTeste;
+        }
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          return pixAprovadoTeste;
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    // Faixa visível na etapa de pagamento
+    expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Pix/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar com Pix' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/pedido de teste aprovado/i)).toBeTruthy();
+    });
+
+    // Faixa literal também visível no resultado e status exibido
+    expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
+    expect(screen.getByText(/Status: Pagamento aprovado/i)).toBeTruthy();
+
+    // NÃO gera link para detalhe de pedido no ERP
+    const linksPedidos = screen
+      .queryAllByRole('link')
+      .filter((a) => (a.getAttribute('href') ?? '').startsWith('/pedidos/'));
+    expect(linksPedidos).toHaveLength(0);
+
+    // NÃO faz GET/PATCH/DELETE em /orders/:nunota no ERP
+    const buscouNoErp = mockApiClient.mock.calls.some(([path]) =>
+      String(path).startsWith('/orders/'),
+    );
+    expect(buscouNoErp).toBe(false);
+  });
+
+  it('boleto em modo teste (nunota negativo) exibe faixa e não gera link para /pedidos/:nunota', async () => {
+    const pedidoTeste: Pedido = {
+      ...PEDIDO_MOCK,
+      nunota: -202,
+      teste: true,
+    };
+
+    const boletoTeste = criarPagamentoMock({
+      id: 92,
+      nunota: -202,
+      metodo: 'boleto',
+      status: 'pending',
+      status_detail: 'pending_waiting_payment',
+      teste: true,
+      boleto: {
+        url: 'https://www.mercadopago.com.br/payments/92/ticket',
+        linha_digitavel: '23793381286000000000300000000400184340000025000',
+        expira_em: '2026-12-09T23:59:59.000Z',
+      },
+    });
+
+    instalarMockApiBasico(
+      {
+        public_key: 'TEST-PUB-KEY',
+        meios: { cartao: false, pix: false, boleto: true },
+        teste: true,
+      },
+      (path, init) => {
+        if (path === '/orders' && init?.method === 'POST') {
+          return pedidoTeste;
+        }
+        if (path === '/payments/mercadopago' && init?.method === 'POST') {
+          return boletoTeste;
+        }
+        return undefined;
+      },
+    );
+
+    render(<Checkout sessao={sessaoEmpresa()} />);
+    await irParaEtapaPagamento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar boleto' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Boleto gerado')).toBeTruthy();
+    });
+
+    expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
+    const linksPedidos = screen
+      .queryAllByRole('link')
+      .filter((a) => (a.getAttribute('href') ?? '').startsWith('/pedidos/'));
+    expect(linksPedidos).toHaveLength(0);
+
+    const buscouNoErp = mockApiClient.mock.calls.some(([path]) =>
+      String(path).startsWith('/orders/'),
+    );
+    expect(buscouNoErp).toBe(false);
   });
 
   it('exibe aviso amigável se falhar rede ao carregar config, mantendo negociações tradicionais', async () => {
@@ -499,6 +654,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       expect(screen.getByText('Pedido enviado')).toBeTruthy();
       expect(screen.getByText('Pagamento aprovado pelo Mercado Pago')).toBeTruthy();
     });
+    expect(screen.queryByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeNull();
 
     const postsOrders = mockApiClient.mock.calls.filter(
       ([path, init]) => path === '/orders' && (init as { method?: string })?.method === 'POST',
@@ -706,5 +862,26 @@ describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expi
     expect(
       screen.getByText(/A verificação automática foi pausada após várias tentativas/i),
     ).toBeTruthy();
+  });
+
+  it('Pix de pedido de teste (nunota negativo) exibe faixa e não gera link para /pedidos/:nunota', () => {
+    const pedidoTeste: Pedido = { ...PEDIDO_MOCK, nunota: -303, teste: true };
+    const pixTeste: PagamentoMercadoPago = { ...PIX_INICIAL, nunota: -303, teste: true };
+
+    render(
+      <PagamentoPixMercadoPago
+        pedido={pedidoTeste}
+        inicial={pixTeste}
+        onAprovado={vi.fn()}
+        intervaloMs={1000}
+        maxTentativas={3}
+      />,
+    );
+
+    expect(screen.getByText(TEXTO_FAIXA_PEDIDO_TESTE)).toBeTruthy();
+    const linksPedidos = screen
+      .queryAllByRole('link')
+      .filter((a) => (a.getAttribute('href') ?? '').startsWith('/pedidos/'));
+    expect(linksPedidos).toHaveLength(0);
   });
 });

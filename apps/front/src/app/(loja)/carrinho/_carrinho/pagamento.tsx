@@ -9,6 +9,7 @@ import type {
   PagamentoMercadoPagoCartaoPayload,
 } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
+import { FaixaPedidoTeste } from './faixa-teste-mp';
 import { FormularioCartaoMercadoPago } from './pagamento-cartao';
 
 type OpcaoOnline = {
@@ -151,12 +152,17 @@ export function EtapaPagamento({
           aria-label="Pagamento online pelo Mercado Pago"
           className="rounded-card border border-line bg-card p-5 shadow-card"
         >
+          {configMercadoPago?.teste === true ? (
+            <FaixaPedidoTeste className="mb-4" />
+          ) : null}
+
           <h2 className="text-[15px] font-extrabold text-ink">
             Pagamento online (Mercado Pago)
           </h2>
           <p className="mt-1 text-[13px] text-muted">
-            Pague direto por aqui. O pedido nasce como rascunho e é confirmado
-            automaticamente assim que o pagamento for aprovado.
+            {configMercadoPago?.teste === true
+              ? 'Modo teste ativo: o pagamento é simulado no ambiente de teste do Mercado Pago e o pedido não entra no ERP.'
+              : 'Pague direto por aqui. O pedido nasce como rascunho e é confirmado automaticamente assim que o pagamento for aprovado.'}
           </p>
 
           <ul className="mt-4 grid gap-2 sm:grid-cols-3">

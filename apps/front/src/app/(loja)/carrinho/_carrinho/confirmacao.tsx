@@ -7,6 +7,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { apiClient } from '@/lib/api/client';
 import type { CobrancaPix, Pedido } from '@/lib/api/types';
 import { Price } from '@/components/ui/Price';
+import { ehPedidoTeste, ResultadoPedidoTeste } from './faixa-teste-mp';
 
 export function ConfirmacaoPedido({
   pedido,
@@ -21,6 +22,10 @@ export function ConfirmacaoPedido({
   /** Selo de confirmação quando pago online (ex.: Mercado Pago). */
   subtituloPagamento?: string | null;
 }) {
+  if (ehPedidoTeste(pedido)) {
+    return <ResultadoPedidoTeste pedido={pedido} />;
+  }
+
   return (
     <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-10 text-center shadow-card">
       <CheckCircle size={48} weight="fill" className="mx-auto text-success" />

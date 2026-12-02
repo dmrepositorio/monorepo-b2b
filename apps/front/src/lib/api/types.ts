@@ -182,6 +182,8 @@ export type Pedido = {
   redespacho?: { codparc: number; nome: string | null } | null;
   desconto?: number;
   observacao?: string | null;
+  /** Verdadeiro quando o pedido foi criado em modo teste (nunota negativo, não enviado ao ERP). */
+  teste?: boolean;
 };
 
 export type Negociacao = {
@@ -237,6 +239,7 @@ export type ConfigMercadoPago = {
     pix: boolean;
     boleto: boolean;
   };
+  teste?: boolean;
 };
 
 /** Status retornados pelo Mercado Pago / PR #93 (em minúsculas). */
@@ -302,6 +305,7 @@ export type PagamentoMercadoPago = {
   created_at: string;
   pix: PagamentoMercadoPagoPix | null;
   boleto: PagamentoMercadoPagoBoleto | null;
+  teste?: boolean;
 };
 
 /** Resposta de `GET /api/payments/mercadopago/orders/:nunota` (PR #93). */
@@ -312,6 +316,7 @@ export type PagamentosPedidoMercadoPago = {
   confirmado_erp_em: string | null;
   ultimo_pagamento: PagamentoMercadoPago | null;
   pagamentos: PagamentoMercadoPago[];
+  teste?: boolean;
 };
 
 export type EnderecoSessao = {

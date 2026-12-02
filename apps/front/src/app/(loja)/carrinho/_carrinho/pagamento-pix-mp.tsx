@@ -19,7 +19,9 @@ import {
   ehStatusRecusado,
   ehStatusTerminal,
   formatarDataHoraBr,
+  rotuloStatusMercadoPago,
 } from '@/lib/mercadopago/sdk';
+import { ehPedidoTeste, FaixaPedidoTeste } from './faixa-teste-mp';
 
 export const PIX_POLLING_INTERVALO_MS = 4000;
 export const PIX_POLLING_MAX_TENTATIVAS = 150;
@@ -66,10 +68,12 @@ export function PagamentoPixMercadoPago({
       );
       setAvisoRede(null);
       const ultimo = resposta.ultimo_pagamento;
+      const ehTesteResposta = Boolean(resposta.teste || pedido.teste || pedido.nunota < 0);
       if (ultimo) {
         const consolidado: PagamentoMercadoPago = {
           ...ultimo,
           pedido_confirmado: Boolean(resposta.pedido_confirmado || ultimo.pedido_confirmado),
+          teste: Boolean(ultimo.teste || ehTesteResposta),
         };
         setPagamento(consolidado);
         if (ehStatusAprovado(consolidado.status) || consolidado.pedido_confirmado) {
@@ -82,6 +86,7 @@ export function PagamentoPixMercadoPago({
           ...inicial,
           status: 'approved',
           pedido_confirmado: true,
+          teste: Boolean(inicial.teste || ehTesteResposta),
         };
         setPagamento(confirmado);
         onAprovadoRef.current(confirmado);
@@ -89,7 +94,7 @@ export function PagamentoPixMercadoPago({
       }
       return null;
     },
-    [pedido.nunota, inicial],
+    [pedido.nunota, pedido.teste, inicial],
   );
 
   // Polling em GET /api/payments/mercadopago/orders/:nunota com limite de
@@ -218,16 +223,21 @@ export function PagamentoPixMercadoPago({
   const expirado = ehStatusExpirado(pagamento.status);
   const recusadoOuCancelado =
     ehStatusRecusado(pagamento.status) || ehStatusCancelado(pagamento.status);
+  const pedidoTeste = ehPedidoTeste(pedido, pagamento);
 
   return (
     <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-8 text-center shadow-card">
+      {pedidoTeste ? <FaixaPedidoTeste className="mb-5" /> : null}
+
       <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-accent-soft text-accent">
         <QrCode size={26} weight="bold" />
       </div>
 
       <h1 className="mt-4 text-[22px] font-extrabold text-ink">Pague com Pix</h1>
       <p className="mt-1 text-[13.5px] text-muted">
-        Pedido {pedido.nunota} · aguardando pagamento
+        {pedidoTeste
+          ? `Pedido de teste (${pedido.nunota}) · ${rotuloStatusMercadoPago(pagamento.status)}`
+          : `Pedido ${pedido.nunota} · aguardando pagamento`}
       </p>
 
       <div className="mt-4">
@@ -333,12 +343,21 @@ export function PagamentoPixMercadoPago({
       ) : null}
 
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-        <Link
-          href={`/pedidos/${pedido.nunota}`}
-          className="inline-flex h-control items-center rounded-control border border-line px-4 text-[13.5px] font-bold text-ink-2 hover:bg-warm-2"
-        >
-          Ver pedido
-        </Link>
+        {pedidoTeste ? (
+          <Link
+            href="/busca"
+            className="inline-flex h-control items-center rounded-control border border-line px-4 text-[13.5px] font-bold text-ink-2 hover:bg-warm-2"
+          >
+            Continuar comprando
+          </Link>
+        ) : (
+          <Link
+            href={`/pedidos/${pedido.nunota}`}
+            className="inline-flex h-control items-center rounded-control border border-line px-4 text-[13.5px] font-bold text-ink-2 hover:bg-warm-2"
+          >
+            Ver pedido
+          </Link>
+        )}
       </div>
     </section>
   );

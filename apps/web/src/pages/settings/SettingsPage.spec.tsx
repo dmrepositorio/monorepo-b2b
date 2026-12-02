@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPage from './SettingsPage';
 import * as api from '../../lib/api';
+import { formatarMascaraCnpj, validarCnpj } from '../../lib/cnpj';
 
 function renderSettings() {
   const qc = new QueryClient({
@@ -19,13 +20,21 @@ function renderSettings() {
 }
 
 const CONFIG_MP_MOCK: api.MercadoPagoConfig = {
+  ativo: false,
+  modo: 'teste',
+  cnpj_teste: null,
+  teste_access_token_configurado: true,
+  teste_access_token_final: '…4321',
+  teste_public_key: 'TEST-public-key-mock',
+  teste_webhook_secret_configurado: true,
+  teste_webhook_secret_final: '…8765',
   access_token_configurado: true,
-  access_token_final: '…4321',
+  access_token_final: '…9999',
   access_token_origem: 'painel',
-  public_key: 'APP_USR-public-key-teste',
+  public_key: 'APP_USR-public-key-prod',
   public_key_origem: 'painel',
   webhook_secret_configurado: true,
-  webhook_secret_final: '…8765',
+  webhook_secret_final: '…1111',
   webhook_secret_origem: 'painel',
   codtipvenda_cartao: 101,
   codtipvenda_pix: 102,
@@ -53,7 +62,17 @@ describe('mercadoPagoWebhookUrl', () => {
   });
 });
 
-describe('SettingsPage — seção Mercado Pago', () => {
+describe('utilitários de CNPJ de teste', () => {
+  it('formata máscara progressiva e valida dígitos verificadores', () => {
+    expect(formatarMascaraCnpj('11222333000181')).toBe('11.222.333/0001-81');
+    expect(validarCnpj('11.222.333/0001-81')).toBe(true);
+    expect(validarCnpj('11222333000182')).toBe(false);
+    expect(validarCnpj('00000000000000')).toBe(false);
+    expect(validarCnpj('11222333')).toBe(false);
+  });
+});
+
+describe('SettingsPage — seção Mercado Pago (modo teste)', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getSettings').mockResolvedValue({
       logo: null,
@@ -74,42 +93,77 @@ describe('SettingsPage — seção Mercado Pago', () => {
     vi.restoreAllMocks();
   });
 
-  it('nunca exibe segredos em claro, mostra indicador configurado e monta URL do webhook', async () => {
+  it('exibe interruptor desligado, modo Teste somente leitura, segredos mascarados, produção recolhida/desabilitada e URL do webhook', async () => {
     renderSettings();
 
     fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('APP_USR-public-key-teste')).toBeTruthy();
+      expect(screen.getByDisplayValue('TEST-public-key-mock')).toBeTruthy();
     });
 
-    const inputToken = screen.getByLabelText(/Access Token/i) as HTMLInputElement;
-    const inputWebhookSecret = screen.getByLabelText(/Segredo do webhook/i) as HTMLInputElement;
+    // Interruptor desligado por padrão com texto obrigatório
+    const switchAtivo = screen.getByRole('switch', { name: /Mercado Pago ativo/i }) as HTMLInputElement;
+    expect(switchAtivo.checked).toBe(false);
+    expect(screen.getByText('Desligado')).toBeTruthy();
+    expect(
+      screen.getByText(/Desligado por padrão\. Ligue só para testar e desligue no fim\./i),
+    ).toBeTruthy();
 
-    // Segredos nunca entram no value dos inputs e usam type="password"
-    expect(inputToken.type).toBe('password');
-    expect(inputToken.value).toBe('');
-    expect(inputToken.placeholder).toContain('Configurado (…4321)');
+    // Modo Teste fixo somente leitura, sem opção de produção
+    const inputModo = screen.getByLabelText(/^Modo/i) as HTMLInputElement;
+    expect(inputModo.value).toBe('Teste');
+    expect(inputModo.readOnly).toBe(true);
+    expect(
+      screen.getByText(
+        /Nesta versão só o modo teste funciona: o pedido de teste não vai para o ERP e só a empresa de teste vê o pagamento\./i,
+      ),
+    ).toBeTruthy();
 
-    expect(inputWebhookSecret.type).toBe('password');
-    expect(inputWebhookSecret.value).toBe('');
-    expect(inputWebhookSecret.placeholder).toContain('Configurado (…8765)');
+    // CNPJ começa vazio sem CNPJ real em placeholder e com ajuda "vazio = ninguém vê"
+    const inputCnpj = screen.getByLabelText(/CNPJ da empresa de teste/i) as HTMLInputElement;
+    expect(inputCnpj.value).toBe('');
+    expect(inputCnpj.placeholder).toBe('00.000.000/0000-00');
+    expect(screen.getByText(/vazio = ninguém vê/i)).toBeTruthy();
 
-    // 3 campos numéricos de CODTIPVENDA com ajuda "vazio = meio desligado"
-    const inputCartao = screen.getByLabelText(/CODTIPVENDA — Cartão/i) as HTMLInputElement;
-    const inputPix = screen.getByLabelText(/CODTIPVENDA — Pix/i) as HTMLInputElement;
-    const inputBoleto = screen.getByLabelText(/CODTIPVENDA — Boleto/i) as HTMLInputElement;
-    expect(inputCartao.value).toBe('101');
-    expect(inputPix.value).toBe('102');
-    expect(inputBoleto.value).toBe('');
-    expect(screen.getAllByText(/vazio = meio desligado/i).length).toBeGreaterThanOrEqual(3);
+    // Segredos de teste nunca entram no value dos inputs e usam type="password"
+    const inputTokenTeste = screen.getByLabelText(/Access Token de teste/i) as HTMLInputElement;
+    const inputSecretTeste = screen.getByLabelText(
+      /Segredo do webhook de teste/i,
+    ) as HTMLInputElement;
 
-    // URL do webhook montada dinamicamente com a rota real do PR #93
+    expect(inputTokenTeste.type).toBe('password');
+    expect(inputTokenTeste.value).toBe('');
+    expect(inputTokenTeste.placeholder).toContain('Configurado (…4321)');
+
+    expect(inputSecretTeste.type).toBe('password');
+    expect(inputSecretTeste.value).toBe('');
+    expect(inputSecretTeste.placeholder).toContain('Configurado (…8765)');
+
+    // Grupo de produção recolhido e com campos desabilitados
+    const summaryProd = screen.getByText('Produção (ainda não liberada)');
+    const detailsProd = summaryProd.closest('details');
+    expect(detailsProd).toBeTruthy();
+    expect(detailsProd?.open).toBe(false);
+    expect(
+      (screen.getByLabelText(/Access Token \(produção\)/i) as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText(/Public Key \(produção\)/i) as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText(/Segredo do webhook \(produção\)/i) as HTMLInputElement).disabled,
+    ).toBe(true);
+
+    // URL do webhook com aviso do segredo de teste
     const inputUrl = screen.getByLabelText('URL do webhook do Mercado Pago') as HTMLInputElement;
     expect(inputUrl.value).toMatch(/\/api\/webhooks\/mercadopago$/);
+    expect(
+      screen.getByText(/use o segredo do webhook de TESTE nesse webhook/i),
+    ).toBeTruthy();
   });
 
-  it('salvar com campos secretos vazios não envia nem apaga segredos já salvos', async () => {
+  it('salvar com campos secretos vazios não envia segredos e envia cnpj_teste: null quando vazio', async () => {
     const saveSpy = vi
       .spyOn(api, 'saveMercadoPagoConfig')
       .mockResolvedValue({ ...CONFIG_MP_MOCK, codtipvenda_boleto: 103 });
@@ -118,7 +172,7 @@ describe('SettingsPage — seção Mercado Pago', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('APP_USR-public-key-teste')).toBeTruthy();
+      expect(screen.getByDisplayValue('TEST-public-key-mock')).toBeTruthy();
     });
 
     fireEvent.change(screen.getByLabelText(/CODTIPVENDA — Boleto/i), {
@@ -136,18 +190,96 @@ describe('SettingsPage — seção Mercado Pago', () => {
 
     const enviado = saveSpy.mock.calls[0][0];
     expect(enviado).toEqual({
-      public_key: 'APP_USR-public-key-teste',
+      ativo: false,
+      modo: 'teste',
+      cnpj_teste: null,
+      teste_public_key: 'TEST-public-key-mock',
       codtipvenda_cartao: 101,
       codtipvenda_pix: null,
       codtipvenda_boleto: 103,
     });
+    expect('teste_access_token' in enviado).toBe(false);
+    expect('teste_webhook_secret' in enviado).toBe(false);
+    expect('limpar_teste_access_token' in enviado).toBe(false);
+    expect('limpar_teste_webhook_secret' in enviado).toBe(false);
     expect('access_token' in enviado).toBe(false);
+    expect('public_key' in enviado).toBe(false);
     expect('webhook_secret' in enviado).toBe(false);
-    expect('limpar_access_token' in enviado).toBe(false);
-    expect('limpar_webhook_secret' in enviado).toBe(false);
   });
 
-  it('envia novos segredos apenas quando digitados e limpa os inputs após salvar', async () => {
+  it('exige confirmação ao ligar ativo, aplica máscara/validação de CNPJ e envia PATCH completo do contrato', async () => {
+    const saveSpy = vi
+      .spyOn(api, 'saveMercadoPagoConfig')
+      .mockResolvedValue({ ...CONFIG_MP_MOCK, ativo: true, cnpj_teste: '11222333000181' });
+
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('TEST-public-key-mock')).toBeTruthy();
+    });
+
+    // Tenta ligar: exige confirmação explícita antes de virar ativo=true
+    const switchAtivo = screen.getByRole('switch', { name: /Mercado Pago ativo/i }) as HTMLInputElement;
+    fireEvent.click(switchAtivo);
+
+    expect(switchAtivo.checked).toBe(false);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+
+    // Cancelar mantém desligado
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(switchAtivo.checked).toBe(false);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    // Liga novamente e confirma
+    fireEvent.click(switchAtivo);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar ativação' }));
+    expect(switchAtivo.checked).toBe(true);
+    expect(screen.getByText('Ligado')).toBeTruthy();
+
+    // CNPJ inválido bloqueia o PATCH
+    const inputCnpj = screen.getByLabelText(/CNPJ da empresa de teste/i) as HTMLInputElement;
+    fireEvent.change(inputCnpj, { target: { value: '11222333000199' } });
+    expect(inputCnpj.value).toBe('11.222.333/0001-99');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(screen.getByText(/CNPJ da empresa de teste inválido/i)).toBeTruthy();
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // CNPJ sintético válido + novos segredos de teste
+    fireEvent.change(inputCnpj, { target: { value: '11222333000181' } });
+    expect(inputCnpj.value).toBe('11.222.333/0001-81');
+
+    const inputTokenTeste = screen.getByLabelText(/Access Token de teste/i) as HTMLInputElement;
+    const inputSecretTeste = screen.getByLabelText(
+      /Segredo do webhook de teste/i,
+    ) as HTMLInputElement;
+
+    fireEvent.change(inputTokenTeste, { target: { value: 'TEST-novo-token-mock' } });
+    fireEvent.change(inputSecretTeste, { target: { value: 'segredo-webhook-teste-mock' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({
+        ativo: true,
+        modo: 'teste',
+        cnpj_teste: '11222333000181',
+        teste_access_token: 'TEST-novo-token-mock',
+        teste_public_key: 'TEST-public-key-mock',
+        teste_webhook_secret: 'segredo-webhook-teste-mock',
+        codtipvenda_cartao: 101,
+        codtipvenda_pix: 102,
+        codtipvenda_boleto: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(inputTokenTeste.value).toBe('');
+      expect(inputSecretTeste.value).toBe('');
+    });
+  });
+
+  it('ações de limpar segredos de teste enviam limpar_teste_access_token e limpar_teste_webhook_secret', async () => {
     const saveSpy = vi
       .spyOn(api, 'saveMercadoPagoConfig')
       .mockResolvedValue(CONFIG_MP_MOCK);
@@ -156,30 +288,17 @@ describe('SettingsPage — seção Mercado Pago', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('APP_USR-public-key-teste')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Limpar Access Token de teste' })).toBeTruthy();
     });
 
-    const inputToken = screen.getByLabelText(/Access Token/i) as HTMLInputElement;
-    const inputSecret = screen.getByLabelText(/Segredo do webhook/i) as HTMLInputElement;
-
-    fireEvent.change(inputToken, { target: { value: 'TEST-novo-token-mock' } });
-    fireEvent.change(inputSecret, { target: { value: 'segredo-webhook-mock' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
-
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar Access Token de teste' }));
     await waitFor(() => {
-      expect(saveSpy).toHaveBeenCalledWith({
-        access_token: 'TEST-novo-token-mock',
-        webhook_secret: 'segredo-webhook-mock',
-        public_key: 'APP_USR-public-key-teste',
-        codtipvenda_cartao: 101,
-        codtipvenda_pix: 102,
-        codtipvenda_boleto: null,
-      });
+      expect(saveSpy).toHaveBeenCalledWith({ limpar_teste_access_token: true });
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar segredo do webhook de teste' }));
     await waitFor(() => {
-      expect(inputToken.value).toBe('');
-      expect(inputSecret.value).toBe('');
+      expect(saveSpy).toHaveBeenCalledWith({ limpar_teste_webhook_secret: true });
     });
   });
 });

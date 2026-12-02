@@ -619,8 +619,19 @@ export async function saveAppVersaoConfig(dados: {
 /** De onde veio cada credencial do Mercado Pago: painel (Postgres), `.env` ou ausente. */
 export type OrigemConfigMercadoPago = 'painel' | 'env' | null;
 
+/** Modo operacional do Mercado Pago no painel (nesta versão só `'teste'` funciona). */
+export type ModoMercadoPago = 'teste' | 'producao';
+
 /** Configuração do Mercado Pago (PR #93). Segredos nunca voltam em claro. */
 export type MercadoPagoConfig = {
+  ativo: boolean;
+  modo: ModoMercadoPago;
+  cnpj_teste: string | null;
+  teste_access_token_configurado: boolean;
+  teste_access_token_final: string | null;
+  teste_public_key: string | null;
+  teste_webhook_secret_configurado: boolean;
+  teste_webhook_secret_final: string | null;
   access_token_configurado: boolean;
   access_token_final: string | null;
   access_token_origem: OrigemConfigMercadoPago;
@@ -641,6 +652,18 @@ export type MercadoPagoConfig = {
 
 /** Payload aceito por `PATCH /api/settings/mercadopago` (`SalvarMercadoPagoDto`, PR #93). */
 export type SalvarMercadoPago = {
+  ativo?: boolean;
+  /** Nesta versão só `'teste'` é aceito (API recusa `'producao'` com 409). */
+  modo?: 'teste';
+  /** 14 dígitos ou null (`vazio = ninguém vê`). */
+  cnpj_teste?: string | null;
+  /** Vazio/ausente mantém o valor salvo. */
+  teste_access_token?: string;
+  limpar_teste_access_token?: boolean;
+  teste_public_key?: string | null;
+  /** Vazio/ausente mantém o valor salvo. */
+  teste_webhook_secret?: string;
+  limpar_teste_webhook_secret?: boolean;
   /** Vazio/ausente mantém o valor salvo. */
   access_token?: string;
   limpar_access_token?: boolean;

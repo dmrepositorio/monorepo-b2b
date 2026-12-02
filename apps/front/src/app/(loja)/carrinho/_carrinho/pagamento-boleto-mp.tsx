@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { ArrowSquareOut, Barcode, Check, Copy } from '@phosphor-icons/react';
 import type { PagamentoMercadoPago, Pedido } from '@/lib/api/types';
 import { Price } from '@/components/ui/Price';
-import { formatarDataBr, urlExternaSegura } from '@/lib/mercadopago/sdk';
+import { formatarDataBr, rotuloStatusMercadoPago, urlExternaSegura } from '@/lib/mercadopago/sdk';
+import { ehPedidoTeste, FaixaPedidoTeste } from './faixa-teste-mp';
 
 export function PagamentoBoletoMercadoPago({
   pedido,
@@ -19,6 +20,7 @@ export function PagamentoBoletoMercadoPago({
   const boleto = pagamento.boleto;
   const linkSeguro = urlExternaSegura(boleto?.url);
   const vencimento = formatarDataBr(boleto?.expira_em ?? pagamento.expira_em);
+  const pedidoTeste = ehPedidoTeste(pedido, pagamento);
 
   async function copiarLinha() {
     if (!boleto?.linha_digitavel) return;
@@ -33,13 +35,17 @@ export function PagamentoBoletoMercadoPago({
 
   return (
     <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-8 text-center shadow-card">
+      {pedidoTeste ? <FaixaPedidoTeste className="mb-5" /> : null}
+
       <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-accent-soft text-accent">
         <Barcode size={26} weight="bold" />
       </div>
 
       <h1 className="mt-4 text-[22px] font-extrabold text-ink">Boleto gerado</h1>
       <p className="mt-1 text-[13.5px] text-muted">
-        Pedido {pedido.nunota} · aguardando pagamento
+        {pedidoTeste
+          ? `Pedido de teste (${pedido.nunota}) · ${rotuloStatusMercadoPago(pagamento.status)}`
+          : `Pedido ${pedido.nunota} · aguardando pagamento`}
       </p>
 
       <div className="mt-4">
@@ -88,12 +94,14 @@ export function PagamentoBoletoMercadoPago({
       </div>
 
       <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-        <Link
-          href={`/pedidos/${pedido.nunota}`}
-          className="inline-flex h-control items-center rounded-control border border-line px-5 text-[14px] font-bold text-ink-2 hover:bg-warm-2"
-        >
-          Ver pedido
-        </Link>
+        {!pedidoTeste ? (
+          <Link
+            href={`/pedidos/${pedido.nunota}`}
+            className="inline-flex h-control items-center rounded-control border border-line px-5 text-[14px] font-bold text-ink-2 hover:bg-warm-2"
+          >
+            Ver pedido
+          </Link>
+        ) : null}
         <Link
           href="/busca"
           className="inline-flex h-control items-center rounded-control border border-line px-5 text-[14px] font-bold text-ink-2 hover:bg-warm-2"

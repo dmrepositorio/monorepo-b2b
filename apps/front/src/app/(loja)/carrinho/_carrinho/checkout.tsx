@@ -40,6 +40,7 @@ import { CamposComplemento, CampoObservacao, enderecoDoPrincipal } from './compl
 import { EtapaPagamento, meiosOnlineDisponiveis } from './pagamento';
 import { PagamentoPixMercadoPago } from './pagamento-pix-mp';
 import { PagamentoBoletoMercadoPago } from './pagamento-boleto-mp';
+import { ehPedidoTeste, ResultadoPedidoTeste } from './faixa-teste-mp';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
 
@@ -75,6 +76,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   // troca nenhum dos dois).
   const [itemPendente, setItemPendente] = useState(false);
   const [confirmado, setConfirmado] = useState<Pedido | null>(null);
+  const [pagamentoConfirmado, setPagamentoConfirmado] = useState<PagamentoMercadoPago | null>(
+    null,
+  );
   const [subtituloConfirmacao, setSubtituloConfirmacao] = useState<string | null>(null);
   const [pix, setPix] = useState<CobrancaPix | null>(null);
 
@@ -92,7 +96,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     pedido: Pedido;
     pagamento: PagamentoMercadoPago;
   } | null>(null);
-  const [cartaoEmAnalise, setCartaoEmAnalise] = useState<Pedido | null>(null);
+  const [cartaoEmAnalise, setCartaoEmAnalise] = useState<{
+    pedido: Pedido;
+    pagamento: PagamentoMercadoPago;
+  } | null>(null);
   const cartaoFormRef = useRef<HTMLFormElement | null>(null);
 
   const filial =
@@ -144,7 +151,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       carregarNegociacoes(),
       podePagarOnline ? carregarConfigMp() : Promise.resolve(),
     ]);
-    if (nunota) {
+    if (nunota && nunota > 0 && !pedidoRascunho?.teste) {
       try {
         const pedido = await apiClient<Pedido>(`/orders/${nunota}`);
         setPedidoRascunho(pedido);
@@ -186,7 +193,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   async function onQty(codprod: number, quantidade: number) {
     cart.setQty(codprod, quantidade);
     const seq = seqPorProd[codprod];
-    if (!nunota || seq == null) return;
+    if (!nunota || nunota < 0 || pedidoRascunho?.teste || seq == null) return;
     try {
       await apiClient(`/orders/${nunota}/itens`, {
         method: 'PATCH',
@@ -221,7 +228,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   async function onRemove(codprod: number) {
     const seq = seqPorProd[codprod];
     cart.remove(codprod);
-    if (!nunota || seq == null) return;
+    if (!nunota || nunota < 0 || pedidoRascunho?.teste || seq == null) return;
     try {
       await apiClient(`/orders/${nunota}/itens/${seq}`, { method: 'DELETE' });
       setRevisaoEnviada(cart.revisao + 1);
@@ -370,7 +377,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       if (pedidoRascunho && pedidoRascunho.nunota === nunota) {
         return pedidoRascunho;
       }
-      return apiClient<Pedido>(`/orders/${nunota}`);
+      if (nunota != null && nunota > 0 && !pedidoRascunho?.teste) {
+        return apiClient<Pedido>(`/orders/${nunota}`);
+      }
     }
 
     let revisao = cart.revisao;
@@ -500,7 +509,12 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           cart.clear();
           setSubtituloConfirmacao('Pagamento aprovado pelo Mercado Pago');
           setPix(null);
-          setConfirmado({ ...pedido, rascunho: false });
+          setPagamentoConfirmado(pagamento);
+          setConfirmado({
+            ...pedido,
+            rascunho: false,
+            teste: Boolean(pedido.teste || pagamento.teste),
+          });
           return;
         }
         if (ehStatusRecusado(pagamento.status)) {
@@ -509,7 +523,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         }
         if (ehStatusPendente(pagamento.status)) {
           cart.clear();
-          setCartaoEmAnalise(pedido);
+          setCartaoEmAnalise({ pedido, pagamento });
           return;
         }
         setErroCartao(
@@ -523,7 +537,12 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           cart.clear();
           setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
           setPix(null);
-          setConfirmado({ ...pedido, rascunho: false });
+          setPagamentoConfirmado(pagamento);
+          setConfirmado({
+            ...pedido,
+            rascunho: false,
+            teste: Boolean(pedido.teste || pagamento.teste),
+          });
           return;
         }
         setPixMp({ pedido, pagamento });
@@ -574,6 +593,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       };
       cart.clear();
       setSubtituloConfirmacao(null);
+      setPagamentoConfirmado(null);
       setPix(enviado.pix ?? null);
       setConfirmado(final);
     } catch (err) {
@@ -592,11 +612,18 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   if (confirmado) {
     return (
       <main className="container-b2b py-10">
-        <ConfirmacaoPedido
-          pedido={confirmado}
-          pix={pix}
-          subtituloPagamento={subtituloConfirmacao}
-        />
+        {ehPedidoTeste(confirmado, pagamentoConfirmado) ? (
+          <ResultadoPedidoTeste
+            pedido={confirmado}
+            pagamento={pagamentoConfirmado}
+          />
+        ) : (
+          <ConfirmacaoPedido
+            pedido={confirmado}
+            pix={pix}
+            subtituloPagamento={subtituloConfirmacao}
+          />
+        )}
       </main>
     );
   }
@@ -607,11 +634,16 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         <PagamentoPixMercadoPago
           pedido={pixMp.pedido}
           inicial={pixMp.pagamento}
-          onAprovado={() => {
+          onAprovado={(pagamentoAprovado) => {
             cart.clear();
             setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
             setPix(null);
-            setConfirmado({ ...pixMp.pedido, rascunho: false });
+            setPagamentoConfirmado(pagamentoAprovado);
+            setConfirmado({
+              ...pixMp.pedido,
+              rascunho: false,
+              teste: Boolean(pixMp.pedido.teste || pagamentoAprovado.teste),
+            });
             setPixMp(null);
           }}
         />
@@ -628,6 +660,16 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   }
 
   if (cartaoEmAnalise) {
+    if (ehPedidoTeste(cartaoEmAnalise.pedido, cartaoEmAnalise.pagamento)) {
+      return (
+        <main className="container-b2b py-10">
+          <ResultadoPedidoTeste
+            pedido={cartaoEmAnalise.pedido}
+            pagamento={cartaoEmAnalise.pagamento}
+          />
+        </main>
+      );
+    }
     return (
       <main className="container-b2b py-10">
         <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-10 text-center shadow-card">
@@ -636,13 +678,13 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
             Pagamento em análise
           </h1>
           <p className="mt-2 text-[14px] text-muted">
-            O pedido {cartaoEmAnalise.nunota} foi registrado e o pagamento está em análise
+            O pedido {cartaoEmAnalise.pedido.nunota} foi registrado e o pagamento está em análise
             pelo Mercado Pago. Assim que for aprovado, o pedido será confirmado
             automaticamente.
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <Link
-              href={`/pedidos/${cartaoEmAnalise.nunota}`}
+              href={`/pedidos/${cartaoEmAnalise.pedido.nunota}`}
               className="inline-flex h-control items-center rounded-control bg-accent px-5 text-[14px] font-extrabold text-white shadow-accent-sm hover:bg-accent-hover"
             >
               Ver pedido
@@ -660,7 +702,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   }
 
   const titulo = nunota
-    ? `Pedido ${nunota} (${cart.count})`
+    ? nunota < 0
+      ? `Pedido de teste (${cart.count})`
+      : `Pedido ${nunota} (${cart.count})`
     : `Pedido (${cart.hydrated ? cart.count : 0})`;
 
   const freteCobrado =
