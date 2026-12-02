@@ -203,7 +203,7 @@ describe('HttpExceptionFilter (B2B-18)', () => {
     expect(errorSpy.mock.calls[0][1]).toContain('PrismaClientKnownRequestError');
   });
 
-  it('preserva HttpException de negócio limpa (400, 401, 403, 404, 412, 429, 503, 504)', () => {
+  it('preserva HttpException de negócio limpa (400, 401, 403, 404, 412, 503, 504)', () => {
     const casos: Array<{
       exc: HttpException;
       httpStatus: number;
@@ -247,11 +247,6 @@ describe('HttpExceptionFilter (B2B-18)', () => {
         },
       },
       {
-        exc: new HttpException('Muitas tentativas', HttpStatus.TOO_MANY_REQUESTS),
-        httpStatus: 429,
-        expected: { status: 'exception', show: false, error: 'Muitas tentativas' },
-      },
-      {
         exc: new ServiceUnavailableException(
           'ERP temporariamente indisponível. Tente novamente em instantes.',
         ),
@@ -284,6 +279,42 @@ describe('HttpExceptionFilter (B2B-18)', () => {
         trace_id: expect.stringMatching(UUID_V4),
       });
     }
+  });
+
+  it('preserva 429 com mensagem de negócio limpa e sem ORA-/Sankhya (sem depender de show)', () => {
+    const { host, status, json } = criarHost();
+
+    filter.catch(
+      new HttpException('Muitas tentativas', HttpStatus.TOO_MANY_REQUESTS),
+      host,
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.TOO_MANY_REQUESTS);
+    const body = json.mock.calls[0][0];
+    expect(body).toEqual(
+      expect.objectContaining({
+        status: 'exception',
+        trace_id: expect.stringMatching(UUID_V4),
+        error: 'Muitas tentativas',
+      }),
+    );
+    expect(JSON.stringify(body)).not.toMatch(/ORA-|Oracle|Sankhya/i);
+  });
+
+  it('ORA-20xxx cru continua sendo sanitizado para 500 "Erro interno" com show:false', () => {
+    const { host, status, json } = criarHost();
+
+    filter.catch(new BadRequestException('ORA-20101: Vendedor inativo'), host);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
+    const body = json.mock.calls[0][0];
+    expect(body).toEqual({
+      status: 'exception',
+      trace_id: expect.stringMatching(UUID_V4),
+      show: false,
+      error: 'Erro interno',
+    });
+    expect(JSON.stringify(body)).not.toMatch(/ORA-|Oracle|Sankhya/i);
   });
 });
 

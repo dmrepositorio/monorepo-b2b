@@ -298,7 +298,7 @@ export class SankhyaService {
     if (data?.status !== '1') {
       const message = data?.statusMessage
         ? this.decode(data.statusMessage)
-        : 'Não foi possível gravar no Sankhya';
+        : 'Não foi possível gravar no ERP';
       this.logger.error(`saveRecord(${entity}) falhou: ${message}`);
       throw new BadRequestException(message);
     }
