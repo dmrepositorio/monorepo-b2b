@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
@@ -18,8 +25,16 @@ const VERIFICATION_TTL_MIN = 60;
 // venceria antes de a pessoa poder pedir outro.
 const PASSWORD_CODE_TTL_MIN = 15;
 
+export const REGENERATE_UNIFORM_MESSAGE =
+  'Se o cadastro existir, enviaremos um código de verificação para o e-mail cadastrado.';
+
+// Piso mínimo de resposta no reenvio de código para que pequenas diferenças de
+// I/O local (atualização no Postgres) não revelem se o CNPJ tem conta.
+export const MIN_REGENERATE_DURATION_MS = 200;
+
 @Injectable()
 export class UserService {
+  private readonly logger = new Logger(UserService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly sankhya: SankhyaRepository,
@@ -182,36 +197,97 @@ export class UserService {
     });
   }
 
-  /** Reenvia o código — de verificação ou de troca de senha. */
-  async regenerateCode(cgcCpf: string): Promise<void> {
-    const user = await this.findCompanyUser(onlyDigits(cgcCpf));
+  /**
+   * Reenvia o código — de verificação ou de troca de senha.
+   *
+   * Para não expor oráculo de enumeração de CNPJs (B2B-20), devolve sempre
+   * a mesma resposta genérica com status 200, executa o hash de bcrypt em
+   * todos os caminhos e despacha o e-mail fora do caminho da resposta.
+   */
+  async regenerateCode(cgcCpf: string): Promise<string> {
+    const inicio = performance.now();
+    const documento = onlyDigits(cgcCpf);
+    const code = generateVerificationCode();
 
-    if (user.email_verified_at && !user.reset_password) {
-      throw new BadRequestException(
-        'Não é permitido gerar código de verificação para este usuário',
-      );
+    // Executa o hash de bcrypt em todo pedido (em paralelo com a consulta)
+    // para evitar distinção por tempo de CPU entre CNPJ existente e inexistente.
+    const codeHashPromise = bcrypt.hash(code, BCRYPT_ROUNDS);
+
+    try {
+      await this.processarReenvioCodigo(documento, code, codeHashPromise);
+    } finally {
+      await codeHashPromise.catch(() => undefined);
     }
 
-    await this.mail.exigirIntervaloCodigo(user.email);
+    await this.aguardarPiso(inicio, MIN_REGENERATE_DURATION_MS);
+    return REGENERATE_UNIFORM_MESSAGE;
+  }
 
-    const code = generateVerificationCode();
+  private async processarReenvioCodigo(
+    documento: string,
+    code: string,
+    codeHashPromise: Promise<string>,
+  ): Promise<void> {
+    if (!documento) return;
+
+    const integration = await this.prisma.user_integrations.findFirst({
+      where: { type: 'company', users: { documento } },
+      include: { users: true },
+    });
+
+    const user = integration?.users;
+    if (!user) return;
+
+    if (user.email_verified_at && !user.reset_password) return;
+
+    const emailUsuario = user.email?.trim();
+    if (!emailUsuario) return;
+
+    // Preserva o cooldown de e-mail sem transformá-lo em oráculo de existência.
+    try {
+      await this.mail.exigirIntervaloCodigo(emailUsuario);
+    } catch (err) {
+      if (
+        err instanceof HttpException &&
+        err.getStatus() === HttpStatus.TOO_MANY_REQUESTS
+      ) {
+        return;
+      }
+      throw err;
+    }
+
     const isVerification = !user.email_verified_at;
     const ttl = isVerification ? VERIFICATION_TTL_MIN : PASSWORD_CODE_TTL_MIN;
+    const verificationCodeHash = await codeHashPromise;
 
     await this.prisma.users.update({
       where: { id: user.id },
       data: {
-        verification_code: await bcrypt.hash(code, BCRYPT_ROUNDS),
+        verification_code: verificationCodeHash,
         verification_expires_at: this.minutesFromNow(ttl),
         updated_at: new Date(),
       },
     });
 
-    if (isVerification) {
-      await this.mail.sendVerificationCode(user.email, code, '1 hora');
-    } else {
-      await this.mail.sendPasswordCode(user.email, code, '15 minutos');
-    }
+    // Envio fora do caminho da resposta: latência de SMTP não deve revelar se
+    // a conta existe e disparou OTP.
+    const envio = isVerification
+      ? this.mail.sendVerificationCode(emailUsuario, code, '1 hora')
+      : this.mail.sendPasswordCode(emailUsuario, code, '15 minutos');
+
+    void envio.catch((err) => {
+      this.logger.error(
+        `Falha ao despachar código em segundo plano em PUT /api/user/regenerate: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    });
+  }
+
+  private async aguardarPiso(inicioMs: number, pisoMs: number): Promise<void> {
+    const restante = pisoMs - (performance.now() - inicioMs);
+    if (restante <= 0) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, restante));
   }
 
   /** Abre a redefinição de senha e envia o código. */

@@ -56,8 +56,7 @@ export class UserController {
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @ApiOperation({ summary: 'Reenvia o código de verificação.' })
   async regenerate(@Param('cpfCnpj') cpfCnpj: string) {
-    await this.userService.regenerateCode(cpfCnpj);
-    return { detalhes: 'Código de verificação gerado com sucesso' };
+    return { detalhes: await this.userService.regenerateCode(cpfCnpj) };
   }
 
   // O segmento se chama `id` por compatibilidade com o app, mas o valor é o
