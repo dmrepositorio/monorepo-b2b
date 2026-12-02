@@ -30,12 +30,13 @@ type UsuarioBancoSessao = {
     type: string;
     seller_code: number | null;
     erp_sync_id: string | null;
+    meta?: unknown;
   }[];
 };
 
 /**
- * Deriva papel, `codvend`, `codparc`, `origemPedido` e permissão de ajuste de
- * preço exclusivamente dos dados persistidos no servidor (`users`,
+ * Deriva papel, `codvend`, `codparc`, `codemp`, `origemPedido` e permissão de
+ * ajuste de preço exclusivamente dos dados persistidos no servidor (`users`,
  * `user_integrations` e `user_sessions`).
  *
  * Conta `empresa` nunca herda vínculo de vendedor (mesmo que exista linha
@@ -45,14 +46,14 @@ type UsuarioBancoSessao = {
 export function derivarSessao(params: {
   sid: string;
   codvendSessao: number | null;
+  codempSessao?: number | null;
   usuario: UsuarioBancoSessao;
 }): Sessao {
-  const { sid, codvendSessao, usuario } = params;
+  const { sid, codvendSessao, codempSessao, usuario } = params;
   const perfil = usuario.role as Perfil;
 
-  const codvendVinculo =
-    usuario.user_integrations.find((i) => i.type === 'vendor')?.seller_code ??
-    null;
+  const vendor = usuario.user_integrations.find((i) => i.type === 'vendor');
+  const codvendVinculo = vendor?.seller_code ?? null;
   const codparcVinculo =
     Number(
       usuario.user_integrations.find((i) => i.type === 'company')?.erp_sync_id,
@@ -67,6 +68,10 @@ export function derivarSessao(params: {
 
   const codvend = ehEmpresa ? null : codvendVinculo;
   const codparc = ehEmpresa ? codparcVinculo : null;
+  const codempMeta = ehEmpresa
+    ? null
+    : codempPositivo((vendor?.meta as Record<string, unknown> | null)?.codemp);
+  const codemp = codempPositivo(codempSessao) ?? codempMeta;
   const origemPedido: OrigemPedido | null = ehEmpresa
     ? 'empresa'
     : ehVendedor
@@ -82,6 +87,7 @@ export function derivarSessao(params: {
     perfil,
     codvend,
     codparc,
+    codemp,
     origemPedido,
     podeAjustarPreco: ehVendedor,
     documento: usuario.documento ?? null,
@@ -186,7 +192,12 @@ export class SessionGuard implements CanActivate {
       throw new UnauthorizedException('Faça login para continuar.');
     }
 
-    const { sid, userId, codvend: codvendSessao } = await this.validarToken(token);
+    const {
+      sid,
+      userId,
+      codvend: codvendSessao,
+      codemp: codempSessao,
+    } = await this.validarToken(token);
 
     const usuario = await this.prisma.users.findUnique({
       where: { id: userId },
@@ -200,7 +211,7 @@ export class SessionGuard implements CanActivate {
         permissions: { select: { permission: true } },
         user_integrations: {
           where: { type: { in: ['vendor', 'company'] } },
-          select: { type: true, seller_code: true, erp_sync_id: true },
+          select: { type: true, seller_code: true, erp_sync_id: true, meta: true },
         },
       },
     });
@@ -213,6 +224,11 @@ export class SessionGuard implements CanActivate {
       throw new ForbiddenException('Conta bloqueada. Fale com o administrador.');
     }
 
-    return derivarSessao({ sid, codvendSessao, usuario });
+    return derivarSessao({ sid, codvendSessao, codempSessao, usuario });
   }
+}
+
+function codempPositivo(valor: unknown): number | null {
+  const n = Number(valor);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }

@@ -1,7 +1,9 @@
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 import { ApiKeyGuard } from '../guards/api-key.guard';
 import { HttpExceptionFilter } from '../filters/http-exception.filter';
@@ -11,6 +13,7 @@ import { SankhyaService } from '../../modules/sankhya/sankhya.service';
 import { SankhyaRepository } from '../../modules/sankhya/sankhya.repository';
 import { OrderController } from '../../modules/order/order.controller';
 import { OrderService } from '../../modules/order/order.service';
+import { OrderCreateThrottlerGuard } from '../../modules/order/order-create-throttler.guard';
 import { NegotiationController } from '../../modules/negotiation/negotiation.controller';
 import { NegotiationService } from '../../modules/negotiation/negotiation.service';
 import { CustomerController } from '../../modules/customer/customer.controller';
@@ -268,9 +271,13 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
     process.env.API_KEY = API_KEY;
 
     const modulo = await Test.createTestingModule({
+      imports: [
+        ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
+      ],
       controllers: [OrderController, NegotiationController, CustomerController],
       providers: [
         OrderService,
+        OrderCreateThrottlerGuard,
         AcessoService,
         { provide: SankhyaService, useValue: sankhya },
         { provide: SankhyaRepository, useValue: repo },
@@ -311,6 +318,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
   });
 
   const payloadPedidoBase = (overrides: Record<string, unknown> = {}) => ({
+    uuid: randomUUID(),
     codparc: CODPARC_EMPRESA,
     codvend: CODVEND_PROPRIO,
     codemp: 1,

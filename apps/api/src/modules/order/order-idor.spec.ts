@@ -1,12 +1,16 @@
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
+import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { SettingsService } from '../settings/settings.service';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { TokenService } from '../../common/auth/token.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -16,7 +20,6 @@ import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PERMISSOES } from '../admin/permissions.catalog';
-import { SettingsService } from '../settings/settings.service';
 
 const API_KEY = 'chave-teste-b2b-23';
 
@@ -454,6 +457,10 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     },
   };
 
+  const settings = {
+    codtipvendaMercadoPago: jest.fn(async () => null),
+  };
+
   const tokens = {
     renovar: jest.fn(async (token: string) => {
       const u = usuariosPorToken.get(token);
@@ -466,14 +473,18 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     process.env.API_KEY = API_KEY;
 
     const modulo = await Test.createTestingModule({
+      imports: [
+        ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
+      ],
       controllers: [OrderController],
       providers: [
         OrderService,
+        OrderCreateThrottlerGuard,
         SankhyaRepository,
         AcessoService,
         { provide: SankhyaService, useValue: sankhya },
+        { provide: SettingsService, useValue: settings },
         { provide: TokenService, useValue: tokens },
-        { provide: SettingsService, useValue: { codtipvendaMercadoPago: jest.fn(async () => null) } },
         { provide: PrismaService, useValue: prisma },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
         { provide: APP_GUARD, useClass: SessionGuard },
@@ -598,8 +609,9 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     });
 
     it('POST /orders com uuid vazado de outro cliente devolve 403 e não descarta o rascunho alheio', async () => {
-      orderSubmissions.set('uuid-alheio-123', {
-        uuid: 'uuid-alheio-123',
+      const uuidAlheio = randomUUID();
+      orderSubmissions.set(uuidAlheio, {
+        uuid: uuidAlheio,
         nunota: 900002,
         revisao: 1,
       });
@@ -608,7 +620,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .post('/orders')
         .set(auth(USUARIOS.empresaA.token))
         .send({
-          uuid: 'uuid-alheio-123',
+          uuid: uuidAlheio,
           revisao: 2,
           codparc: 10001,
           codvend: 501,

@@ -11,6 +11,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
@@ -24,6 +25,7 @@ import {
   Min,
 } from 'class-validator';
 import { OrderService } from './order.service';
+import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 import {
@@ -123,6 +125,7 @@ export class OrderController {
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @UseGuards(OrderCreateThrottlerGuard)
   @Post()
   // 200 e não o 201 padrão do Nest: o RestClient do app trata qualquer outro
   // código como erro. Com 201 o pedido entrava no ERP e a tela acusava falha,
