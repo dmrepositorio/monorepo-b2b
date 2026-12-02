@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { SankhyaService, sqlInt } from '../../modules/sankhya/sankhya.service';
 import { daCarteira } from '../../modules/sankhya/sankhya.repository';
+import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { Sessao } from './session.decorator';
 
 /**
@@ -96,10 +97,22 @@ export class AcessoService {
    * do vendedor quando foi ele quem vendeu (TGFCAB.CODVEND) ou o cliente é da
    * carteira dele — a lista por cliente mostra o histórico do cliente, e o
    * detalhe precisa abrir o mesmo pedido.
+   *
+   * Com `{ escrita: true }`, o vendedor só pode operar em pedido de cliente
+   * atualmente na carteira dele (`daCarteira`), não em cliente que saiu da
+   * carteira mesmo que tenha `TGFCAB.CODVEND` antigo.
+   *
+   * Mensagem neutra e filtro `TIPMOV = 'P'` para não vazar existência de
+   * `NUNOTA` alheio ou de documento que não é pedido.
    */
-  async exigirPedido(usuario: Sessao, nunota: number): Promise<void> {
+  async exigirPedido(
+    usuario: Sessao,
+    nunota: number,
+    opcoes?: { escrita?: boolean },
+  ): Promise<void> {
     if (this.backOffice(usuario)) return;
 
+    const escrita = opcoes?.escrita ?? false;
     const meu = usuario.codvendSessao;
     const pedido = await this.sankhya.queryFirst<{
       codvend: number;
@@ -110,15 +123,42 @@ export class AcessoService {
               case when ${meu ? daCarteira('p', meu) : '1 = 0'} then 1 else 0 end as da_carteira
          from tgfcab c
          left join tgfpar p on p.codparc = c.codparc
-        where c.nunota = ${sqlInt(nunota)}`,
+        where c.nunota = ${sqlInt(nunota)} and c.tipmov = 'P'`,
     );
 
-    const dono =
-      usuario.perfil === 'empresa'
-        ? !!usuario.codparc && Number(pedido?.codparc) === usuario.codparc
-        : !!meu &&
-          (Number(pedido?.codvend) === meu || Number(pedido?.da_carteira) === 1);
+    let dono = false;
+    if (usuario.perfil === 'empresa' || usuario.codparc != null) {
+      dono = !!usuario.codparc && Number(pedido?.codparc) === usuario.codparc;
+    } else if (usuario.perfil === 'vendedor') {
+      dono =
+        !!meu &&
+        (escrita
+          ? Number(pedido?.da_carteira) === 1
+          : Number(pedido?.codvend) === meu || Number(pedido?.da_carteira) === 1);
+    }
 
-    if (!dono) throw new ForbiddenException('Este pedido não é seu.');
+    if (!dono) throw new ForbiddenException('Acesso negado.');
+  }
+
+  /**
+   * 403 se o usuário não pode alterar, confirmar ou descartar o pedido.
+   * Ponto central de posse para operações de escrita em `/orders/:nunota`.
+   */
+  async exigirPedidoEscrita(usuario: Sessao, nunota: number): Promise<void> {
+    return this.exigirPedido(usuario, nunota, { escrita: true });
+  }
+
+  /**
+   * 403 se a sessão não for de empresa logada com CNPJ válido (14 dígitos) e
+   * vínculo de cliente (`codparc`). Usado no pagamento online (Mercado Pago).
+   */
+  exigirEmpresaComCnpj(usuario: Sessao): { codparc: number; cnpj: string } {
+    const cnpj = onlyDigits(usuario.documento ?? '');
+    if (usuario.perfil !== 'empresa' || !usuario.codparc || !isCnpj(cnpj)) {
+      throw new ForbiddenException(
+        'Pagamento online disponível apenas para empresas autenticadas com CNPJ.',
+      );
+    }
+    return { codparc: usuario.codparc, cnpj };
   }
 }

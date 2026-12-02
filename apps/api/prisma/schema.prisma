@@ -536,3 +536,84 @@ model audit_log {
 
   @@index([user_id, created_at(sort: Desc)], map: "audit_log_user_id_created_at_index")
 }
+
+/// Vínculo de pedido B2B com pagamento online (Mercado Pago).
+///
+/// Existe desde a criação do pedido com `pagamento_online` para:
+///  - travar a confirmação manual (`POST /orders/:nunota/confirmar`);
+///  - controlar atomicamente que o pedido só confirma no ERP uma única vez,
+///    exclusivamente após status `approved` confirmado no Mercado Pago.
+model mercadopago_orders {
+  nunota                 Int       @id
+  codparc                Int
+  /// cartao | pix | boleto
+  metodo                 String    @db.VarChar(20)
+  codtipvenda            Int
+  /// aguardando_pagamento | confirmando_erp | confirmado_erp | erro_confirmacao_erp | estornado | cancelado
+  status                 String    @default("aguardando_pagamento") @db.VarChar(30)
+  mp_payment_id_aprovado String?   @db.VarChar(64)
+  confirmado_erp_em      DateTime? @db.Timestamp(0)
+  ultimo_erro_erp        String?   @db.VarChar(500)
+  created_at             DateTime  @default(now()) @db.Timestamp(0)
+  updated_at             DateTime  @default(now()) @db.Timestamp(0)
+
+  @@index([codparc, created_at(sort: Desc)], map: "mercadopago_orders_codparc_created_at_index")
+  @@index([status], map: "mercadopago_orders_status_index")
+}
+
+/// Tentativas de pagamento no Mercado Pago associadas a um pedido (NUNOTA).
+///
+/// Um mesmo pedido em rascunho pode ter várias tentativas (ex.: cartão recusado
+/// ou Pix expirado), cada uma com nova `idempotency_key` (`X-Idempotency-Key`).
+/// Nunca armazena número de cartão, CVV, validade ou segredos.
+model mercadopago_payments {
+  id                     BigInt    @id @default(autoincrement())
+  nunota                 Int
+  codparc                Int
+  user_id                BigInt
+  /// cartao | pix | boleto
+  metodo                 String    @db.VarChar(20)
+  idempotency_key        String    @unique(map: "mercadopago_payments_idempotency_key_unique") @db.VarChar(64)
+  mp_payment_id          String?   @unique(map: "mercadopago_payments_mp_payment_id_unique") @db.VarChar(64)
+  status                 String    @default("creating") @db.VarChar(40)
+  status_detail          String?   @db.VarChar(100)
+  valor                  Decimal   @db.Decimal(14, 2)
+  parcelas               Int       @default(1) @db.SmallInt
+  payment_method_id      String?   @db.VarChar(50)
+  issuer_id              String?   @db.VarChar(50)
+  pix_qr_code            String?   @db.Text
+  pix_qr_code_base64     String?   @db.Text
+  boleto_url             String?   @db.VarChar(1000)
+  boleto_linha_digitavel String?   @db.VarChar(120)
+  expira_em              DateTime? @db.Timestamptz(0)
+  aprovado_em            DateTime? @db.Timestamptz(0)
+  /// Resumo sanitizado da última resposta do MP (sem dados sensíveis).
+  ultimo_payload_seguro  Json?
+  created_at             DateTime  @default(now()) @db.Timestamp(0)
+  updated_at             DateTime  @default(now()) @db.Timestamp(0)
+
+  @@index([nunota, created_at(sort: Desc)], map: "mercadopago_payments_nunota_created_at_index")
+  @@index([codparc, created_at(sort: Desc)], map: "mercadopago_payments_codparc_created_at_index")
+  @@index([status], map: "mercadopago_payments_status_index")
+}
+
+/// Controle de idempotência e trilha dos webhooks recebidos do Mercado Pago.
+model mercadopago_webhook_events {
+  id                 BigInt    @id @default(autoincrement())
+  event_key          String    @unique(map: "mercadopago_webhook_events_event_key_unique") @db.VarChar(160)
+  x_request_id       String?   @db.VarChar(120)
+  mp_notification_id String?   @db.VarChar(80)
+  mp_payment_id      String?   @db.VarChar(64)
+  action             String?   @db.VarChar(80)
+  event_type         String?   @db.VarChar(40)
+  status_consultado  String?   @db.VarChar(40)
+  nunota             Int?
+  processado         Boolean   @default(false)
+  resultado          String?   @db.VarChar(80)
+  erro               String?   @db.VarChar(500)
+  received_at        DateTime  @default(now()) @db.Timestamp(0)
+  processed_at       DateTime? @db.Timestamp(0)
+
+  @@index([mp_payment_id, received_at(sort: Desc)], map: "mercadopago_webhook_events_mp_payment_id_index")
+  @@index([nunota, received_at(sort: Desc)], map: "mercadopago_webhook_events_nunota_index")
+}

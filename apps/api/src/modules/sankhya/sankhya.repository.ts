@@ -96,6 +96,8 @@ export type Pedido = {
   codvend: number | null;
   /// 'S' enquanto o pedido é rascunho vindo do app offline.
   ad_offline: string | null;
+  /// Preenchida no ERP quando a nota é confirmada (indica pedido já enviado).
+  dtfatur?: string | null;
   /// Quantas linhas o pedido tem. A listagem mostra isso sem abrir o pedido.
   qtd_itens?: number | null;
   cgc_cpf?: string | null;
@@ -374,6 +376,12 @@ export type MetaVendedor = {
   pedidos_hoje_valor: number | null;
   pedidos_mes: number | null;
   pedidos_mes_valor: number | null;
+};
+
+/** Mês fechado de referência para o relatório do vendedor (`AAAA-MM`). */
+export type PeriodoMes = {
+  ano: number;
+  mes: number;
 };
 
 const PARCEIRO_FIELDS = [
@@ -675,7 +683,7 @@ export class SankhyaRepository {
    *  - termo numérico (ou CNPJ/CPF com pontuação) -> casa CODPARC exato (com
    *    prioridade na ordenação) e também CGC_CPF contendo os dígitos;
    *  - termo textual -> normaliza acentos e exige todas as palavras em
-   *    RAZAOSOCIAL ou NOMEPARC, em qualquer ordem.
+   *    RAZAOSOCIAL/NOMEPARC ou em TSICID.NOMECID (cidade), em qualquer ordem.
    */
   private filtrosParceiros(params: {
     term?: string | null;
@@ -724,9 +732,18 @@ export class SankhyaRepository {
         }
       } else {
         const texto = `translate(upper(nvl(razaosocial, '') || ' ' || nvl(nomeparc, '')), '${COM_ACENTO}', '${SEM_ACENTO}')`;
+        const cidade = `translate(upper(nvl(c.NOMECID, '')), '${COM_ACENTO}', '${SEM_ACENTO}')`;
         const palavras = semAcento(trimmed).toUpperCase().split(/\s+/).filter(Boolean);
-        for (const palavra of palavras) {
-          condicoes.push(`${texto} like ${sqlString(`%${palavra}%`)}`);
+        if (palavras.length > 0) {
+          const porNome = palavras
+            .map((palavra) => `${texto} like ${sqlString(`%${palavra}%`)}`)
+            .join(' and ');
+          const porCidade = palavras
+            .map((palavra) => `${cidade} like ${sqlString(`%${palavra}%`)}`)
+            .join(' and ');
+          condicoes.push(
+            `((${porNome}) or codcid in (select c.CODCID from TSICID c where c.CODCID > 0 and ${porCidade}))`,
+          );
         }
       }
     }
@@ -743,7 +760,7 @@ export class SankhyaRepository {
   }
 
   /**
-   * Busca de clientes por código, CNPJ/CPF, razão social ou nome fantasia.
+   * Busca de clientes por código, CNPJ/CPF, razão social, nome fantasia ou cidade.
    * Sempre `cliente = 'S'`; `ativo` padrão só os ativos.
    */
   async searchParceiros(
@@ -987,6 +1004,7 @@ export class SankhyaRepository {
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
+              to_char(c.DTFATUR, 'YYYY-MM-DD') as dtfatur,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
                 as qtd_itens
          from TGFCAB c
@@ -1080,6 +1098,7 @@ export class SankhyaRepository {
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
+              to_char(c.DTFATUR, 'YYYY-MM-DD') as dtfatur,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
                 as qtd_itens,
               p.CGC_CPF as cgc_cpf,
@@ -2378,6 +2397,7 @@ export class SankhyaRepository {
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
+              to_char(c.DTFATUR, 'YYYY-MM-DD') as dtfatur,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
                 as qtd_itens
          from TGFCAB c
@@ -2917,8 +2937,54 @@ export class SankhyaRepository {
    * Pedido recém-digitado, ainda aberto, não entra em nenhum dos dois — por
    * isso os pedidos do dia e do mês vão à parte, em qualquer status.
    */
-  async findMetaVendedor(codvend: number): Promise<MetaVendedor | null> {
+  async findMetaVendedor(
+    codvend: number,
+    periodo?: PeriodoMes,
+  ): Promise<MetaVendedor | null> {
     const cv = sqlInt(codvend);
+
+    if (periodo) {
+      const ano = sqlInt(periodo.ano);
+      const mes = sqlInt(periodo.mes);
+      const inicioIso = `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-01`;
+      const inicio = `to_date(${sqlString(inicioIso)}, 'YYYY-MM-DD')`;
+      const fim = `last_day(${inicio})`;
+      const proximo = `add_months(${inicio}, 1)`;
+      const pedidosNoMes = (campo: string) =>
+        `(select ${campo} from TGFCAB c
+           where c.CODVEND = a.codvend and c.TIPMOV = 'P'
+             and c.DTNEG >= ${inicio} and c.DTNEG < ${proximo})`;
+
+      // Mês fechado: as funções do ERP recebem o intervalo [1º dia, último dia]
+      // do mês escolhido; métricas do dia corrente e fila "a faturar" ficam zeradas
+      // para refletir apenas o mês filtrado.
+      return this.sankhya.queryFirst<MetaVendedor>(
+        `select a.codvend, a.apelido, a.meta_mes,
+                0 as venda_dia,
+                a.venda_mes,
+                a.devolucao_mes,
+                a.excedente_mes,
+                0 as dias_restantes,
+                0 as pedidos_faturar,
+                0 as meta_dia,
+                to_char(${fim}, 'YYYY-MM-DD') as datamov,
+                to_char(sysdate, 'YYYY-MM-DD"T"HH24:MI:SS') as dt_atualizacao,
+                0 as pedidos_hoje,
+                0 as pedidos_hoje_valor,
+                ${pedidosNoMes('count(*)')} as pedidos_mes,
+                ${pedidosNoMes('nvl(sum(c.VLRNOTA), 0)')} as pedidos_mes_valor
+           from (select v.CODVEND as codvend, max(v.APELIDO) as apelido,
+                        sum(fc_meta_venda_mes_social(e.CODEMP, v.CODVEND, ${fim}, 'F')) as meta_mes,
+                        sum(fc_valven_periodo_social(e.CODEMP, ${inicio}, ${fim}, v.CODVEND)) as venda_mes,
+                        sum(fc_valdev_periodo_social(e.CODEMP, ${inicio}, ${fim}, v.CODVEND)) as devolucao_mes,
+                        sum(fc_acum_vlrexcliq_social2(e.CODEMP, ${inicio}, ${fim}, v.CODVEND)) as excedente_mes
+                   from TGFVEN v
+                  cross join TSIEMP e
+                  where v.CODVEND = ${cv} and nvl(e.AD_DESCANAVENDA, 'N') = 'N'
+                  group by v.CODVEND) a`,
+      );
+    }
+
     const pedidos = (desde: string, campo: string) =>
       `(select ${campo} from TGFCAB c
          where c.CODVEND = a.codvend and c.TIPMOV = 'P' and c.DTNEG >= ${desde})`;
