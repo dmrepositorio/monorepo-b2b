@@ -120,7 +120,10 @@ export default async function ClientesPage({
       />
 
       <Suspense>
-        <BuscaViva param="q" placeholder="Código, CNPJ/CPF, nome fantasia ou razão social" />
+        <BuscaViva
+          param="q"
+          placeholder="Código, CNPJ/CPF, nome fantasia, razão social ou cidade"
+        />
       </Suspense>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

@@ -59,6 +59,8 @@ export type Sessao = {
    * ou `user_integrations.meta.codemp`). Nulo quando a sessão não definiu um.
    */
   codemp: number | null;
+  /** CNPJ/documento cadastrado em `users.documento` (14 dígitos para empresa). */
+  documento?: string | null;
   permissoes: Permissao[];
 };
 

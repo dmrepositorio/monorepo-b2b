@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import { IsBoolean, IsEmail, IsIn, IsUrl, Matches, IsInt, IsObject, Max, Min, ValidateIf, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class SalvarTextosDto {
@@ -131,4 +132,65 @@ export class VerificarAppVersaoDto {
   @IsString()
   @MaxLength(20)
   versao?: string;
+}
+
+const transformarCodtipvenda = ({ value }: { value: unknown }) => {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  return Number(value);
+};
+
+export class SalvarMercadoPagoDto {
+  /** Vazio ou ausente mantém o access token atual no painel. */
+  @IsOptional()
+  @IsString({ message: 'Access token inválido' })
+  @MaxLength(300, { message: 'Access token muito longo' })
+  access_token?: string;
+
+  /** Quando true, remove o access token salvo no painel (volta ao .env, se houver). */
+  @IsOptional()
+  @IsBoolean({ message: 'Valor inválido para limpar_access_token' })
+  limpar_access_token?: boolean;
+
+  /** Chave pública do Mercado Pago (usada no Secure Fields de cartão). Vazio/null remove do painel. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsString({ message: 'Public key inválida' })
+  @MaxLength(300, { message: 'Public key muito longa' })
+  public_key?: string | null;
+
+  /** Vazio ou ausente mantém o segredo de webhook atual no painel. */
+  @IsOptional()
+  @IsString({ message: 'Webhook secret inválido' })
+  @MaxLength(300, { message: 'Webhook secret muito longo' })
+  webhook_secret?: string;
+
+  /** Quando true, remove o segredo de webhook salvo no painel (volta ao .env, se houver). */
+  @IsOptional()
+  @IsBoolean({ message: 'Valor inválido para limpar_webhook_secret' })
+  limpar_webhook_secret?: boolean;
+
+  /** CODTIPVENDA ativo no ERP para cartão. Null ou vazio desliga o meio. */
+  @IsOptional()
+  @Transform(transformarCodtipvenda)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsInt({ message: 'CODTIPVENDA do cartão inválido' })
+  @Min(1, { message: 'CODTIPVENDA do cartão inválido' })
+  codtipvenda_cartao?: number | null;
+
+  /** CODTIPVENDA ativo no ERP para Pix (Mercado Pago). Null ou vazio desliga o meio. */
+  @IsOptional()
+  @Transform(transformarCodtipvenda)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsInt({ message: 'CODTIPVENDA do Pix inválido' })
+  @Min(1, { message: 'CODTIPVENDA do Pix inválido' })
+  codtipvenda_pix?: number | null;
+
+  /** CODTIPVENDA ativo no ERP para boleto (Mercado Pago). Null ou vazio desliga o meio. */
+  @IsOptional()
+  @Transform(transformarCodtipvenda)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsInt({ message: 'CODTIPVENDA do boleto inválido' })
+  @Min(1, { message: 'CODTIPVENDA do boleto inválido' })
+  codtipvenda_boleto?: number | null;
 }

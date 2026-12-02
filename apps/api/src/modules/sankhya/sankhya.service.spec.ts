@@ -4,7 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { SankhyaService } from './sankhya.service';
+import { SankhyaService, sqlString } from './sankhya.service';
 
 /**
  * Login técnico no Sankhya: 1 nova tentativa em indisponibilidade e 503 em vez
@@ -349,5 +349,66 @@ describe('SankhyaService — login() e sessão técnica (B2B-9)', () => {
 
       expect(request).toHaveBeenCalledTimes(2);
     });
+
+    it('lança InternalServerErrorException (500) quando DbExplorerSP.executeQuery retorna status 0 com ORA-01756', async () => {
+      const { service, request } = criarService();
+
+      request
+        .mockResolvedValueOnce({
+          data: { status: '1', responseBody: { jsessionid: { $: 'sess-ok' } } },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            status: '0',
+            statusMessage: 'ORA-01756: string entre aspas nao finalizada adequadamente',
+          },
+        });
+
+      await expect(service.query('SELECT 1 FROM DUAL')).rejects.toThrow(
+        new InternalServerErrorException(
+          'ORA-01756: string entre aspas nao finalizada adequadamente',
+        ),
+      );
+      expect(error).toHaveBeenCalled();
+    });
+  });
+});
+
+describe('sqlString (B2B-18)', () => {
+  it('neutraliza comentários SQL (--, /*, */) inclusive em sequências aninhadas/recompostas', () => {
+    const maliciosos = [
+      'x--',
+      'x---y',
+      'a/*b*/c',
+      '-/*-',
+      '-*/-',
+      '//**',
+      '/*/*--*/*/',
+      "x--\n' OR 1=1 --",
+      'x\0--y',
+    ];
+
+    for (const entrada of maliciosos) {
+      const resultado = sqlString(entrada);
+      expect(resultado.startsWith("'")).toBe(true);
+      expect(resultado.endsWith("'")).toBe(true);
+      const miolo = resultado.slice(1, -1);
+      expect(miolo).not.toContain('--');
+      expect(miolo).not.toContain('/*');
+      expect(miolo).not.toContain('*/');
+      expect(miolo).not.toMatch(/[\r\n\0]/);
+    }
+
+    expect(sqlString('x--')).toBe("'x-'");
+    expect(sqlString('a/*b*/c')).toBe("'abc'");
+    expect(sqlString("a--\nb")).toBe("'a- b'");
+  });
+
+  it('preserva buscas legítimas com hífen simples, barras, asteriscos e escapa aspa simples', () => {
+    expect(sqlString('ABC-123')).toBe("'ABC-123'");
+    expect(sqlString('BOSCH - F000-ZS0-210')).toBe("'BOSCH - F000-ZS0-210'");
+    expect(sqlString('2026-12-02')).toBe("'2026-12-02'");
+    expect(sqlString('CHAVE 1/2 10*20')).toBe("'CHAVE 1/2 10*20'");
+    expect(sqlString("O'NEIL")).toBe("'O''NEIL'");
   });
 });

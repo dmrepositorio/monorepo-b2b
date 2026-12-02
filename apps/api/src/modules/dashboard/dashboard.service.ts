@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MetaVendedor, SankhyaRepository } from '../sankhya/sankhya.repository';
+import {
+  MetaVendedor,
+  PeriodoMes,
+  SankhyaRepository,
+} from '../sankhya/sankhya.repository';
 
 export type DashboardPendencia = {
   title: string;
@@ -40,18 +44,40 @@ export class DashboardService {
     };
   }
 
-  async metaDoMes(codvend: number) {
-    const linha = await this.repo.findMetaVendedor(codvend);
+  async metaDoMes(codvend: number, periodo?: PeriodoMes) {
+    const linha = await this.repo.findMetaVendedor(codvend, periodo);
 
-    if (!linha) {
+    if (!linha || (periodo && this.semDadosNoMes(linha))) {
       return { tem_meta: false, meta_mes: null, realizado_mes: null };
     }
 
     return this.format(linha);
   }
 
-  /** Home do vendedor: meta, visitas e pendências reais. */
-  async resumoVendedor(codvend: number) {
+  /**
+   * Home e relatório do vendedor: meta, visitas e pendências reais.
+   *
+   * Sem `mes` (ou quando `mes` é o mês corrente), devolve os números ao vivo
+   * exatamente como hoje. Quando `mes` aponta para um dos 11 meses anteriores,
+   * filtra meta e visitas exclusivamente para aquele mês fechado.
+   */
+  async resumoVendedor(codvend: number, mes?: unknown) {
+    const periodo = this.resolverPeriodo(mes);
+
+    if (periodo) {
+      const [meta, visitasAgendadas] = await Promise.all([
+        this.metaDoMes(codvend, periodo),
+        this.contarVisitasNoMes(codvend, periodo),
+      ]);
+
+      return {
+        visitas_agendadas: visitasAgendadas,
+        meta,
+        checkups_pendentes: [] as DashboardPendencia[],
+        followups_pendentes: [] as DashboardPendencia[],
+      };
+    }
+
     const [meta, visitasAgendadas, checkups, followups] = await Promise.all([
       this.metaDoMes(codvend),
       this.contarVisitas(codvend),
@@ -67,12 +93,65 @@ export class DashboardService {
     };
   }
 
+  /**
+   * Valida `mes=AAAA-MM` (opcional) dentro da janela de 12 meses (corrente +
+   * 11 anteriores, no fuso de Brasília). Retorna `undefined` quando o parâmetro
+   * não foi enviado ou corresponde ao mês corrente.
+   */
+  private resolverPeriodo(mes?: unknown): PeriodoMes | undefined {
+    if (mes === undefined) return undefined;
+
+    if (typeof mes !== 'string' || !MES_REGEX.test(mes)) {
+      throw new BadRequestException(
+        'Parâmetro mes inválido. Use o formato AAAA-MM (ex.: 2026-11).',
+      );
+    }
+
+    const [anoStr, mesStr] = mes.split('-');
+    const pedido: PeriodoMes = { ano: Number(anoStr), mes: Number(mesStr) };
+    const atual = mesAtualBrasilia();
+    const diff = serialMes(atual) - serialMes(pedido);
+
+    if (diff < 0 || diff > MESES_ANTERIORES_MAX) {
+      const minimo = formatarMes(subtrairMeses(atual, MESES_ANTERIORES_MAX));
+      const maximo = formatarMes(atual);
+      throw new BadRequestException(
+        `Mês fora do intervalo permitido. Informe um mês entre ${minimo} e ${maximo} (últimos 12 meses).`,
+      );
+    }
+
+    return diff === 0 ? undefined : pedido;
+  }
+
+  private semDadosNoMes(linha: MetaVendedor): boolean {
+    return (
+      Number(linha.meta_mes ?? 0) <= 0 &&
+      Number(linha.venda_mes ?? 0) === 0 &&
+      Number(linha.pedidos_faturar ?? 0) === 0 &&
+      Number(linha.devolucao_mes ?? 0) === 0 &&
+      Number(linha.excedente_mes ?? 0) === 0 &&
+      Number(linha.pedidos_mes ?? 0) === 0 &&
+      Number(linha.pedidos_mes_valor ?? 0) === 0
+    );
+  }
+
   private async contarVisitas(codvend: number) {
     return this.prisma.visits.count({
       where: {
         seller_code: codvend,
         status: 'scheduled',
         scheduled_at: { gte: new Date() },
+      },
+    });
+  }
+
+  private async contarVisitasNoMes(codvend: number, periodo: PeriodoMes) {
+    const { inicio, fimExclusivo } = intervaloMesBrasilia(periodo);
+    return this.prisma.visits.count({
+      where: {
+        seller_code: codvend,
+        status: { in: ['scheduled', 'done'] },
+        scheduled_at: { gte: inicio, lt: fimExclusivo },
       },
     });
   }
@@ -197,6 +276,37 @@ export class DashboardService {
 
 /** Fuso da Social: as visitas são marcadas no horário de Brasília. */
 const FUSO = 'America/Sao_Paulo';
+const MES_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** Janela permitida: mês corrente + 11 anteriores = 12 meses. */
+const MESES_ANTERIORES_MAX = 11;
+
+function serialMes(p: PeriodoMes): number {
+  return p.ano * 12 + (p.mes - 1);
+}
+
+function mesAtualBrasilia(agora = new Date()): PeriodoMes {
+  const [anoStr, mesStr] = agora
+    .toLocaleDateString('sv-SE', { timeZone: FUSO })
+    .split('-');
+  return { ano: Number(anoStr), mes: Number(mesStr) };
+}
+
+function subtrairMeses(p: PeriodoMes, quantidade: number): PeriodoMes {
+  const serial = serialMes(p) - quantidade;
+  return { ano: Math.floor(serial / 12), mes: (serial % 12) + 1 };
+}
+
+function formatarMes(p: PeriodoMes): string {
+  return `${String(p.ano).padStart(4, '0')}-${String(p.mes).padStart(2, '0')}`;
+}
+
+function intervaloMesBrasilia(p: PeriodoMes): { inicio: Date; fimExclusivo: Date } {
+  const proximo = subtrairMeses(p, -1);
+  return {
+    inicio: new Date(`${formatarMes(p)}-01T00:00:00-03:00`),
+    fimExclusivo: new Date(`${formatarMes(proximo)}-01T00:00:00-03:00`),
+  };
+}
 
 function round(valor: number) {
   return Math.round(valor * 100) / 100;
