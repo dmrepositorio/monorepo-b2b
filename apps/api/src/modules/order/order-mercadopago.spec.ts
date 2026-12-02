@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -113,10 +114,10 @@ function criarDepsOrder() {
 
   const prisma = {
     order_submissions: {
-      create: jest.fn(),
-      findUnique: jest.fn(),
-      update: jest.fn(),
-      deleteMany: jest.fn(),
+      create: jest.fn(async () => ({})),
+      findUnique: jest.fn(async () => null),
+      update: jest.fn(async () => ({})),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
     },
     mercadopago_orders: {
       upsert: jest.fn(async ({ where, create, update }: any) => {
@@ -161,6 +162,7 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
 
     const resp = await controller.create(
       {
+        uuid: randomUUID(),
         codparc: 9999, // sobrescrito pela sessão
         codvend: 99,   // sobrescrito pela sessão
         codemp: 1,
@@ -198,6 +200,7 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -224,6 +227,7 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -238,6 +242,7 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
     await expect(
       controller.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -256,6 +261,7 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
 
     await controller.create(
       {
+        uuid: randomUUID(),
         codparc: 1234,
         codvend: 5,
         codemp: 1,
@@ -354,6 +360,7 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
     await expect(
       orderService.create(
         {
+          uuid: randomUUID(),
           codparc: 1234,
           codvend: 5,
           codemp: 1,
@@ -363,6 +370,8 @@ describe('OrderService / OrderController — pagamento_online e trava de confirm
         },
         async () => undefined,
       ),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toThrow(
+      new BadRequestException('Pedido complemento não suporta pagamento online.'),
+    );
   });
 });

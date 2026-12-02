@@ -15,7 +15,11 @@ import {
 } from '../sankhya/sankhya.repository';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
+import {
+  CreateOrderDto,
+  CreateOrderItemDto,
+  ORDER_UUID_REGEX,
+} from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 import { unidadesPorProduto } from '../product/unidades';
 import { SettingsService } from '../settings/settings.service';
@@ -120,6 +124,13 @@ export class OrderService {
    * é o `confirmar()`, quando o vendedor decide enviar de verdade.
    */
   async create(dto: CreateOrderDto, exigirDono: (nunota: number) => Promise<void>) {
+    const uuid = typeof dto.uuid === 'string' ? dto.uuid.toLowerCase() : '';
+    if (!uuid || !ORDER_UUID_REGEX.test(uuid)) {
+      throw new BadRequestException({
+        uuid: ['uuid deve ser um UUID válido (RFC 4122) ou formato legado do app'],
+      });
+    }
+
     let codtipvendaOnline: number | null = null;
     if (dto.pagamento_online) {
       if (dto.nunota_principal) {
@@ -137,25 +148,8 @@ export class OrderService {
       dto.codtipvenda = codtipvendaOnline;
     }
 
-    if (!dto.uuid) {
-      const { nunota, avisos, bloqueado } = await this.gravar(dto);
-      if (dto.pagamento_online && codtipvendaOnline) {
-        await this.registrarPedidoPagamentoOnline(
-          nunota,
-          dto.codparc,
-          dto.pagamento_online,
-          codtipvendaOnline,
-        );
-      }
-      return {
-        ...(await this.montarResposta(nunota, false)),
-        avisos,
-        bloqueado,
-      };
-    }
-
     const revisao = dto.revisao ?? 0;
-    const anterior = await this.reservar(dto.uuid);
+    const anterior = await this.reservar(uuid);
 
     // Já existe pedido para este uuid. Reenvio de rede devolve o que existe;
     // revisão maior significa que o vendedor editou o rascunho offline, e aí o
@@ -199,7 +193,7 @@ export class OrderService {
       }
 
       await this.prisma.order_submissions.update({
-        where: { uuid: dto.uuid },
+        where: { uuid },
         data: { nunota, revisao, updated_at: new Date() },
       });
 
@@ -213,7 +207,7 @@ export class OrderService {
       // tentar de novo. Sem isso, um erro de cadastro (cliente sem conta de
       // cobrança, produto sem custo) travaria aquele uuid para sempre.
       await this.prisma.order_submissions
-        .deleteMany({ where: { uuid: dto.uuid, nunota: null } })
+        .deleteMany({ where: { uuid, nunota: null } })
         .catch(() => undefined);
       throw erro;
     }
