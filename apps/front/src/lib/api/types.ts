@@ -226,6 +226,65 @@ export type CobrancaPix = {
   situacao: 'pago' | 'aguardando' | 'expirado';
 };
 
+/** Meios aceitos no pagamento online via Mercado Pago. */
+export type MeioPagamentoOnline = 'cartao' | 'pix' | 'boleto';
+
+/** Resposta de `GET /api/payments/mercadopago/config`. */
+export type ConfigMercadoPago = {
+  habilitado: boolean;
+  public_key: string | null;
+  meios: {
+    cartao: boolean;
+    pix: boolean;
+    boleto: boolean;
+  };
+};
+
+export type StatusPagamentoMercadoPago =
+  | 'aprovado'
+  | 'pendente'
+  | 'recusado'
+  | 'expirado'
+  | 'cancelado'
+  | 'estornado';
+
+export type PagamentoMercadoPagoCartaoPayload = {
+  token: string;
+  payment_method_id: string;
+  issuer_id?: string;
+  installments: number;
+};
+
+export type CriarPagamentoMercadoPagoPayload = {
+  nunota: number;
+  meio: MeioPagamentoOnline;
+  cartao?: PagamentoMercadoPagoCartaoPayload;
+};
+
+export type PagamentoMercadoPagoPix = {
+  copia_e_cola: string;
+  qr_code_base64: string;
+  expira_em: string;
+};
+
+export type PagamentoMercadoPagoBoleto = {
+  url: string;
+  linha_digitavel: string;
+  vencimento: string;
+};
+
+/** Resposta de `POST /api/payments/mercadopago` e `GET /api/payments/mercadopago/pedido/:nunota`. */
+export type PagamentoMercadoPago = {
+  id: string | number;
+  nunota: number;
+  meio: MeioPagamentoOnline;
+  status: StatusPagamentoMercadoPago;
+  status_detail: string | null;
+  pedido_confirmado: boolean;
+  pix?: PagamentoMercadoPagoPix;
+  boleto?: PagamentoMercadoPagoBoleto;
+};
+
 export type EnderecoSessao = {
   cep: string | null;
   codcid: number | null;

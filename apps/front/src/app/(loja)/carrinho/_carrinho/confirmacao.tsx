@@ -12,16 +12,24 @@ export function ConfirmacaoPedido({
   pedido,
   pix,
   acoes,
+  subtituloPagamento,
 }: {
   pedido: Pedido;
   pix: CobrancaPix | null;
   /** Troca os botões do rodapé (o PDV do vendedor tem "Novo pedido"). */
   acoes?: ReactNode;
+  /** Selo de confirmação quando pago online (ex.: Mercado Pago). */
+  subtituloPagamento?: string | null;
 }) {
   return (
     <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-10 text-center shadow-card">
       <CheckCircle size={48} weight="fill" className="mx-auto text-success" />
       <h1 className="mt-4 text-[24px] font-extrabold text-ink">Pedido enviado</h1>
+      {subtituloPagamento ? (
+        <p className="mt-2 inline-block rounded-pill bg-success/10 px-3 py-1 text-[12.5px] font-bold text-success">
+          {subtituloPagamento}
+        </p>
+      ) : null}
       <p className="mt-2 text-[14px] text-muted">
         Número interno {pedido.nunota}
         {pedido.numnota ? ` · nota ${pedido.numnota}` : null}
