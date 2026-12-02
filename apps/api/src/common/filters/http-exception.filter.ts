@@ -22,6 +22,61 @@ type ApiErrorResponse = {
   error: unknown;
 };
 
+/**
+ * Padrões de erro técnico de banco/ORM/SQL que nunca devem chegar ao cliente.
+ * Quando vêm embrulhados num 400 (ex.: erro de query do ERP), viram 500.
+ */
+const PADROES_ERRO_BANCO = [
+  /\bORA-/i,
+  /\bPLS-\d{4,5}\b/i,
+  /\bTNS-\d{4,5}\b/i,
+  /\bSP2-\d{4}\b/i,
+  /\boracle\b/i,
+  /\bDbExplorerSP\b/i,
+  /\bSQLException\b/i,
+  /\bSQLSTATE\b/i,
+  /\bjava\.sql\./i,
+  /\bPrismaClient/i,
+];
+
+/**
+ * Padrões de fingerprinting de tecnologia/integração (Oracle, Sankhya, Java).
+ * Qualquer resposta que case aqui é trocada por mensagem genérica com
+ * `show: false`, mantendo o detalhe original apenas no log do servidor.
+ */
+const PADROES_DETALHE_TECNICO = [
+  ...PADROES_ERRO_BANCO,
+  /\bsankhya\b/i,
+  /\bbr\.com\.sankhya\b/i,
+  /\bCRUDServiceProvider\b/i,
+  /\bPesquisaCepSP\b/i,
+  /\bMobileLoginSP\b/i,
+  /\bActionButtonsSP\b/i,
+  /\bCACSP\b/i,
+  /\bjava\.(lang|net)\./i,
+];
+
+function casaPadroes(value: unknown, padroes: RegExp[]): boolean {
+  if (typeof value === 'string') {
+    return padroes.some((rx) => rx.test(value));
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => casaPadroes(item, padroes));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value).some((item) => casaPadroes(item, padroes));
+  }
+  return false;
+}
+
+function contemErroBanco(value: unknown): boolean {
+  return casaPadroes(value, PADROES_ERRO_BANCO);
+}
+
+function contemDetalheTecnico(value: unknown): boolean {
+  return casaPadroes(value, PADROES_DETALHE_TECNICO);
+}
+
 function extractError(exception: unknown): {
   statusCode: number;
   error: unknown;
@@ -83,14 +138,51 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     const traceId = randomUUID();
     const { statusCode, error, isValidationLike } = extractError(exception);
+    const detalheTecnico = contemDetalheTecnico(error);
+    const erroBanco = contemErroBanco(error);
+    const sanitizado = !(exception instanceof HttpException) || detalheTecnico;
 
     let payload: ApiErrorResponse;
     // Erro de validação sai como 412, igual ao ResponseFactory::preconditionFailed.
-    const httpStatus = isValidationLike
-      ? HttpStatus.PRECONDITION_FAILED
-      : statusCode;
+    let httpStatus =
+      isValidationLike && !detalheTecnico
+        ? HttpStatus.PRECONDITION_FAILED
+        : statusCode;
 
-    if (statusCode === HttpStatus.UNAUTHORIZED) {
+    if (detalheTecnico) {
+      if (statusCode === HttpStatus.UNAUTHORIZED) {
+        payload = {
+          status: 'unauthorized',
+          trace_id: traceId,
+          show: false,
+          error: 'Não autorizado',
+        };
+      } else if (statusCode === HttpStatus.FORBIDDEN) {
+        payload = {
+          status: 'exception',
+          trace_id: traceId,
+          show: false,
+          error: 'Acesso negado',
+        };
+      } else if (statusCode === HttpStatus.NOT_FOUND) {
+        payload = {
+          status: 'not_found',
+          trace_id: traceId,
+          show: false,
+          error: 'Recurso não encontrado',
+        };
+      } else {
+        if (statusCode === HttpStatus.BAD_REQUEST && erroBanco) {
+          httpStatus = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        payload = {
+          status: 'exception',
+          trace_id: traceId,
+          show: false,
+          error: 'Erro interno',
+        };
+      }
+    } else if (statusCode === HttpStatus.UNAUTHORIZED) {
       payload = {
         status: 'unauthorized',
         trace_id: traceId,
@@ -128,17 +220,33 @@ export class HttpExceptionFilter implements ExceptionFilter {
       };
     }
 
-    if (statusCode >= 500) {
-      // `exception`, não `error`: este último já é só a mensagem extraída, e
-      // string nunca tem `.stack` — o log ficava sem nenhum detalhe do erro.
+    if (httpStatus >= 500 || sanitizado) {
+      const rota =
+        req.route?.path ??
+        req.path ??
+        (req.originalUrl ? req.originalUrl.split('?')[0] : '');
+      const erroOriginal =
+        typeof error === 'string' ? error : JSON.stringify(error);
+      const stack =
+        exception instanceof Error ? exception.stack : String(exception);
+      const detalhe =
+        stack && stack.includes(erroOriginal)
+          ? stack
+          : `${erroOriginal}${stack ? `\n${stack}` : ''}`;
+
+      // `detalhe` carrega a mensagem original e o `.stack` associados ao mesmo
+      // trace_id devolvido ao cliente, sem logar query string, headers ou body.
       this.logger.error(
-        `${req.method} ${req.originalUrl} -> ${statusCode} trace=${traceId}`,
-        exception instanceof Error ? exception.stack : String(exception),
+        `${req.method} ${rota} -> ${httpStatus} trace=${traceId}`,
+        detalhe,
       );
-      // Mesmo trace_id do app e do log: o erro reportado acha a linha do log.
-      Sentry.captureException(exception, {
-        tags: { trace_id: traceId, rota: `${req.method} ${req.route?.path ?? req.path}` },
-      });
+
+      if (httpStatus >= 500) {
+        // Mesmo trace_id do app e do log: o erro reportado acha a linha do log.
+        Sentry.captureException(exception, {
+          tags: { trace_id: traceId, rota: `${req.method} ${rota}` },
+        });
+      }
     }
 
     res.status(httpStatus).json(payload);
