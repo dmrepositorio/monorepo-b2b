@@ -7,14 +7,18 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
 import { StorageService } from '../checkin/storage.service';
+import { NegotiationService } from '../negotiation/negotiation.service';
 import {
   ARQUIVOS,
   CHAVES_DE_ARQUIVO,
   CHAVES_DE_TEXTO,
   CONTATO,
+  MERCADOPAGO_CHAVES,
+  MeioPagamentoMercadoPago,
   SOCIAIS,
   textoExiste,
 } from './settings.catalog';
+import type { SalvarMercadoPagoDto } from './settings.dto';
 
 /** Formatos aceitos. SVG entra porque logo é arte vetorial; ICO, pelo favicon. */
 const MIMES = new Map([
@@ -119,6 +123,19 @@ export type ConfigSmtp = {
   origem: 'painel' | 'env' | null;
 };
 
+export type ConfigMercadoPago = {
+  access_token: string | null;
+  access_token_origem: 'painel' | 'env' | null;
+  public_key: string | null;
+  public_key_origem: 'painel' | 'env' | null;
+  webhook_secret: string | null;
+  webhook_secret_origem: 'painel' | 'env' | null;
+  codtipvenda_cartao: number | null;
+  codtipvenda_pix: number | null;
+  codtipvenda_boleto: number | null;
+  meios_disponiveis: Record<MeioPagamentoMercadoPago, boolean>;
+};
+
 /**
  * Configurações da vitrine.
  *
@@ -135,6 +152,7 @@ export class SettingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly negotiations: NegotiationService,
   ) {}
 
   /**
@@ -552,6 +570,212 @@ export class SettingsService {
       mensagem: precisa ? (c.mensagem ?? MENSAGEM_ATUALIZAR) : null,
       loja_url: c.loja_url,
     };
+  }
+
+  /**
+   * Credenciais e CODTIPVENDA do Mercado Pago para uso interno da API.
+   * Nunca retornar este objeto diretamente em resposta HTTP.
+   *
+   * Precedência: valor salvo no painel (Postgres) tem prioridade sobre `.env`.
+   * Os `CODTIPVENDA` não possuem padrão no código: vazio = meio indisponível.
+   */
+  async credenciaisMercadoPago(): Promise<ConfigMercadoPago> {
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: Object.values(MERCADOPAGO_CHAVES) } },
+    });
+    const doPainel = (chave: string) =>
+      linhas.find((l) => l.chave === chave)?.valor?.trim() || null;
+
+    const resolverTexto = (
+      chave: string,
+      envKey: string,
+    ): { valor: string | null; origem: 'painel' | 'env' | null } => {
+      const painel = doPainel(chave);
+      if (painel) return { valor: painel, origem: 'painel' };
+      const env = process.env[envKey]?.trim() || null;
+      return env ? { valor: env, origem: 'env' } : { valor: null, origem: null };
+    };
+
+    const resolverCodtipvenda = (chave: string, envKey: string): number | null => {
+      const bruto = doPainel(chave) ?? process.env[envKey]?.trim() ?? '';
+      if (!bruto) return null;
+      const n = Number(bruto);
+      return Number.isInteger(n) && n >= 1 ? n : null;
+    };
+
+    const accessToken = resolverTexto(
+      MERCADOPAGO_CHAVES.access_token,
+      'MERCADOPAGO_ACCESS_TOKEN',
+    );
+    const publicKey = resolverTexto(
+      MERCADOPAGO_CHAVES.public_key,
+      'MERCADOPAGO_PUBLIC_KEY',
+    );
+    const webhookSecret = resolverTexto(
+      MERCADOPAGO_CHAVES.webhook_secret,
+      'MERCADOPAGO_WEBHOOK_SECRET',
+    );
+
+    const codtipvenda_cartao = resolverCodtipvenda(
+      MERCADOPAGO_CHAVES.codtipvenda_cartao,
+      'MERCADOPAGO_CODTIPVENDA_CARTAO',
+    );
+    const codtipvenda_pix = resolverCodtipvenda(
+      MERCADOPAGO_CHAVES.codtipvenda_pix,
+      'MERCADOPAGO_CODTIPVENDA_PIX',
+    );
+    const codtipvenda_boleto = resolverCodtipvenda(
+      MERCADOPAGO_CHAVES.codtipvenda_boleto,
+      'MERCADOPAGO_CODTIPVENDA_BOLETO',
+    );
+
+    const credenciaisBaseOk = Boolean(accessToken.valor && webhookSecret.valor);
+
+    return {
+      access_token: accessToken.valor,
+      access_token_origem: accessToken.origem,
+      public_key: publicKey.valor,
+      public_key_origem: publicKey.origem,
+      webhook_secret: webhookSecret.valor,
+      webhook_secret_origem: webhookSecret.origem,
+      codtipvenda_cartao,
+      codtipvenda_pix,
+      codtipvenda_boleto,
+      meios_disponiveis: {
+        cartao: Boolean(credenciaisBaseOk && publicKey.valor && codtipvenda_cartao),
+        pix: Boolean(credenciaisBaseOk && codtipvenda_pix),
+        boleto: Boolean(credenciaisBaseOk && codtipvenda_boleto),
+      },
+    };
+  }
+
+  /**
+   * O que o painel admin vê do Mercado Pago: nunca retorna segredos em claro
+   * (`access_token` e `webhook_secret` saem apenas como flag + últimos 4 caracteres).
+   */
+  async mercadoPago() {
+    const c = await this.credenciaisMercadoPago();
+    return {
+      access_token_configurado: c.access_token !== null,
+      access_token_final: c.access_token ? `…${c.access_token.slice(-4)}` : null,
+      access_token_origem: c.access_token_origem,
+      public_key: c.public_key,
+      public_key_origem: c.public_key_origem,
+      webhook_secret_configurado: c.webhook_secret !== null,
+      webhook_secret_final: c.webhook_secret ? `…${c.webhook_secret.slice(-4)}` : null,
+      webhook_secret_origem: c.webhook_secret_origem,
+      codtipvenda_cartao: c.codtipvenda_cartao,
+      codtipvenda_pix: c.codtipvenda_pix,
+      codtipvenda_boleto: c.codtipvenda_boleto,
+      meios_disponiveis: c.meios_disponiveis,
+    };
+  }
+
+  /**
+   * Resolve o CODTIPVENDA configurado para um meio de pagamento online.
+   * Devolve `null` se o meio não tiver CODTIPVENDA ou se as credenciais
+   * obrigatórias do Mercado Pago estiverem ausentes.
+   */
+  async codtipvendaMercadoPago(
+    metodo: MeioPagamentoMercadoPago,
+  ): Promise<number | null> {
+    const c = await this.credenciaisMercadoPago();
+    if (!c.meios_disponiveis[metodo]) return null;
+    if (metodo === 'cartao') return c.codtipvenda_cartao;
+    if (metodo === 'pix') return c.codtipvenda_pix;
+    return c.codtipvenda_boleto;
+  }
+
+  /**
+   * Grava credenciais e CODTIPVENDA do Mercado Pago no painel admin.
+   *
+   * - Segredos vazios/ausentes preservam o valor salvo (para remover, usar
+   *   `limpar_access_token` / `limpar_webhook_secret`).
+   * - Todo `CODTIPVENDA` preenchido é validado contra as negociações ativas do
+   *   ERP (mesma leitura de `GET /negotiations`). Vazio/null limpa e desliga o meio.
+   */
+  async salvarMercadoPago(dados: SalvarMercadoPagoDto) {
+    const codigosInformados: { rotulo: string; chave: string; valor: number }[] = [];
+
+    const checarCodigo = (
+      rotulo: string,
+      chave: string,
+      valor: number | null | undefined,
+    ) => {
+      if (valor === undefined || valor === null) return;
+      if (!Number.isInteger(valor) || valor < 1) {
+        throw new BadRequestException(`CODTIPVENDA de ${rotulo} inválido.`);
+      }
+      codigosInformados.push({ rotulo, chave, valor });
+    };
+
+    checarCodigo('cartão', MERCADOPAGO_CHAVES.codtipvenda_cartao, dados.codtipvenda_cartao);
+    checarCodigo('Pix', MERCADOPAGO_CHAVES.codtipvenda_pix, dados.codtipvenda_pix);
+    checarCodigo('boleto', MERCADOPAGO_CHAVES.codtipvenda_boleto, dados.codtipvenda_boleto);
+
+    if (codigosInformados.length > 0) {
+      const ativas = await this.negotiations.findAtivasPorCodigo();
+      for (const item of codigosInformados) {
+        if (!ativas.has(item.valor)) {
+          throw new BadRequestException(
+            `CODTIPVENDA ${item.valor} (${item.rotulo}) não encontrado ou inativo no ERP.`,
+          );
+        }
+      }
+    }
+
+    const gravarOuRemover = async (chave: string, valor: string | null) => {
+      if (!valor) {
+        await this.prisma.settings.deleteMany({ where: { chave } });
+        return;
+      }
+      await this.prisma.settings.upsert({
+        where: { chave },
+        create: { chave, valor },
+        update: { valor, updated_at: new Date() },
+      });
+    };
+
+    if (dados.limpar_access_token) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.access_token, null);
+    } else if (dados.access_token?.trim()) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.access_token, dados.access_token.trim());
+    }
+
+    if (dados.public_key !== undefined) {
+      const pub = dados.public_key?.trim() || null;
+      await gravarOuRemover(MERCADOPAGO_CHAVES.public_key, pub);
+    }
+
+    if (dados.limpar_webhook_secret) {
+      await gravarOuRemover(MERCADOPAGO_CHAVES.webhook_secret, null);
+    } else if (dados.webhook_secret?.trim()) {
+      await gravarOuRemover(
+        MERCADOPAGO_CHAVES.webhook_secret,
+        dados.webhook_secret.trim(),
+      );
+    }
+
+    if (dados.codtipvenda_cartao !== undefined) {
+      await gravarOuRemover(
+        MERCADOPAGO_CHAVES.codtipvenda_cartao,
+        dados.codtipvenda_cartao ? String(dados.codtipvenda_cartao) : null,
+      );
+    }
+    if (dados.codtipvenda_pix !== undefined) {
+      await gravarOuRemover(
+        MERCADOPAGO_CHAVES.codtipvenda_pix,
+        dados.codtipvenda_pix ? String(dados.codtipvenda_pix) : null,
+      );
+    }
+    if (dados.codtipvenda_boleto !== undefined) {
+      await gravarOuRemover(
+        MERCADOPAGO_CHAVES.codtipvenda_boleto,
+        dados.codtipvenda_boleto ? String(dados.codtipvenda_boleto) : null,
+      );
+    }
+
+    return this.mercadoPago();
   }
 
   /** O arquivo configurado e o tipo dele, para a rota de leitura entregar. */

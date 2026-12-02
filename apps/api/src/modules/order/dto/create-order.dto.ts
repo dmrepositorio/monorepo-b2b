@@ -10,6 +10,7 @@ import {
   IsString,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -121,11 +122,26 @@ export class CreateOrderDto {
   @Min(1, { message: 'Empresa inválida' })
   codemp!: number;
 
-  /** Tipo de negociação (prazo/forma de pagamento). */
+  /**
+   * Tipo de negociação (prazo/forma de pagamento).
+   * Obrigatório quando `pagamento_online` não é enviado; quando `pagamento_online`
+   * é informado, este campo é ignorado e o servidor usa o CODTIPVENDA das settings.
+   */
+  @ValidateIf((o: CreateOrderDto) => !o.pagamento_online)
   @Type(() => Number)
   @IsInt({ message: 'Negociação inválida' })
   @Min(1, { message: 'Negociação inválida' })
-  codtipvenda!: number;
+  codtipvenda?: number;
+
+  /**
+   * Pagamento online via Mercado Pago (somente empresa logada com CNPJ).
+   * Quando informado, resolve o CODTIPVENDA das settings e impede confirmação manual.
+   */
+  @IsOptional()
+  @IsIn(['cartao', 'pix', 'boleto'], {
+    message: 'Meio de pagamento online inválido',
+  })
+  pagamento_online?: 'cartao' | 'pix' | 'boleto';
 
   /**
    * Tipo de frete. 'S' (por conta do emitente) em 801.328 dos pedidos reais

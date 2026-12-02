@@ -132,6 +132,11 @@ export class OrderController {
     summary: 'Sobe o rascunho para o ERP (CACSP): TOP 1008 do vendedor, 1000 do cliente (CNPJ).',
   })
   async create(@Body() body: CreateOrderDto, @UsuarioLogado() usuario: Sessao) {
+    // Pagamento online é exclusivo de empresa logada com CNPJ válido (D3/D4).
+    if (body.pagamento_online) {
+      this.acesso.exigirEmpresaComCnpj(usuario);
+    }
+
     // Conta de cliente compra só como ela mesma, e sempre como venda passiva —
     // o app não manda `origem`, e o login com CNPJ caía como vendedor.
     if (usuario.codparc) {

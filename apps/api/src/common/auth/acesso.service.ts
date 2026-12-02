@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { SankhyaService, sqlInt } from '../../modules/sankhya/sankhya.service';
 import { daCarteira } from '../../modules/sankhya/sankhya.repository';
+import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { Sessao } from './session.decorator';
 
 /**
@@ -145,5 +146,19 @@ export class AcessoService {
    */
   async exigirPedidoEscrita(usuario: Sessao, nunota: number): Promise<void> {
     return this.exigirPedido(usuario, nunota, { escrita: true });
+  }
+
+  /**
+   * 403 se a sessão não for de empresa logada com CNPJ válido (14 dígitos) e
+   * vínculo de cliente (`codparc`). Usado no pagamento online (Mercado Pago).
+   */
+  exigirEmpresaComCnpj(usuario: Sessao): { codparc: number; cnpj: string } {
+    const cnpj = onlyDigits(usuario.documento ?? '');
+    if (usuario.perfil !== 'empresa' || !usuario.codparc || !isCnpj(cnpj)) {
+      throw new ForbiddenException(
+        'Pagamento online disponível apenas para empresas autenticadas com CNPJ.',
+      );
+    }
+    return { codparc: usuario.codparc, cnpj };
   }
 }
