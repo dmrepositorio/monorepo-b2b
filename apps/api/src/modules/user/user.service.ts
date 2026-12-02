@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
@@ -18,8 +25,17 @@ const VERIFICATION_TTL_MIN = 60;
 // venceria antes de a pessoa poder pedir outro.
 const PASSWORD_CODE_TTL_MIN = 15;
 
+export const REGISTER_UNIFORM_MESSAGE =
+  'Se o cadastro existir, enviaremos um código de verificação para o e-mail cadastrado.';
+
+// Piso mínimo de resposta no cadastro anônimo para que pequenas diferenças de
+// I/O (leituras/escritas locais no Postgres) não revelem o estado do CNPJ.
+export const MIN_REGISTER_DURATION_MS = 300;
+
 @Injectable()
 export class UserService {
+  private readonly logger = new Logger(UserService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sankhya: SankhyaRepository,
@@ -42,6 +58,11 @@ export class UserService {
    *
    * A conta passa a ser gravada localmente; o Sankhya entra só para validar
    * que o CNPJ é um parceiro ativo e para trazer CODPARC, e-mail e vendedor.
+   *
+   * Para não expor enumeração de clientes nem vazar e-mail (mesmo mascarado)
+   * antes da autenticação, todo CNPJ válido devolve a mesma mensagem genérica
+   * com status 200, mesma ordem de trabalho criptográfico e envio do e-mail
+   * fora do caminho da resposta.
    */
   async register(
     cgcCpf: string,
@@ -54,30 +75,59 @@ export class UserService {
       );
     }
 
+    const inicio = performance.now();
     const documento = onlyDigits(cgcCpf);
+    const code = generateVerificationCode();
+
+    // Executa os dois hashes de bcrypt em todo CNPJ válido (em paralelo com as
+    // consultas) para evitar distinção por tempo de CPU entre caminhos.
+    const hashesPromise = Promise.all([
+      bcrypt.hash(password, BCRYPT_ROUNDS),
+      bcrypt.hash(code, BCRYPT_ROUNDS),
+    ]);
+
+    try {
+      await this.processarCadastro(documento, code, hashesPromise, cadastro);
+    } finally {
+      await hashesPromise.catch(() => undefined);
+    }
+
+    await this.aguardarPiso(inicio);
+    return REGISTER_UNIFORM_MESSAGE;
+  }
+
+  private async processarCadastro(
+    documento: string,
+    code: string,
+    hashesPromise: Promise<[string, string]>,
+    cadastro?: CreateCustomerDto,
+  ): Promise<void> {
     let parceiro = await this.sankhya.findParceiroByDocumento(documento);
 
     // Autocadastro: o CNPJ ainda não é parceiro, então o cadastro vem junto.
     if (!parceiro && cadastro) {
-      await this.customers.create({ ...cadastro, document: documento });
-      parceiro = await this.sankhya.findParceiroByDocumento(documento);
+      try {
+        await this.customers.create({ ...cadastro, document: documento });
+        parceiro = await this.sankhya.findParceiroByDocumento(documento);
+      } catch (err) {
+        if (err instanceof HttpException && err.getStatus() < 500) {
+          this.logger.warn(
+            `Autocadastro recusado em POST /api/user (status ${err.getStatus()})`,
+          );
+          return;
+        }
+        throw err;
+      }
     }
 
-    if (!parceiro) {
-      throw new BadRequestException('Cliente não encontrado');
-    }
+    if (!parceiro) return;
 
-    if (!parceiro.email) {
-      throw new BadRequestException(
-        'Cliente sem e-mail cadastrado. Procure o seu vendedor para atualizar o cadastro.',
-      );
-    }
+    const emailParceiro = parceiro.email?.trim();
+    if (!emailParceiro) return;
 
     const existing = await this.prisma.users.findFirst({ where: { documento } });
 
-    if (existing?.password) {
-      throw new BadRequestException('Usuário já cadastrado');
-    }
+    if (existing?.password) return;
 
     // `users.email` é único: o e-mail vem do parceiro no ERP e pode já estar
     // numa conta de outro CNPJ. Sem isto o create estourava P2002 ("Erro interno").
@@ -85,32 +135,39 @@ export class UserService {
       // `documento: null` à parte: conta de vendedor não tem documento, e o
       // `NOT documento = x` do SQL descarta as linhas nulas.
       where: {
-        email: { equals: parceiro.email, mode: 'insensitive' },
+        email: { equals: emailParceiro, mode: 'insensitive' },
         OR: [{ documento: null }, { documento: { not: documento } }],
       },
       select: { id: true },
     });
-    if (mesmoEmail) {
-      throw new BadRequestException(
-        `Já existe uma conta cadastrada com o e-mail ${maskEmail(parceiro.email)}. Entre com ela ou procure o seu vendedor para atualizar o cadastro.`,
-      );
+    if (mesmoEmail) return;
+
+    // Preserva o cooldown de e-mail sem transformá-lo em oráculo de existência.
+    try {
+      await this.mail.exigirIntervaloCodigo(emailParceiro);
+    } catch (err) {
+      if (
+        err instanceof HttpException &&
+        err.getStatus() === HttpStatus.TOO_MANY_REQUESTS
+      ) {
+        return;
+      }
+      throw err;
     }
 
     const codvend =
       parceiro.codvend ?? (await this.sankhya.findFallbackSeller())?.codvend ?? null;
 
-    await this.mail.exigirIntervaloCodigo(parceiro.email);
-
-    const code = generateVerificationCode();
+    const [passwordHash, verificationCodeHash] = await hashesPromise;
     const now = new Date();
 
     const data = {
       name: parceiro.nomeparc ?? parceiro.razaosocial ?? documento,
-      email: parceiro.email,
+      email: emailParceiro,
       documento,
-      password: await bcrypt.hash(password, BCRYPT_ROUNDS),
+      password: passwordHash,
       email_verified_at: null,
-      verification_code: await bcrypt.hash(code, BCRYPT_ROUNDS),
+      verification_code: verificationCodeHash,
       verification_expires_at: this.minutesFromNow(VERIFICATION_TTL_MIN),
       reset_password: false,
       released: true,
@@ -156,9 +213,23 @@ export class UserService {
       skipDuplicates: true,
     });
 
-    await this.mail.sendVerificationCode(parceiro.email, code, '1 hora');
+    // Envio fora do caminho da resposta: latência de SMTP não deve revelar se
+    // o cliente existe e recebeu o código.
+    void this.mail
+      .sendVerificationCode(emailParceiro, code, '1 hora')
+      .catch((err) => {
+        this.logger.error(
+          `Falha ao despachar código de verificação em segundo plano: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      });
+  }
 
-    return `Código de verificação enviado para o e-mail ${maskEmail(parceiro.email)}`;
+  private async aguardarPiso(inicioMs: number): Promise<void> {
+    const restante = MIN_REGISTER_DURATION_MS - (performance.now() - inicioMs);
+    if (restante <= 0) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, restante));
   }
 
   /** Confirma o e-mail com o código recebido. */
