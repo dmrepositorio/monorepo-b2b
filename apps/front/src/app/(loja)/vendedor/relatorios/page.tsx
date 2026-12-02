@@ -43,7 +43,7 @@ type ResumoVendedorResposta = Omit<ResumoVendedor, 'meta'> & {
 export default async function RelatoriosVendedorPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mes?: string }>;
+  searchParams: Promise<{ mes?: string | string[] }>;
 }) {
   const sessao = await requireVendedor();
   if (!pode(sessao, 'dashboard.ver')) redirect('/vendedor');
@@ -51,7 +51,8 @@ export default async function RelatoriosVendedorPage({
   const opcoes = ultimosDozeMeses();
   const mesAtual = opcoes[0].valor;
   const { mes: mesParam } = await searchParams;
-  const mesSelecionado = mesParam?.trim() || mesAtual;
+  const mesSelecionado =
+    (typeof mesParam === 'string' ? mesParam.trim() : '') || mesAtual;
   const mesEhAtual = mesSelecionado === mesAtual;
   const nomeMes = rotuloMes(mesSelecionado, opcoes);
 
@@ -186,7 +187,8 @@ function CartaoMeta({
           </div>
           {resumo.falta !== null && resumo.falta > 0 ? (
             <p className="mt-2 text-[13px] text-muted">
-              Faltam <strong className="text-ink">{formatBRL(resumo.falta)}</strong>
+              {mesEhAtual ? 'Faltam' : 'Faltaram'}{' '}
+              <strong className="text-ink">{formatBRL(resumo.falta)}</strong>
             </p>
           ) : null}
         </>
