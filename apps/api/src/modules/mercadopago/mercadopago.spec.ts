@@ -26,7 +26,7 @@ import {
   MercadoPagoController,
   MercadoPagoWebhookController,
 } from './mercadopago.controller';
-import { MercadoPagoService } from './mercadopago.service';
+import { MercadoPagoService, PRAZO_CREATING_MS } from './mercadopago.service';
 import { MercadoPagoClient } from './mercadopago.client';
 import { PciCardDataGuard } from './pci-card-data.guard';
 import {
@@ -1026,6 +1026,174 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
 
       expect(mpClient.consultarPagamento).not.toHaveBeenCalled();
     });
+
+    it('Rodada 4 (item 2): modo teste + nunota > 0 aprovado via webhook ignora sem confirmar no ERP; nunota < 0 segue confirmando localmente', async () => {
+      configurarModoTesteAtivo();
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      // Linha de produção pendente (nunota > 0) em mercadopago_orders com mesmo valor do ERP (459.9)
+      mpOrders.set(3369100, {
+        nunota: 3369100,
+        codparc: 1001,
+        metodo: 'pix',
+        codtipvenda: 502,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // Caso A: pagamento aprovado na conta de TESTE com external_reference = nunota real (sem pagamento local)
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 880001,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+        date_approved: '2026-12-02T20:30:00.000Z',
+      });
+
+      const sigA = assinarWebhook({
+        dataId: '880001',
+        requestId: 'req-teste-prod-a',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resA = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=880001&type=payment')
+        .set('x-request-id', 'req-teste-prod-a')
+        .set('x-signature', sigA)
+        .send({ id: 'notif-teste-prod-a', type: 'payment', data: { id: '880001' } })
+        .expect(200);
+
+      expect(resA.body.data).toMatchObject({
+        recebido: true,
+        ignorado: true,
+        status: 'approved',
+        resultado: 'ignorado_modo_teste',
+        teste: true,
+      });
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+      expect(repo.findPedidoByNunota).not.toHaveBeenCalled();
+      expect(mpOrders.get(3369100).status).toBe('aguardando_pagamento');
+      expect(mpPayments.size).toBe(0);
+      expect(mpWebhookEvents.get('notif:notif-teste-prod-a:payment:880001')).toMatchObject({
+        processado: true,
+        resultado: 'ignorado_modo_teste',
+        nunota: 3369100,
+      });
+
+      // Caso B: linha de produção já existente em mercadopago_payments (nunota > 0)
+      mpPayments.set(70n, {
+        id: 70n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'pix',
+        idempotency_key: 'k-prod-pendente',
+        mp_payment_id: '880002',
+        status: 'pending',
+        status_detail: 'pending_waiting_transfer',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 880002,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+        date_approved: '2026-12-02T20:31:00.000Z',
+      });
+
+      const sigB = assinarWebhook({
+        dataId: '880002',
+        requestId: 'req-teste-prod-b',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resB = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=880002&type=payment')
+        .set('x-request-id', 'req-teste-prod-b')
+        .set('x-signature', sigB)
+        .send({ id: 'notif-teste-prod-b', type: 'payment', data: { id: '880002' } })
+        .expect(200);
+
+      expect(resB.body.data).toMatchObject({
+        recebido: true,
+        ignorado: true,
+        resultado: 'ignorado_modo_teste',
+        teste: true,
+      });
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+      expect(mpPayments.get(70n).status).toBe('pending');
+      expect(mpOrders.get(3369100).status).toBe('aguardando_pagamento');
+
+      // Caso C: modo teste + nunota < 0 continua confirmando localmente (sem ERP)
+      mpOrders.set(-77, {
+        nunota: -77,
+        codparc: 7007,
+        metodo: 'pix',
+        codtipvenda: 0,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpTestOrders.set(-77, {
+        nunota: -77,
+        codparc: 7007,
+        codemp: 1,
+        codvend: 5,
+        valor: 150.0,
+        observacao: null,
+        itens: [],
+      });
+
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 880003,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 150.0,
+        external_reference: '-77',
+        date_approved: '2026-12-02T20:32:00.000Z',
+      });
+
+      const sigC = assinarWebhook({
+        dataId: '880003',
+        requestId: 'req-teste-neg',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resC = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=880003&type=payment')
+        .set('x-request-id', 'req-teste-neg')
+        .set('x-signature', sigC)
+        .send({ id: 'notif-teste-neg', type: 'payment', data: { id: '880003' } })
+        .expect(200);
+
+      expect(resC.body.data).toMatchObject({
+        recebido: true,
+        status: 'approved',
+        resultado: 'confirmado_teste',
+        teste: true,
+      });
+      expect(mpOrders.get(-77).status).toBe('confirmado_teste');
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+
+      // Logs sem segredo
+      const todosLogs = [...warnSpy.mock.calls, ...errSpy.mock.calls].join(' ');
+      expect(todosLogs).toContain('modo teste');
+      expect(todosLogs).not.toContain(TESTE_ACCESS_TOKEN_MOCK);
+      expect(todosLogs).not.toContain(TESTE_WEBHOOK_SECRET_MOCK);
+      expect(todosLogs).not.toContain(ACCESS_TOKEN_MOCK);
+      expect(todosLogs).not.toContain(WEBHOOK_SECRET_MOCK);
+    });
   });
 
   describe('D3 — Autenticação e autorização (401 / 403)', () => {
@@ -1953,6 +2121,181 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
 
       expect(res.body.data.mp_payment_id).toBe('991002');
       expect(mpPayments.get(99n).status).toBe('expired');
+    });
+
+    it('Rodada 4 (item 3): tentativa em creating expira após PRAZO_CREATING_MS (10 min), vira timeout_rede e reusa idempotency_key (relógio simulado)', async () => {
+      habilitarRamoProducaoParaTeste('pix');
+      const t0 = new Date('2026-12-02T21:00:00.000Z').getTime();
+
+      jest.useFakeTimers({
+        now: t0,
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+        ],
+      });
+
+      try {
+        mpPayments.set(80n, {
+          id: 80n,
+          nunota: 3369100,
+          codparc: 1001,
+          user_id: 1n,
+          metodo: 'pix',
+          idempotency_key: 'k-creating-preso',
+          mp_payment_id: null,
+          status: 'creating',
+          status_detail: null,
+          valor: 459.9,
+          parcelas: 1,
+          expira_em: null,
+          aprovado_em: null,
+          pix_qr_code: null,
+          pix_qr_code_base64: null,
+          boleto_url: null,
+          boleto_linha_digitavel: null,
+          created_at: new Date(t0),
+          updated_at: new Date(t0),
+        });
+
+        // Antes de completar 10 min (9 min): ainda bloqueia com 409 pagamento pendente.
+        jest.setSystemTime(t0 + PRAZO_CREATING_MS - 60_000);
+        await request(app.getHttpServer())
+          .post('/api/payments/mercadopago')
+          .set('X-API-KEY', API_KEY_TESTE)
+          .set('Authorization', 'Bearer token-empresa-a')
+          .send({ nunota: 3369100, metodo: 'pix' })
+          .expect(409);
+
+        expect(mpClient.criarPagamento).not.toHaveBeenCalled();
+        expect(mpPayments.get(80n).status).toBe('creating');
+
+        // Passados 10 min: trata como timeout_rede, consulta MP por external_reference (F5)
+        // e reusa a MESMA idempotency_key sem devolver 409!
+        jest.setSystemTime(t0 + PRAZO_CREATING_MS);
+        mpClient.buscarPagamentosPorReferencia.mockResolvedValueOnce([]);
+        mpClient.criarPagamento.mockResolvedValueOnce({
+          id: 992001,
+          status: 'pending',
+          status_detail: 'pending_waiting_transfer',
+          payment_method_id: 'pix',
+          point_of_interaction: {
+            transaction_data: { qr_code: 'qr-reusado', qr_code_base64: 'b64' },
+          },
+        });
+
+        const res = await request(app.getHttpServer())
+          .post('/api/payments/mercadopago')
+          .set('X-API-KEY', API_KEY_TESTE)
+          .set('Authorization', 'Bearer token-empresa-a')
+          .send({ nunota: 3369100, metodo: 'pix' })
+          .expect(200);
+
+        expect(mpClient.buscarPagamentosPorReferencia).toHaveBeenCalledWith({
+          accessToken: ACCESS_TOKEN_MOCK,
+          externalReference: '3369100',
+        });
+        expect(mpClient.criarPagamento).toHaveBeenCalledTimes(1);
+        expect(mpClient.criarPagamento.mock.calls[0][0].idempotencyKey).toBe(
+          'k-creating-preso',
+        );
+        expect(res.body.data.mp_payment_id).toBe('992001');
+        expect(mpPayments.get(80n).mp_payment_id).toBe('992001');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('Rodada 4 (item 4): failed 400 sem mp_payment_id NÃO é reconciliada com pagamento desconhecido no webhook', async () => {
+      habilitarRamoProducaoParaTeste('cartao');
+
+      // Tentativa local recusada com 400 pelo MP (sem mp_payment_id e sem status_detail timeout_rede)
+      mpPayments.set(85n, {
+        id: 85n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'cartao',
+        idempotency_key: 'k-failed-400',
+        mp_payment_id: null,
+        status: 'failed',
+        status_detail: 'Dados inválidos no pagamento.',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // 1) Com chave DESLIGADA: não reconcilia na linha failed 400 e não cria nova -> pagamento_nao_encontrado
+      settingsMap.delete(MERCADOPAGO_CHAVES.ativo);
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 976001,
+        status: 'pending',
+        status_detail: 'pending_waiting_transfer',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+      });
+
+      const sigOff = assinarWebhook({
+        dataId: '976001',
+        requestId: 'req-fail400-off',
+      });
+      const resOff = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=976001&type=payment')
+        .set('x-request-id', 'req-fail400-off')
+        .set('x-signature', sigOff)
+        .send({ id: 'notif-fail400-off', type: 'payment', data: { id: '976001' } })
+        .expect(200);
+
+      expect(resOff.body.data).toMatchObject({
+        recebido: true,
+        ignorado: true,
+        motivo: 'pagamento_nao_encontrado',
+      });
+      expect(mpPayments.get(85n)).toMatchObject({
+        mp_payment_id: null,
+        status: 'failed',
+        status_detail: 'Dados inválidos no pagamento.',
+      });
+
+      // 2) Com chave LIGADA: cria novo registro reconciliado, mantendo a linha failed 400 intacta
+      settingsMap.set(MERCADOPAGO_CHAVES.ativo, 'S');
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 976002,
+        status: 'pending',
+        status_detail: 'pending_waiting_transfer',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+      });
+
+      const sigOn = assinarWebhook({
+        dataId: '976002',
+        requestId: 'req-fail400-on',
+      });
+      await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=976002&type=payment')
+        .set('x-request-id', 'req-fail400-on')
+        .set('x-signature', sigOn)
+        .send({ id: 'notif-fail400-on', type: 'payment', data: { id: '976002' } })
+        .expect(200);
+
+      // Linha failed 400 permanece intocada!
+      expect(mpPayments.get(85n)).toMatchObject({
+        mp_payment_id: null,
+        status: 'failed',
+        status_detail: 'Dados inválidos no pagamento.',
+      });
+      // Pagamento desconhecido foi salvo em registro separado (reconciled:976002)
+      const reconciliado = [...mpPayments.values()].find(
+        (p) => p.mp_payment_id === '976002',
+      );
+      expect(reconciliado).toBeDefined();
+      expect(reconciliado.id).not.toBe(85n);
+      expect(reconciliado.idempotency_key).toBe('reconciled:976002');
     });
   });
 

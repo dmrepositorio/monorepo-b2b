@@ -54,6 +54,9 @@ const STATUS_PAGAMENTO_PENDENTE_ATIVO = new Set([
 /** F5: Marcador de falha por timeout/rede para reaproveitar `idempotency_key`. */
 const STATUS_DETAIL_TIMEOUT_REDE = 'timeout_rede';
 
+/** Prazo máximo (10 min) para uma tentativa ficar em 'creating' antes de virar 'timeout_rede'. */
+export const PRAZO_CREATING_MS = 10 * 60 * 1000;
+
 export type WebhookMercadoPagoInput = {
   xSignature?: string;
   xRequestId?: string;
@@ -290,20 +293,41 @@ export class MercadoPagoService {
     for (const anterior of existentes) {
       if (!STATUS_PAGAMENTO_PENDENTE_ATIVO.has(anterior.status)) continue;
 
-      const expirado =
-        anterior.status !== 'creating' &&
-        anterior.expira_em !== null &&
-        anterior.expira_em.getTime() <= agoraMs;
+      if (anterior.status === 'creating') {
+        const refData = anterior.updated_at ?? anterior.created_at;
+        const creatingExpirado =
+          refData !== null && agoraMs - refData.getTime() >= PRAZO_CREATING_MS;
 
-      if (expirado) {
-        await this.prisma.mercadopago_payments
-          .update({
-            where: { id: anterior.id },
-            data: { status: 'expired', updated_at: new Date() },
-          })
-          .catch(() => undefined);
-        anterior.status = 'expired';
-        continue;
+        if (creatingExpirado) {
+          await this.prisma.mercadopago_payments
+            .update({
+              where: { id: anterior.id },
+              data: {
+                status: 'failed',
+                status_detail: STATUS_DETAIL_TIMEOUT_REDE,
+                updated_at: new Date(agoraMs),
+              },
+            })
+            .catch(() => undefined);
+          anterior.status = 'failed';
+          anterior.status_detail = STATUS_DETAIL_TIMEOUT_REDE;
+          continue;
+        }
+      } else {
+        const expirado =
+          anterior.expira_em !== null &&
+          anterior.expira_em.getTime() <= agoraMs;
+
+        if (expirado) {
+          await this.prisma.mercadopago_payments
+            .update({
+              where: { id: anterior.id },
+              data: { status: 'expired', updated_at: new Date(agoraMs) },
+            })
+            .catch(() => undefined);
+          anterior.status = 'expired';
+          continue;
+        }
       }
 
       throw new ConflictException({
@@ -813,18 +837,31 @@ export class MercadoPagoService {
     if (!pagamentoLocal) {
       const nunotaRef = parseNunotaReferencia(mpPayment.external_reference);
       if (nunotaRef !== null) {
+        if (ehModoTeste && nunotaRef > 0) {
+          return this.ignorarWebhookModoTesteProducao({
+            eventoId: evento.id,
+            mpPaymentId,
+            nunota: nunotaRef,
+            statusConsultado,
+          });
+        }
+
         const pedidoOnlineRef = await this.prisma.mercadopago_orders.findUnique({
           where: { nunota: nunotaRef },
         });
 
         if (pedidoOnlineRef) {
-          // Procura tentativa local já registrada sem mp_payment_id (ex.: timeout/queda).
+          // Procura tentativa local em andamento ou que estourou timeout/rede
+          // sem mp_payment_id (nunca reconcilia 'failed' recusada com 400).
           const tentativas = await this.prisma.mercadopago_payments.findMany({
             where: { nunota: nunotaRef },
             orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
           });
           const pendenteSemId = tentativas.find(
-            (t) => t.mp_payment_id === null,
+            (t) =>
+              t.mp_payment_id === null &&
+              (t.status === 'creating' ||
+                t.status_detail === STATUS_DETAIL_TIMEOUT_REDE),
           );
 
           if (pendenteSemId) {
@@ -921,6 +958,15 @@ export class MercadoPagoService {
         };
       }
     } else {
+      if (ehModoTeste && pagamentoLocal.nunota > 0) {
+        return this.ignorarWebhookModoTesteProducao({
+          eventoId: evento.id,
+          mpPaymentId,
+          nunota: pagamentoLocal.nunota,
+          statusConsultado,
+        });
+      }
+
       await this.prisma.mercadopago_payments.update({
         where: { id: pagamentoLocal.id },
         data: {
@@ -1040,6 +1086,16 @@ export class MercadoPagoService {
         };
       }
 
+      // Defesa em profundidade: em modo teste nunca confirma pedido de produção no ERP.
+      if (ehModoTeste) {
+        return this.ignorarWebhookModoTesteProducao({
+          eventoId: evento.id,
+          mpPaymentId,
+          nunota,
+          statusConsultado,
+        });
+      }
+
       try {
         const res = await this.confirmarPedidoSeAprovado(nunota, mpPaymentId);
         const resultado = res.jaConfirmado ? 'ja_confirmado' : 'confirmado_erp';
@@ -1128,6 +1184,35 @@ export class MercadoPagoService {
       duplicado: false,
       status: statusConsultado,
       resultado: 'status_atualizado',
+    };
+  }
+
+  /**
+   * Em modo teste, nunca processa ou confirma no ERP um pagamento cujo pedido
+   * seja de produção (nunota > 0). Registra o evento de forma segura e responde 200.
+   */
+  private async ignorarWebhookModoTesteProducao(params: {
+    eventoId: bigint;
+    mpPaymentId: string;
+    nunota: number;
+    statusConsultado: string;
+  }) {
+    this.logger.warn(
+      `Webhook Mercado Pago em modo teste ignorado para pedido de produção ${params.nunota} (pagamento ${params.mpPaymentId}).`,
+    );
+    await this.finalizarEventoWebhook(params.eventoId, {
+      processado: true,
+      statusConsultado: params.statusConsultado,
+      nunota: params.nunota,
+      resultado: 'ignorado_modo_teste',
+    });
+    return {
+      recebido: true,
+      duplicado: false,
+      ignorado: true,
+      status: params.statusConsultado,
+      resultado: 'ignorado_modo_teste',
+      teste: true,
     };
   }
 
