@@ -23,6 +23,9 @@ export default async function VendedorLayout({ children }: { children: ReactNode
           { href: '/vendedor/orcamentos', label: 'Orçamentos' },
         ]
       : []),
+    ...(pode(sessao, 'dashboard.ver')
+      ? [{ href: '/vendedor/relatorios', label: 'Relatórios' }]
+      : []),
     { href: '/vendedor/perfil', label: 'Perfil' },
   ];
 
