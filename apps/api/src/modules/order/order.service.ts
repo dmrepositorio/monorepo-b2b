@@ -178,7 +178,7 @@ export class OrderService {
   private async descartarRascunho(nunota: number) {
     const pedido = await this.repo.findPedidoByNunota(nunota);
 
-    if (pedido?.ad_offline !== 'S') return;
+    if (pedido?.ad_offline !== 'S' || Boolean(pedido.dtfatur?.trim())) return;
 
     await this.sankhya
       .invoke('DatasetSP.removeRecord', {
@@ -1089,7 +1089,7 @@ export class OrderService {
 
     if (!pedido) throw new NotFoundException('Pedido não encontrado');
 
-    if (pedido.ad_offline !== 'S') {
+    if (pedido.ad_offline !== 'S' || Boolean(pedido.dtfatur?.trim())) {
       throw new BadRequestException(
         'Este pedido já foi enviado e não pode mais ser alterado.',
       );
@@ -1178,7 +1178,7 @@ export class OrderService {
       codvend: pedido.codvend,
       // O app usa isso para saber se ainda dá para editar e para separar a
       // lista de "rascunhos" da de "enviados".
-      rascunho: pedido.ad_offline === 'S',
+      rascunho: pedido.ad_offline === 'S' && !pedido.dtfatur?.trim(),
       // Nulo no detalhe, onde `itens` já vem inteiro; preenchido na listagem.
       qtd_itens:
         pedido.qtd_itens === undefined || pedido.qtd_itens === null
