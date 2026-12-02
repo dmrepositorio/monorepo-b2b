@@ -1,10 +1,19 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiClient } from '@/lib/api/client';
 import { deApi } from '@/app/entrar/_entrar/erros';
-import { Cartao, Erro, Rotulo, botaoPrimario, campo } from '../_vendedor/ui';
+import { useSession, useSessionDetalhe } from '@/features/auth/session-provider';
+import {
+  Cartao,
+  Erro,
+  Linha,
+  Rotulo,
+  botaoPrimario,
+  botaoSecundario,
+  campo,
+} from '../_vendedor/ui';
 
 function Ok({ children }: { children: string }) {
   return (
@@ -14,13 +23,93 @@ function Ok({ children }: { children: string }) {
   );
 }
 
+/**
+ * Cartão de dados + formulário de e-mail do vendedor.
+ * O e-mail sai do HTML inicial e é buscado sob demanda via `/api/gateway/sessao`.
+ */
+export function DadosPerfilVendedor({
+  nomeusu,
+  nomeusucplt,
+  codvend,
+  empresa,
+}: {
+  nomeusu: string | null;
+  nomeusucplt: string | null;
+  codvend: number;
+  empresa: string | null;
+}) {
+  const { detalhe, carregando, erro, recarregar } = useSessionDetalhe(true);
+  const [emailAtual, setEmailAtual] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (detalhe) {
+      setEmailAtual(detalhe.email ?? null);
+    }
+  }, [detalhe]);
+
+  const valorEmail = erro
+    ? 'Erro ao carregar'
+    : carregando && !detalhe
+      ? 'Carregando…'
+      : emailAtual;
+
+  return (
+    <>
+      <Cartao titulo="Dados do perfil">
+        <Linha rotulo="Usuário" valor={nomeusu} />
+        <Linha rotulo="Nome completo" valor={nomeusucplt} />
+        <Linha rotulo="Código do vendedor" valor={String(codvend)} />
+        <Linha rotulo="E-mail" valor={valorEmail} />
+        <Linha rotulo="Empresa" valor={empresa} />
+        {erro ? (
+          <div className="mt-3 grid gap-2">
+            <Erro>{erro}</Erro>
+            <div>
+              <button type="button" onClick={recarregar} className={botaoSecundario}>
+                Tentar novamente
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Cartao>
+      <AlterarEmail
+        atual={emailAtual}
+        carregando={carregando && !detalhe}
+        erroCarga={erro}
+        onTentarNovamente={recarregar}
+        onSalvo={setEmailAtual}
+      />
+    </>
+  );
+}
+
 /** E-mail do vendedor: grava no ERP (TSIUSU) e no B2B. */
-export function AlterarEmail({ atual }: { atual: string | null }) {
+export function AlterarEmail({
+  atual,
+  carregando = false,
+  erroCarga = null,
+  onTentarNovamente,
+  onSalvo,
+}: {
+  atual: string | null;
+  carregando?: boolean;
+  erroCarga?: string | null;
+  onTentarNovamente?: () => void;
+  onSalvo?: (novoEmail: string) => void;
+}) {
   const router = useRouter();
+  const { invalidarSessaoDetalhe } = useSession();
   const [email, setEmail] = useState(atual ?? '');
+  const [editado, setEditado] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!editado && atual != null) {
+      setEmail(atual);
+    }
+  }, [atual, editado]);
 
   async function salvar(e: FormEvent) {
     e.preventDefault();
@@ -33,6 +122,9 @@ export function AlterarEmail({ atual }: { atual: string | null }) {
         body: { email: email.trim() },
       });
       setEmail(r.email);
+      setEditado(false);
+      onSalvo?.(r.email);
+      invalidarSessaoDetalhe();
       setOk('E-mail alterado no ERP e no B2B.');
       router.refresh();
     } catch (err) {
@@ -56,17 +148,36 @@ export function AlterarEmail({ atual }: { atual: string | null }) {
             autoComplete="email"
             maxLength={120}
             required
+            disabled={carregando || Boolean(erroCarga)}
+            placeholder={carregando ? 'Carregando…' : undefined}
             value={email}
             onChange={(e) => {
+              setEditado(true);
               setEmail(e.target.value);
               setOk(null);
             }}
           />
         </div>
+        {erroCarga ? (
+          <div className="grid gap-2">
+            <Erro>{erroCarga}</Erro>
+            {onTentarNovamente ? (
+              <div>
+                <button type="button" onClick={onTentarNovamente} className={botaoSecundario}>
+                  Tentar novamente
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {erro ? <Erro>{erro}</Erro> : null}
         {ok ? <Ok>{ok}</Ok> : null}
         <div>
-          <button type="submit" className={botaoPrimario} disabled={enviando || igual || !email.trim()}>
+          <button
+            type="submit"
+            className={botaoPrimario}
+            disabled={carregando || Boolean(erroCarga) || enviando || igual || !email.trim()}
+          >
             {enviando ? 'Salvando…' : 'Salvar e-mail'}
           </button>
         </div>

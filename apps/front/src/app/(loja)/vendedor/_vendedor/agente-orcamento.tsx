@@ -6,8 +6,7 @@ import { FileText, FileXls, MagicWand, MagnifyingGlass, X } from '@phosphor-icon
 import { apiClient } from '@/lib/api/client';
 import { formatBRL } from '@/lib/api/money';
 import type { Produto } from '@/lib/api/types';
-import { useSession } from '@/features/auth/session-provider';
-import { pode } from '@/features/auth/vendedor';
+import { useSession, useSessionDetalhe } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { Price } from '@/components/ui/Price';
 import { QtyStepper } from '@/components/ui/QtyStepper';
@@ -65,11 +64,20 @@ const GRUPOS: { situacao: Situacao; titulo: string }[] = [
  * os marcados para o carrinho. Item com mais de um produto possível fica como
  * dúvida até ele escolher a opção.
  */
-export function AgenteOrcamento() {
-  const { sessao } = useSession();
+export function AgenteOrcamento({
+  podeCriarPedido,
+}: {
+  podeCriarPedido: boolean;
+}) {
+  const { sessao, carregarSessaoDetalhe } = useSession();
   const cart = useCart();
   const router = useRouter();
   const [aberto, setAberto] = useState(false);
+  const {
+    detalhe,
+    erro: erroSessao,
+    recarregar: recarregarSessao,
+  } = useSessionDetalhe(aberto);
   const [texto, setTexto] = useState('');
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [trabalho, setTrabalho] = useState<Trabalho | null>(null);
@@ -82,7 +90,8 @@ export function AgenteOrcamento() {
   const [copiado, setCopiado] = useState(false);
   const arquivoRef = useRef<HTMLInputElement>(null);
 
-  const cliente = sessao?.customer ?? null;
+  const clienteNome = sessao?.customer?.nomeparc ?? detalhe?.customer?.nomeparc ?? null;
+  const clienteCodparc = detalhe?.customer?.codparc ?? null;
   const rodando = trabalho?.status === 'lendo' || trabalho?.status === 'buscando';
 
   // Consulta o progresso até terminar. 500 itens levam uns minutos.
@@ -145,17 +154,20 @@ export function AgenteOrcamento() {
     setErro(null);
     limparEscolhas();
     try {
+      const sessaoAtual = detalhe ?? (await carregarSessaoDetalhe());
+      const codemp = sessaoAtual.empresa.codemp || 1;
+      const codparcAtual = sessaoAtual.customer?.codparc ?? null;
       let body: FormData | Record<string, unknown>;
       if (arquivo) {
         body = new FormData();
         body.append('arquivo', arquivo);
-        body.append('codemp', String(sessao!.empresa.codemp || 1));
-        if (cliente) body.append('codparc', String(cliente.codparc));
+        body.append('codemp', String(codemp));
+        if (codparcAtual != null) body.append('codparc', String(codparcAtual));
       } else {
         body = {
           texto,
-          codemp: sessao!.empresa.codemp || 1,
-          ...(cliente ? { codparc: cliente.codparc } : {}),
+          codemp,
+          ...(codparcAtual != null ? { codparc: codparcAtual } : {}),
         };
       }
       const { id } = await apiClient<{ id: string }>('/orcamento-agente', {
@@ -165,7 +177,7 @@ export function AgenteOrcamento() {
       setTrabalho({
         id,
         nome: arquivo?.name,
-        codparc: cliente?.codparc ?? null,
+        codparc: codparcAtual,
         status: 'lendo',
         erro: null,
         total: 0,
@@ -214,7 +226,7 @@ export function AgenteOrcamento() {
     );
     if (!ok) return;
     setAberto(false);
-    router.push(pode(sessao, 'pedidos.criar') ? '/vendedor/pdv' : '/carrinho');
+    router.push(podeCriarPedido ? '/vendedor/pdv' : '/carrinho');
   }
 
   async function copiar() {
@@ -241,7 +253,9 @@ export function AgenteOrcamento() {
 
   // Preço é o do cliente do orçamento; avisa quando o atendimento é outro.
   const outroCliente =
-    trabalho?.codparc !== undefined && (trabalho.codparc ?? null) !== (cliente?.codparc ?? null);
+    detalhe != null &&
+    trabalho?.codparc !== undefined &&
+    (trabalho.codparc ?? null) !== clienteCodparc;
 
   return (
     <>
@@ -275,10 +289,15 @@ export function AgenteOrcamento() {
                   <p className="mt-1 break-words text-[14px] font-bold text-ink">{trabalho.nome}</p>
                 ) : null}
                 <p className="mt-1 text-[13px] text-ink-2">
-                  {cliente ? (
+                  {sessao.customer ? (
                     <>
-                      Preços de <strong className="text-ink">{cliente.nomeparc}</strong>{' '}
-                      <span className="font-mono text-muted">#{cliente.codparc}</span>
+                      Preços de <strong className="text-ink">{clienteNome}</strong>
+                      {clienteCodparc != null ? (
+                        <>
+                          {' '}
+                          <span className="font-mono text-muted">#{clienteCodparc}</span>
+                        </>
+                      ) : null}
                     </>
                   ) : (
                     'Sem cliente em atendimento: preço da tabela base.'
@@ -320,6 +339,16 @@ export function AgenteOrcamento() {
                         className="text-[13px] font-normal"
                       />
                     </label>
+                    {erroSessao ? (
+                      <div className="grid gap-2">
+                        <Erro>{erroSessao}</Erro>
+                        <div>
+                          <button type="button" className={botaoSecundario} onClick={recarregarSessao}>
+                            Tentar novamente
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     {erro ? <Erro>{erro}</Erro> : null}
                     <div>
                       <button

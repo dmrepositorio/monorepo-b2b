@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { Produto, UsuarioSessao } from '@/lib/api/types';
 import { SessionProvider } from '@/features/auth/session-provider';
+import { projetarSessaoPublica } from '@/features/auth/session-publica';
 import { SimilaresStrip } from './Similares';
 
 const apiClientMock = vi.fn();
@@ -105,7 +106,7 @@ describe('SimilaresStrip — exibição de estoque', () => {
     ];
 
     render(
-      <SessionProvider initialSessao={sessaoExemplo}>
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoExemplo)}>
         <SimilaresStrip codprod={99} iniciais={iniciais} />
       </SessionProvider>,
     );
@@ -165,7 +166,7 @@ describe('SimilaresStrip — exibição de estoque', () => {
     ];
 
     render(
-      <SessionProvider initialSessao={sessaoVendedor}>
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoVendedor)}>
         <SimilaresStrip codprod={99} iniciais={iniciais} />
       </SessionProvider>,
     );
@@ -177,19 +178,40 @@ describe('SimilaresStrip — exibição de estoque', () => {
     expect(apiClientMock).not.toHaveBeenCalled();
   });
 
-  it('não quebra a renderização quando a chamada de similares falha no cliente', async () => {
+  it('exibe erro na tela (sem virar lista vazia) quando /gateway/sessao falha no cliente', async () => {
     const semIniciais: Produto[] = [];
     apiClientMock.mockRejectedValueOnce(new Error('Falha de rede'));
 
     render(
-      <SessionProvider initialSessao={sessaoExemplo}>
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoExemplo)}>
         <SimilaresStrip codprod={99} iniciais={semIniciais} />
       </SessionProvider>,
     );
 
-    expect(await screen.findByText('Nenhum similar neste grupo.')).toBeTruthy();
+    expect(await screen.findByText('Falha de rede')).toBeTruthy();
+    expect(screen.queryByText('Nenhum similar neste grupo.')).toBeNull();
     expect(apiClientMock).toHaveBeenCalledTimes(1);
-    expect(apiClientMock).toHaveBeenCalledWith(
+    expect(apiClientMock).toHaveBeenCalledWith('/gateway/sessao');
+  });
+
+  it('exibe erro na tela (sem virar lista vazia) quando sessão ok e a rota de similares falha', async () => {
+    const semIniciais: Produto[] = [];
+    apiClientMock
+      .mockResolvedValueOnce(sessaoExemplo)
+      .mockRejectedValueOnce(new Error('Erro ao carregar similares'));
+
+    render(
+      <SessionProvider initialSessao={projetarSessaoPublica(sessaoExemplo)}>
+        <SimilaresStrip codprod={99} iniciais={semIniciais} />
+      </SessionProvider>,
+    );
+
+    expect(await screen.findByText('Erro ao carregar similares')).toBeTruthy();
+    expect(screen.queryByText('Nenhum similar neste grupo.')).toBeNull();
+    expect(apiClientMock).toHaveBeenCalledTimes(2);
+    expect(apiClientMock).toHaveBeenNthCalledWith(1, '/gateway/sessao');
+    expect(apiClientMock).toHaveBeenNthCalledWith(
+      2,
       '/products/99/similares?codemp=1&codparc=123',
     );
   });
