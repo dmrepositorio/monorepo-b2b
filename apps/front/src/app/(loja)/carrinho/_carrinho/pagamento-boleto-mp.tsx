@@ -18,7 +18,7 @@ export function PagamentoBoletoMercadoPago({
 
   const boleto = pagamento.boleto;
   const linkSeguro = urlExternaSegura(boleto?.url);
-  const vencimento = formatarDataBr(boleto?.vencimento);
+  const vencimento = formatarDataBr(boleto?.expira_em ?? pagamento.expira_em);
 
   async function copiarLinha() {
     if (!boleto?.linha_digitavel) return;

@@ -616,6 +616,83 @@ export async function saveAppVersaoConfig(dados: {
   return unwrap(res);
 }
 
+/** De onde veio cada credencial do Mercado Pago: painel (Postgres), `.env` ou ausente. */
+export type OrigemConfigMercadoPago = 'painel' | 'env' | null;
+
+/** Configuração do Mercado Pago (PR #93). Segredos nunca voltam em claro. */
+export type MercadoPagoConfig = {
+  access_token_configurado: boolean;
+  access_token_final: string | null;
+  access_token_origem: OrigemConfigMercadoPago;
+  public_key: string | null;
+  public_key_origem: OrigemConfigMercadoPago;
+  webhook_secret_configurado: boolean;
+  webhook_secret_final: string | null;
+  webhook_secret_origem: OrigemConfigMercadoPago;
+  codtipvenda_cartao: number | null;
+  codtipvenda_pix: number | null;
+  codtipvenda_boleto: number | null;
+  meios_disponiveis: {
+    cartao: boolean;
+    pix: boolean;
+    boleto: boolean;
+  };
+};
+
+/** Payload aceito por `PATCH /api/settings/mercadopago` (`SalvarMercadoPagoDto`, PR #93). */
+export type SalvarMercadoPago = {
+  /** Vazio/ausente mantém o valor salvo. */
+  access_token?: string;
+  limpar_access_token?: boolean;
+  public_key?: string | null;
+  /** Vazio/ausente mantém o valor salvo. */
+  webhook_secret?: string;
+  limpar_webhook_secret?: boolean;
+  /** Null desliga o meio. */
+  codtipvenda_cartao?: number | null;
+  codtipvenda_pix?: number | null;
+  codtipvenda_boleto?: number | null;
+};
+
+export async function getMercadoPagoConfig() {
+  const res = await http.get<ApiSuccess<MercadoPagoConfig>>('/settings/mercadopago');
+  return unwrap(res);
+}
+
+export async function saveMercadoPagoConfig(dados: SalvarMercadoPago) {
+  const res = await http.patch<ApiSuccess<MercadoPagoConfig>>('/settings/mercadopago', dados);
+  return unwrap(res);
+}
+
+/**
+ * Monta dinamicamente a URL pública do webhook do Mercado Pago
+ * (`POST /api/webhooks/mercadopago`, PR #93) usando a base já configurada
+ * no cliente HTTP do admin — sem inventar host.
+ */
+export function mercadoPagoWebhookUrl(
+  baseUrl: string = http.defaults.baseURL ?? '/api',
+  origin?: string,
+): string {
+  const limpa = baseUrl.trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(limpa)) {
+    return limpa.endsWith('/api')
+      ? `${limpa}/webhooks/mercadopago`
+      : `${limpa}/api/webhooks/mercadopago`;
+  }
+  const caminho = limpa
+    ? limpa.startsWith('/')
+      ? limpa
+      : `/${limpa}`
+    : '/api';
+  const sufixo = caminho.endsWith('/api')
+    ? `${caminho}/webhooks/mercadopago`
+    : `${caminho}/api/webhooks/mercadopago`;
+  const origemResolvida =
+    origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  const origemLimpa = origemResolvida.replace(/\/+$/, '');
+  return origemLimpa ? `${origemLimpa}${sufixo}` : sufixo;
+}
+
 export async function getAgenteModelos() {
   const res = await http.get<ApiSuccess<{ modelos: { id: string; nome: string }[] }>>(
     '/orcamento-agente/modelos',

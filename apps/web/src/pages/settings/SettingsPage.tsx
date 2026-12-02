@@ -25,6 +25,10 @@ import {
   getGoogleGeocodingConfig,
   saveGoogleGeocodingConfig,
   getUsoGeocoding,
+  getMercadoPagoConfig,
+  saveMercadoPagoConfig,
+  mercadoPagoWebhookUrl,
+  type SalvarMercadoPago,
   type SettingSlug,
   type SettingTexto,
 } from '../../lib/api';
@@ -43,9 +47,9 @@ import {
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email' | 'app' | 'google'>(
-    'vitrine',
-  );
+  const [aba, setAba] = useState<
+    'vitrine' | 'agente' | 'email' | 'app' | 'google' | 'mercadopago'
+  >('vitrine');
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -115,6 +119,13 @@ export default function SettingsPage() {
         >
           Google
         </button>
+        <button
+          type="button"
+          className={aba === 'mercadopago' ? 'tab active' : 'tab'}
+          onClick={() => setAba('mercadopago')}
+        >
+          Mercado Pago
+        </button>
       </nav>
 
       <div className="admin-content">
@@ -129,6 +140,7 @@ export default function SettingsPage() {
       ) : null}
       {aba === 'app' ? <CartaoAppVersao /> : null}
       {aba === 'google' ? <CartaoGoogleGeocoding /> : null}
+      {aba === 'mercadopago' ? <CartaoMercadoPago /> : null}
       {aba === 'vitrine' ? (
         <>
 
@@ -542,6 +554,332 @@ function CartaoGoogleGeocoding() {
             onClick={() => salvar.mutate('')}
           >
             Remover chave
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function parseCodtipvenda(valor: string): number | null {
+  const limpo = valor.trim();
+  if (!limpo) return null;
+  const n = Number(limpo);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+
+function textoSecretoStatus(
+  configurado: boolean | undefined,
+  final: string | null | undefined,
+  origem: 'painel' | 'env' | null | undefined,
+): string {
+  if (!configurado) return 'Não configurado.';
+  const sufixo = final ? ` (${final})` : '';
+  if (origem === 'env') return `Configurado via .env${sufixo}. Digite para sobrescrever.`;
+  return `Configurado${sufixo}. Digite para trocar.`;
+}
+
+/**
+ * Pagamento online na loja via Mercado Pago (cartão, Pix e boleto).
+ *
+ * Segue o mesmo padrão de segredos do SMTP e do agente: Access Token e segredo
+ * do webhook nunca voltam em claro do servidor (apenas indicador e últimos 4
+ * caracteres); salvar com o campo secreto vazio mantém o valor já gravado.
+ */
+function CartaoMercadoPago() {
+  const qc = useQueryClient();
+  const [accessToken, setAccessToken] = useState('');
+  const [publicKey, setPublicKey] = useState('');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [codtipvendaCartao, setCodtipvendaCartao] = useState('');
+  const [codtipvendaPix, setCodtipvendaPix] = useState('');
+  const [codtipvendaBoleto, setCodtipvendaBoleto] = useState('');
+  const [copiadoUrl, setCopiadoUrl] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const config = useQuery({
+    queryKey: ['mercadopago-config'],
+    queryFn: getMercadoPagoConfig,
+  });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d) return;
+    setPublicKey(d.public_key ?? '');
+    setCodtipvendaCartao(d.codtipvenda_cartao != null ? String(d.codtipvenda_cartao) : '');
+    setCodtipvendaPix(d.codtipvenda_pix != null ? String(d.codtipvenda_pix) : '');
+    setCodtipvendaBoleto(d.codtipvenda_boleto != null ? String(d.codtipvenda_boleto) : '');
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: (payload: SalvarMercadoPago) => saveMercadoPagoConfig(payload),
+    onSuccess: (_data, payload) => {
+      setErro(null);
+      if (payload.limpar_access_token) {
+        setAviso('Access Token removido do painel.');
+      } else if (payload.limpar_webhook_secret) {
+        setAviso('Segredo do webhook removido do painel.');
+      } else {
+        setAviso('Configurações do Mercado Pago salvas.');
+      }
+      setAccessToken('');
+      setWebhookSecret('');
+      qc.invalidateQueries({ queryKey: ['mercadopago-config'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar as configurações do Mercado Pago'));
+    },
+  });
+
+  const d = config.data;
+  const webhookUrl = mercadoPagoWebhookUrl();
+
+  function enviarFormulario() {
+    setErro(null);
+    setAviso(null);
+
+    const camposCod: Array<[string, string]> = [
+      ['Cartão', codtipvendaCartao],
+      ['Pix', codtipvendaPix],
+      ['Boleto', codtipvendaBoleto],
+    ];
+    for (const [nome, bruto] of camposCod) {
+      if (bruto.trim() && parseCodtipvenda(bruto) === null) {
+        setErro(`CODTIPVENDA de ${nome} deve ser um número inteiro positivo.`);
+        return;
+      }
+    }
+
+    const payload: SalvarMercadoPago = {
+      public_key: publicKey.trim() || null,
+      codtipvenda_cartao: parseCodtipvenda(codtipvendaCartao),
+      codtipvenda_pix: parseCodtipvenda(codtipvendaPix),
+      codtipvenda_boleto: parseCodtipvenda(codtipvendaBoleto),
+    };
+    // Segredos vazios NÃO são enviados — assim nunca apagam o valor já salvo.
+    if (accessToken.trim()) {
+      payload.access_token = accessToken.trim();
+    }
+    if (webhookSecret.trim()) {
+      payload.webhook_secret = webhookSecret.trim();
+    }
+
+    salvar.mutate(payload);
+  }
+
+  async function copiarWebhookUrl() {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiadoUrl(true);
+      setTimeout(() => setCopiadoUrl(false), 2000);
+    } catch {
+      // Sem permissão de área de transferência: a URL continua visível para cópia manual.
+    }
+  }
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        enviarFormulario();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Mercado Pago</h2>
+      <p className="muted">
+        Credenciais e tipos de negociação (CODTIPVENDA) para pagamento online na loja
+        (apenas empresas logadas com CNPJ). Campos secretos nunca aparecem em claro;
+        deixe em branco ao salvar para manter o valor atual.
+      </p>
+
+      {config.isLoading ? <p className="muted">Carregando configurações…</p> : null}
+      {config.isError ? (
+        <p style={{ color: '#E0343C' }}>
+          {apiErrorMessage(config.error, 'Não foi possível carregar as configurações do Mercado Pago')}
+        </p>
+      ) : null}
+
+      <div className="form-grid">
+        <label>
+          Access Token
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={accessToken}
+            placeholder={textoSecretoStatus(
+              d?.access_token_configurado,
+              d?.access_token_final,
+              d?.access_token_origem,
+            )}
+            onChange={(e) => {
+              setAccessToken(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            {d?.access_token_configurado
+              ? `Configurado${d.access_token_final ? ` (${d.access_token_final})` : ''}. Vazio ao salvar mantém o valor atual.`
+              : 'Obrigatório para gerar pagamentos na API.'}
+          </small>
+        </label>
+
+        <label>
+          Public Key
+          <input
+            type="text"
+            autoComplete="off"
+            value={publicKey}
+            placeholder="APP_USR-…"
+            onChange={(e) => {
+              setPublicKey(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Usada na loja para montar os campos seguros do cartão (Secure Fields).
+          </small>
+        </label>
+
+        <label style={{ gridColumn: '1 / -1' }}>
+          Segredo do webhook
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={webhookSecret}
+            placeholder={textoSecretoStatus(
+              d?.webhook_secret_configurado,
+              d?.webhook_secret_final,
+              d?.webhook_secret_origem,
+            )}
+            onChange={(e) => {
+              setWebhookSecret(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            {d?.webhook_secret_configurado
+              ? `Configurado${d.webhook_secret_final ? ` (${d.webhook_secret_final})` : ''}. Vazio ao salvar mantém o valor atual.`
+              : 'Assinatura secreta gerada ao cadastrar o webhook no painel do Mercado Pago.'}
+          </small>
+        </label>
+      </div>
+
+      <h3 style={{ marginTop: 24, marginBottom: 4 }}>
+        CODTIPVENDA por meio de pagamento
+      </h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Cada código é validado contra as negociações ativas do ERP.{' '}
+        <strong>vazio = meio desligado</strong>.
+      </p>
+
+      <div className="form-grid">
+        <label>
+          CODTIPVENDA — Cartão
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={codtipvendaCartao}
+            placeholder="vazio = meio desligado"
+            onChange={(e) => {
+              setCodtipvendaCartao(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = meio desligado
+            {d ? ` · ${d.meios_disponiveis.cartao ? 'Ativo na loja' : 'Desligado'}` : ''}
+          </small>
+        </label>
+
+        <label>
+          CODTIPVENDA — Pix
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={codtipvendaPix}
+            placeholder="vazio = meio desligado"
+            onChange={(e) => {
+              setCodtipvendaPix(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = meio desligado
+            {d ? ` · ${d.meios_disponiveis.pix ? 'Ativo na loja' : 'Desligado'}` : ''}
+          </small>
+        </label>
+
+        <label>
+          CODTIPVENDA — Boleto
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={codtipvendaBoleto}
+            placeholder="vazio = meio desligado"
+            onChange={(e) => {
+              setCodtipvendaBoleto(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = meio desligado
+            {d ? ` · ${d.meios_disponiveis.boleto ? 'Ativo na loja' : 'Desligado'}` : ''}
+          </small>
+        </label>
+      </div>
+
+      <h3 style={{ marginTop: 24, marginBottom: 4 }}>URL do webhook</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Cadastre este endereço no painel de desenvolvedores do Mercado Pago (eventos de{' '}
+        <code>payment</code>) para confirmação automática dos pedidos:
+      </p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <input
+          type="text"
+          readOnly
+          aria-label="URL do webhook do Mercado Pago"
+          value={webhookUrl}
+          style={{ flex: '1 1 320px', fontFamily: 'monospace' }}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <button type="button" className="btn" onClick={() => void copiarWebhookUrl()}>
+          {copiadoUrl ? 'Copiado!' : 'Copiar URL'}
+        </button>
+      </div>
+
+      {erro ? <p style={{ color: '#E0343C', marginTop: 12 }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E', marginTop: 12 }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
+        </button>
+        {d?.access_token_origem === 'painel' ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={salvar.isPending}
+            onClick={() => salvar.mutate({ limpar_access_token: true })}
+          >
+            Remover Access Token do painel
+          </button>
+        ) : null}
+        {d?.webhook_secret_origem === 'painel' ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={salvar.isPending}
+            onClick={() => salvar.mutate({ limpar_webhook_secret: true })}
+          >
+            Remover segredo do webhook do painel
           </button>
         ) : null}
       </div>

@@ -4,6 +4,7 @@ import type {
   ConfigMercadoPago,
   Negociacao,
   PagamentoMercadoPago,
+  PagamentosPedidoMercadoPago,
   Pedido,
   UsuarioSessao,
 } from '@/lib/api/types';
@@ -144,50 +145,51 @@ function instalarMockApiBasico(
   configMp: ConfigMercadoPago | Error | null,
   extras?: (path: string, init?: { method?: string; body?: unknown }) => unknown,
 ) {
-  mockApiClient.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
-    if (extras) {
-      const custom = await extras(path, init);
-      if (custom !== undefined) return custom;
-    }
-    if (path.startsWith('/negotiations')) return NEGOCIACOES_MOCK;
-    if (path.includes('/cidades')) {
-      return {
-        uf: 'GO',
-        cidades: [{ codcid: 1, nome: 'Goiânia' }],
-      };
-    }
-    if (path.includes('/enderecos')) {
-      return [
-        {
-          codcontato: null,
-          descricao: 'Cadastro',
-          cep: '74000000',
-          logradouro: 'Rua Teste',
-          numero: '100',
-          complemento: null,
-          bairro: 'Centro',
-          codcid: 1,
-          cidade: 'Goiânia',
+  mockApiClient.mockImplementation(
+    async (path: string, init?: { method?: string; body?: unknown }) => {
+      if (extras) {
+        const custom = await extras(path, init);
+        if (custom !== undefined) return custom;
+      }
+      if (path.startsWith('/negotiations')) return NEGOCIACOES_MOCK;
+      if (path.includes('/cidades')) {
+        return {
           uf: 'GO',
-        },
-      ];
-    }
-    if (path.includes('/transportadoras') || path.includes('/frete')) {
-      return [];
-    }
-    if (path === '/payments/mercadopago/config') {
-      if (configMp instanceof Error) throw configMp;
-      return configMp;
-    }
-    if (path === '/orders' && init?.method === 'POST') {
-      return PEDIDO_MOCK;
-    }
-    return {};
-  });
+          cidades: [{ codcid: 1, nome: 'Goiânia' }],
+        };
+      }
+      if (path.includes('/enderecos')) {
+        return [
+          {
+            codcontato: null,
+            descricao: 'Cadastro',
+            cep: '74000000',
+            logradouro: 'Rua Teste',
+            numero: '100',
+            complemento: null,
+            bairro: 'Centro',
+            codcid: 1,
+            cidade: 'Goiânia',
+            uf: 'GO',
+          },
+        ];
+      }
+      if (path.includes('/transportadoras') || path.includes('/frete')) {
+        return [];
+      }
+      if (path === '/payments/mercadopago/config') {
+        if (configMp instanceof Error) throw configMp;
+        return configMp;
+      }
+      if (path === '/orders' && init?.method === 'POST') {
+        return PEDIDO_MOCK;
+      }
+      return {};
+    },
+  );
 }
 
 async function irParaEtapaPagamento() {
-  // Avança itens -> transporte -> pagamento
   fireEvent.click(screen.getByRole('button', { name: 'Avançar' }));
   await waitFor(() => {
     expect(screen.getByText('Entrega')).toBeTruthy();
@@ -196,6 +198,30 @@ async function irParaEtapaPagamento() {
   await waitFor(() => {
     expect(screen.getByPlaceholderText(/Buscar condição/i)).toBeTruthy();
   });
+}
+
+function criarPagamentoMock(
+  parcial: Partial<PagamentoMercadoPago> & {
+    metodo: PagamentoMercadoPago['metodo'];
+    status: PagamentoMercadoPago['status'];
+  },
+): PagamentoMercadoPago {
+  return {
+    id: 1,
+    mp_payment_id: 'mp-1001',
+    nunota: PEDIDO_MOCK.nunota,
+    status_detail: null,
+    valor: 250,
+    parcelas: 1,
+    payment_method_id: parcial.metodo === 'pix' ? 'pix' : parcial.metodo === 'boleto' ? 'bolbradesco' : 'visa',
+    pedido_confirmado: false,
+    expira_em: null,
+    aprovado_em: null,
+    created_at: '2026-12-02T18:00:00.000Z',
+    pix: null,
+    boleto: null,
+    ...parcial,
+  };
 }
 
 describe('ehEmpresaComCnpj', () => {
@@ -208,7 +234,7 @@ describe('ehEmpresaComCnpj', () => {
   });
 });
 
-describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
+describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
   beforeEach(() => {
     mockApiClient.mockReset();
     mockClearCart.mockReset();
@@ -224,7 +250,6 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
 
   it('esconde Mercado Pago e não chama /payments/mercadopago/config para vendedor', async () => {
     instalarMockApiBasico({
-      habilitado: true,
       public_key: 'TEST-PUB-KEY',
       meios: { cartao: true, pix: true, boleto: true },
     });
@@ -241,7 +266,6 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
 
   it('esconde Mercado Pago e não chama config para usuário sem CNPJ', async () => {
     instalarMockApiBasico({
-      habilitado: true,
       public_key: 'TEST-PUB-KEY',
       meios: { cartao: true, pix: true, boleto: true },
     });
@@ -256,9 +280,8 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
     expect(chamouConfig).toBe(false);
   });
 
-  it('esconde Mercado Pago quando config retorna habilitado: false (sem erro)', async () => {
+  it('esconde Mercado Pago quando nenhum meio está disponível no config (sem erro)', async () => {
     instalarMockApiBasico({
-      habilitado: false,
       public_key: null,
       meios: { cartao: false, pix: false, boleto: false },
     });
@@ -283,24 +306,22 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
     expect(screen.getByText('28 dias boleto ERP')).toBeTruthy();
   });
 
-  it('cria pedido com pagamento_online boleto sem codtipvenda e sem chamar /confirmar', async () => {
-    const boletoResp: PagamentoMercadoPago = {
-      id: 'mp-bol-1',
-      nunota: PEDIDO_MOCK.nunota,
-      meio: 'boleto',
-      status: 'pendente',
+  it('cria pedido com pagamento_online boleto sem codtipvenda, envia metodo="boleto" e não chama /confirmar', async () => {
+    const boletoResp = criarPagamentoMock({
+      id: 21,
+      metodo: 'boleto',
+      status: 'pending',
       status_detail: 'pending_waiting_payment',
-      pedido_confirmado: false,
+      expira_em: '2026-12-09T23:59:59.000Z',
       boleto: {
         url: 'https://www.mercadopago.com.br/payments/123/ticket',
         linha_digitavel: '23793381286000000000300000000400184340000025000',
-        vencimento: '2026-12-09',
+        expira_em: '2026-12-09T23:59:59.000Z',
       },
-    };
+    });
 
     instalarMockApiBasico(
       {
-        habilitado: true,
         public_key: 'TEST-PUB-KEY',
         meios: { cartao: false, pix: false, boleto: true },
       },
@@ -315,7 +336,6 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
     render(<Checkout sessao={sessaoEmpresa()} />);
     await irParaEtapaPagamento();
 
-    // Cartão não habilitado não carrega script MP
     expect(document.querySelector(`script[src="${MERCADOPAGO_SDK_URL}"]`)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Boleto bancário/i }));
@@ -325,7 +345,6 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
       expect(screen.getByText('Boleto gerado')).toBeTruthy();
     });
 
-    // Verifica POST /orders: tem pagamento_online='boleto' e NÃO tem codtipvenda
     const postOrder = mockApiClient.mock.calls.find(
       ([path, init]) => path === '/orders' && (init as { method?: string })?.method === 'POST',
     );
@@ -334,13 +353,20 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
     expect(orderBody.pagamento_online).toBe('boleto');
     expect(orderBody.codtipvenda).toBeUndefined();
 
-    // NÃO chama /confirmar
+    const postMp = mockApiClient.mock.calls.find(
+      ([path, init]) =>
+        path === '/payments/mercadopago' && (init as { method?: string })?.method === 'POST',
+    );
+    expect((postMp?.[1] as { body: Record<string, unknown> }).body).toEqual({
+      nunota: PEDIDO_MOCK.nunota,
+      metodo: 'boleto',
+    });
+
     const chamouConfirmar = mockApiClient.mock.calls.some(([path]) =>
       String(path).includes('/confirmar'),
     );
     expect(chamouConfirmar).toBe(false);
 
-    // Exibe aviso, linha digitável, vencimento e link do boleto
     expect(screen.getByText(/só é confirmado depois que o boleto for pago/i)).toBeTruthy();
     expect(screen.getByText('23793381286000000000300000000400184340000025000')).toBeTruthy();
     expect(screen.getByText('09/12/2026')).toBeTruthy();
@@ -351,25 +377,22 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
     expect(mockClearCart).toHaveBeenCalledTimes(1);
   });
 
-  it('cartão usa Secure Fields, permite nova tentativa no mesmo nunota se recusado e confirma ao aprovar', async () => {
+  it('cartão usa Secure Fields, envia payload plano do PR #93, permite nova tentativa no mesmo nunota e confirma ao aprovar', async () => {
     let binChangeCb: ((data: { bin?: string }) => void) | null = null;
     const createCardToken = vi.fn().mockResolvedValue({ id: 'tok_mock_123' });
 
     const mpInstanceMock: MercadoPagoInstance = {
       fields: {
-        create: vi.fn((type) => {
-          const field = {
-            mount: vi.fn().mockReturnThis(),
-            unmount: vi.fn(),
-            update: vi.fn(),
-            on: vi.fn((ev: string, cb: (data: { bin?: string }) => void) => {
-              if (type === 'cardNumber' && ev === 'binChange') {
-                binChangeCb = cb;
-              }
-            }),
-          };
-          return field;
-        }),
+        create: vi.fn((type) => ({
+          mount: vi.fn().mockReturnThis(),
+          unmount: vi.fn(),
+          update: vi.fn(),
+          on: vi.fn((ev: string, cb: (data: { bin?: string }) => void) => {
+            if (type === 'cardNumber' && ev === 'binChange') {
+              binChangeCb = cb;
+            }
+          }),
+        })),
         createCardToken,
       },
       getPaymentMethods: vi.fn().mockResolvedValue({
@@ -405,7 +428,6 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
     let tentativasPagamento = 0;
     instalarMockApiBasico(
       {
-        habilitado: true,
         public_key: 'TEST-PUB-KEY',
         meios: { cartao: true, pix: false, boleto: false },
       },
@@ -413,23 +435,21 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
         if (path === '/payments/mercadopago' && init?.method === 'POST') {
           tentativasPagamento += 1;
           if (tentativasPagamento === 1) {
-            return {
-              id: 'mp-card-1',
-              nunota: PEDIDO_MOCK.nunota,
-              meio: 'cartao',
-              status: 'recusado',
+            return criarPagamentoMock({
+              id: 31,
+              metodo: 'cartao',
+              status: 'rejected',
               status_detail: 'cc_rejected_insufficient_amount',
               pedido_confirmado: false,
-            } satisfies PagamentoMercadoPago;
+            });
           }
-          return {
-            id: 'mp-card-2',
-            nunota: PEDIDO_MOCK.nunota,
-            meio: 'cartao',
-            status: 'aprovado',
+          return criarPagamentoMock({
+            id: 32,
+            metodo: 'cartao',
+            status: 'approved',
             status_detail: 'accredited',
             pedido_confirmado: true,
-          } satisfies PagamentoMercadoPago;
+          });
         }
         return undefined;
       },
@@ -446,12 +466,10 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
       expect(screen.getByTestId('mp-secure-security-code')).toBeTruthy();
     });
 
-    // Nenhum input nativo recebe número, validade ou CVV (são divs dos Secure Fields)
     expect(screen.getByTestId('mp-secure-card-number').tagName).toBe('DIV');
     expect(screen.getByTestId('mp-secure-expiration-date').tagName).toBe('DIV');
     expect(screen.getByTestId('mp-secure-security-code').tagName).toBe('DIV');
 
-    // Simula digitação do BIN dentro do iframe Secure Field
     await act(async () => {
       binChangeCb?.({ bin: '411111' });
     });
@@ -467,14 +485,14 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
       target: { value: '3' },
     });
 
-    // 1ª tentativa: recusada
+    // 1ª tentativa: rejected
     fireEvent.click(screen.getByRole('button', { name: 'Pagar com cartão' }));
 
     await waitFor(() => {
       expect(screen.getByText('Saldo ou limite insuficiente no cartão.')).toBeTruthy();
     });
 
-    // 2ª tentativa: aprovada no MESMO pedido (apenas 1 POST /orders!)
+    // 2ª tentativa: approved no MESMO pedido (apenas 1 POST /orders!)
     fireEvent.click(screen.getByRole('button', { name: 'Pagar com cartão' }));
 
     await waitFor(() => {
@@ -492,20 +510,19 @@ describe('Checkout — elegibilidade e visibilidade do Mercado Pago', () => {
         path === '/payments/mercadopago' && (init as { method?: string })?.method === 'POST',
     );
     expect(postsMp).toHaveLength(2);
+    // Campos planos conforme CriarPagamentoMercadoPagoDto (forbidNonWhitelisted: true)
     expect((postsMp[1][1] as { body: Record<string, unknown> }).body).toEqual({
       nunota: PEDIDO_MOCK.nunota,
-      meio: 'cartao',
-      cartao: {
-        token: 'tok_mock_123',
-        payment_method_id: 'visa',
-        issuer_id: '24',
-        installments: 3,
-      },
+      metodo: 'cartao',
+      token: 'tok_mock_123',
+      payment_method_id: 'visa',
+      issuer_id: '24',
+      installments: 3,
     });
   });
 });
 
-describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
+describe('PagamentoPixMercadoPago — QR Code, polling em /orders/:nunota e expiração', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     mockApiClient.mockReset();
@@ -516,29 +533,43 @@ describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
     vi.useRealTimers();
   });
 
-  const PIX_INICIAL: PagamentoMercadoPago = {
-    id: 'mp-pix-1',
-    nunota: PEDIDO_MOCK.nunota,
-    meio: 'pix',
-    status: 'pendente',
+  const PIX_INICIAL = criarPagamentoMock({
+    id: 41,
+    metodo: 'pix',
+    status: 'pending',
     status_detail: 'pending_waiting_transfer',
-    pedido_confirmado: false,
+    expira_em: '2026-12-02T20:30:00.000Z',
     pix: {
-      copia_e_cola: '00020126580014br.gov.bcb.pix0136chave-teste',
+      qr_code: '00020126580014br.gov.bcb.pix0136chave-teste',
       qr_code_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
       expira_em: '2026-12-02T20:30:00.000Z',
     },
-  };
+  });
+
+  function envelopePedido(
+    ultimo: PagamentoMercadoPago,
+    confirmado = false,
+  ): PagamentosPedidoMercadoPago {
+    return {
+      nunota: PEDIDO_MOCK.nunota,
+      status_pedido: confirmado ? 'confirmado_erp' : 'aguardando_pagamento',
+      pedido_confirmado: confirmado,
+      confirmado_erp_em: confirmado ? '2026-12-02T18:05:00.000Z' : null,
+      ultimo_pagamento: ultimo,
+      pagamentos: [ultimo],
+    };
+  }
 
   it('exibe QR Code, copiar código e para o polling assim que o pagamento for aprovado', async () => {
     const onAprovado = vi.fn();
     mockApiClient
-      .mockResolvedValueOnce({ ...PIX_INICIAL, status: 'pendente' })
-      .mockResolvedValueOnce({
-        ...PIX_INICIAL,
-        status: 'aprovado',
-        pedido_confirmado: true,
-      });
+      .mockResolvedValueOnce(envelopePedido({ ...PIX_INICIAL, status: 'pending' }, false))
+      .mockResolvedValueOnce(
+        envelopePedido(
+          { ...PIX_INICIAL, status: 'approved', pedido_confirmado: true },
+          true,
+        ),
+      );
 
     render(
       <PagamentoPixMercadoPago
@@ -553,21 +584,22 @@ describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
     expect(screen.getByAltText('QR Code Pix')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Copiar código/i })).toBeTruthy();
 
-    // 1ª consulta -> pendente
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
+    expect(mockApiClient).toHaveBeenCalledWith(
+      `/payments/mercadopago/orders/${PEDIDO_MOCK.nunota}`,
+      expect.anything(),
+    );
     expect(mockApiClient).toHaveBeenCalledTimes(1);
     expect(onAprovado).not.toHaveBeenCalled();
 
-    // 2ª consulta -> aprovado
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(mockApiClient).toHaveBeenCalledTimes(2);
     expect(onAprovado).toHaveBeenCalledTimes(1);
 
-    // Após aprovação, polling NÃO deve fazer novas chamadas
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
@@ -575,7 +607,7 @@ describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
   });
 
   it('para o polling imediatamente ao desmontar / sair da tela', async () => {
-    mockApiClient.mockResolvedValue({ ...PIX_INICIAL, status: 'pendente' });
+    mockApiClient.mockResolvedValue(envelopePedido({ ...PIX_INICIAL, status: 'pending' }, false));
 
     const { unmount } = render(
       <PagamentoPixMercadoPago
@@ -600,19 +632,19 @@ describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
     expect(mockApiClient).toHaveBeenCalledTimes(1);
   });
 
-  it('ao expirar, para o polling e permite gerar novo Pix no mesmo nunota', async () => {
+  it('ao expirar, para o polling e permite gerar novo Pix no mesmo nunota com metodo="pix"', async () => {
     mockApiClient.mockImplementation(async (path: string, init?: { method?: string }) => {
-      if (path === `/payments/mercadopago/pedido/${PEDIDO_MOCK.nunota}`) {
-        return { ...PIX_INICIAL, status: 'expirado' };
+      if (path === `/payments/mercadopago/orders/${PEDIDO_MOCK.nunota}`) {
+        return envelopePedido({ ...PIX_INICIAL, status: 'expired' }, false);
       }
       if (path === '/payments/mercadopago' && init?.method === 'POST') {
         return {
           ...PIX_INICIAL,
-          id: 'mp-pix-2',
-          status: 'pendente',
+          id: 42,
+          status: 'pending',
           pix: {
             ...PIX_INICIAL.pix!,
-            copia_e_cola: '000201-novo-codigo-pix',
+            qr_code: '000201-novo-codigo-pix',
           },
         };
       }
@@ -636,13 +668,11 @@ describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
     expect(screen.getByText(/Este código Pix expirou/i)).toBeTruthy();
     const btnNovo = screen.getByRole('button', { name: /Gerar novo Pix/i });
 
-    // Polling parou após expirar
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
     expect(mockApiClient).toHaveBeenCalledTimes(1);
 
-    // Clicar em "Gerar novo Pix" chama POST /payments/mercadopago no mesmo nunota
     await act(async () => {
       fireEvent.click(btnNovo);
       await Promise.resolve();
@@ -650,13 +680,13 @@ describe('PagamentoPixMercadoPago — QR Code, polling e expiração', () => {
 
     expect(mockApiClient).toHaveBeenCalledWith('/payments/mercadopago', {
       method: 'POST',
-      body: { nunota: PEDIDO_MOCK.nunota, meio: 'pix' },
+      body: { nunota: PEDIDO_MOCK.nunota, metodo: 'pix' },
     });
     expect(screen.getByText('000201-novo-codigo-pix')).toBeTruthy();
   });
 
   it('respeita o limite máximo de tentativas de polling e pausa automaticamente', async () => {
-    mockApiClient.mockResolvedValue({ ...PIX_INICIAL, status: 'pendente' });
+    mockApiClient.mockResolvedValue(envelopePedido({ ...PIX_INICIAL, status: 'pending' }, false));
 
     render(
       <PagamentoPixMercadoPago

@@ -6,20 +6,23 @@ import { ArrowClockwise, Check, Copy, QrCode } from '@phosphor-icons/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
-import type { PagamentoMercadoPago, Pedido } from '@/lib/api/types';
+import type {
+  PagamentoMercadoPago,
+  PagamentosPedidoMercadoPago,
+  Pedido,
+} from '@/lib/api/types';
 import { Price } from '@/components/ui/Price';
-import { formatarDataHoraBr } from '@/lib/mercadopago/sdk';
+import {
+  ehStatusAprovado,
+  ehStatusCancelado,
+  ehStatusExpirado,
+  ehStatusRecusado,
+  ehStatusTerminal,
+  formatarDataHoraBr,
+} from '@/lib/mercadopago/sdk';
 
 export const PIX_POLLING_INTERVALO_MS = 4000;
 export const PIX_POLLING_MAX_TENTATIVAS = 150;
-
-const STATUS_TERMINAIS = new Set([
-  'aprovado',
-  'expirado',
-  'recusado',
-  'cancelado',
-  'estornado',
-]);
 
 function montarDataUriQr(base64: string | null | undefined): string | null {
   const limpo = base64?.trim();
@@ -57,24 +60,42 @@ export function PagamentoPixMercadoPago({
 
   const consultarStatus = useCallback(
     async (signal?: AbortSignal) => {
-      const atualizado = await apiClient<PagamentoMercadoPago>(
-        `/payments/mercadopago/pedido/${pedido.nunota}`,
+      const resposta = await apiClient<PagamentosPedidoMercadoPago>(
+        `/payments/mercadopago/orders/${pedido.nunota}`,
         { signal },
       );
       setAvisoRede(null);
-      setPagamento(atualizado);
-      if (atualizado.status === 'aprovado' || atualizado.pedido_confirmado) {
-        onAprovadoRef.current(atualizado);
+      const ultimo = resposta.ultimo_pagamento;
+      if (ultimo) {
+        const consolidado: PagamentoMercadoPago = {
+          ...ultimo,
+          pedido_confirmado: Boolean(resposta.pedido_confirmado || ultimo.pedido_confirmado),
+        };
+        setPagamento(consolidado);
+        if (ehStatusAprovado(consolidado.status) || consolidado.pedido_confirmado) {
+          onAprovadoRef.current(consolidado);
+        }
+        return consolidado;
       }
-      return atualizado;
+      if (resposta.pedido_confirmado) {
+        const confirmado: PagamentoMercadoPago = {
+          ...inicial,
+          status: 'approved',
+          pedido_confirmado: true,
+        };
+        setPagamento(confirmado);
+        onAprovadoRef.current(confirmado);
+        return confirmado;
+      }
+      return null;
     },
-    [pedido.nunota],
+    [pedido.nunota, inicial],
   );
 
-  // Polling com limite de tentativas e parada limpa ao aprovar, expirar,
-  // recusar, cancelar ou desmontar/sair da tela.
+  // Polling em GET /api/payments/mercadopago/orders/:nunota com limite de
+  // tentativas e parada limpa ao aprovar, expirar, recusar, cancelar ou desmontar.
   useEffect(() => {
-    if (STATUS_TERMINAIS.has(pagamento.status) || pagamento.pedido_confirmado) {
+    if (ehStatusTerminal(pagamento.status) || pagamento.pedido_confirmado) {
       return;
     }
 
@@ -102,7 +123,7 @@ export function PagamentoPixMercadoPago({
           const resp = await consultarStatus(abortAtual.signal);
           if (!ativo) return;
           falhasSeguidas = 0;
-          if (STATUS_TERMINAIS.has(resp.status) || resp.pedido_confirmado) {
+          if (resp && (ehStatusTerminal(resp.status) || resp.pedido_confirmado)) {
             return;
           }
         } catch {
@@ -134,11 +155,12 @@ export function PagamentoPixMercadoPago({
     };
   }, [pagamento.status, pagamento.pedido_confirmado, ciclo, intervaloMs, maxTentativas, consultarStatus]);
 
+  const codigoPix = pagamento.pix?.qr_code ?? null;
+
   async function copiarCodigo() {
-    const codigo = pagamento.pix?.copia_e_cola;
-    if (!codigo) return;
+    if (!codigoPix) return;
     try {
-      await navigator.clipboard.writeText(codigo);
+      await navigator.clipboard.writeText(codigoPix);
       setCopiado(true);
       setTimeout(() => setCopiado(false), 2500);
     } catch {
@@ -171,13 +193,13 @@ export function PagamentoPixMercadoPago({
         method: 'POST',
         body: {
           nunota: pedido.nunota,
-          meio: 'pix',
+          metodo: 'pix',
         },
       });
       setPagamento(novo);
       setLimiteAtingido(false);
       setCiclo((c) => c + 1);
-      if (novo.status === 'aprovado' || novo.pedido_confirmado) {
+      if (ehStatusAprovado(novo.status) || novo.pedido_confirmado) {
         onAprovadoRef.current(novo);
       }
     } catch (err) {
@@ -192,10 +214,10 @@ export function PagamentoPixMercadoPago({
   }
 
   const qrDataUri = montarDataUriQr(pagamento.pix?.qr_code_base64);
-  const expiraFormatado = formatarDataHoraBr(pagamento.pix?.expira_em);
-  const expirado = pagamento.status === 'expirado';
+  const expiraFormatado = formatarDataHoraBr(pagamento.pix?.expira_em ?? pagamento.expira_em);
+  const expirado = ehStatusExpirado(pagamento.status);
   const recusadoOuCancelado =
-    pagamento.status === 'recusado' || pagamento.status === 'cancelado';
+    ehStatusRecusado(pagamento.status) || ehStatusCancelado(pagamento.status);
 
   return (
     <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-8 text-center shadow-card">
@@ -240,18 +262,18 @@ export function PagamentoPixMercadoPago({
               alt="QR Code Pix"
               className="mx-auto size-[210px] rounded-control bg-white p-2 shadow-sm"
             />
-          ) : pagamento.pix?.copia_e_cola ? (
+          ) : codigoPix ? (
             <QRCodeSVG
-              value={pagamento.pix.copia_e_cola}
+              value={codigoPix}
               size={200}
               className="mx-auto rounded-control bg-white p-2"
             />
           ) : null}
 
-          {pagamento.pix?.copia_e_cola ? (
+          {codigoPix ? (
             <>
               <p className="mt-4 break-all rounded-control border border-line bg-white px-3 py-2 text-left font-mono text-[11.5px] text-ink-2">
-                {pagamento.pix.copia_e_cola}
+                {codigoPix}
               </p>
               <button
                 type="button"

@@ -39,19 +39,19 @@ const OPCOES_ONLINE: OpcaoOnline[] = [
   },
 ];
 
-/** Retorna os meios online efetivamente disponíveis a partir da config da API. */
+/** Retorna os meios online efetivamente disponíveis a partir da config da API (PR #93). */
 export function meiosOnlineDisponiveis(
   config: ConfigMercadoPago | null | undefined,
 ): MeioPagamentoOnline[] {
-  if (!config?.habilitado) return [];
+  if (!config?.meios) return [];
   const lista: MeioPagamentoOnline[] = [];
-  if (config.meios?.cartao && Boolean(config.public_key?.trim())) {
+  if (config.meios.cartao && Boolean(config.public_key?.trim())) {
     lista.push('cartao');
   }
-  if (config.meios?.pix) {
+  if (config.meios.pix) {
     lista.push('pix');
   }
-  if (config.meios?.boleto) {
+  if (config.meios.boleto) {
     lista.push('boleto');
   }
   return lista;

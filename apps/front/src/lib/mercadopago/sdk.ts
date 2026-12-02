@@ -252,3 +252,63 @@ export function formatarDataBr(valor: string | null | undefined): string | null 
   if (Number.isNaN(d.getTime())) return valor;
   return d.toLocaleDateString('pt-BR');
 }
+
+const STATUS_PENDENTES = new Set([
+  'pending',
+  'in_process',
+  'authorized',
+  'in_mediation',
+  'creating',
+]);
+
+const STATUS_RECUSADOS = new Set(['rejected', 'failed']);
+const STATUS_ESTORNADOS = new Set(['refunded', 'charged_back']);
+
+export function ehStatusAprovado(status: string | null | undefined): boolean {
+  return (status ?? '').toLowerCase() === 'approved';
+}
+
+export function ehStatusPendente(status: string | null | undefined): boolean {
+  return STATUS_PENDENTES.has((status ?? '').toLowerCase());
+}
+
+export function ehStatusRecusado(status: string | null | undefined): boolean {
+  return STATUS_RECUSADOS.has((status ?? '').toLowerCase());
+}
+
+export function ehStatusExpirado(status: string | null | undefined): boolean {
+  return (status ?? '').toLowerCase() === 'expired';
+}
+
+export function ehStatusCancelado(status: string | null | undefined): boolean {
+  return (status ?? '').toLowerCase() === 'cancelled';
+}
+
+export function ehStatusEstornado(status: string | null | undefined): boolean {
+  return STATUS_ESTORNADOS.has((status ?? '').toLowerCase());
+}
+
+export function ehStatusTerminal(status: string | null | undefined): boolean {
+  return (
+    ehStatusAprovado(status) ||
+    ehStatusRecusado(status) ||
+    ehStatusExpirado(status) ||
+    ehStatusCancelado(status) ||
+    ehStatusEstornado(status)
+  );
+}
+
+/** Traduz o status nativo do Mercado Pago (PR #93) para texto em português. */
+export function rotuloStatusMercadoPago(status: string | null | undefined): string {
+  const s = (status ?? '').toLowerCase();
+  if (s === 'approved') return 'Pagamento aprovado';
+  if (s === 'in_process' || s === 'authorized') return 'Pagamento em análise';
+  if (s === 'pending' || s === 'creating' || s === 'in_mediation') {
+    return 'Aguardando pagamento';
+  }
+  if (s === 'rejected' || s === 'failed') return 'Pagamento recusado';
+  if (s === 'expired') return 'Pagamento expirado';
+  if (s === 'cancelled') return 'Pagamento cancelado';
+  if (s === 'refunded' || s === 'charged_back') return 'Pagamento estornado';
+  return 'Aguardando pagamento';
+}

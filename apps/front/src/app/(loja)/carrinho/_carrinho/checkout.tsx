@@ -26,7 +26,12 @@ import { acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
 import { formatBRL } from '@/lib/api/money';
 import { cn } from '@/lib/cn';
 import { ehEmpresaComCnpj, ehVendedor } from '@/features/auth/vendedor';
-import { mensagemRecusaMercadoPago } from '@/lib/mercadopago/sdk';
+import {
+  ehStatusAprovado,
+  ehStatusPendente,
+  ehStatusRecusado,
+  mensagemRecusaMercadoPago,
+} from '@/lib/mercadopago/sdk';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
@@ -472,28 +477,37 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       // Pedido nasce rascunho no ERP; front NÃO chama `/confirmar` no pagamento online.
       const pedido = await garantirRascunho(meio);
 
+      const payloadPagamento: Record<string, unknown> = {
+        nunota: pedido.nunota,
+        metodo: meio,
+      };
+      if (meio === 'cartao' && cartao) {
+        payloadPagamento.token = cartao.token;
+        payloadPagamento.payment_method_id = cartao.payment_method_id;
+        payloadPagamento.installments = cartao.installments;
+        if (cartao.issuer_id) {
+          payloadPagamento.issuer_id = cartao.issuer_id;
+        }
+      }
+
       const pagamento = await apiClient<PagamentoMercadoPago>('/payments/mercadopago', {
         method: 'POST',
-        body: {
-          nunota: pedido.nunota,
-          meio,
-          ...(cartao ? { cartao } : {}),
-        },
+        body: payloadPagamento,
       });
 
       if (meio === 'cartao') {
-        if (pagamento.status === 'aprovado' || pagamento.pedido_confirmado) {
+        if (ehStatusAprovado(pagamento.status) || pagamento.pedido_confirmado) {
           cart.clear();
           setSubtituloConfirmacao('Pagamento aprovado pelo Mercado Pago');
           setPix(null);
           setConfirmado({ ...pedido, rascunho: false });
           return;
         }
-        if (pagamento.status === 'recusado') {
+        if (ehStatusRecusado(pagamento.status)) {
           setErroCartao(mensagemRecusaMercadoPago(pagamento.status_detail));
           return;
         }
-        if (pagamento.status === 'pendente') {
+        if (ehStatusPendente(pagamento.status)) {
           cart.clear();
           setCartaoEmAnalise(pedido);
           return;
@@ -505,7 +519,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       }
 
       if (meio === 'pix') {
-        if (pagamento.status === 'aprovado' || pagamento.pedido_confirmado) {
+        if (ehStatusAprovado(pagamento.status) || pagamento.pedido_confirmado) {
           cart.clear();
           setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
           setPix(null);

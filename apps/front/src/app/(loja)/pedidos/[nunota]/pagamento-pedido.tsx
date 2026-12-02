@@ -3,28 +3,28 @@
 import { useEffect, useState } from 'react';
 import { ArrowSquareOut, Check, Copy } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
-import type { PagamentoMercadoPago } from '@/lib/api/types';
-import { formatarDataBr, formatarDataHoraBr, urlExternaSegura } from '@/lib/mercadopago/sdk';
+import type {
+  PagamentoMercadoPago,
+  PagamentosPedidoMercadoPago,
+} from '@/lib/api/types';
+import {
+  ehStatusPendente,
+  formatarDataBr,
+  formatarDataHoraBr,
+  rotuloStatusMercadoPago,
+  urlExternaSegura,
+} from '@/lib/mercadopago/sdk';
 
-const ROTULO_MEIO: Record<PagamentoMercadoPago['meio'], string> = {
+const ROTULO_MEIO: Record<PagamentoMercadoPago['metodo'], string> = {
   cartao: 'Cartão de crédito',
   pix: 'Pix',
   boleto: 'Boleto bancário',
 };
 
-const ROTULO_STATUS: Record<PagamentoMercadoPago['status'], string> = {
-  aprovado: 'Pagamento aprovado',
-  pendente: 'Aguardando pagamento',
-  recusado: 'Pagamento recusado',
-  expirado: 'Pagamento expirado',
-  cancelado: 'Pagamento cancelado',
-  estornado: 'Pagamento estornado',
-};
-
 /**
  * Mostra a situação do pagamento online (Mercado Pago) em pedidos rascunho
  * da empresa — por exemplo, boleto aguardando pagamento com link e linha
- * digitável. Se o rascunho não tiver pagamento online (404), não exibe nada.
+ * digitável. Se o rascunho não tiver pagamento online, não exibe nada.
  */
 export function PagamentoOnlinePedido({ nunota }: { nunota: number }) {
   const [pagamento, setPagamento] = useState<PagamentoMercadoPago | null>(null);
@@ -34,14 +34,14 @@ export function PagamentoOnlinePedido({ nunota }: { nunota: number }) {
     let ativo = true;
     const controller = new AbortController();
 
-    apiClient<PagamentoMercadoPago>(`/payments/mercadopago/pedido/${nunota}`, {
+    apiClient<PagamentosPedidoMercadoPago>(`/payments/mercadopago/orders/${nunota}`, {
       signal: controller.signal,
     })
       .then((dados) => {
-        if (ativo) setPagamento(dados);
+        if (ativo) setPagamento(dados.ultimo_pagamento ?? null);
       })
       .catch(() => {
-        // Rascunho sem pagamento online (404) ou erro pontual: mantém o detalhe normal.
+        // Rascunho sem pagamento online ou erro pontual: mantém o detalhe normal.
       });
 
     return () => {
@@ -52,14 +52,23 @@ export function PagamentoOnlinePedido({ nunota }: { nunota: number }) {
 
   if (!pagamento) return null;
 
+  const pendente = ehStatusPendente(pagamento.status);
   const linkBoleto = urlExternaSegura(pagamento.boleto?.url);
-  const vencimento = formatarDataBr(pagamento.boleto?.vencimento);
-  const expiraPix = formatarDataHoraBr(pagamento.pix?.expira_em);
+  const vencimento = formatarDataBr(
+    pagamento.metodo === 'boleto'
+      ? (pagamento.boleto?.expira_em ?? pagamento.expira_em)
+      : null,
+  );
+  const expiraPix = formatarDataHoraBr(
+    pagamento.metodo === 'pix'
+      ? (pagamento.pix?.expira_em ?? pagamento.expira_em)
+      : null,
+  );
   const codigoCopiavel =
-    pagamento.meio === 'boleto'
+    pagamento.metodo === 'boleto'
       ? pagamento.boleto?.linha_digitavel
-      : pagamento.meio === 'pix'
-        ? pagamento.pix?.copia_e_cola
+      : pagamento.metodo === 'pix'
+        ? pagamento.pix?.qr_code
         : null;
 
   async function copiar() {
@@ -76,13 +85,13 @@ export function PagamentoOnlinePedido({ nunota }: { nunota: number }) {
   return (
     <section className="rounded-card border border-warn-line bg-warn-bg p-5 shadow-card">
       <h2 className="mb-1 text-[15px] font-extrabold text-ink">
-        Pagamento online ({ROTULO_MEIO[pagamento.meio]})
+        Pagamento online ({ROTULO_MEIO[pagamento.metodo]})
       </h2>
       <p className="text-[13px] font-bold text-warn">
-        {ROTULO_STATUS[pagamento.status]}
+        {rotuloStatusMercadoPago(pagamento.status)}
       </p>
 
-      {pagamento.status === 'pendente' ? (
+      {pendente ? (
         <p className="mt-2 text-[12.5px] text-ink-2">
           O pedido fica aguardando pagamento e só é confirmado depois que o pagamento for
           aprovado.
@@ -101,7 +110,7 @@ export function PagamentoOnlinePedido({ nunota }: { nunota: number }) {
         </p>
       ) : null}
 
-      {codigoCopiavel && pagamento.status === 'pendente' ? (
+      {codigoCopiavel && pendente ? (
         <div className="mt-3">
           <p className="break-all rounded-control border border-line bg-white px-2.5 py-2 font-mono text-[11px] text-ink">
             {codigoCopiavel}
@@ -117,7 +126,7 @@ export function PagamentoOnlinePedido({ nunota }: { nunota: number }) {
         </div>
       ) : null}
 
-      {linkBoleto && pagamento.status === 'pendente' ? (
+      {linkBoleto && pendente ? (
         <a
           href={linkBoleto}
           target="_blank"
