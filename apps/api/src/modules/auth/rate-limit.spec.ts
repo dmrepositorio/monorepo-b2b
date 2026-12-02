@@ -23,8 +23,10 @@ import { HttpExceptionFilter } from '../../common/filters/http-exception.filter'
 const API_KEY = 'chave-teste-b2b-15';
 const VALID_CNPJ = '01784496000102';
 const VALID_CNPJ_FORMATTED = '01.784.496/0001-02';
+const SECOND_CNPJ = '11222333000181';
 const VALID_PASSWORD = 'SenhaCorreta123';
 const VALID_SELLER = 'VENDEDOR.TESTE';
+const SECOND_SELLER = 'VENDEDOR.DOIS';
 
 const ENV_KEYS = [
   'AUTH_LOGIN_THROTTLE_LIMIT',
@@ -49,8 +51,9 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
   const sankhya = {
     login: jest.fn(async (username: string, password: string) => {
+      const normalized = username.trim().toUpperCase();
       if (
-        username.trim().toUpperCase() === VALID_SELLER &&
+        (normalized === VALID_SELLER || normalized === SECOND_SELLER) &&
         password === VALID_PASSWORD
       ) {
         return { session: 'sessao-sankhya', invalidCredentials: false };
@@ -82,15 +85,20 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
   const prisma = {
     user_integrations: {
       findFirst: jest.fn(async ({ where }: any) => {
-        if (where?.type === 'company' && where?.users?.documento === VALID_CNPJ) {
+        if (
+          where?.type === 'company' &&
+          (where?.users?.documento === VALID_CNPJ ||
+            where?.users?.documento === SECOND_CNPJ)
+        ) {
+          const isSecond = where.users.documento === SECOND_CNPJ;
           return {
-            user_id: 10n,
-            erp_sync_id: '100',
+            user_id: isSecond ? 11n : 10n,
+            erp_sync_id: isSecond ? '101' : '100',
             seller_code: 7,
             users: {
-              id: 10n,
-              name: 'Empresa Teste',
-              email: 'empresa@teste.com',
+              id: isSecond ? 11n : 10n,
+              name: isSecond ? 'Empresa Dois' : 'Empresa Teste',
+              email: isSecond ? 'empresa2@teste.com' : 'empresa@teste.com',
               password: validPasswordHash,
               email_verified_at: new Date('2026-01-01T00:00:00Z'),
               released: true,
@@ -99,18 +107,21 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
         }
         if (
           where?.type === 'vendor' &&
-          where?.erp_username?.equals?.toUpperCase() === VALID_SELLER
+          (where?.erp_username?.equals?.toUpperCase() === VALID_SELLER ||
+            where?.erp_username?.equals?.toUpperCase() === SECOND_SELLER)
         ) {
+          const isSecond =
+            where.erp_username.equals.toUpperCase() === SECOND_SELLER;
           return {
-            user_id: 20n,
-            erp_username: VALID_SELLER,
-            erp_sync_id: '200',
+            user_id: isSecond ? 21n : 20n,
+            erp_username: isSecond ? SECOND_SELLER : VALID_SELLER,
+            erp_sync_id: isSecond ? '201' : '200',
             seller_code: 7,
             meta: { codemp: 1, codtabcalc: 0 },
             users: {
-              id: 20n,
-              name: 'Vendedor Teste',
-              email: 'vendedor@teste.com',
+              id: isSecond ? 21n : 20n,
+              name: isSecond ? 'Vendedor Dois' : 'Vendedor Teste',
+              email: isSecond ? 'vendedor2@teste.com' : 'vendedor@teste.com',
             },
           };
         }
@@ -128,7 +139,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
     users: {
       findUnique: jest.fn(async ({ where }: any) => ({
         id: where.id,
-        role: where.id === 10n ? 'empresa' : 'vendedor',
+        role: where.id === 10n || where.id === 11n ? 'empresa' : 'vendedor',
         permissions: [],
       })),
     },
@@ -239,32 +250,95 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
       expect(blocked.body.error).toContain('Muitas tentativas');
     });
 
-    it('bloqueia o mesmo cgc_cpf mesmo quando as tentativas vêm de IPs diferentes e alternando formatação', async () => {
+    it('(a, b, d) bloqueia (CNPJ X, IP A) na 6ª tentativa, libera IP B no mesmo CNPJ X e login certo de B não limpa o bloqueio de A', async () => {
+      // Folga no throttle por IP para comprovar que o 429 vem do LoginLockoutService
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
+      const attackerIp = nextIp();
+      const ownerIp = nextIp();
+
       for (let i = 1; i <= 5; i++) {
         const doc = i % 2 === 0 ? VALID_CNPJ_FORMATTED : VALID_CNPJ;
         await http()
           .post('/api/gateway/login?type=b2b')
           .set('X-API-KEY', API_KEY)
-          .set('CF-Connecting-IP', nextIp())
+          .set('CF-Connecting-IP', attackerIp)
           .send({ cgc_cpf: doc, password: `wrong-${i}` })
           .expect(400);
       }
 
       prisma.user_integrations.findFirst.mockClear();
 
-      const blocked = await http()
+      // (a) 6ª tentativa de A no CNPJ X recebe 429 do lockout sem bater no banco
+      const blockedA = await http()
         .post('/api/gateway/login?type=b2b')
         .set('X-API-KEY', API_KEY)
-        .set('CF-Connecting-IP', nextIp())
+        .set('CF-Connecting-IP', attackerIp)
         .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
         .expect(429);
 
-      expect(blocked.body.show).toBe(true);
-      expect(blocked.body.error).toContain('Muitas tentativas de login inválidas');
+      expect(blockedA.body.show).toBe(true);
+      expect(blockedA.body.error).toContain('Muitas tentativas de login inválidas');
+      expect(prisma.user_integrations.findFirst).not.toHaveBeenCalled();
+
+      // (b) No mesmo instante, IP B com a senha certa no CNPJ X entra normalmente
+      const okB = await http()
+        .post('/api/gateway/login?type=b2b')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ownerIp)
+        .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
+        .expect(200);
+
+      expect(okB.body.autorizado).toBe(true);
+      expect(okB.body.token).toBe('token-sessao-teste');
+
+      // (d) Login certo de B não limpa o bloqueio de A no CNPJ X
+      prisma.user_integrations.findFirst.mockClear();
+      const stillBlockedA = await http()
+        .post('/api/gateway/login?type=b2b')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', attackerIp)
+        .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
+        .expect(429);
+
+      expect(stillBlockedA.body.show).toBe(true);
+      expect(stillBlockedA.body.error).toContain('Muitas tentativas de login inválidas');
       expect(prisma.user_integrations.findFirst).not.toHaveBeenCalled();
     });
 
-    it('permite login válido dentro do limite e zera o contador de falhas do identificador', async () => {
+    it('(c) falhas do IP A no CNPJ X não afetam o IP A no CNPJ Y', async () => {
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
+      const ipA = nextIp();
+
+      for (let i = 1; i <= 5; i++) {
+        await http()
+          .post('/api/gateway/login?type=b2b')
+          .set('X-API-KEY', API_KEY)
+          .set('CF-Connecting-IP', ipA)
+          .send({ cgc_cpf: VALID_CNPJ, password: `wrong-${i}` })
+          .expect(400);
+      }
+
+      // (X, A) está bloqueado
+      await http()
+        .post('/api/gateway/login?type=b2b')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ipA)
+        .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
+        .expect(429);
+
+      // (Y, A) continua livre para autenticar
+      const okY = await http()
+        .post('/api/gateway/login?type=b2b')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ipA)
+        .send({ cgc_cpf: SECOND_CNPJ, password: VALID_PASSWORD })
+        .expect(200);
+
+      expect(okY.body.autorizado).toBe(true);
+    });
+
+    it('permite login válido dentro do limite e zera o contador de falhas só da chave (identificador, IP)', async () => {
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
       const ip = nextIp();
 
       for (let i = 1; i <= 2; i++) {
@@ -285,9 +359,19 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
       expect(ok.body.autorizado).toBe(true);
       expect(ok.body.token).toBe('token-sessao-teste');
+
+      // Após zerar, precisa de 5 novas falhas para bloquear (4 ainda respondem 400)
+      for (let i = 1; i <= 4; i++) {
+        await http()
+          .post('/api/gateway/login?type=b2b')
+          .set('X-API-KEY', API_KEY)
+          .set('CF-Connecting-IP', ip)
+          .send({ cgc_cpf: VALID_CNPJ, password: `nova-errada-${i}` })
+          .expect(400);
+      }
     });
 
-    it('libera novas tentativas após a janela e o bloqueio expirarem (limites configuráveis por env)', async () => {
+    it('(g) libera novas tentativas após a janela e o bloqueio expirarem (limites configuráveis por env)', async () => {
       process.env.AUTH_LOGIN_THROTTLE_LIMIT = '2';
       process.env.AUTH_LOGIN_THROTTLE_TTL_MS = '120';
       process.env.AUTH_LOGIN_LOCKOUT_MAX_ATTEMPTS = '2';
@@ -312,12 +396,14 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
         .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
         .expect(429);
 
-      await http()
+      // Outro IP entra normalmente mesmo durante o bloqueio do primeiro IP
+      const otherIpOk = await http()
         .post('/api/gateway/login?type=b2b')
         .set('X-API-KEY', API_KEY)
         .set('CF-Connecting-IP', nextIp())
         .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
-        .expect(429);
+        .expect(200);
+      expect(otherIpOk.body.autorizado).toBe(true);
 
       await new Promise((resolve) => setTimeout(resolve, 160));
 
@@ -325,6 +411,37 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
         .post('/api/gateway/login?type=b2b')
         .set('X-API-KEY', API_KEY)
         .set('CF-Connecting-IP', ip)
+        .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
+        .expect(200);
+
+      expect(ok.body.autorizado).toBe(true);
+    });
+
+    it('sem headers de proxy usa o fallback req.ip/socket do resolveClientIp sem misturar com outro IP', async () => {
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
+      process.env.AUTH_LOGIN_LOCKOUT_MAX_ATTEMPTS = '2';
+
+      // 2 falhas sem CF-Connecting-IP / X-Forwarded-For (usa socket/req.ip de loopback)
+      for (let i = 1; i <= 2; i++) {
+        await http()
+          .post('/api/gateway/login?type=b2b')
+          .set('X-API-KEY', API_KEY)
+          .send({ cgc_cpf: VALID_CNPJ, password: `wrong-${i}` })
+          .expect(400);
+      }
+
+      // Loopback está bloqueado
+      await http()
+        .post('/api/gateway/login?type=b2b')
+        .set('X-API-KEY', API_KEY)
+        .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
+        .expect(429);
+
+      // Outro IP resolvido via CF-Connecting-IP continua livre
+      const ok = await http()
+        .post('/api/gateway/login?type=b2b')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', nextIp())
         .send({ cgc_cpf: VALID_CNPJ, password: VALID_PASSWORD })
         .expect(200);
 
@@ -356,29 +473,123 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
       expect(blocked.body.error).toContain('Muitas tentativas');
     });
 
-    it('bloqueia o mesmo username mesmo com IPs diferentes e caixa diferente', async () => {
+    it('(a, b, d, e) bloqueia (seller X, IP A) alternando caixa, libera IP B no mesmo seller e login certo de B não limpa o bloqueio de A', async () => {
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
+      const attackerIp = nextIp();
+      const ownerIp = nextIp();
+
       for (let i = 1; i <= 5; i++) {
         const user = i % 2 === 0 ? VALID_SELLER.toLowerCase() : VALID_SELLER;
         await http()
           .post('/api/gateway/login?type=seller')
           .set('X-API-KEY', API_KEY)
-          .set('CF-Connecting-IP', nextIp())
+          .set('CF-Connecting-IP', attackerIp)
           .send({ username: user, password: `wrong-${i}` })
           .expect(400);
       }
 
       sankhya.login.mockClear();
 
-      const blocked = await http()
+      // (a) 6ª tentativa de A no seller X dá 429 sem chamar o Sankhya
+      const blockedA = await http()
         .post('/api/gateway/login?type=seller')
         .set('X-API-KEY', API_KEY)
-        .set('CF-Connecting-IP', nextIp())
+        .set('CF-Connecting-IP', attackerIp)
         .send({ username: VALID_SELLER, password: VALID_PASSWORD })
         .expect(429);
 
-      expect(blocked.body.show).toBe(true);
-      expect(blocked.body.error).toContain('Muitas tentativas de login inválidas');
+      expect(blockedA.body.show).toBe(true);
+      expect(blockedA.body.error).toContain('Muitas tentativas de login inválidas');
       expect(sankhya.login).not.toHaveBeenCalled();
+
+      // (b) No mesmo instante, IP B entra normalmente no mesmo seller X
+      const okB = await http()
+        .post('/api/gateway/login?type=seller')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ownerIp)
+        .send({ username: VALID_SELLER, password: VALID_PASSWORD })
+        .expect(200);
+
+      expect(okB.body.autorizado).toBe(true);
+
+      // (d) Login certo de B não limpa o bloqueio de A no seller X
+      sankhya.login.mockClear();
+      const stillBlockedA = await http()
+        .post('/api/gateway/login?type=seller')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', attackerIp)
+        .send({ username: VALID_SELLER, password: VALID_PASSWORD })
+        .expect(429);
+
+      expect(stillBlockedA.body.show).toBe(true);
+      expect(stillBlockedA.body.error).toContain('Muitas tentativas de login inválidas');
+      expect(sankhya.login).not.toHaveBeenCalled();
+    });
+
+    it('(c, e) falhas do IP A no seller X não afetam o IP A no seller Y', async () => {
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
+      const ipA = nextIp();
+
+      for (let i = 1; i <= 5; i++) {
+        await http()
+          .post('/api/gateway/login?type=seller')
+          .set('X-API-KEY', API_KEY)
+          .set('CF-Connecting-IP', ipA)
+          .send({ username: VALID_SELLER, password: `wrong-${i}` })
+          .expect(400);
+      }
+
+      await http()
+        .post('/api/gateway/login?type=seller')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ipA)
+        .send({ username: VALID_SELLER, password: VALID_PASSWORD })
+        .expect(429);
+
+      const okY = await http()
+        .post('/api/gateway/login?type=seller')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ipA)
+        .send({ username: SECOND_SELLER, password: VALID_PASSWORD })
+        .expect(200);
+
+      expect(okY.body.autorizado).toBe(true);
+    });
+
+    it('(g, e) libera o seller no IP bloqueado após expiração da janela/bloqueio', async () => {
+      process.env.AUTH_LOGIN_THROTTLE_LIMIT = '20';
+      process.env.AUTH_LOGIN_LOCKOUT_MAX_ATTEMPTS = '2';
+      process.env.AUTH_LOGIN_LOCKOUT_WINDOW_MS = '120';
+      process.env.AUTH_LOGIN_LOCKOUT_DURATION_MS = '120';
+
+      const ip = nextIp();
+
+      for (let i = 1; i <= 2; i++) {
+        await http()
+          .post('/api/gateway/login?type=seller')
+          .set('X-API-KEY', API_KEY)
+          .set('CF-Connecting-IP', ip)
+          .send({ username: VALID_SELLER, password: `errada-${i}` })
+          .expect(400);
+      }
+
+      await http()
+        .post('/api/gateway/login?type=seller')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ip)
+        .send({ username: VALID_SELLER, password: VALID_PASSWORD })
+        .expect(429);
+
+      await new Promise((resolve) => setTimeout(resolve, 160));
+
+      const ok = await http()
+        .post('/api/gateway/login?type=seller')
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ip)
+        .send({ username: VALID_SELLER, password: VALID_PASSWORD })
+        .expect(200);
+
+      expect(ok.body.autorizado).toBe(true);
     });
 
     it('não bloqueia outro cliente (outro IP e outro identificador) quando um cliente atinge o limite', async () => {

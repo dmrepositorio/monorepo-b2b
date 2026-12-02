@@ -1,4 +1,10 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
 import { getLoginLockoutConfig } from '../../common/throttle/throttle-config.util';
 import { onlyDigits } from '../../common/utils/documento.util';
 
@@ -8,26 +14,46 @@ type LockoutEntry = {
   lockedUntil: number;
 };
 
-const MAX_TRACKED_IDENTIFIERS = 10_000;
+export const LOGIN_LOCKOUT_MAX_ENTRIES = 'LOGIN_LOCKOUT_MAX_ENTRIES';
+export const DEFAULT_MAX_TRACKED_ENTRIES = 10_000;
+
+function normalizeClientIp(clientIp: string): string {
+  const normalized = clientIp.trim();
+  return normalized || 'unknown';
+}
 
 /**
  * Bloqueio temporário em memória por identificador de login (`cgc_cpf` ou
- * `username`), independente do IP de origem.
+ * `username`) combinado com o IP real de origem (`<tipo>:<identificador>|<ip>`).
  *
- * O projeto não utiliza Redis; manter o estado em memória com limpeza
- * oportunista protege contra brute-force distribuído sem introduzir nova
- * infraestrutura.
+ * Isolar por par identificador + IP evita que um atacante trave a conta de um
+ * cliente legítimo usando um CNPJ público a partir de outro IP. O projeto não
+ * utiliza Redis; ao ultrapassar o teto em memória, a poda remove primeiro
+ * entradas já expiradas sem bloqueio ativo, depois as mais antigas sem bloqueio
+ * ativo e mantém bloqueios ativos por último.
  */
 @Injectable()
 export class LoginLockoutService {
   private readonly entries = new Map<string, LockoutEntry>();
+  private readonly maxTrackedEntries: number;
 
-  static vendorKey(username: string): string {
-    return `seller:${username.trim().toLowerCase()}`;
+  constructor(
+    @Optional()
+    @Inject(LOGIN_LOCKOUT_MAX_ENTRIES)
+    maxTrackedEntries = DEFAULT_MAX_TRACKED_ENTRIES,
+  ) {
+    this.maxTrackedEntries =
+      Number.isInteger(maxTrackedEntries) && maxTrackedEntries > 0
+        ? maxTrackedEntries
+        : DEFAULT_MAX_TRACKED_ENTRIES;
   }
 
-  static companyKey(cgcCpf: string): string {
-    return `b2b:${onlyDigits(cgcCpf)}`;
+  static vendorKey(username: string, clientIp: string): string {
+    return `seller:${username.trim().toLowerCase()}|${normalizeClientIp(clientIp)}`;
+  }
+
+  static companyKey(cgcCpf: string, clientIp: string): string {
+    return `b2b:${onlyDigits(cgcCpf)}|${normalizeClientIp(clientIp)}`;
   }
 
   assertNotBlocked(key: string): void {
@@ -57,10 +83,11 @@ export class LoginLockoutService {
     const now = Date.now();
     const existing = this.entries.get(key);
 
+    const isActivelyBlocked = existing !== undefined && existing.lockedUntil > now;
     const expired =
       !existing ||
-      existing.windowEndsAt <= now ||
-      (existing.lockedUntil > 0 && existing.lockedUntil <= now);
+      (!isActivelyBlocked &&
+        (existing.windowEndsAt <= now || existing.lockedUntil > 0));
 
     const entry: LockoutEntry = expired
       ? { failures: 1, windowEndsAt: now + windowMs, lockedUntil: 0 }
@@ -73,7 +100,7 @@ export class LoginLockoutService {
     this.entries.delete(key);
     this.entries.set(key, entry);
 
-    if (this.entries.size > MAX_TRACKED_IDENTIFIERS) {
+    if (this.entries.size > this.maxTrackedEntries) {
       this.prune(now);
     }
   }
@@ -87,13 +114,32 @@ export class LoginLockoutService {
   }
 
   private prune(now: number): void {
+    // 1. Remove primeiro entradas já expiradas e sem bloqueio ativo.
     for (const [k, entry] of this.entries) {
-      if (entry.lockedUntil <= now && entry.windowEndsAt <= now) {
+      if (
+        entry.lockedUntil <= now &&
+        (entry.lockedUntil > 0 || entry.windowEndsAt <= now)
+      ) {
         this.entries.delete(k);
       }
     }
 
-    while (this.entries.size > MAX_TRACKED_IDENTIFIERS) {
+    if (this.entries.size <= this.maxTrackedEntries) {
+      return;
+    }
+
+    // 2. Depois remove as mais antigas sem bloqueio ativo.
+    for (const [k, entry] of this.entries) {
+      if (this.entries.size <= this.maxTrackedEntries) {
+        return;
+      }
+      if (entry.lockedUntil <= now) {
+        this.entries.delete(k);
+      }
+    }
+
+    // 3. Entradas com bloqueio ativo são as últimas a sair.
+    while (this.entries.size > this.maxTrackedEntries) {
       const oldestKey = this.entries.keys().next().value;
       if (oldestKey === undefined) break;
       this.entries.delete(oldestKey);

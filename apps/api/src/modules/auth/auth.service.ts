@@ -61,8 +61,12 @@ export class AuthService {
    * verdade. O vínculo CODVEND/CODEMP vem de user_integrations, porque o
    * TSIUSU da Social traz CODVEND = 0 e CODEMP nulo.
    */
-  async loginVendor(username: string, password: string): Promise<LoginResult> {
-    const lockoutKey = LoginLockoutService.vendorKey(username);
+  async loginVendor(
+    username: string,
+    password: string,
+    clientIp: string,
+  ): Promise<LoginResult> {
+    const lockoutKey = LoginLockoutService.vendorKey(username, clientIp);
     this.lockout.assertNotBlocked(lockoutKey);
 
     const { session, invalidCredentials, motivo } = await this.sankhya.login(
@@ -275,9 +279,13 @@ export class AuthService {
    * A conta é local: senha bcrypt na tabela `users`. Os dados cadastrais e o
    * vendedor de atendimento continuam vindo do Sankhya (TGFPAR/TGFVEN).
    */
-  async loginCompany(cgcCpf: string, password: string): Promise<LoginResult> {
+  async loginCompany(
+    cgcCpf: string,
+    password: string,
+    clientIp: string,
+  ): Promise<LoginResult> {
     const documento = onlyDigits(cgcCpf);
-    const lockoutKey = LoginLockoutService.companyKey(documento);
+    const lockoutKey = LoginLockoutService.companyKey(documento, clientIp);
     this.lockout.assertNotBlocked(lockoutKey);
 
     const integration = await this.prisma.user_integrations.findFirst({
