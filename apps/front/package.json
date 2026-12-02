@@ -28,8 +28,10 @@
         }
       },
       "test": {
+        "executor": "nx:run-commands",
         "options": {
-          "passWithNoTests": true
+          "command": "vitest run",
+          "cwd": "apps/front"
         }
       }
     }

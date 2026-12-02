@@ -25,6 +25,7 @@ import { chaveDoSlug, SLUGS } from './settings.catalog';
 import {
   SalvarAgenteDto,
   SalvarAppVersaoDto,
+  SalvarMercadoPagoDto,
   SalvarSmtpDto,
   SalvarOrdemSmtpDto,
   SalvarBloqueioEmailDto,
@@ -39,8 +40,9 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 /**
  * Configurações da vitrine.
  *
- * As rotas de leitura são **públicas** — o front lê antes de qualquer login,
- * como `/companies` e `/banners`. Gravar exige `admin.config.gerenciar`.
+ * As rotas de leitura da marca são **públicas** — o front lê antes de qualquer
+ * login, como `/banners` e `/brands`. Gravar e ler textos editáveis exige
+ * `admin.config.gerenciar`.
  *
  * O arquivo é endereçado por slug (`logo`, `logo-rodape`) em vez de uma rota
  * por peça: a lista vive em `settings.catalog.ts`, e o próximo arquivo
@@ -194,6 +196,26 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava a regra de atualização do app.' })
   async salvarAppVersao(@Body() body: SalvarAppVersaoDto) {
     return this.settingsService.salvarAppVersao(body);
+  }
+
+  @Get('mercadopago')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({
+    summary: 'Configuração do Mercado Pago no painel (sem segredos em claro).',
+  })
+  async mercadoPago() {
+    return this.settingsService.mercadoPago();
+  }
+
+  @Patch('mercadopago')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({
+    summary: 'Grava credenciais e CODTIPVENDA do Mercado Pago (validados no ERP).',
+  })
+  async salvarMercadoPago(@Body() body: SalvarMercadoPagoDto) {
+    return this.settingsService.salvarMercadoPago(body);
   }
 
   @Get('arquivos')

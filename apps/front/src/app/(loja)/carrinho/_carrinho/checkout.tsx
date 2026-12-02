@@ -1,17 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowClockwise } from '@phosphor-icons/react';
+import { ArrowClockwise, Clock } from '@phosphor-icons/react';
 import { apiClient } from '@/lib/api/client';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import { quantidadeValida } from '@/lib/api/qty';
 import { compartilharOuBaixarOrcamento } from '@/lib/orcamento-pdf';
 import type {
   CobrancaPix,
+  ConfigMercadoPago,
   EnderecoEntrega,
+  MeioPagamentoOnline,
   Negociacao,
   OrcamentoDetalhe,
+  PagamentoMercadoPago,
+  PagamentoMercadoPagoCartaoPayload,
   Pedido,
   PedidoPrincipal,
   OpcaoEntrega,
@@ -21,13 +25,22 @@ import { useCart } from '@/features/cart/cart-provider';
 import { acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
 import { formatBRL } from '@/lib/api/money';
 import { cn } from '@/lib/cn';
-import { ehVendedor } from '@/features/auth/vendedor';
+import { ehEmpresaComCnpj, ehVendedor } from '@/features/auth/vendedor';
+import {
+  ehStatusAprovado,
+  ehStatusPendente,
+  ehStatusRecusado,
+  mensagemRecusaMercadoPago,
+} from '@/lib/mercadopago/sdk';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
 import { EtapaTransporte } from './transporte';
 import { EnderecoEntregaPicker } from './endereco-entrega';
 import { CamposComplemento, CampoObservacao, enderecoDoPrincipal } from './complemento';
-import { EtapaPagamento } from './pagamento';
+import { EtapaPagamento, meiosOnlineDisponiveis } from './pagamento';
+import { PagamentoPixMercadoPago } from './pagamento-pix-mp';
+import { PagamentoBoletoMercadoPago } from './pagamento-boleto-mp';
+import { ehPedidoTeste, ResultadoPedidoTeste } from './faixa-teste-mp';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
 
@@ -70,7 +83,31 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   // troca nenhum dos dois).
   const [itemPendente, setItemPendente] = useState(false);
   const [confirmado, setConfirmado] = useState<Pedido | null>(null);
+  const [pagamentoConfirmado, setPagamentoConfirmado] = useState<PagamentoMercadoPago | null>(
+    null,
+  );
+  const [subtituloConfirmacao, setSubtituloConfirmacao] = useState<string | null>(null);
   const [pix, setPix] = useState<CobrancaPix | null>(null);
+
+  // Mercado Pago (somente empresa com CNPJ; vendedor/anônimo nunca consultam).
+  const [configMp, setConfigMp] = useState<ConfigMercadoPago | null>(null);
+  const [erroConfigMp, setErroConfigMp] = useState<string | null>(null);
+  const [meioOnline, setMeioOnline] = useState<MeioPagamentoOnline | null>(null);
+  const [meioOnlineEnviado, setMeioOnlineEnviado] = useState<MeioPagamentoOnline | null>(null);
+  const [erroCartao, setErroCartao] = useState<string | null>(null);
+  const [pedidoRascunho, setPedidoRascunho] = useState<Pedido | null>(null);
+  const [pixMp, setPixMp] = useState<{ pedido: Pedido; pagamento: PagamentoMercadoPago } | null>(
+    null,
+  );
+  const [boletoMp, setBoletoMp] = useState<{
+    pedido: Pedido;
+    pagamento: PagamentoMercadoPago;
+  } | null>(null);
+  const [cartaoEmAnalise, setCartaoEmAnalise] = useState<{
+    pedido: Pedido;
+    pagamento: PagamentoMercadoPago;
+  } | null>(null);
+  const cartaoFormRef = useRef<HTMLFormElement | null>(null);
 
   const filial =
     filialInicial ??
@@ -82,6 +119,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   const codemp = detalhe?.empresa.codemp ?? null;
   // Vendedor envia pelo cliente em atendimento, com a TOP de vendedor.
   const vendedor = ehVendedor(sessao);
+  const podePagarOnline = ehEmpresaComCnpj(detalhe);
 
   const carregarNegociacoes = useCallback(async () => {
     if (codvend == null) return;
@@ -97,9 +135,28 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     }
   }, [codvend]);
 
+  const carregarConfigMp = useCallback(async () => {
+    if (!podePagarOnline) return;
+    setErroConfigMp(null);
+    try {
+      const cfg = await apiClient<ConfigMercadoPago>('/payments/mercadopago/config');
+      setConfigMp(cfg);
+      const disponiveis = meiosOnlineDisponiveis(cfg);
+      setMeioOnline((atual) => (atual && disponiveis.includes(atual) ? atual : null));
+    } catch (err) {
+      setConfigMp(null);
+      setErroConfigMp(mensagemDe(err));
+    }
+  }, [podePagarOnline]);
+
   useEffect(() => {
     void carregarNegociacoes();
   }, [carregarNegociacoes]);
+
+  useEffect(() => {
+    if (!podePagarOnline) return;
+    void carregarConfigMp();
+  }, [podePagarOnline, carregarConfigMp]);
 
   async function atualizar() {
     setErro(null);
@@ -107,10 +164,14 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
       recarregarSessao();
       return;
     }
-    await carregarNegociacoes();
-    if (nunota) {
+    await Promise.all([
+      carregarNegociacoes(),
+      podePagarOnline ? carregarConfigMp() : Promise.resolve(),
+    ]);
+    if (nunota && nunota > 0 && !pedidoRascunho?.teste) {
       try {
         const pedido = await apiClient<Pedido>(`/orders/${nunota}`);
+        setPedidoRascunho(pedido);
         if (pedido.avisos?.length) setAvisos(pedido.avisos);
       } catch (err) {
         setErro(mensagemDe(err));
@@ -121,7 +182,8 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   function lembrarRascunho(
     pedido: Pedido,
     revisao: number,
-    pagamento: number,
+    pagamento: number | null,
+    online: MeioPagamentoOnline | null,
     transp: number | null,
     contato: number | null,
     nunotaPrincipal: number | null,
@@ -129,8 +191,10 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     obs: string,
   ) {
     setNunota(pedido.nunota);
+    setPedidoRascunho(pedido);
     setRevisaoEnviada(revisao);
     setCodtipvendaEnviado(pagamento);
+    setMeioOnlineEnviado(online);
     setTranspEnviada(transp);
     setContatoEnviado(contato);
     setPrincipalEnviado(nunotaPrincipal);
@@ -146,7 +210,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   async function onQty(codprod: number, quantidade: number) {
     cart.setQty(codprod, quantidade);
     const seq = seqPorProd[codprod];
-    if (!nunota || seq == null) return;
+    if (!nunota || nunota < 0 || pedidoRascunho?.teste || seq == null) return;
     try {
       await apiClient(`/orders/${nunota}/itens`, {
         method: 'PATCH',
@@ -181,7 +245,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   async function onRemove(codprod: number) {
     const seq = seqPorProd[codprod];
     cart.remove(codprod);
-    if (!nunota || seq == null) return;
+    if (!nunota || nunota < 0 || pedidoRascunho?.teste || seq == null) return;
     try {
       await apiClient(`/orders/${nunota}/itens/${seq}`, { method: 'DELETE' });
       setRevisaoEnviada(cart.revisao + 1);
@@ -214,6 +278,14 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
       setEtapa('pagamento');
       return;
     }
+    if (meioOnline === 'cartao') {
+      cartaoFormRef.current?.requestSubmit();
+      return;
+    }
+    if (meioOnline === 'pix' || meioOnline === 'boleto') {
+      void enviarPagamentoOnline(meioOnline);
+      return;
+    }
     void enviar();
   }
 
@@ -244,7 +316,10 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   // Complemento sai na forma de pagamento do principal (a API garante).
   function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
     if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) setEntrega(null);
-    if (p) setCodtipvenda(p.codtipvenda);
+    if (p) {
+      setCodtipvenda(p.codtipvenda);
+      setMeioOnline(null);
+    }
     setPrincipal(p);
     setPrincipalInvalido(invalido);
   }
@@ -297,10 +372,103 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
     }
   }
 
-  async function enviar() {
+  async function garantirRascunho(pagamentoOnline: MeioPagamentoOnline | null): Promise<Pedido> {
+    const codparctransp = entrega?.codparc ?? null;
+    // Complemento: a API ignora o endereço e herda o do principal.
+    const codcontato = principal ? null : (endereco?.codcontato ?? null);
+    const nunotaPrincipal = principal?.nunota ?? null;
+    const obs = observacao.trim();
+    const codtipvendaEfetivo = pagamentoOnline ? null : codtipvenda;
+
+    const headerMudou =
+      codtipvendaEfetivo !== codtipvendaEnviado ||
+      pagamentoOnline !== meioOnlineEnviado ||
+      codparctransp !== transpEnviada ||
+      codcontato !== contatoEnviado ||
+      nunotaPrincipal !== principalEnviado ||
+      aguarda !== aguardaEnviado ||
+      obs !== observacaoEnviada;
+    const precisaGravar =
+      nunota == null ||
+      revisaoEnviada !== cart.revisao ||
+      headerMudou ||
+      itemPendente;
+
+    if (!precisaGravar) {
+      if (pedidoRascunho && pedidoRascunho.nunota === nunota) {
+        return pedidoRascunho;
+      }
+      if (nunota != null && nunota > 0 && !pedidoRascunho?.teste) {
+        return apiClient<Pedido>(`/orders/${nunota}`);
+      }
+    }
+
+    let revisao = cart.revisao;
+    if (revisaoEnviada != null && revisao <= revisaoEnviada) {
+      revisao = revisaoEnviada + 1;
+    }
+
+    const body: Record<string, unknown> = {
+      uuid: cart.uuid,
+      revisao,
+      origem: vendedor ? 'vendedor' : 'empresa',
+      codparc,
+      codvend,
+      codemp,
+      // O ERP decide CIF/FOB pela transportadora e o total; o valor
+      // vai só como estimativa — a API grava o frete calculado.
+      tipfrete: 'S',
+      codparctransp: codparctransp ?? undefined,
+      // Só endereço salvo; o do cadastro o ERP já usa sozinho.
+      codcontato_entrega: codcontato ?? undefined,
+      nunota_principal: nunotaPrincipal ?? undefined,
+      aguarda_complemento: aguarda || undefined,
+      observacao: obs || undefined,
+      vlrfrete: entrega?.vlrfrete || undefined,
+      itens: cart.itens.map((i) => ({
+        codprod: i.codprod,
+        quantidade: i.quantidade,
+        // Carrinho antigo (sem `unidades`) vai sem: a API usa a padrão.
+        codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
+        // Na unidade da linha; só o vendedor ajusta, e não em promoção.
+        preco_ajustado:
+          vendedor && ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
+      })),
+    };
+
+    if (pagamentoOnline) {
+      // Pagamento online: NÃO enviar codtipvenda do Mercado Pago (a API substitui).
+      body.pagamento_online = pagamentoOnline;
+    } else {
+      body.codtipvenda = codtipvenda;
+    }
+
+    const pedido = await apiClient<Pedido>('/orders', {
+      method: 'POST',
+      body,
+    });
+    lembrarRascunho(
+      pedido,
+      revisao,
+      codtipvendaEfetivo,
+      pagamentoOnline,
+      codparctransp,
+      codcontato,
+      nunotaPrincipal,
+      aguarda,
+      obs,
+    );
+    return pedido;
+  }
+
+  function validarAntesDeEnviar(exigirCodtipvenda: boolean): boolean {
+    if (erroSessao) {
+      setErro(erroSessao);
+      return false;
+    }
     if (carregandoSessao || codvend == null || codemp == null) {
       setErro('Aguarde o carregamento dos dados da sessão.');
-      return;
+      return false;
     }
     if (!codparc) {
       setErro(
@@ -308,11 +476,11 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
           ? 'Escolha o cliente antes de enviar o pedido.'
           : 'Sua sessão não tem cliente vinculado. Entre de novo.',
       );
-      return;
+      return false;
     }
-    if (!codtipvenda) {
+    if (exigirCodtipvenda && !codtipvenda) {
       setErro('Escolha a condição de pagamento.');
-      return;
+      return false;
     }
     const invalido = cart.itens.find(
       (it) => !quantidadeValida(it.quantidade, it.agrupamento_minimo),
@@ -321,93 +489,122 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
       setErro(
         `A quantidade de ${invalido.descrprod ?? invalido.codprod} precisa ser múltiplo de ${invalido.agrupamento_minimo}. Fora disso o ERP recusa o pedido inteiro.`,
       );
-      return;
+      return false;
     }
     const faltaEntrega = faltaNaEntrega();
     if (faltaEntrega) {
       setErro(faltaEntrega);
-      return;
+      return false;
     }
+    return true;
+  }
+
+  async function enviarPagamentoOnline(
+    meio: MeioPagamentoOnline,
+    cartao?: PagamentoMercadoPagoCartaoPayload,
+  ) {
+    if (!podePagarOnline || principal) return;
+    if (!validarAntesDeEnviar(false)) return;
+
+    setEnviando(true);
+    setErro(null);
+    setErroCartao(null);
+    setAvisos([]);
+
+    try {
+      // Pedido nasce rascunho no ERP; front NÃO chama `/confirmar` no pagamento online.
+      const pedido = await garantirRascunho(meio);
+
+      const payloadPagamento: Record<string, unknown> = {
+        nunota: pedido.nunota,
+        metodo: meio,
+      };
+      if (meio === 'cartao' && cartao) {
+        payloadPagamento.token = cartao.token;
+        payloadPagamento.payment_method_id = cartao.payment_method_id;
+        payloadPagamento.installments = cartao.installments;
+        if (cartao.issuer_id) {
+          payloadPagamento.issuer_id = cartao.issuer_id;
+        }
+      }
+
+      const pagamento = await apiClient<PagamentoMercadoPago>('/payments/mercadopago', {
+        method: 'POST',
+        body: payloadPagamento,
+      });
+
+      if (meio === 'cartao') {
+        if (ehStatusAprovado(pagamento.status) || pagamento.pedido_confirmado) {
+          cart.clear();
+          setSubtituloConfirmacao('Pagamento aprovado pelo Mercado Pago');
+          setPix(null);
+          setPagamentoConfirmado(pagamento);
+          setConfirmado({
+            ...pedido,
+            rascunho: false,
+            teste: Boolean(pedido.teste || pagamento.teste),
+          });
+          return;
+        }
+        if (ehStatusRecusado(pagamento.status)) {
+          setErroCartao(mensagemRecusaMercadoPago(pagamento.status_detail));
+          return;
+        }
+        if (ehStatusPendente(pagamento.status)) {
+          cart.clear();
+          setCartaoEmAnalise({ pedido, pagamento });
+          return;
+        }
+        setErroCartao(
+          'Não foi possível concluir o pagamento no cartão. Tente novamente ou escolha outro meio.',
+        );
+        return;
+      }
+
+      if (meio === 'pix') {
+        if (ehStatusAprovado(pagamento.status) || pagamento.pedido_confirmado) {
+          cart.clear();
+          setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
+          setPix(null);
+          setPagamentoConfirmado(pagamento);
+          setConfirmado({
+            ...pedido,
+            rascunho: false,
+            teste: Boolean(pedido.teste || pagamento.teste),
+          });
+          return;
+        }
+        setPixMp({ pedido, pagamento });
+        return;
+      }
+
+      // Boleto: pedido fica aguardando pagamento até compensar.
+      cart.clear();
+      setBoletoMp({ pedido, pagamento });
+    } catch (err) {
+      const msg =
+        err instanceof ApiRequestError && err.status === 409
+          ? 'Este pedido já está sendo enviado. Aguarde uns segundos e tente de novo.'
+          : mensagemDe(err);
+      if (meio === 'cartao') {
+        setErroCartao(msg);
+      } else {
+        setErro(msg);
+      }
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function enviar() {
+    if (!validarAntesDeEnviar(true)) return;
 
     setEnviando(true);
     setErro(null);
     setAvisos([]);
 
     try {
-      let pedido: Pedido;
-
-      // Mesma revisão + mesmo frete/pagamento = reenvio de rede
-      // (duplicado:true) ou só falta confirmar. Revisão maior refaz o
-      // rascunho. Cabeçalho (tipfrete/codtipvenda) não tem PATCH — se
-      // mudou depois do rascunho, mandamos revisão > da última, porque o
-      // provider só incrementa revisão em add/remove/setQty.
-      const codparctransp = entrega?.codparc ?? null;
-      // Complemento: a API ignora o endereço e herda o do principal.
-      const codcontato = principal ? null : (endereco?.codcontato ?? null);
-      const nunotaPrincipal = principal?.nunota ?? null;
-      const obs = observacao.trim();
-      const headerMudou =
-        codtipvenda !== codtipvendaEnviado ||
-        codparctransp !== transpEnviada ||
-        codcontato !== contatoEnviado ||
-        nunotaPrincipal !== principalEnviado ||
-        aguarda !== aguardaEnviado ||
-        obs !== observacaoEnviada;
-      const precisaGravar =
-        nunota == null ||
-        revisaoEnviada !== cart.revisao ||
-        headerMudou ||
-        itemPendente;
-
-      if (precisaGravar) {
-        let revisao = cart.revisao;
-        if (revisaoEnviada != null && revisao <= revisaoEnviada) {
-          revisao = revisaoEnviada + 1;
-        }
-        pedido = await apiClient<Pedido>('/orders', {
-          method: 'POST',
-          body: {
-            uuid: cart.uuid,
-            revisao,
-            origem: vendedor ? 'vendedor' : 'empresa',
-            codparc,
-            codvend,
-            codemp,
-            codtipvenda,
-            // O ERP decide CIF/FOB pela transportadora e o total; o valor
-            // vai só como estimativa — a API grava o frete calculado.
-            tipfrete: 'S',
-            codparctransp: codparctransp ?? undefined,
-            // Só endereço salvo; o do cadastro o ERP já usa sozinho.
-            codcontato_entrega: codcontato ?? undefined,
-            nunota_principal: nunotaPrincipal ?? undefined,
-            aguarda_complemento: aguarda || undefined,
-            observacao: obs || undefined,
-            vlrfrete: entrega?.vlrfrete || undefined,
-            itens: cart.itens.map((i) => ({
-              codprod: i.codprod,
-              quantidade: i.quantidade,
-              // Carrinho antigo (sem `unidades`) vai sem: a API usa a padrão.
-              codvol: i.unidades ? (i.unidade ?? undefined) : undefined,
-              // Na unidade da linha; só o vendedor ajusta, e não em promoção.
-              preco_ajustado:
-                vendedor && ajustavel(i) ? (i.preco_ajustado ?? undefined) : undefined,
-            })),
-          },
-        });
-        lembrarRascunho(
-          pedido,
-          revisao,
-          codtipvenda,
-          codparctransp,
-          codcontato,
-          nunotaPrincipal,
-          aguarda,
-          obs,
-        );
-      } else {
-        pedido = await apiClient<Pedido>(`/orders/${nunota}`);
-      }
+      const pedido = await garantirRascunho(null);
 
       // Pix: a API gera no confirmar, na ordem que a TOP exige, e devolve a
       // cobrança junto.
@@ -424,6 +621,8 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
         bloqueado: enviado.bloqueado ?? pedido.bloqueado,
       };
       cart.clear();
+      setSubtituloConfirmacao(null);
+      setPagamentoConfirmado(null);
       setPix(enviado.pix ?? null);
       setConfirmado(final);
     } catch (err) {
@@ -442,23 +641,124 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
   if (confirmado) {
     return (
       <main className="container-b2b py-10">
-        <ConfirmacaoPedido pedido={confirmado} pix={pix} />
+        {ehPedidoTeste(confirmado, pagamentoConfirmado) ? (
+          <ResultadoPedidoTeste
+            pedido={confirmado}
+            pagamento={pagamentoConfirmado}
+          />
+        ) : (
+          <ConfirmacaoPedido
+            pedido={confirmado}
+            pix={pix}
+            subtituloPagamento={subtituloConfirmacao}
+          />
+        )}
+      </main>
+    );
+  }
+
+  if (pixMp) {
+    return (
+      <main className="container-b2b py-10">
+        <PagamentoPixMercadoPago
+          pedido={pixMp.pedido}
+          inicial={pixMp.pagamento}
+          onAprovado={(pagamentoAprovado) => {
+            cart.clear();
+            setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
+            setPix(null);
+            setPagamentoConfirmado(pagamentoAprovado);
+            setConfirmado({
+              ...pixMp.pedido,
+              rascunho: false,
+              teste: Boolean(pixMp.pedido.teste || pagamentoAprovado.teste),
+            });
+            setPixMp(null);
+          }}
+        />
+      </main>
+    );
+  }
+
+  if (boletoMp) {
+    return (
+      <main className="container-b2b py-10">
+        <PagamentoBoletoMercadoPago pedido={boletoMp.pedido} pagamento={boletoMp.pagamento} />
+      </main>
+    );
+  }
+
+  if (cartaoEmAnalise) {
+    if (ehPedidoTeste(cartaoEmAnalise.pedido, cartaoEmAnalise.pagamento)) {
+      return (
+        <main className="container-b2b py-10">
+          <ResultadoPedidoTeste
+            pedido={cartaoEmAnalise.pedido}
+            pagamento={cartaoEmAnalise.pagamento}
+          />
+        </main>
+      );
+    }
+    return (
+      <main className="container-b2b py-10">
+        <section className="mx-auto max-w-[560px] rounded-card border border-line bg-card px-6 py-10 text-center shadow-card">
+          <Clock size={44} weight="bold" className="mx-auto text-warn" />
+          <h1 className="mt-4 text-[22px] font-extrabold text-ink">
+            Pagamento em análise
+          </h1>
+          <p className="mt-2 text-[14px] text-muted">
+            O pedido {cartaoEmAnalise.pedido.nunota} foi registrado e o pagamento está em análise
+            pelo Mercado Pago. Assim que for aprovado, o pedido será confirmado
+            automaticamente.
+          </p>
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href={`/pedidos/${cartaoEmAnalise.pedido.nunota}`}
+              className="inline-flex h-control items-center rounded-control bg-accent px-5 text-[14px] font-extrabold text-white shadow-accent-sm hover:bg-accent-hover"
+            >
+              Ver pedido
+            </Link>
+            <Link
+              href="/busca"
+              className="inline-flex h-control items-center rounded-control border border-line px-5 text-[14px] font-bold text-ink-2 hover:bg-warm-2"
+            >
+              Continuar comprando
+            </Link>
+          </div>
+        </section>
       </main>
     );
   }
 
   const titulo = nunota
-    ? `Pedido ${nunota} (${cart.count})`
+    ? nunota < 0
+      ? `Pedido de teste (${cart.count})`
+      : `Pedido ${nunota} (${cart.count})`
     : `Pedido (${cart.hydrated ? cart.count : 0})`;
 
+  const freteCobrado =
+    entrega && entrega.cif_fob === 'F' ? entrega.vlrfrete : 0;
+  const totalEstimado = cart.subtotal + freteCobrado;
+
   const labelAvancar =
-    etapa === 'pagamento' ? 'Enviar pedido' : 'Avançar';
+    etapa !== 'pagamento'
+      ? 'Avançar'
+      : meioOnline === 'cartao'
+        ? 'Pagar com cartão'
+        : meioOnline === 'pix'
+          ? 'Pagar com Pix'
+          : meioOnline === 'boleto'
+            ? 'Gerar boleto'
+            : 'Enviar pedido';
 
   const negociacao = negociacoes.find((n) => n.codtipvenda === codtipvenda) ?? null;
   const estouro = vendedor ? acimaDoMaximo(cart.itens, negociacao) : null;
 
   const bloquearEnvio =
-    carregandoSessao || !!erroSessao || !codparc || (etapa === 'pagamento' && !codtipvenda);
+    carregandoSessao ||
+    !!erroSessao ||
+    !codparc ||
+    (etapa === 'pagamento' && !meioOnline && !codtipvenda);
 
   return (
     <main className="container-b2b py-8 loja:py-10">
@@ -679,6 +979,31 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
                   valor={codtipvenda}
                   onChange={setCodtipvenda}
                   erro={erroNegociacoes}
+                  configMercadoPago={podePagarOnline ? configMp : null}
+                  erroMercadoPago={podePagarOnline ? erroConfigMp : null}
+                  onTentarMercadoPago={
+                    podePagarOnline ? () => void carregarConfigMp() : undefined
+                  }
+                  meioOnline={podePagarOnline ? meioOnline : null}
+                  onMeioOnline={
+                    podePagarOnline
+                      ? (novoMeio) => {
+                          setMeioOnline(novoMeio);
+                          setErroCartao(null);
+                          setErro(null);
+                        }
+                      : undefined
+                  }
+                  valorTotal={totalEstimado}
+                  documentoCliente={detalhe?.customer?.cgc_cpf ?? null}
+                  processandoCartao={enviando}
+                  erroCartao={erroCartao}
+                  onPagarCartao={
+                    podePagarOnline
+                      ? (cartao) => enviarPagamentoOnline('cartao', cartao)
+                      : undefined
+                  }
+                  cartaoFormRef={cartaoFormRef}
                 />
               )}
               <section className="rounded-card border border-line bg-card p-5 shadow-card">
@@ -696,7 +1021,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
           label={labelAvancar}
           onAvancar={avancar}
           onOrcamento={vendedor ? () => void gerarOrcamento() : undefined}
-          orcamentoDisabled={!codparc || cart.itens.length === 0}
+          orcamentoDisabled={carregandoSessao || !!erroSessao || !codparc || cart.itens.length === 0}
           orcamentoLoading={gerandoOrcamento}
         />
       </div>

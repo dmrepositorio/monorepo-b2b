@@ -15,7 +15,7 @@ import { SituacaoCliente } from '../../_vendedor/situacao-cliente';
 
 /**
  * Cliente do pedido. Vazio, lista a carteira; digitando, busca na base toda
- * por código, nome fantasia, razão social ou CNPJ/CPF. Escolher grava o
+ * por código, nome fantasia, razão social, CNPJ/CPF ou cidade. Escolher grava o
  * cliente na sessão: é dele a tabela de preço dos produtos.
  */
 export function ClientePdv({
@@ -46,6 +46,7 @@ export function ClientePdv({
     const t = termo.trim();
     busca.current = setTimeout(async () => {
       setCarregando(true);
+      setErro(null);
       try {
         if (t.length < 2) {
           carteira.current ??= await apiClient<ClienteSessao[]>(`/customers/seller/${codvend}`);
@@ -61,7 +62,12 @@ export function ClientePdv({
         }
       } catch (err) {
         // 404 = nenhum cliente com esse termo.
-        if (err instanceof ApiRequestError) setLista([]);
+        if (err instanceof ApiRequestError && err.status === 404) {
+          setLista([]);
+        } else {
+          setLista([]);
+          setErro(err instanceof Error ? err.message : 'Não foi possível buscar clientes.');
+        }
       } finally {
         setCarregando(false);
       }
@@ -115,8 +121,8 @@ export function ClientePdv({
         onEscolher={escolher}
         onLimpar={limpar}
         autoFocus={!cliente}
-        placeholder="Cliente: código, nome ou CNPJ/CPF"
-        vazio="Nenhum cliente com esse termo."
+        placeholder="Cliente: código, nome, CNPJ/CPF ou cidade"
+        vazio={erro ?? 'Nenhum cliente com esse termo.'}
         render={(c) => (
           <>
             <span className="block truncate text-[14px] font-bold text-ink">

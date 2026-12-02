@@ -328,9 +328,7 @@ export class CustomerService {
     const encontrados = await this.sankhya.lookupCep(digits);
 
     if (encontrados.length === 0) {
-      throw new NotFoundException(
-        'CEP não localizado na base. Cadastre o endereço pelo Sankhya.',
-      );
+      throw new NotFoundException('CEP não encontrado');
     }
 
     // Com mais de um logradouro no mesmo CEP, o que tem endereço vale mais.

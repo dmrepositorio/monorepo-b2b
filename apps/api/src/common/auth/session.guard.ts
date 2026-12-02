@@ -123,6 +123,7 @@ export class SessionGuard implements CanActivate {
         id: true,
         name: true,
         email: true,
+        documento: true,
         role: true,
         released: true,
         permissions: { select: { permission: true } },
@@ -155,6 +156,7 @@ export class SessionGuard implements CanActivate {
         Number(
           usuario.user_integrations.find((i) => i.type === 'company')?.erp_sync_id,
         ) || null,
+      documento: usuario.documento ?? null,
       permissoes: usuario.permissions.map((p) => p.permission as Permissao),
     };
   }
