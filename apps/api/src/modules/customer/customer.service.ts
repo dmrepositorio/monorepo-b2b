@@ -19,7 +19,7 @@ export class CustomerService {
     private readonly payload: UserPayloadBuilder,
   ) {}
 
-  /** Busca por código, CNPJ/CPF ou razão social. */
+  /** Busca por código, CNPJ/CPF, razão social, nome fantasia ou cidade. */
   async search(
     term: string,
     codvend?: number | null,

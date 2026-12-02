@@ -15,7 +15,7 @@ import {
 } from 'class-validator';
 
 export class SearchCustomersDto {
-  @ApiProperty({ description: 'Código, CNPJ/CPF ou parte da razão social.' })
+  @ApiProperty({ description: 'Código, CNPJ/CPF, nome fantasia, razão social ou cidade.' })
   @IsString()
   @IsNotEmpty({ message: 'Informe um termo de busca' })
   search!: string;
@@ -46,7 +46,9 @@ export type FiltroAtivo = 'S' | 'N' | 'todos';
 export type OrdemClientes = 'az' | 'za' | 'cod';
 
 export class ListCustomersDto {
-  @ApiPropertyOptional({ description: 'Código, CNPJ/CPF, nome fantasia ou razão social.' })
+  @ApiPropertyOptional({
+    description: 'Código, CNPJ/CPF, nome fantasia, razão social ou cidade.',
+  })
   @IsOptional()
   @IsString()
   search?: string;

@@ -675,7 +675,7 @@ export class SankhyaRepository {
    *  - termo numérico (ou CNPJ/CPF com pontuação) -> casa CODPARC exato (com
    *    prioridade na ordenação) e também CGC_CPF contendo os dígitos;
    *  - termo textual -> normaliza acentos e exige todas as palavras em
-   *    RAZAOSOCIAL ou NOMEPARC, em qualquer ordem.
+   *    RAZAOSOCIAL/NOMEPARC ou em TSICID.NOMECID (cidade), em qualquer ordem.
    */
   private filtrosParceiros(params: {
     term?: string | null;
@@ -724,9 +724,18 @@ export class SankhyaRepository {
         }
       } else {
         const texto = `translate(upper(nvl(razaosocial, '') || ' ' || nvl(nomeparc, '')), '${COM_ACENTO}', '${SEM_ACENTO}')`;
+        const cidade = `translate(upper(nvl(c.NOMECID, '')), '${COM_ACENTO}', '${SEM_ACENTO}')`;
         const palavras = semAcento(trimmed).toUpperCase().split(/\s+/).filter(Boolean);
-        for (const palavra of palavras) {
-          condicoes.push(`${texto} like ${sqlString(`%${palavra}%`)}`);
+        if (palavras.length > 0) {
+          const porNome = palavras
+            .map((palavra) => `${texto} like ${sqlString(`%${palavra}%`)}`)
+            .join(' and ');
+          const porCidade = palavras
+            .map((palavra) => `${cidade} like ${sqlString(`%${palavra}%`)}`)
+            .join(' and ');
+          condicoes.push(
+            `((${porNome}) or codcid in (select c.CODCID from TSICID c where c.CODCID > 0 and ${porCidade}))`,
+          );
         }
       }
     }
@@ -743,7 +752,7 @@ export class SankhyaRepository {
   }
 
   /**
-   * Busca de clientes por código, CNPJ/CPF, razão social ou nome fantasia.
+   * Busca de clientes por código, CNPJ/CPF, razão social, nome fantasia ou cidade.
    * Sempre `cliente = 'S'`; `ativo` padrão só os ativos.
    */
   async searchParceiros(
