@@ -32,19 +32,19 @@ export function Pdv() {
   const [, iniciar] = useTransition();
 
   if (!sessao) return null;
-  if (erroSessao) {
-    return (
-      <div className="grid gap-3 rounded-card border border-line bg-card p-5">
-        <Erro>{erroSessao}</Erro>
-        <div>
-          <button type="button" onClick={recarregar} className={botaoSecundario}>
-            Tentar novamente
-          </button>
+  if (!detalhe) {
+    if (erroSessao) {
+      return (
+        <div className="grid gap-3 rounded-card border border-line bg-card p-5">
+          <Erro>{erroSessao}</Erro>
+          <div>
+            <button type="button" onClick={recarregar} className={botaoSecundario}>
+              Tentar novamente
+            </button>
+          </div>
         </div>
-      </div>
-    );
-  }
-  if (carregando || !detalhe) {
+      );
+    }
     return (
       <section className="rounded-card border border-line bg-card p-6 text-[13.5px] text-muted">
         Carregando dados do atendimento…
@@ -69,6 +69,15 @@ export function Pdv() {
 
   return (
     <>
+      {carregando ? (
+        <p
+          role="status"
+          aria-live="polite"
+          className="mb-3 text-[12px] font-medium text-muted"
+        >
+          Atualizando dados do atendimento…
+        </p>
+      ) : null}
       <div className="grid items-start gap-4 loja:grid-cols-[minmax(0,1fr)_400px]">
         <div className="grid gap-4">
           <ClientePdv codvend={detalhe.codvend} codemp={detalhe.empresa.codemp} cliente={cliente} />

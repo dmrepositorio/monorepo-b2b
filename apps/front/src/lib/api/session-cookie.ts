@@ -7,8 +7,14 @@ export const SESSAO_EXPIRADA = 'x-sessao-expirada';
 /** Variável de ambiente server-only para sobrescrever o Max-Age (em segundos). */
 export const ENV_SESSION_MAX_AGE = 'SESSION_MAX_AGE_SECONDS';
 
-/** Default atual mantido (30 dias = 2.592.000 segundos). */
+/** Limite mínimo aceito para `SESSION_MAX_AGE_SECONDS` (5 minutos = 300 segundos). */
+export const COOKIE_MAX_AGE_MIN = 300;
+
+/** Default atual mantido e limite máximo aceito (30 dias = 2.592.000 segundos). */
 export const COOKIE_MAX_AGE_DEFAULT = 60 * 60 * 24 * 30;
+
+/** Limite máximo aceito para `SESSION_MAX_AGE_SECONDS` (30 dias = 2.592.000 segundos). */
+export const COOKIE_MAX_AGE_MAX = COOKIE_MAX_AGE_DEFAULT;
 
 /** @deprecated Use `resolveCookieMaxAge()` para respeitar `SESSION_MAX_AGE_SECONDS`. */
 export const COOKIE_MAX_AGE = COOKIE_MAX_AGE_DEFAULT;
@@ -17,18 +23,24 @@ export const COOKIE_MAX_AGE = COOKIE_MAX_AGE_DEFAULT;
  * Resolve o `Max-Age` (em segundos) do cookie `b2b_session` a partir da variável
  * de ambiente server-only `SESSION_MAX_AGE_SECONDS`.
  *
- * Mantém o default de 30 dias (`2592000`) quando a env está ausente, vazia ou
- * contém valor inválido (`<= 0`, decimal, texto ou inteiro fora de faixa segura).
+ * Aceita apenas inteiro decimal canônico (sem zeros à esquerda) na faixa
+ * `[300, 2592000]` segundos (5 minutos a 30 dias). Qualquer valor ausente,
+ * vazio, fora da faixa ou inválido (texto, decimal, negativo, `0`, overflow,
+ * `"007"`) cai no default de 30 dias (`2592000`).
  */
 export function resolveCookieMaxAge(
   raw: string | undefined = process.env[ENV_SESSION_MAX_AGE],
 ): number {
   const texto = raw?.trim();
-  if (!texto || !/^\d+$/.test(texto)) {
+  if (!texto || !/^[1-9]\d*$/.test(texto)) {
     return COOKIE_MAX_AGE_DEFAULT;
   }
   const segundos = Number(texto);
-  if (!Number.isSafeInteger(segundos) || segundos <= 0) {
+  if (
+    !Number.isSafeInteger(segundos) ||
+    segundos < COOKIE_MAX_AGE_MIN ||
+    segundos > COOKIE_MAX_AGE_MAX
+  ) {
     return COOKIE_MAX_AGE_DEFAULT;
   }
   return segundos;

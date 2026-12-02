@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   COOKIE_MAX_AGE,
   COOKIE_MAX_AGE_DEFAULT,
+  COOKIE_MAX_AGE_MAX,
+  COOKIE_MAX_AGE_MIN,
   ENV_SESSION_MAX_AGE,
   cookieOptions,
   resolveCookieMaxAge,
@@ -22,27 +24,44 @@ describe('session-cookie (B2B-22)', () => {
       expect(resolveCookieMaxAge()).toBe(2_592_000);
     });
 
-    it('aceita inteiro positivo válido via SESSION_MAX_AGE_SECONDS', () => {
+    it('aceita inteiro canônico dentro da faixa [300, 2592000] via SESSION_MAX_AGE_SECONDS', () => {
+      expect(COOKIE_MAX_AGE_MIN).toBe(300);
+      expect(COOKIE_MAX_AGE_MAX).toBe(2_592_000);
+
+      vi.stubEnv(ENV_SESSION_MAX_AGE, '300');
+      expect(resolveCookieMaxAge()).toBe(300);
+
       vi.stubEnv(ENV_SESSION_MAX_AGE, '43200');
       expect(resolveCookieMaxAge()).toBe(43_200);
 
       vi.stubEnv(ENV_SESSION_MAX_AGE, '  604800  ');
       expect(resolveCookieMaxAge()).toBe(604_800);
+
+      vi.stubEnv(ENV_SESSION_MAX_AGE, '2592000');
+      expect(resolveCookieMaxAge()).toBe(2_592_000);
     });
 
     it.each([
       '',
       '   ',
       '0',
+      '007',
+      '0300',
+      '299',
+      '2592001',
       '-1',
+      '-300',
       '-2592000',
+      '+3600',
       'abc',
       '3600s',
       '12.5',
+      '300.0',
+      '1e4',
       'NaN',
       'Infinity',
       '99999999999999999999999',
-    ])('faz fallback seguro para 30 dias com valor inválido (%s)', (valorInvalido) => {
+    ])('faz fallback seguro para 30 dias com valor fora da faixa ou inválido (%s)', (valorInvalido) => {
       vi.stubEnv(ENV_SESSION_MAX_AGE, valorInvalido);
       expect(resolveCookieMaxAge()).toBe(COOKIE_MAX_AGE_DEFAULT);
     });
