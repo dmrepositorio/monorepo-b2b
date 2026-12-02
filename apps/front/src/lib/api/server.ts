@@ -1,6 +1,7 @@
 import 'server-only';
 
-import { cookies } from 'next/headers';
+import { cookies, headers as requestHeaders } from 'next/headers';
+import { applyClientIpHeaders, resolveClientIp } from './client-ip';
 import { tokenDoCookie, COOKIE_SESSAO } from './session-cookie';
 import { normalizeError, unwrap } from './unwrap';
 
@@ -22,6 +23,14 @@ function apiKey() {
 
 async function bearerFromCookie(): Promise<string | null> {
   return tokenDoCookie((await cookies()).get(COOKIE_SESSAO)?.value);
+}
+
+async function clientIpFromRequest(): Promise<string | null> {
+  try {
+    return resolveClientIp(await requestHeaders());
+  } catch {
+    return null;
+  }
 }
 
 type ServerFetchInit = Omit<RequestInit, 'body'> & {
@@ -67,6 +76,7 @@ export async function apiServer<T>(path: string, init: ServerFetchInit = {}): Pr
   headers.set('X-API-KEY', apiKey());
   headers.set('Accept', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  applyClientIpHeaders(headers, await clientIpFromRequest());
 
   let body: BodyInit | undefined;
   if (init.body !== undefined && init.body !== null) {

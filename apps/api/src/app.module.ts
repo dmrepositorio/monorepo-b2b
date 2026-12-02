@@ -1,7 +1,8 @@
 import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ClientIpThrottlerGuard } from './common/throttle/client-ip-throttler.guard';
 import { ApiKeyGuard } from './common/guards/api-key.guard';
 import { SessionGuard } from './common/auth/session.guard';
 import { AuditInterceptor, AuditMiddleware } from './common/interceptors/audit.interceptor';
@@ -92,7 +93,7 @@ import { OrcamentoModule } from './modules/orcamento/orcamento.module';
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: ClientIpThrottlerGuard,
     },
     // Depois da API key: primeiro "este cliente pode falar com a API", só
     // então "esta pessoa pode ver esta tela".
