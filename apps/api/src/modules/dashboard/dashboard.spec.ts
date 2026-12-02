@@ -1,0 +1,607 @@
+import 'reflect-metadata';
+import {
+  BadRequestException,
+  INestApplication,
+  ValidationPipe,
+} from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { DashboardController } from './dashboard.controller';
+import { DashboardService } from './dashboard.service';
+import {
+  MetaVendedor,
+  SankhyaRepository,
+} from '../sankhya/sankhya.repository';
+import { SankhyaService } from '../sankhya/sankhya.service';
+import { AcessoService } from '../../common/auth/acesso.service';
+import { TokenService } from '../../common/auth/token.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ApiKeyGuard } from '../../common/guards/api-key.guard';
+import { SessionGuard } from '../../common/auth/session.guard';
+import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
+import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
+import { PERMISSOES } from '../admin/permissions.catalog';
+
+const API_KEY = 'chave-de-teste';
+const TOKEN_VENDEDOR = 'token-vendedor-414';
+const TOKEN_VENDEDOR_SEM_PERMISSAO = 'token-vendedor-sem-perm';
+const TOKEN_VENDEDOR_SEM_CODVEND = 'token-vendedor-sem-codvend';
+const TOKEN_EMPRESA = 'token-empresa';
+
+const META_MES_CORRENTE: MetaVendedor = {
+  codvend: 414,
+  apelido: 'BENEVAL',
+  datamov: '2026-12-02',
+  meta_mes: 100000,
+  venda_mes: 40000,
+  pedidos_faturar: 10000,
+  devolucao_mes: 2000,
+  excedente_mes: 1500,
+  meta_dia: 3000,
+  venda_dia: 4500,
+  dias_restantes: 20,
+  dt_atualizacao: '2026-12-02T15:00:00',
+  pedidos_hoje: 3,
+  pedidos_hoje_valor: 6200,
+  pedidos_mes: 12,
+  pedidos_mes_valor: 54000,
+};
+
+const META_MES_PASSADO: MetaVendedor = {
+  codvend: 414,
+  apelido: 'BENEVAL',
+  datamov: '2026-11-30',
+  meta_mes: 90000,
+  venda_mes: 75000,
+  pedidos_faturar: 0,
+  devolucao_mes: 3000,
+  excedente_mes: 950,
+  meta_dia: 0,
+  venda_dia: 0,
+  dias_restantes: 0,
+  dt_atualizacao: '2026-12-02T15:00:00',
+  pedidos_hoje: 0,
+  pedidos_hoje_valor: 0,
+  pedidos_mes: 28,
+  pedidos_mes_valor: 82000,
+};
+
+const META_ZERADA: MetaVendedor = {
+  codvend: 414,
+  apelido: 'BENEVAL',
+  datamov: '2026-02-28',
+  meta_mes: 0,
+  venda_mes: 0,
+  pedidos_faturar: 0,
+  devolucao_mes: 0,
+  excedente_mes: 0,
+  meta_dia: 0,
+  venda_dia: 0,
+  dias_restantes: 0,
+  dt_atualizacao: '2026-12-02T15:00:00',
+  pedidos_hoje: 0,
+  pedidos_hoje_valor: 0,
+  pedidos_mes: 0,
+  pedidos_mes_valor: 0,
+};
+
+describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por vendedor', () => {
+  let app: INestApplication;
+  const sqls: string[] = [];
+
+  let respostaMeta: MetaVendedor | null = META_MES_CORRENTE;
+  let respostaCheckups: {
+    codparc: number;
+    nomeparc: string | null;
+    ultimo_checkin: string | null;
+  }[] = [{ codparc: 100, nomeparc: 'AUTO PECAS CENTRO', ultimo_checkin: null }];
+
+  const sankhya = {
+    queryFirst: jest.fn(async (sql: string) => {
+      sqls.push(sql);
+      return respostaMeta;
+    }),
+    query: jest.fn(async (sql: string) => {
+      sqls.push(sql);
+      return respostaCheckups;
+    }),
+  };
+
+  const prisma = {
+    users: {
+      findUnique: jest.fn(async ({ where }: { where: { id: bigint } }) => {
+        if (where.id === 1n) {
+          return {
+            id: 1n,
+            name: 'Beneval Silva',
+            email: 'beneval@exemplo.com',
+            role: 'vendedor',
+            released: true,
+            permissions: [{ permission: PERMISSOES.DASHBOARD_VER }],
+            user_integrations: [{ type: 'vendor', seller_code: 414 }],
+          };
+        }
+        if (where.id === 2n) {
+          return {
+            id: 2n,
+            name: 'Cliente PJ',
+            email: 'cliente@exemplo.com',
+            role: 'empresa',
+            released: true,
+            permissions: [{ permission: PERMISSOES.DASHBOARD_VER }],
+            user_integrations: [{ type: 'company', erp_sync_id: '777', seller_code: 414 }],
+          };
+        }
+        if (where.id === 3n) {
+          return {
+            id: 3n,
+            name: 'Vendedor Sem Permissao',
+            email: 'semperm@exemplo.com',
+            role: 'vendedor',
+            released: true,
+            permissions: [],
+            user_integrations: [{ type: 'vendor', seller_code: 414 }],
+          };
+        }
+        if (where.id === 4n) {
+          return {
+            id: 4n,
+            name: 'Conta Sem Vendedor',
+            email: 'semcodvend@exemplo.com',
+            role: 'vendedor',
+            released: true,
+            permissions: [{ permission: PERMISSOES.DASHBOARD_VER }],
+            user_integrations: [],
+          };
+        }
+        return null;
+      }),
+    },
+    visits: {
+      count: jest.fn(async () => 4),
+      findMany: jest.fn(async () => [
+        {
+          id: 10n,
+          seller_code: 414,
+          customer_name: 'Oficina Modelo',
+          scheduled_at: new Date('2026-12-03T14:00:00-03:00'),
+          status: 'scheduled',
+        },
+      ]),
+    },
+  };
+
+  const tokens = {
+    renovar: jest.fn(async (token: string) => {
+      if (token === TOKEN_VENDEDOR) {
+        return { sid: 'sid-vend', userId: 1n, codvend: 414 };
+      }
+      if (token === TOKEN_EMPRESA) {
+        return { sid: 'sid-emp', userId: 2n, codvend: 414 };
+      }
+      if (token === TOKEN_VENDEDOR_SEM_PERMISSAO) {
+        return { sid: 'sid-sem-perm', userId: 3n, codvend: 414 };
+      }
+      if (token === TOKEN_VENDEDOR_SEM_CODVEND) {
+        return { sid: 'sid-sem-codvend', userId: 4n, codvend: null };
+      }
+      return null;
+    }),
+  };
+
+  const fixarData = (iso: string) => {
+    jest.useFakeTimers({
+      now: new Date(iso),
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+      ],
+    });
+  };
+
+  beforeAll(async () => {
+    process.env.API_KEY = API_KEY;
+
+    const modulo = await Test.createTestingModule({
+      controllers: [DashboardController],
+      providers: [
+        DashboardService,
+        SankhyaRepository,
+        AcessoService,
+        { provide: SankhyaService, useValue: sankhya },
+        { provide: TokenService, useValue: tokens },
+        { provide: PrismaService, useValue: prisma },
+        { provide: APP_GUARD, useClass: ApiKeyGuard },
+        { provide: APP_GUARD, useClass: SessionGuard },
+      ],
+    }).compile();
+
+    app = modulo.createNestApplication({ logger: false });
+    // Mesma configuração de ValidationPipe de main.ts para garantir 400 (e não 412) em mes inválido.
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        transform: true,
+        forbidNonWhitelisted: true,
+        exceptionFactory: (validationErrors) => {
+          const formatted: Record<string, string[]> = {};
+          for (const err of validationErrors) {
+            const constraints = err.constraints ? Object.values(err.constraints) : [];
+            if (constraints.length > 0) {
+              formatted[err.property] = constraints;
+            } else if (!(err.property in formatted)) {
+              formatted[err.property] = ['Parâmetro inválido.'];
+            }
+          }
+          return new BadRequestException(formatted);
+        },
+      }),
+    );
+    app.useGlobalInterceptors(new ResponseWrapInterceptor());
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.init();
+  });
+
+  afterAll(async () => {
+    jest.useRealTimers();
+    await app.close();
+  });
+
+  beforeEach(() => {
+    fixarData('2026-12-02T15:00:00-03:00');
+    sqls.length = 0;
+    respostaMeta = META_MES_CORRENTE;
+    respostaCheckups = [
+      { codparc: 100, nomeparc: 'AUTO PECAS CENTRO', ultimo_checkin: null },
+    ];
+    sankhya.queryFirst.mockClear();
+    sankhya.query.mockClear();
+    prisma.visits.count.mockClear().mockResolvedValue(4);
+    prisma.visits.findMany.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const get = (path: string, token: string | null = TOKEN_VENDEDOR) => {
+    const req = request(app.getHttpServer()).get(path).set('X-API-KEY', API_KEY);
+    return token ? req.set('Authorization', `Bearer ${token}`) : req;
+  };
+
+  describe('sem parâmetro mes (compatibilidade com o app instalado)', () => {
+    it('retorna o mês corrente no formato idêntico ao de hoje', async () => {
+      const res = await get('/dashboard/seller?seller_id=414').expect(200);
+
+      expect(res.body).toEqual({
+        status: 'success',
+        data: {
+          visitas_agendadas: 4,
+          meta: {
+            tem_meta: true,
+            meta_mes: 100000,
+            realizado_mes: 48000,
+            percentual: 48,
+            falta: 52000,
+            meta_dia: 3000,
+            venda_dia: 4500,
+            dias_restantes: 20,
+            venda_mes: 40000,
+            pedidos_faturar: 10000,
+            devolucao_mes: 2000,
+            excedente_mes: 1500,
+            datamov: '2026-12-02',
+            atualizado_em: '2026-12-02T15:00:00',
+            pedidos_hoje: 3,
+            pedidos_hoje_valor: 6200,
+            pedidos_mes: 12,
+            pedidos_mes_valor: 54000,
+          },
+          checkups_pendentes: [
+            {
+              codparc: 100,
+              title: 'AUTO PECAS CENTRO',
+              subtitle: 'Sem check-in registrado',
+            },
+          ],
+          followups_pendentes: [
+            {
+              visit_id: 10,
+              title: 'Oficina Modelo',
+              subtitle: 'Amanhã · 14:00',
+            },
+          ],
+        },
+      });
+
+      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
+      expect(sqlMeta).toContain("trunc(sysdate, 'MM')");
+      expect(sqlMeta).toContain('fc_valped_periodo_social');
+      expect(prisma.visits.count).toHaveBeenCalledWith({
+        where: {
+          seller_code: 414,
+          status: 'scheduled',
+          scheduled_at: { gte: expect.any(Date) },
+        },
+      });
+    });
+
+    it('quando mes é igual ao mês corrente, mantém o mesmo comportamento ao vivo', async () => {
+      const res = await get('/dashboard/seller?seller_id=414&mes=2026-12').expect(200);
+
+      expect(res.body.data.meta.realizado_mes).toBe(48000);
+      expect(res.body.data.checkups_pendentes).toHaveLength(1);
+      expect(res.body.data.followups_pendentes).toHaveLength(1);
+
+      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
+      expect(sqlMeta).toContain("trunc(sysdate, 'MM')");
+    });
+  });
+
+  describe('com parâmetro mes válido (meses fechados dentro dos últimos 12)', () => {
+    it('filtra meta, vendas, devoluções, excedente, pedidos e visitas apenas para o mês escolhido', async () => {
+      respostaMeta = META_MES_PASSADO;
+      prisma.visits.count.mockResolvedValueOnce(7);
+
+      const res = await get('/dashboard/seller?seller_id=414&mes=2026-11').expect(200);
+
+      expect(res.body).toEqual({
+        status: 'success',
+        data: {
+          visitas_agendadas: 7,
+          meta: {
+            tem_meta: true,
+            meta_mes: 90000,
+            realizado_mes: 72000,
+            percentual: 80,
+            falta: 18000,
+            meta_dia: 0,
+            venda_dia: 0,
+            dias_restantes: 0,
+            venda_mes: 75000,
+            pedidos_faturar: 0,
+            devolucao_mes: 3000,
+            excedente_mes: 950,
+            datamov: '2026-11-30',
+            atualizado_em: '2026-12-02T15:00:00',
+            pedidos_hoje: 0,
+            pedidos_hoje_valor: 0,
+            pedidos_mes: 28,
+            pedidos_mes_valor: 82000,
+          },
+          checkups_pendentes: [],
+          followups_pendentes: [],
+        },
+      });
+
+      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
+      expect(sqlMeta).toContain("to_date('2026-11-01', 'YYYY-MM-DD')");
+      expect(sqlMeta).toContain("last_day(to_date('2026-11-01', 'YYYY-MM-DD'))");
+      expect(sqlMeta).toContain("add_months(to_date('2026-11-01', 'YYYY-MM-DD'), 1)");
+      expect(sqlMeta).not.toContain('fc_valped_periodo_social');
+
+      // Não consulta checkups nem follow-ups correntes em mês fechado.
+      expect(sankhya.query).not.toHaveBeenCalled();
+      expect(prisma.visits.findMany).not.toHaveBeenCalled();
+
+      // Visitas filtradas na janela do mês em Brasília (UTC-3).
+      expect(prisma.visits.count).toHaveBeenCalledWith({
+        where: {
+          seller_code: 414,
+          status: { in: ['scheduled', 'done'] },
+          scheduled_at: {
+            gte: new Date('2026-11-01T00:00:00-03:00'),
+            lt: new Date('2026-12-01T00:00:00-03:00'),
+          },
+        },
+      });
+    });
+
+    it('aceita exatamente o limite inferior de 11 meses anteriores (cruzando virada de ano)', async () => {
+      fixarData('2026-03-15T10:00:00-03:00');
+      respostaMeta = { ...META_MES_PASSADO, datamov: '2025-04-30' };
+
+      const res = await get('/dashboard/seller?seller_id=414&mes=2025-04').expect(200);
+
+      expect(res.body.status).toBe('success');
+      expect(res.body.data.meta.tem_meta).toBe(true);
+      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
+      expect(sqlMeta).toContain("to_date('2025-04-01', 'YYYY-MM-DD')");
+    });
+
+    it('aceita 2026-01 quando o mês corrente é 2026-12 (12º mês da janela)', async () => {
+      respostaMeta = { ...META_MES_PASSADO, datamov: '2026-01-31' };
+
+      const res = await get('/dashboard/seller?seller_id=414&mes=2026-01').expect(200);
+      expect(res.body.status).toBe('success');
+    });
+  });
+
+  describe('mês sem dados (estado vazio sem erro)', () => {
+    it('retorna tem_meta=false e meta_mes/realizado_mes nulos quando o ERP não retorna linha', async () => {
+      respostaMeta = null;
+      prisma.visits.count.mockResolvedValueOnce(0);
+
+      const res = await get('/dashboard/seller?seller_id=414&mes=2026-02').expect(200);
+
+      expect(res.body).toEqual({
+        status: 'success',
+        data: {
+          visitas_agendadas: 0,
+          meta: {
+            tem_meta: false,
+            meta_mes: null,
+            realizado_mes: null,
+          },
+          checkups_pendentes: [],
+          followups_pendentes: [],
+        },
+      });
+    });
+
+    it('retorna estado vazio (tem_meta=false) quando o mês fechado vem todo zerado', async () => {
+      respostaMeta = META_ZERADA;
+      prisma.visits.count.mockResolvedValueOnce(0);
+
+      const res = await get('/dashboard/seller?seller_id=414&mes=2026-02').expect(200);
+
+      expect(res.body.data).toEqual({
+        visitas_agendadas: 0,
+        meta: {
+          tem_meta: false,
+          meta_mes: null,
+          realizado_mes: null,
+        },
+        checkups_pendentes: [],
+        followups_pendentes: [],
+      });
+    });
+
+    it('preserva vendas e pedidos de mês passado quando há movimento mas sem meta cadastrada', async () => {
+      respostaMeta = {
+        ...META_ZERADA,
+        venda_mes: 15000,
+        pedidos_mes: 4,
+        pedidos_mes_valor: 16500,
+      };
+
+      const res = await get('/dashboard/seller?seller_id=414&mes=2026-02').expect(200);
+
+      expect(res.body.data.meta).toMatchObject({
+        tem_meta: false,
+        meta_mes: 0,
+        realizado_mes: 15000,
+        percentual: null,
+        falta: null,
+        venda_mes: 15000,
+        pedidos_mes: 4,
+        pedidos_mes_valor: 16500,
+      });
+    });
+  });
+
+  describe('validação de mes inválido ou fora dos últimos 12 meses (400)', () => {
+    it.each([
+      ['formato livre', 'novembro'],
+      ['mês com 1 dígito', '2026-1'],
+      ['mês 13', '2026-13'],
+      ['mês 00', '2026-00'],
+      ['com barra', '2026/11'],
+      ['com dia', '2026-11-01'],
+      ['string vazia', ''],
+    ])('rejeita formato inválido (%s) com HTTP 400 e mensagem clara', async (_caso, valor) => {
+      const res = await get(
+        `/dashboard/seller?seller_id=414&mes=${encodeURIComponent(valor)}`,
+      ).expect(400);
+
+      expect(res.body.status).toBe('bad_request');
+      expect(typeof res.body.error).toBe('string');
+      expect(res.body.error).toContain('AAAA-MM');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejeita parâmetro mes repetido (array) com HTTP 400', async () => {
+      const res = await get(
+        '/dashboard/seller?seller_id=414&mes=2026-11&mes=2026-10',
+      ).expect(400);
+
+      expect(res.body.status).toBe('bad_request');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejeita mês anterior aos últimos 12 meses (12 meses atrás) com HTTP 400', async () => {
+      const res = await get('/dashboard/seller?seller_id=414&mes=2025-12').expect(400);
+
+      expect(res.body.status).toBe('bad_request');
+      expect(res.body.error).toContain('2026-01');
+      expect(res.body.error).toContain('2026-12');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejeita mês futuro com HTTP 400', async () => {
+      const res = await get('/dashboard/seller?seller_id=414&mes=2027-01').expect(400);
+
+      expect(res.body.status).toBe('bad_request');
+      expect(res.body.error).toContain('últimos 12 meses');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('respeita o fuso de Brasília na virada de mês (2026-12-01T01:30Z ainda é 2026-11 em Brasília)', async () => {
+      fixarData('2026-12-01T01:30:00Z'); // 2026-11-30 22:30 BRT
+
+      // 2026-12 ainda é futuro em Brasília.
+      await get('/dashboard/seller?seller_id=414&mes=2026-12').expect(400);
+      // 2025-12 ainda faz parte dos 12 meses (2025-12 a 2026-11).
+      respostaMeta = { ...META_MES_PASSADO, datamov: '2025-12-31' };
+      await get('/dashboard/seller?seller_id=414&mes=2025-12').expect(200);
+    });
+  });
+
+  describe('isolamento por vendedor e controle de acesso', () => {
+    it('recusa requisição sem token de sessão (401)', async () => {
+      await get('/dashboard/seller?seller_id=414&mes=2026-11', null).expect(401);
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('recusa perfil empresa mesmo com permissão dashboard.ver (403)', async () => {
+      const res = await get(
+        '/dashboard/seller?seller_id=414&mes=2026-11',
+        TOKEN_EMPRESA,
+      ).expect(403);
+
+      expect(res.body.error).toContain('dados de vendedor');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('recusa vendedor sem permissão dashboard.ver (403)', async () => {
+      await get(
+        '/dashboard/seller?seller_id=414&mes=2026-11',
+        TOKEN_VENDEDOR_SEM_PERMISSAO,
+      ).expect(403);
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('recusa conta sem codvend na sessão (403)', async () => {
+      await get(
+        '/dashboard/seller?seller_id=414&mes=2026-11',
+        TOKEN_VENDEDOR_SEM_CODVEND,
+      ).expect(403);
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    });
+
+    it('ignora seller_id de outro vendedor e consulta sempre o CODVEND da sessão (com e sem mes)', async () => {
+      respostaMeta = META_MES_PASSADO;
+
+      await get('/dashboard/seller?seller_id=777&mes=2026-11').expect(200);
+
+      const sqlMes = sankhya.queryFirst.mock.calls[0][0] as string;
+      expect(sqlMes).toContain('v.CODVEND = 414');
+      expect(sqlMes).not.toContain('CODVEND = 777');
+      expect(prisma.visits.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ seller_code: 414 }),
+        }),
+      );
+
+      sankhya.queryFirst.mockClear();
+      prisma.visits.count.mockClear();
+      respostaMeta = META_MES_CORRENTE;
+
+      await get('/dashboard/seller?seller_id=777').expect(200);
+
+      const sqlAtual = sankhya.queryFirst.mock.calls[0][0] as string;
+      expect(sqlAtual).toContain('v.CODVEND = 414');
+      expect(sqlAtual).not.toContain('CODVEND = 777');
+      expect(prisma.visits.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ seller_code: 414 }),
+        }),
+      );
+    });
+  });
+});

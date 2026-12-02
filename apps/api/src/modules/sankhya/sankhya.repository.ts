@@ -376,6 +376,12 @@ export type MetaVendedor = {
   pedidos_mes_valor: number | null;
 };
 
+/** Mês fechado de referência para o relatório do vendedor (`AAAA-MM`). */
+export type PeriodoMes = {
+  ano: number;
+  mes: number;
+};
+
 const PARCEIRO_FIELDS = [
   'codparc',
   'nomeparc',
@@ -2926,8 +2932,54 @@ export class SankhyaRepository {
    * Pedido recém-digitado, ainda aberto, não entra em nenhum dos dois — por
    * isso os pedidos do dia e do mês vão à parte, em qualquer status.
    */
-  async findMetaVendedor(codvend: number): Promise<MetaVendedor | null> {
+  async findMetaVendedor(
+    codvend: number,
+    periodo?: PeriodoMes,
+  ): Promise<MetaVendedor | null> {
     const cv = sqlInt(codvend);
+
+    if (periodo) {
+      const ano = sqlInt(periodo.ano);
+      const mes = sqlInt(periodo.mes);
+      const inicioIso = `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-01`;
+      const inicio = `to_date(${sqlString(inicioIso)}, 'YYYY-MM-DD')`;
+      const fim = `last_day(${inicio})`;
+      const proximo = `add_months(${inicio}, 1)`;
+      const pedidosNoMes = (campo: string) =>
+        `(select ${campo} from TGFCAB c
+           where c.CODVEND = a.codvend and c.TIPMOV = 'P'
+             and c.DTNEG >= ${inicio} and c.DTNEG < ${proximo})`;
+
+      // Mês fechado: as funções do ERP recebem o intervalo [1º dia, último dia]
+      // do mês escolhido; métricas do dia corrente e fila "a faturar" ficam zeradas
+      // para refletir apenas o mês filtrado.
+      return this.sankhya.queryFirst<MetaVendedor>(
+        `select a.codvend, a.apelido, a.meta_mes,
+                0 as venda_dia,
+                a.venda_mes,
+                a.devolucao_mes,
+                a.excedente_mes,
+                0 as dias_restantes,
+                0 as pedidos_faturar,
+                0 as meta_dia,
+                to_char(${fim}, 'YYYY-MM-DD') as datamov,
+                to_char(sysdate, 'YYYY-MM-DD"T"HH24:MI:SS') as dt_atualizacao,
+                0 as pedidos_hoje,
+                0 as pedidos_hoje_valor,
+                ${pedidosNoMes('count(*)')} as pedidos_mes,
+                ${pedidosNoMes('nvl(sum(c.VLRNOTA), 0)')} as pedidos_mes_valor
+           from (select v.CODVEND as codvend, max(v.APELIDO) as apelido,
+                        sum(fc_meta_venda_mes_social(e.CODEMP, v.CODVEND, ${fim}, 'F')) as meta_mes,
+                        sum(fc_valven_periodo_social(e.CODEMP, ${inicio}, ${fim}, v.CODVEND)) as venda_mes,
+                        sum(fc_valdev_periodo_social(e.CODEMP, ${inicio}, ${fim}, v.CODVEND)) as devolucao_mes,
+                        sum(fc_acum_vlrexcliq_social2(e.CODEMP, ${inicio}, ${fim}, v.CODVEND)) as excedente_mes
+                   from TGFVEN v
+                  cross join TSIEMP e
+                  where v.CODVEND = ${cv} and nvl(e.AD_DESCANAVENDA, 'N') = 'N'
+                  group by v.CODVEND) a`,
+      );
+    }
+
     const pedidos = (desde: string, campo: string) =>
       `(select ${campo} from TGFCAB c
          where c.CODVEND = a.codvend and c.TIPMOV = 'P' and c.DTNEG >= ${desde})`;

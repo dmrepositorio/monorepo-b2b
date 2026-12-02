@@ -5,10 +5,10 @@ import Link from 'next/link';
 import { apiClient } from '@/lib/api/client';
 import type { Produto } from '@/lib/api/types';
 import { useSession } from '@/features/auth/session-provider';
-import { useAdicionarAoCarrinho } from '@/features/cart/use-adicionar';
 import { ProductImage } from './ProductImage';
 import { Price } from '@/components/ui/Price';
 import { AdicionarAoPedido } from './AdicionarAoPedido';
+import { resolverEstoqueSimilar } from './estoque-similar';
 
 export function SimilaresStrip({
   codprod,
@@ -72,11 +72,16 @@ export function SimilaresStrip({
 }
 
 function SimilarCard({ produto }: { produto: Produto }) {
-  const { logado } = useAdicionarAoCarrinho();
+  const { logado } = useSession();
+  const estoque = resolverEstoqueSimilar({
+    logado,
+    disponivel: produto.disponivel,
+    unidade: produto.unidade,
+  });
 
   return (
-    <article className="w-[148px] shrink-0 rounded-[12px] border border-line bg-white p-2">
-      <Link href={`/produto/${produto.codprod}`}>
+    <article className="flex w-[148px] shrink-0 flex-col rounded-[12px] border border-line bg-white p-2">
+      <Link href={`/produto/${produto.codprod}`} className="block">
         <ProductImage
           src={produto.imagem}
           alt={produto.descrprod ?? `Produto ${produto.codprod}`}
@@ -101,8 +106,26 @@ function SimilarCard({ produto }: { produto: Produto }) {
         ) : (
           <p className="text-[11px] text-muted">Entrar para ver preço</p>
         )}
+        {estoque.estado === 'disponivel' ? (
+          <p
+            className="mt-1 truncate text-[11px] font-semibold tabular-nums text-success"
+            title={estoque.texto}
+          >
+            {estoque.texto}
+          </p>
+        ) : estoque.estado === 'indisponivel' ? (
+          <p className="mt-1">
+            <span className="inline-flex max-w-full items-center truncate rounded-control bg-danger-soft px-1.5 py-0.5 text-[10.5px] font-bold text-danger">
+              {estoque.texto}
+            </span>
+          </p>
+        ) : estoque.estado === 'sob_consulta' ? (
+          <p className="mt-1 truncate text-[11px] text-muted">
+            {estoque.texto}
+          </p>
+        ) : null}
       </Link>
-      <div className="mt-2">
+      <div className="mt-auto pt-2">
         <AdicionarAoPedido produto={produto} empilhado />
       </div>
     </article>
