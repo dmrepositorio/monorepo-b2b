@@ -25,6 +25,7 @@ import { chaveDoSlug, SLUGS } from './settings.catalog';
 import {
   SalvarAgenteDto,
   SalvarAppVersaoDto,
+  SalvarMercadoPagoDto,
   SalvarSmtpDto,
   SalvarOrdemSmtpDto,
   SalvarBloqueioEmailDto,
@@ -194,6 +195,26 @@ export class SettingsController {
   @ApiOperation({ summary: 'Grava a regra de atualização do app.' })
   async salvarAppVersao(@Body() body: SalvarAppVersaoDto) {
     return this.settingsService.salvarAppVersao(body);
+  }
+
+  @Get('mercadopago')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({
+    summary: 'Configuração do Mercado Pago no painel (sem segredos em claro).',
+  })
+  async mercadoPago() {
+    return this.settingsService.mercadoPago();
+  }
+
+  @Patch('mercadopago')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({
+    summary: 'Grava credenciais e CODTIPVENDA do Mercado Pago (validados no ERP).',
+  })
+  async salvarMercadoPago(@Body() body: SalvarMercadoPagoDto) {
+    return this.settingsService.salvarMercadoPago(body);
   }
 
   @Get('arquivos')

@@ -41,6 +41,7 @@ import { VisitRegistrationModule } from './modules/visit-registration/visit-regi
 import { AdminModule } from './modules/admin/admin.module';
 import { OrcamentoAgenteModule } from './modules/orcamento-agente/orcamento-agente.module';
 import { OrcamentoModule } from './modules/orcamento/orcamento.module';
+import { MercadoPagoModule } from './modules/mercadopago/mercadopago.module';
 
 @Module({
   imports: [
@@ -84,6 +85,7 @@ import { OrcamentoModule } from './modules/orcamento/orcamento.module';
     AdminModule,
     OrcamentoAgenteModule,
     OrcamentoModule,
+    MercadoPagoModule,
   ],
   providers: [
     {
