@@ -96,6 +96,8 @@ export type Pedido = {
   codvend: number | null;
   /// 'S' enquanto o pedido é rascunho vindo do app offline.
   ad_offline: string | null;
+  /// Preenchida no ERP quando a nota é confirmada (indica pedido já enviado).
+  dtfatur?: string | null;
   /// Quantas linhas o pedido tem. A listagem mostra isso sem abrir o pedido.
   qtd_itens?: number | null;
   cgc_cpf?: string | null;
@@ -996,6 +998,7 @@ export class SankhyaRepository {
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
+              to_char(c.DTFATUR, 'YYYY-MM-DD') as dtfatur,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
                 as qtd_itens
          from TGFCAB c
@@ -1089,6 +1092,7 @@ export class SankhyaRepository {
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
+              to_char(c.DTFATUR, 'YYYY-MM-DD') as dtfatur,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
                 as qtd_itens,
               p.CGC_CPF as cgc_cpf,
@@ -2387,6 +2391,7 @@ export class SankhyaRepository {
               c.PENDENTE as pendente, c.CODTIPOPER as codtipoper,
               c.CODEMP as codemp, c.CODVEND as codvend,
               c.AD_OFFLINE as ad_offline,
+              to_char(c.DTFATUR, 'YYYY-MM-DD') as dtfatur,
               (select count(1) from TGFITE i where i.NUNOTA = c.NUNOTA)
                 as qtd_itens
          from TGFCAB c
