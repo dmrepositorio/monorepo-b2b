@@ -22,6 +22,7 @@ import {
 } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 import { unidadesPorProduto } from '../product/unidades';
+import { SettingsService } from '../settings/settings.service';
 
 /**
  * TOP por quem montou o pedido.
@@ -103,6 +104,7 @@ export class OrderService {
     private readonly repo: SankhyaRepository,
     private readonly sankhya: SankhyaService,
     private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
   ) {}
 
   /**
@@ -129,6 +131,23 @@ export class OrderService {
       });
     }
 
+    let codtipvendaOnline: number | null = null;
+    if (dto.pagamento_online) {
+      if (dto.nunota_principal) {
+        throw new BadRequestException(
+          'Pedido complemento não suporta pagamento online.',
+        );
+      }
+      codtipvendaOnline = await this.settings.codtipvendaMercadoPago(
+        dto.pagamento_online,
+      );
+      if (!codtipvendaOnline) {
+        throw new ConflictException('meio de pagamento indisponível');
+      }
+      // Ignora qualquer codtipvenda enviado no corpo quando pagamento_online é usado (D4).
+      dto.codtipvenda = codtipvendaOnline;
+    }
+
     const revisao = dto.revisao ?? 0;
     const anterior = await this.reservar(uuid);
 
@@ -143,11 +162,35 @@ export class OrderService {
         return this.montarResposta(anterior.nunota, true);
       }
 
+      const onlineAnterior = await this.prisma.mercadopago_orders.findUnique({
+        where: { nunota: anterior.nunota },
+        select: { status: true, confirmado_erp_em: true },
+      });
+      if (
+        onlineAnterior &&
+        (onlineAnterior.confirmado_erp_em !== null ||
+          onlineAnterior.status === 'confirmando_erp' ||
+          onlineAnterior.status === 'confirmado_erp')
+      ) {
+        throw new ConflictException(
+          'Este pedido já possui pagamento aprovado e não pode ser alterado.',
+        );
+      }
+
       await this.descartarRascunho(anterior.nunota);
     }
 
     try {
       const { nunota, avisos, bloqueado } = await this.gravar(dto);
+
+      if (dto.pagamento_online && codtipvendaOnline) {
+        await this.registrarPedidoPagamentoOnline(
+          nunota,
+          dto.codparc,
+          dto.pagamento_online,
+          codtipvendaOnline,
+        );
+      }
 
       await this.prisma.order_submissions.update({
         where: { uuid },
@@ -170,6 +213,29 @@ export class OrderService {
     }
   }
 
+  private async registrarPedidoPagamentoOnline(
+    nunota: number,
+    codparc: number,
+    metodo: 'cartao' | 'pix' | 'boleto',
+    codtipvenda: number,
+  ) {
+    await this.prisma.mercadopago_orders.upsert({
+      where: { nunota },
+      create: {
+        nunota,
+        codparc,
+        metodo,
+        codtipvenda,
+        status: 'aguardando_pagamento',
+      },
+      update: {
+        metodo,
+        codtipvenda,
+        updated_at: new Date(),
+      },
+    });
+  }
+
   /**
    * Apaga o rascunho anterior antes de refazer.
    *
@@ -180,7 +246,7 @@ export class OrderService {
   private async descartarRascunho(nunota: number) {
     const pedido = await this.repo.findPedidoByNunota(nunota);
 
-    if (pedido?.ad_offline !== 'S') return;
+    if (pedido?.ad_offline !== 'S' || Boolean(pedido.dtfatur?.trim())) return;
 
     await this.sankhya
       .invoke('DatasetSP.removeRecord', {
@@ -270,6 +336,10 @@ export class OrderService {
       dto.codparctransp = principal.codparctransp ?? dto.codparctransp;
       // Pagamento também: principal e complemento faturam na mesma condição.
       dto.codtipvenda = principal.codtipvenda;
+    }
+
+    if (!dto.codtipvenda) {
+      throw new BadRequestException('Negociação inválida.');
     }
 
     // Antes do incluirNota: endereço inválido não pode deixar pedido no ERP.
@@ -918,6 +988,21 @@ export class OrderService {
    * documento e o `exigirRascunho` recusa.
    */
   async descartar(nunota: number) {
+    const online = await this.prisma.mercadopago_orders.findUnique({
+      where: { nunota },
+      select: { status: true, confirmado_erp_em: true },
+    });
+    if (
+      online &&
+      (online.confirmado_erp_em !== null ||
+        online.status === 'confirmando_erp' ||
+        online.status === 'confirmado_erp')
+    ) {
+      throw new ConflictException(
+        'Este pedido possui pagamento aprovado e não pode ser descartado.',
+      );
+    }
+
     await this.exigirRascunho(nunota);
 
     await this.sankhya.invoke('DatasetSP.removeRecord', {
@@ -942,6 +1027,23 @@ export class OrderService {
    * `CACSP.confirmarNota` não está no Swagger público.
    */
   async confirmar(nunota: number) {
+    // D4: pedido com pagamento online nunca pode ser confirmado por rota manual.
+    const [pedidoOnline, pagamentoOnline] = await Promise.all([
+      this.prisma.mercadopago_orders.findUnique({
+        where: { nunota },
+        select: { nunota: true },
+      }),
+      this.prisma.mercadopago_payments.findFirst({
+        where: { nunota },
+        select: { id: true },
+      }),
+    ]);
+    if (pedidoOnline || pagamentoOnline) {
+      throw new ConflictException(
+        'Pedido com pagamento online só pode ser confirmado após aprovação no Mercado Pago.',
+      );
+    }
+
     const rascunho = await this.exigirRascunho(nunota);
 
     const itens = await this.repo.findItensByNunota(nunota);
@@ -1010,6 +1112,58 @@ export class OrderService {
 
     const pedido = await this.findByNunota(nunota);
     return avisos.length ? { ...pedido, pix, avisos } : { ...pedido, pix };
+  }
+
+  /**
+   * Confirmação interna exclusiva para pedidos com pagamento online aprovado
+   * no Mercado Pago (D1/D4). Não possui rota HTTP — só o módulo Mercado Pago
+   * chama este método depois de confirmar `status === 'approved'` na API do MP.
+   */
+  async confirmarPagamentoOnline(nunota: number) {
+    const pedidoAtual = await this.repo.findPedidoByNunota(nunota);
+    if (!pedidoAtual) {
+      throw new NotFoundException('Pedido não encontrado');
+    }
+
+    // Idempotência no ERP: se já deixou de ser rascunho, não reenvia confirmarNota.
+    if (pedidoAtual.ad_offline !== 'S') {
+      return {
+        nunota,
+        ja_confirmado: true,
+        pedido: await this.findByNunota(nunota),
+      };
+    }
+
+    const itens = await this.repo.findItensByNunota(nunota);
+    if (itens.length === 0) {
+      throw new BadRequestException(
+        'O pedido não tem itens. Inclua ao menos um antes de enviar.',
+      );
+    }
+
+    await this.sankhya.invokeCom('CACSP.confirmarNota', {
+      nota: {
+        NUNOTA: { $: String(nunota) },
+        confirmacaoCentralNota: 'true',
+        ehPedidoWeb: 'false',
+        atualizaPrecoItemPedCompra: 'false',
+        txProperties: {
+          prop: [{ name: 'br.com.utiliza.dtneg.servidor', value: 'false' }],
+        },
+      },
+    });
+
+    await this.sankhya.saveRecord(
+      'CabecalhoNota',
+      { [MARCA_RASCUNHO]: '' },
+      { NUNOTA: nunota },
+    );
+
+    return {
+      nunota,
+      ja_confirmado: false,
+      pedido: await this.findByNunota(nunota),
+    };
   }
 
   /**
@@ -1091,7 +1245,7 @@ export class OrderService {
 
     if (!pedido) throw new NotFoundException('Pedido não encontrado');
 
-    if (pedido.ad_offline !== 'S') {
+    if (pedido.ad_offline !== 'S' || Boolean(pedido.dtfatur?.trim())) {
       throw new BadRequestException(
         'Este pedido já foi enviado e não pode mais ser alterado.',
       );
@@ -1180,7 +1334,7 @@ export class OrderService {
       codvend: pedido.codvend,
       // O app usa isso para saber se ainda dá para editar e para separar a
       // lista de "rascunhos" da de "enviados".
-      rascunho: pedido.ad_offline === 'S',
+      rascunho: pedido.ad_offline === 'S' && !pedido.dtfatur?.trim(),
       // Nulo no detalhe, onde `itens` já vem inteiro; preenchido na listagem.
       qtd_itens:
         pedido.qtd_itens === undefined || pedido.qtd_itens === null

@@ -44,6 +44,7 @@ export const ARQUIVOS = [
 
 export type SlugDeArquivo = (typeof ARQUIVOS)[number]['slug'];
 export const SLUGS: SlugDeArquivo[] = ARQUIVOS.map((a) => a.slug);
+export const CHAVES_DE_ARQUIVO: string[] = ARQUIVOS.map((a) => a.chave);
 
 export function chaveDoSlug(slug: string): string | null {
   return ARQUIVOS.find((a) => a.slug === slug)?.chave ?? null;
@@ -101,3 +102,23 @@ export const CHAVES_DE_TEXTO: string[] = [
 export function textoExiste(chave: string): boolean {
   return CHAVES_DE_TEXTO.includes(chave);
 }
+
+/* ── Mercado Pago (fora de CHAVES_DE_TEXTO de propósito) ──────────────── */
+
+/**
+ * Chaves do Mercado Pago na tabela `settings`.
+ *
+ * Mantidas fora de `CHAVES_DE_TEXTO` para que `publicas()` e `textos()` nunca
+ * exponham credenciais nem segredos. Os `CODTIPVENDA` não possuem valor padrão
+ * no código: vazios = meio de pagamento desligado.
+ */
+export const MERCADOPAGO_CHAVES = {
+  access_token: 'mercadopago_access_token',
+  public_key: 'mercadopago_public_key',
+  webhook_secret: 'mercadopago_webhook_secret',
+  codtipvenda_cartao: 'mercadopago_codtipvenda_cartao',
+  codtipvenda_pix: 'mercadopago_codtipvenda_pix',
+  codtipvenda_boleto: 'mercadopago_codtipvenda_boleto',
+} as const;
+
+export type MeioPagamentoMercadoPago = 'cartao' | 'pix' | 'boleto';

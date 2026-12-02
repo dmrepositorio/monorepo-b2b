@@ -54,6 +54,8 @@ export type Sessao = {
    * preço e só compra como ele mesmo.
    */
   codparc: number | null;
+  /** CNPJ/documento cadastrado em `users.documento` (14 dígitos para empresa). */
+  documento?: string | null;
   permissoes: Permissao[];
 };
 

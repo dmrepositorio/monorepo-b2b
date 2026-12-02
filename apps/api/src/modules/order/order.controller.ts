@@ -135,6 +135,11 @@ export class OrderController {
     summary: 'Sobe o rascunho para o ERP (CACSP): TOP 1008 do vendedor, 1000 do cliente (CNPJ).',
   })
   async create(@Body() body: CreateOrderDto, @UsuarioLogado() usuario: Sessao) {
+    // Pagamento online é exclusivo de empresa logada com CNPJ válido (D3/D4).
+    if (body.pagamento_online) {
+      this.acesso.exigirEmpresaComCnpj(usuario);
+    }
+
     // Conta de cliente compra só como ela mesma, e sempre como venda passiva —
     // o app não manda `origem`, e o login com CNPJ caía como vendedor.
     if (usuario.codparc) {
@@ -153,7 +158,7 @@ export class OrderController {
     // O uuid pode já ter pedido: só devolve ou refaz se o pedido for deste
     // usuário — senão um uuid vazado abriria (ou apagaria) o pedido alheio.
     return this.orderService.create(body, (nunota) =>
-      this.acesso.exigirPedido(usuario, nunota),
+      this.acesso.exigirPedidoEscrita(usuario, nunota),
     );
   }
 
@@ -197,7 +202,7 @@ export class OrderController {
     @Body() body: SaveOrderItemDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    await this.acesso.exigirPedido(usuario, nunota);
+    await this.acesso.exigirPedidoEscrita(usuario, nunota);
     return this.orderService.alterarQuantidade(nunota, body);
   }
 
@@ -209,7 +214,7 @@ export class OrderController {
     @Param('sequencia', ParseIntPipe) sequencia: number,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    await this.acesso.exigirPedido(usuario, nunota);
+    await this.acesso.exigirPedidoEscrita(usuario, nunota);
     return this.orderService.removerItem(nunota, sequencia);
   }
 
@@ -220,7 +225,7 @@ export class OrderController {
     @Param('nunota', ParseIntPipe) nunota: number,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    await this.acesso.exigirPedido(usuario, nunota);
+    await this.acesso.exigirPedidoEscrita(usuario, nunota);
     return this.orderService.descartar(nunota);
   }
 
@@ -235,7 +240,7 @@ export class OrderController {
     @Param('nunota', ParseIntPipe) nunota: number,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    await this.acesso.exigirPedido(usuario, nunota);
+    await this.acesso.exigirPedidoEscrita(usuario, nunota);
     return this.orderService.confirmar(nunota);
   }
 
@@ -248,7 +253,7 @@ export class OrderController {
     @Param('nunota', ParseIntPipe) nunota: number,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    await this.acesso.exigirPedido(usuario, nunota);
+    await this.acesso.exigirPedidoEscrita(usuario, nunota);
     return this.orderService.gerarPix(nunota);
   }
 

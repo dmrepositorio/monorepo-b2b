@@ -22,6 +22,7 @@ import {
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SankhyaRepository, type Pedido } from '../sankhya/sankhya.repository';
 import { SankhyaService } from '../sankhya/sankhya.service';
+import { SettingsService } from '../settings/settings.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { SessionGuard } from '../../common/auth/session.guard';
@@ -159,6 +160,13 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
 
   const prisma = {
     order_submissions: submissions,
+    mercadopago_orders: {
+      findUnique: jest.fn(async () => null),
+      upsert: jest.fn(async () => ({})),
+    },
+    mercadopago_payments: {
+      findFirst: jest.fn(async () => null),
+    },
     users: {
       findUnique: jest.fn(async ({ where }: { where: { id: bigint } }) => {
         const u = Object.values(usuarios).find((x) => x.id === where.id);
@@ -278,16 +286,24 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
     findRascunhos: jest.fn(async () => []),
   };
 
+  const settings = {
+    codtipvendaMercadoPago: jest.fn(async () => null),
+  };
+
+  const exigirDonoPedido = jest.fn(async (usuario: any, nunota: number) => {
+    const pedido = pedidosNoErp.get(nunota);
+    if (!pedido || Number(pedido.codparc) !== Number(usuario.codparc)) {
+      throw new ForbiddenException('Este pedido não é seu.');
+    }
+  });
+
   const acesso = {
     backOffice: jest.fn(() => false),
     cliente: jest.fn(async (usuario: any, enviado?: number) => usuario.codparc ?? enviado),
     vendedor: jest.fn((usuario: any) => usuario.codvendSessao),
-    exigirPedido: jest.fn(async (usuario: any, nunota: number) => {
-      const pedido = pedidosNoErp.get(nunota);
-      if (!pedido || Number(pedido.codparc) !== Number(usuario.codparc)) {
-        throw new ForbiddenException('Este pedido não é seu.');
-      }
-    }),
+    exigirEmpresaComCnpj: jest.fn(),
+    exigirPedido: exigirDonoPedido,
+    exigirPedidoEscrita: exigirDonoPedido,
   };
 
   beforeAll(async () => {
@@ -307,6 +323,7 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
         OrderCreateThrottlerGuard,
         { provide: SankhyaRepository, useValue: repo },
         { provide: SankhyaService, useValue: sankhya },
+        { provide: SettingsService, useValue: settings },
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: tokens },
         { provide: AcessoService, useValue: acesso },
