@@ -9,6 +9,7 @@ import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.ut
 import { StorageService } from '../checkin/storage.service';
 import {
   ARQUIVOS,
+  CHAVES_DE_ARQUIVO,
   CHAVES_DE_TEXTO,
   CONTATO,
   SOCIAIS,
@@ -137,20 +138,23 @@ export class SettingsService {
   ) {}
 
   /**
-   * O que o front lê.
+   * O que o front e o painel leem sem sessão (apenas metadados das imagens da
+   * marca/vitrine). `contato` e `social` não entram aqui porque nenhum cliente
+   * público os consome hoje — o painel edita via `GET /settings/textos`
+   * (autenticado).
    *
    * `logo_rodape` vazio devolve o do cabeçalho: quem tem uma arte só não
    * precisa subir duas vezes, e quem tem versão clara sobrescreve. Nulo nos
    * dois = o layout desenha a marca padrão.
    */
   async publicas() {
-    const linhas = await this.prisma.settings.findMany();
+    const linhas = await this.prisma.settings.findMany({
+      where: { chave: { in: CHAVES_DE_ARQUIVO } },
+    });
     const por = new Map(linhas.map((l) => [l.chave, l]));
 
     const cabecalho = this.formatar(por.get('logo'), 'logo');
     const rodape = this.formatar(por.get('logo_rodape'), 'logo-rodape');
-
-    const texto = (chave: string) => por.get(chave)?.valor?.trim() || null;
 
     return {
       logo: cabecalho,
@@ -162,22 +166,6 @@ export class SettingsService {
         'cabecalho-orcamento',
       ),
       favicon: this.formatar(por.get('favicon'), 'favicon'),
-
-      contato: Object.fromEntries(
-        CONTATO.map((c) => [c.chave, texto(c.chave)]),
-      ) as Record<string, string | null>,
-
-      /**
-       * Só as redes preenchidas. Filtrar aqui, e não na tela, evita que cada
-       * lugar que mostra rede social repita a mesma regra.
-       */
-      social: SOCIAIS.map((r) => ({
-        id: r.id as string,
-        nome: r.nome as string,
-        url: texto(r.chave),
-      })).filter(
-        (r): r is { id: string; nome: string; url: string } => r.url !== null,
-      ),
     };
   }
 

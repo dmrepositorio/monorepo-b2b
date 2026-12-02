@@ -44,6 +44,7 @@ export const ARQUIVOS = [
 
 export type SlugDeArquivo = (typeof ARQUIVOS)[number]['slug'];
 export const SLUGS: SlugDeArquivo[] = ARQUIVOS.map((a) => a.slug);
+export const CHAVES_DE_ARQUIVO: string[] = ARQUIVOS.map((a) => a.chave);
 
 export function chaveDoSlug(slug: string): string | null {
   return ARQUIVOS.find((a) => a.slug === slug)?.chave ?? null;
