@@ -13,6 +13,12 @@ import { Throttle } from '@nestjs/throttler';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserService } from './user.service';
 import { ChangePasswordDto, RegisterUserDto, VerifyCodeDto } from './dto/user.dto';
+import {
+  getUserExistsThrottleLimit,
+  getUserExistsThrottleTtlMs,
+  getUserRegenerateThrottleLimit,
+  getUserRegenerateThrottleTtlMs,
+} from '../../common/throttle/throttle-config.util';
 
 @ApiTags('user')
 @Controller('user')
@@ -20,6 +26,12 @@ export class UserController {
   constructor(private readonly userService: UserService) {}
 
   @Get('exists/:cpfCnpj')
+  @Throttle({
+    default: {
+      limit: () => getUserExistsThrottleLimit(),
+      ttl: () => getUserExistsThrottleTtlMs(),
+    },
+  })
   @ApiOperation({ summary: 'Verifica se a empresa já tem conta.' })
   async exists(@Param('cpfCnpj') cpfCnpj: string) {
     if (await this.userService.exists(cpfCnpj)) {
@@ -53,7 +65,12 @@ export class UserController {
   }
 
   @Put('regenerate/:cpfCnpj')
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Throttle({
+    default: {
+      limit: () => getUserRegenerateThrottleLimit(),
+      ttl: () => getUserRegenerateThrottleTtlMs(),
+    },
+  })
   @ApiOperation({ summary: 'Reenvia o código de verificação.' })
   async regenerate(@Param('cpfCnpj') cpfCnpj: string) {
     await this.userService.regenerateCode(cpfCnpj);

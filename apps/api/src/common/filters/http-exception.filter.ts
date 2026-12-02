@@ -9,6 +9,7 @@ import {
 import type { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/node';
+import { THROTTLE_ERROR_MESSAGE } from '../throttle/client-ip-throttler.guard';
 
 type ApiErrorResponse = {
   status:
@@ -110,6 +111,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
         trace_id: traceId,
         show: true,
         error: typeof error === 'string' ? error : 'Recurso não encontrado',
+      };
+    } else if (statusCode === HttpStatus.TOO_MANY_REQUESTS) {
+      const mensagemClara =
+        typeof error === 'string' &&
+        error.trim().length > 0 &&
+        error !== 'ThrottlerException: Too Many Requests';
+
+      payload = {
+        status: 'exception',
+        trace_id: traceId,
+        show: true,
+        error: mensagemClara ? error : THROTTLE_ERROR_MESSAGE,
       };
     } else {
       // Só sai para o cliente a mensagem que nós mesmos escrevemos, via

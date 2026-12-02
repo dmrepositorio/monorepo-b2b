@@ -21,6 +21,10 @@ import {
   UsuarioLogado,
 } from '../../common/auth/session.decorator';
 import { TokenService } from '../../common/auth/token.service';
+import {
+  getLoginThrottleLimit,
+  getLoginThrottleTtlMs,
+} from '../../common/throttle/throttle-config.util';
 
 @ApiTags('auth')
 @Controller('gateway')
@@ -34,6 +38,12 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @IgnoraSessao()
+  @Throttle({
+    default: {
+      limit: () => getLoginThrottleLimit(),
+      ttl: () => getLoginThrottleTtlMs(),
+    },
+  })
   @ApiOperation({
     summary: 'Login de vendedor (type=seller) ou empresa (type=b2b).',
     description:
