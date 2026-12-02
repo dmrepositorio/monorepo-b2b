@@ -1,15 +1,18 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CompanyService } from './company.service';
+import { Autenticado } from '../../common/auth/session.decorator';
 
 /**
- * Sem `@RequirePermission`: a lista de filiais é pública.
+ * Filiais do grupo (TSIEMP).
  *
- * O catálogo aberto precisa dela para calcular disponibilidade antes de
- * qualquer login, e são os mesmos endereços que já estão no rodapé do site.
- * A `X-API-KEY` continua obrigatória — o guard dela é global.
+ * Exige `X-API-KEY` (guard global) e sessão válida (`@Autenticado()`): a lista
+ * expõe estrutura societária, razão social e CNPJs, e nenhum fluxo anônimo da
+ * loja ou do app depende desta rota antes do login.
  */
 @ApiTags('companies')
+@ApiBearerAuth()
+@Autenticado()
 @Controller('companies')
 export class CompanyController {
   constructor(private readonly companyService: CompanyService) {}

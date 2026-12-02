@@ -39,8 +39,9 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 /**
  * Configurações da vitrine.
  *
- * As rotas de leitura são **públicas** — o front lê antes de qualquer login,
- * como `/companies` e `/banners`. Gravar exige `admin.config.gerenciar`.
+ * As rotas de leitura da marca são **públicas** — o front lê antes de qualquer
+ * login, como `/banners` e `/brands`. Gravar e ler textos editáveis exige
+ * `admin.config.gerenciar`.
  *
  * O arquivo é endereçado por slug (`logo`, `logo-rodape`) em vez de uma rota
  * por peça: a lista vive em `settings.catalog.ts`, e o próximo arquivo
