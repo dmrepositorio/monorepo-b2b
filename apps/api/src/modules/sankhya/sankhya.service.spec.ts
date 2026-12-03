@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import {
   ArgumentsHost,
+  BadRequestException,
   HttpStatus,
   InternalServerErrorException,
   Logger,
@@ -469,5 +470,301 @@ describe('saveRecord fallback sem statusMessage (B2B-18)', () => {
     );
     expect(body.error).not.toBe('Erro interno');
     expect(JSON.stringify(body)).not.toMatch(/Sankhya|Oracle|ORA-/i);
+  });
+});
+
+describe('SankhyaService — concorrência de sessão HTTP (B2B-39)', () => {
+  const MENSAGEM_CONCORRENCIA =
+    'O serviço foi cancelado por situação de concorrência. Essa mesma sessão HTTP fez a requisição duas vezes simultaneamente.';
+
+  let warn: jest.SpyInstance;
+  let error: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  function envelopeLogin(token = 'sess-compartilhada') {
+    return {
+      data: { status: '1', responseBody: { jsessionid: { $: token } } },
+    };
+  }
+
+  function envelopeConcorrencia(message = MENSAGEM_CONCORRENCIA) {
+    return {
+      data: { status: '0', statusMessage: message },
+    };
+  }
+
+  function envelopeRows(rows: any[][], fields = [{ name: 'CODPROD' }]) {
+    return {
+      data: {
+        status: '1',
+        responseBody: {
+          fieldsMetadata: fields,
+          rows,
+        },
+      },
+    };
+  }
+
+  describe('isSessionError() e isConcurrencyError()', () => {
+    it('classifica mensagem de concorrência como concorrência e NÃO como erro de sessão (texto puro, sem acento e hex)', () => {
+      const { service } = criarService();
+      const isSession = (env: any) => (service as any).isSessionError(env);
+      const isConcurrency = (env: any) => (service as any).isConcurrencyError(env);
+
+      const variantes = [
+        MENSAGEM_CONCORRENCIA,
+        'O servico foi cancelado por situacao de concorrencia. Essa mesma sessao HTTP fez a requisicao duas vezes simultaneamente.',
+        Buffer.from(MENSAGEM_CONCORRENCIA, 'utf8').toString('hex'),
+      ];
+
+      for (const statusMessage of variantes) {
+        const envelope = { status: '0', statusMessage };
+        expect(isConcurrency(envelope)).toBe(true);
+        expect(isSession(envelope)).toBe(false);
+      }
+    });
+
+    it('mantém detecção de erro real de sessão (status 3, sessão expirada, não autenticado)', () => {
+      const { service } = criarService();
+      const isSession = (env: any) => (service as any).isSessionError(env);
+      const isConcurrency = (env: any) => (service as any).isConcurrencyError(env);
+
+      const errosSessao = [
+        { status: '3' },
+        { status: '0', statusMessage: 'Sessão expirada' },
+        { status: '0', statusMessage: 'Usuário não autenticado' },
+        { status: '0', statusMessage: 'Invalid session' },
+      ];
+
+      for (const envelope of errosSessao) {
+        expect(isConcurrency(envelope)).toBe(false);
+        expect(isSession(envelope)).toBe(true);
+      }
+    });
+  });
+
+  describe('query() em erro de concorrência', () => {
+    it('faz retry curto com a mesma sessão (sem chamar login novamente) e retorna os dados quando sucede', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      const { service, request } = criarService();
+      const loginSpy = jest.spyOn(service, 'login');
+
+      request
+        .mockResolvedValueOnce(envelopeLogin('sess-unica'))
+        .mockResolvedValueOnce(envelopeConcorrencia())
+        .mockResolvedValueOnce(envelopeConcorrencia())
+        .mockResolvedValueOnce(envelopeRows([[142469]]));
+
+      const promessa = service.query<{ codprod: number }>('SELECT 142469 AS CODPROD FROM DUAL');
+
+      // 1ª espera: 150 + floor(0.5 * 100) = 200ms
+      await jest.advanceTimersByTimeAsync(200);
+      // 2ª espera: 350 + floor(0.5 * 100) = 400ms
+      await jest.advanceTimersByTimeAsync(400);
+
+      expect(await promessa).toEqual([{ codprod: 142469 }]);
+      expect(loginSpy).toHaveBeenCalledTimes(1);
+      // 1 login + 3 tentativas de DbExplorerSP.executeQuery
+      expect(request).toHaveBeenCalledTimes(4);
+
+      const chamadasQuery = request.mock.calls.slice(1);
+      for (const [cfg] of chamadasQuery) {
+        expect(cfg.params.serviceName).toBe('DbExplorerSP.executeQuery');
+        expect(cfg.params.sessionId).toBe('sess-unica');
+        expect(cfg.headers.JSESSIONID).toBe('sess-unica');
+      }
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('lança ServiceUnavailableException (503) com mensagem amigável quando todas as tentativas falham por concorrência', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+      const { service, request } = criarService();
+      const loginSpy = jest.spyOn(service, 'login');
+
+      request
+        .mockResolvedValueOnce(envelopeLogin('sess-unica'))
+        .mockResolvedValue(envelopeConcorrencia());
+
+      const promessa = service.query('SELECT 1 FROM DUAL');
+      const captura = promessa.catch((e) => e);
+
+      // Esperas base (jitter = 0): 150ms + 350ms + 700ms = 1200ms
+      await jest.advanceTimersByTimeAsync(1_200);
+      const erro = await captura;
+
+      expect(erro).toBeInstanceOf(ServiceUnavailableException);
+      expect(erro.message).toBe(MENSAGEM_INDISPONIVEL);
+      expect(loginSpy).toHaveBeenCalledTimes(1);
+      // 1 login + 1 tentativa inicial + 3 retries = 5 chamadas HTTP
+      expect(request).toHaveBeenCalledTimes(5);
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('situação de concorrência'),
+      );
+
+      // Confirma resposta sanitizada no HttpExceptionFilter (503 amigável, sem texto cru do ERP)
+      const status = jest.fn();
+      const json = jest.fn();
+      status.mockReturnValue({ json });
+      const host = {
+        switchToHttp: () => ({
+          getResponse: () => ({ status }),
+          getRequest: () => ({
+            method: 'GET',
+            path: '/api/products/142469/similares',
+            originalUrl: '/api/products/142469/similares',
+            route: { path: '/api/products/:codprod/similares' },
+          }),
+        }),
+      } as unknown as ArgumentsHost;
+
+      new HttpExceptionFilter().catch(erro, host);
+      expect(status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+      const body = json.mock.calls[0][0];
+      expect(body.error).toBe(MENSAGEM_INDISPONIVEL);
+      expect(JSON.stringify(body)).not.toMatch(/concorr[êe]ncia|sess[ãa]o HTTP|Sankhya/i);
+    });
+
+    it('deduplica consultas SQL idênticas em voo sem criar cache e mantém SQLs diferentes em paralelo', async () => {
+      const { service, request } = criarService();
+
+      let resolverQueryA!: (v: any) => void;
+      let resolverQueryB!: (v: any) => void;
+
+      request
+        .mockResolvedValueOnce(envelopeLogin('sess-unica'))
+        .mockImplementationOnce(() => new Promise((r) => (resolverQueryA = r)))
+        .mockImplementationOnce(() => new Promise((r) => (resolverQueryB = r)))
+        .mockResolvedValueOnce(envelopeRows([[999]]));
+
+      // Primeiro garante sessão já aquecida para isolar o teste de chamadas em voo
+      await (service as any).session_();
+
+      const p1 = service.query<{ codprod: number }>('SELECT 1 AS CODPROD FROM DUAL');
+      const p2 = service.query<{ codprod: number }>('SELECT 1 AS CODPROD FROM DUAL');
+      const p3 = service.query<{ codprod: number }>('SELECT 2 AS CODPROD FROM DUAL');
+
+      await Promise.resolve();
+      // 1 login + 1 HTTP para SQL A (compartilhada por p1 e p2) + 1 HTTP para SQL B
+      expect(request).toHaveBeenCalledTimes(3);
+
+      resolverQueryA(envelopeRows([[1]]));
+      resolverQueryB(envelopeRows([[2]]));
+
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+      expect(r1).toEqual([{ codprod: 1 }]);
+      expect(r2).toEqual([{ codprod: 1 }]);
+      expect(r3).toEqual([{ codprod: 2 }]);
+      // Cópias independentes: mutar r1 não afeta r2
+      r1[0].codprod = 12345;
+      expect(r2[0].codprod).toBe(1);
+
+      // Após finalizar, uma nova chamada com o mesmo SQL dispara nova consulta (sem cache)
+      const r4 = await service.query<{ codprod: number }>('SELECT 1 AS CODPROD FROM DUAL');
+      expect(r4).toEqual([{ codprod: 999 }]);
+      expect(request).toHaveBeenCalledTimes(4);
+    });
+  });
+
+  describe('lookupCep() em erro de concorrência', () => {
+    it('faz retry curto com a mesma sessão e devolve os endereços quando sucede', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+      const { service, request } = criarService();
+      const loginSpy = jest.spyOn(service, 'login');
+
+      request
+        .mockResolvedValueOnce(envelopeLogin('sess-cep'))
+        .mockResolvedValueOnce(envelopeConcorrencia())
+        .mockResolvedValueOnce({
+          data: {
+            status: '1',
+            responseBody: {
+              ceps: {
+                enderecos: {
+                  codEnd: 10,
+                  codBairro: 20,
+                  codCid: 30,
+                  descEnd: 'RUA A',
+                  descBairro: 'CENTRO',
+                  descCid: 'GOIANIA',
+                },
+              },
+            },
+          },
+        });
+
+      const promessa = service.lookupCep('74000000');
+      await jest.advanceTimersByTimeAsync(150);
+
+      expect(await promessa).toEqual([
+        {
+          codend: 10,
+          codbai: 20,
+          codcid: 30,
+          logradouro: 'RUA A',
+          bairro: 'CENTRO',
+          cidade: 'GOIANIA',
+        },
+      ]);
+      expect(loginSpy).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledTimes(3);
+    });
+
+    it('lança ServiceUnavailableException (503) quando concorrência persiste em todas as tentativas', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+      const { service, request } = criarService();
+      const loginSpy = jest.spyOn(service, 'login');
+
+      request
+        .mockResolvedValueOnce(envelopeLogin('sess-cep'))
+        .mockResolvedValue(envelopeConcorrencia());
+
+      const promessa = service.lookupCep('74000000');
+      const verificacao = expect(promessa).rejects.toThrow(
+        new ServiceUnavailableException(MENSAGEM_INDISPONIVEL),
+      );
+
+      await jest.advanceTimersByTimeAsync(1_200);
+      await verificacao;
+
+      expect(loginSpy).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe('operações de escrita NÃO fazem re-login nem retry automático em concorrência', () => {
+    it.each([
+      ['saveRecord', (s: SankhyaService) => s.saveRecord('Parceiro', { NOMEPARC: 'TESTE' })],
+      ['invokeCom', (s: SankhyaService) => s.invokeCom('CACSP.incluirNota', { nota: {} })],
+      ['invoke', (s: SankhyaService) => s.invoke('DatasetSP.removeRecord', { id: 1 })],
+      ['executarBotao', (s: SankhyaService) => s.executarBotao(10, 999)],
+    ])('%s não chama login novamente nem repete a escrita', async (_nome, executar) => {
+      const { service, request } = criarService();
+      const loginSpy = jest.spyOn(service, 'login');
+
+      request
+        .mockResolvedValueOnce(envelopeLogin('sess-escrita'))
+        .mockResolvedValueOnce(envelopeConcorrencia());
+
+      await expect(executar(service)).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(loginSpy).toHaveBeenCalledTimes(1);
+      // 1 login + 1 única chamada de escrita (sem retry e sem re-login)
+      expect(request).toHaveBeenCalledTimes(2);
+    });
   });
 });
