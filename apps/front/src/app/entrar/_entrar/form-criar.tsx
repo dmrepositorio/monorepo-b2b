@@ -17,6 +17,7 @@ import { Campo } from './campo';
 import { BotaoPrimario } from './botao';
 import { campoErro, deApi } from './erros';
 import { mascaraCep, mascaraCnpj, mascaraTel, soDigitos } from './mascaras';
+import { salvarAvisoVerificacao } from './verificacao-aviso';
 
 type CepApi = {
   cep: string;
@@ -131,7 +132,7 @@ export function FormCriar(_props: { irParaLogin?: () => void }) {
     if (numero.trim()) cadastro.address_number = numero.trim().slice(0, 6);
 
     try {
-      await apiClient<CadastroResposta>('/user', {
+      const resposta = await apiClient<CadastroResposta>('/user', {
         method: 'POST',
         body: {
           cgc_cpf: documento,
@@ -139,8 +140,10 @@ export function FormCriar(_props: { irParaLogin?: () => void }) {
           cadastro,
         },
       });
-      // A conta nasce pendente: o POST manda um código de 6 dígitos para o
-      // e-mail do parceiro no ERP, e só depois de confirmá-lo o login libera.
+      // A API devolve resposta uniforme em `detalhes` (D1) e envia por e-mail
+      // o código ou o que precisa ser corrigido. Salvamos esse texto para a tela
+      // de verificação (com fallback para a constante D1) sem expô-lo na URL.
+      salvarAvisoVerificacao(documento, resposta?.detalhes);
       router.push(`/entrar/verificar?cnpj=${documento}`);
     } catch (err) {
       const { message, fields: mapa } = deApi(err);

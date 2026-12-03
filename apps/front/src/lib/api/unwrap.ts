@@ -43,6 +43,24 @@ function isFieldMap(value: unknown): value is FieldErrors {
 
 const ENVELOPE_ERROR_KEYS = new Set(['status', 'trace_id', 'show', 'error']);
 
+export const MENSAGEM_429_PADRAO =
+  'Muitas tentativas. Aguarde um momento e tente novamente.';
+
+function sanitizarMensagem429(status: number, message: string): string {
+  if (status !== 429) return message;
+  const trimmed = message.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    !trimmed ||
+    lower.includes('throttlerexception') ||
+    lower === 'too many requests' ||
+    lower === 'erro inesperado'
+  ) {
+    return MENSAGEM_429_PADRAO;
+  }
+  return trimmed;
+}
+
 function extractExtraDetails(
   body: Record<string, unknown> | null,
   rawObj?: Record<string, unknown> | null,
@@ -78,7 +96,7 @@ export function normalizeError(status: number, body: unknown): ApiRequestError {
 
   if (typeof raw === 'string') {
     return new ApiRequestError({
-      message: raw,
+      message: sanitizarMensagem429(status, raw),
       status,
       traceId,
       show,
@@ -91,7 +109,7 @@ export function normalizeError(status: number, body: unknown): ApiRequestError {
     const message =
       Object.values(raw).flat().join(' ') || 'Dados inválidos';
     return new ApiRequestError({
-      message,
+      message: sanitizarMensagem429(status, message),
       status,
       traceId,
       show,
@@ -108,7 +126,7 @@ export function normalizeError(status: number, body: unknown): ApiRequestError {
           ? raw.mensagem.trim()
           : 'Erro inesperado';
     return new ApiRequestError({
-      message: msg,
+      message: sanitizarMensagem429(status, msg),
       status,
       traceId,
       show,
@@ -123,7 +141,7 @@ export function normalizeError(status: number, body: unknown): ApiRequestError {
       : 'Erro inesperado';
 
   return new ApiRequestError({
-    message: msgBody,
+    message: sanitizarMensagem429(status, msgBody),
     status,
     traceId,
     show,
