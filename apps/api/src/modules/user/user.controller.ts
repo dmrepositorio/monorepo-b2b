@@ -8,14 +8,20 @@ import {
   Param,
   Post,
   Put,
+  Req,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { UserService } from './user.service';
+import { RegisterScanDetector } from './register-scan-detector.service';
 import { ChangePasswordDto, RegisterUserDto, VerifyCodeDto } from './dto/user.dto';
+import { resolveClientIp } from '../../common/throttle/client-ip.util';
 import {
   getUserExistsThrottleLimit,
   getUserExistsThrottleTtlMs,
+  getUserRegisterThrottleLimit,
+  getUserRegisterThrottleTtlMs,
   getUserPasswordRedefineThrottleLimit,
   getUserPasswordRedefineThrottleTtlMs,
   getUserRegenerateThrottleLimit,
@@ -25,7 +31,10 @@ import {
 @ApiTags('user')
 @Controller('user')
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly userService: UserService,
+    private readonly scanDetector: RegisterScanDetector,
+  ) {}
 
   @Get('exists/:cpfCnpj')
   @Throttle({
@@ -42,11 +51,19 @@ export class UserController {
     throw new NotFoundException('Usuário não encontrado');
   }
 
-  // 200, não o 201 padrão do Nest: é o que a API antiga devolvia.
+  // 200, não o 201 padrão do Nest: é o que a API antiga devolvia (e o app exige 200/230).
+  // Limite por IP para conter varredura de CNPJs no cadastro anônimo (B2B-16).
   @Post()
   @HttpCode(HttpStatus.OK)
+  @Throttle({
+    default: {
+      limit: () => getUserRegisterThrottleLimit(),
+      ttl: () => getUserRegisterThrottleTtlMs(),
+    },
+  })
   @ApiOperation({ summary: 'Cadastra a conta B2B da empresa (CNPJ).' })
-  async register(@Body() dto: RegisterUserDto) {
+  async register(@Req() req: Request, @Body() dto: RegisterUserDto) {
+    this.scanDetector.registrar(resolveClientIp(req), dto.cgc_cpf);
     return {
       detalhes: await this.userService.register(
         dto.cgc_cpf,

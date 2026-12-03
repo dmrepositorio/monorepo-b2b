@@ -20,6 +20,7 @@ import {
   REDEFINE_UNIFORM_MESSAGE,
   UserService,
 } from './user.service';
+import { RegisterScanDetector } from './register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { MailService } from '../mail/mail.service';
@@ -140,6 +141,7 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
       providers: [
         UserService,
         MailService,
+        RegisterScanDetector,
         { provide: SettingsService, useValue: settings },
         { provide: PrismaService, useValue: prisma },
         { provide: SankhyaRepository, useValue: {} },
@@ -263,8 +265,8 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
       usuariosPorId.set(u.id, u);
     }
 
-    // Marca EMAIL_COOLDOWN como já enviado recentemente.
-    (mailService as any).ultimoCodigo.set(EMAIL_COOLDOWN, Date.now());
+    // Marca EMAIL_COOLDOWN como já enviado recentemente no escopo 'codigo'.
+    (mailService as any).ultimoCodigo.set(`codigo:${EMAIL_COOLDOWN}`, Date.now());
 
     prisma.user_integrations.findFirst.mockImplementation(async ({ where }: any) => {
       const doc = where?.users?.documento;
@@ -435,8 +437,12 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
     it('falha no envio em segundo plano libera a reserva de cooldown e loga sem e-mail, código nem CNPJ', async () => {
       let codigoGerado = '';
       entregarSpy.mockImplementationOnce(
-        async (to: string, _subject: string, html: string) => {
-          const match = html.match(/<strong>(\d{6})<\/strong>/);
+        async (
+          to: string,
+          _subject: string,
+          conteudo: { html?: string; text?: string },
+        ) => {
+          const match = (conteudo.html ?? '').match(/<strong>(\d{6})<\/strong>/);
           codigoGerado = match?.[1] ?? '';
           throw new Error(
             `550 5.1.1 <${to}> rejeitado ao enviar codigo ${codigoGerado}`,
@@ -493,6 +499,65 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
 
       expect(res2.status).toBe(200);
       expect(entregarSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('Parte B: aviso (E2/E3) no escopo "aviso" não bloqueia redefinePassword ("codigo") e vice-versa; falha em redefine preserva reserva de "aviso"', async () => {
+      // Simula E2 disparado logo antes no mesmo e-mail (escopo 'aviso').
+      const reservaAviso = await mailService.reservarIntervaloCodigo(
+        EMAIL_ELEGIVEL,
+        'aviso',
+      );
+      expect(reservaAviso.permitido).toBe(true);
+
+      // Esqueci a senha logo após E2 DEVE enviar o código normalmente (escopo 'codigo').
+      const res1 = await http()
+        .post(`/api/user/password/redefine/${CNPJ_ELEGIVEL}`)
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', nextIp())
+        .expect(200);
+      expect(res1.body.data.detalhes).toBe(REDEFINE_UNIFORM_MESSAGE);
+      expect(entregarSpy).toHaveBeenCalledTimes(1);
+      expect(entregarSpy.mock.calls[0][0]).toBe(EMAIL_ELEGIVEL);
+
+      // Liberando 'aviso', o escopo 'codigo' de redefine continua ativo; e vice-versa:
+      // agora força falha SMTP no redefine em outro CNPJ com 'aviso' já ativo.
+      const reservaAvisoZero = await mailService.reservarIntervaloCodigo(
+        EMAIL_ZERO_ESQUERDA,
+        'aviso',
+      );
+      expect(reservaAvisoZero.permitido).toBe(true);
+
+      entregarSpy.mockRejectedValueOnce(new Error('SMTP fail'));
+      await http()
+        .post(`/api/user/password/redefine/${CNPJ_ZERO_ESQUERDA}`)
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', nextIp())
+        .expect(200);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Falha do redefine liberou apenas 'codigo' (permite novo redefine)...
+      expect(
+        await mailService.estaEmCooldown(EMAIL_ZERO_ESQUERDA, 'codigo'),
+      ).toBe(false);
+      // ...mas preservou o cooldown de 'aviso'.
+      expect(
+        await mailService.estaEmCooldown(EMAIL_ZERO_ESQUERDA, 'aviso'),
+      ).toBe(true);
+
+      // E um redefine bem-sucedido ('codigo') NÃO bloqueia uma nova reserva em 'aviso' para outro e-mail.
+      (mailService as any).ultimoCodigo.clear();
+      await http()
+        .post(`/api/user/password/redefine/${CNPJ_ELEGIVEL}`)
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', nextIp())
+        .expect(200);
+      expect(await mailService.estaEmCooldown(EMAIL_ELEGIVEL, 'codigo')).toBe(true);
+      expect(await mailService.estaEmCooldown(EMAIL_ELEGIVEL, 'aviso')).toBe(false);
+      const avisoDepoisDoRedefine = await mailService.reservarIntervaloCodigo(
+        EMAIL_ELEGIVEL,
+        'aviso',
+      );
+      expect(avisoDepoisDoRedefine.permitido).toBe(true);
     });
   });
 
@@ -561,7 +626,7 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
         for (let i = 0; i < AMOSTRAS; i++) {
           for (const c of cenarios) {
             if (c.chave === 'elegivel') {
-              (mailService as any).ultimoCodigo.delete(EMAIL_ELEGIVEL);
+              (mailService as any).ultimoCodigo.delete(`codigo:${EMAIL_ELEGIVEL}`);
             }
             const t0 = performance.now();
             const r = await service.redefinePassword(c.cnpj);
@@ -632,8 +697,13 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
     it('aceita fluxo completo redefine -> change via CNPJ de 14 dígitos e via CNPJ com zero à esquerda (inteiro retornado ao Flutter/loja)', async () => {
       let codigoCapturado = '';
       entregarSpy.mockImplementationOnce(
-        async (_to: string, _subject: string, html: string) => {
-          codigoCapturado = html.match(/<strong>(\d{6})<\/strong>/)?.[1] ?? '';
+        async (
+          _to: string,
+          _subject: string,
+          conteudo: { html?: string; text?: string },
+        ) => {
+          codigoCapturado =
+            (conteudo.html ?? '').match(/<strong>(\d{6})<\/strong>/)?.[1] ?? '';
         },
       );
 
