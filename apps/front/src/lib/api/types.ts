@@ -182,6 +182,10 @@ export type Pedido = {
   redespacho?: { codparc: number; nome: string | null } | null;
   desconto?: number;
   observacao?: string | null;
+  /** Meio de pagamento online vinculado ao rascunho (quando retornado pela API). */
+  pagamento_online?: MeioPagamentoOnline | null;
+  /** Verdadeiro quando o pedido foi criado em modo teste (nunota negativo, não enviado ao ERP). */
+  teste?: boolean;
 };
 
 export type Negociacao = {
@@ -224,6 +228,97 @@ export type CobrancaPix = {
   expira_em: string | null;
   pago_em: string | null;
   situacao: 'pago' | 'aguardando' | 'expirado';
+};
+
+/** Meios aceitos no pagamento online via Mercado Pago. */
+export type MeioPagamentoOnline = 'cartao' | 'pix' | 'boleto';
+
+/** Resposta de `GET /api/payments/mercadopago/config` (PR #93). */
+export type ConfigMercadoPago = {
+  public_key: string | null;
+  meios: {
+    cartao: boolean;
+    pix: boolean;
+    boleto: boolean;
+  };
+  teste?: boolean;
+};
+
+/** Status retornados pelo Mercado Pago / PR #93 (em minúsculas). */
+export type StatusPagamentoMercadoPago =
+  | 'approved'
+  | 'pending'
+  | 'in_process'
+  | 'authorized'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired'
+  | 'refunded'
+  | 'charged_back'
+  | 'in_mediation'
+  | 'failed'
+  | 'creating'
+  | (string & {});
+
+/** Dados tokenizados do cartão gerados pelo Secure Fields (enviados planos no DTO). */
+export type PagamentoMercadoPagoCartaoPayload = {
+  token: string;
+  payment_method_id: string;
+  issuer_id?: string;
+  installments: number;
+};
+
+/** Body aceito por `POST /api/payments/mercadopago` (`CriarPagamentoMercadoPagoDto`, PR #93). */
+export type CriarPagamentoMercadoPagoPayload = {
+  nunota: number;
+  metodo: MeioPagamentoOnline;
+  token?: string;
+  payment_method_id?: string;
+  issuer_id?: string;
+  installments?: number;
+};
+
+export type PagamentoMercadoPagoPix = {
+  qr_code: string | null;
+  qr_code_base64: string | null;
+  expira_em: string | null;
+};
+
+export type PagamentoMercadoPagoBoleto = {
+  url: string | null;
+  linha_digitavel: string | null;
+  expira_em: string | null;
+};
+
+/** Resposta de `POST /api/payments/mercadopago` e `GET /api/payments/mercadopago/:id` (PR #93). */
+export type PagamentoMercadoPago = {
+  id: number;
+  mp_payment_id: string | null;
+  nunota: number;
+  metodo: MeioPagamentoOnline;
+  status: StatusPagamentoMercadoPago;
+  status_detail: string | null;
+  valor: number;
+  parcelas: number;
+  payment_method_id: string | null;
+  pedido_confirmado: boolean;
+  expira_em: string | null;
+  aprovado_em: string | null;
+  created_at: string;
+  pix: PagamentoMercadoPagoPix | null;
+  boleto: PagamentoMercadoPagoBoleto | null;
+  teste?: boolean;
+};
+
+/** Resposta de `GET /api/payments/mercadopago/orders/:nunota` (PR #93). */
+export type PagamentosPedidoMercadoPago = {
+  nunota: number;
+  status_pedido: string | null;
+  pedido_confirmado: boolean;
+  confirmado_erp_em: string | null;
+  ultimo_pagamento: PagamentoMercadoPago | null;
+  pagamentos: PagamentoMercadoPago[];
+  teste?: boolean;
 };
 
 export type EnderecoSessao = {

@@ -42,7 +42,7 @@ export class CustomerController {
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get()
   @ApiOperation({
-    summary: 'Busca clientes por código, CNPJ/CPF ou razão social.',
+    summary: 'Busca clientes por código, CNPJ/CPF, razão social, nome fantasia ou cidade.',
   })
   async search(
     @Query() query: SearchCustomersDto,

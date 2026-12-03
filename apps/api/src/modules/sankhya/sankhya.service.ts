@@ -238,7 +238,7 @@ export class SankhyaService {
         ? this.decode(envelope.statusMessage)
         : 'Erro desconhecido no Sankhya';
       this.logger.error(`DbExplorerSP.executeQuery falhou: ${message}`);
-      throw new BadRequestException(message);
+      throw new InternalServerErrorException(message);
     }
 
     return this.parseRows<T>(envelope);
@@ -298,7 +298,7 @@ export class SankhyaService {
     if (data?.status !== '1') {
       const message = data?.statusMessage
         ? this.decode(data.statusMessage)
-        : 'Não foi possível gravar no Sankhya';
+        : 'Não foi possível gravar no ERP';
       this.logger.error(`saveRecord(${entity}) falhou: ${message}`);
       throw new BadRequestException(message);
     }
@@ -670,9 +670,27 @@ export class SankhyaService {
   }
 }
 
-/** Escapa string para interpolar em SQL Oracle com segurança. */
+/**
+ * Escapa string para interpolar em SQL Oracle via DbExplorerSP.
+ *
+ * O DbExplorerSP pré-processa comentários SQL (`--`, `/*`, `*\/`) sem respeitar
+ * delimitadores de string, permitindo comer a aspa de fechamento (ORA-01756) e
+ * escapar do literal. Neutralizamos esses marcadores e quebras de linha em laço
+ * de ponto fixo (evitando recomposição como `-/*-` -> `--` ou `//**` -> `/*`),
+ * preservando hífens simples (`ABC-123`) e barras (`1/2`).
+ */
 export function sqlString(value: string): string {
-  return `'${String(value).replace(/'/g, "''")}'`;
+  let sanitized = String(value)
+    .replace(/\0/g, '')
+    .replace(/[\r\n]+/g, ' ');
+
+  let prev: string;
+  do {
+    prev = sanitized;
+    sanitized = sanitized.replace(/\/\*|\*\//g, '').replace(/--+/g, '-');
+  } while (sanitized !== prev);
+
+  return `'${sanitized.replace(/'/g, "''")}'`;
 }
 
 /** Garante que o valor é inteiro antes de entrar no SQL. */

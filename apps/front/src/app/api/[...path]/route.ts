@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { applyClientIpHeaders, resolveClientIp } from '@/lib/api/client-ip';
 import {
   COOKIE_SESSAO,
   SESSAO_EXPIRADA,
@@ -43,6 +44,8 @@ async function proxy(req: NextRequest, path: string[]) {
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
+
+  applyClientIpHeaders(headers, resolveClientIp(req.headers));
 
   const method = req.method.toUpperCase();
   const hasBody = method !== 'GET' && method !== 'HEAD';

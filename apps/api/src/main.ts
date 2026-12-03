@@ -7,6 +7,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ResponseWrapInterceptor } from './common/interceptors/response-wrap.interceptor';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { applySecurityHeaders } from './common/security/security-headers';
 
 // Os ids do Postgres são bigint e o JSON.stringify não sabe serializá-los.
 // Sem isso, qualquer resposta que carregue um id estoura em runtime.
@@ -21,6 +22,7 @@ async function bootstrap() {
   // O padrão de 100 KB não cabe o pedido de orçamento colado no agente, que
   // aceita até 2.000 linhas.
   app.useBodyParser('json', { limit: '1mb' });
+  applySecurityHeaders(app);
   const logger = new Logger('Bootstrap');
 
   app.setGlobalPrefix('api');

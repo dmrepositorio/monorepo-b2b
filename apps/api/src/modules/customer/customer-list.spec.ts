@@ -192,4 +192,87 @@ describe('GET /customers/lista e busca de clientes sem limite de 50', () => {
     );
     expect(sql).not.toContain("TIPVEND = 'P'");
   });
+
+  it('busca por cidade ignora acento e caixa (Sao Paulo e São Paulo geram o mesmo filtro em TSICID)', async () => {
+    await get('/customers/lista?search=Sao%20Paulo').expect(200);
+    const sqlSemAcento = sqls.find((s) => /fetch next 50 rows only/i.test(s))!;
+    const countSemAcento = sqls.find((s) => /select count\(1\)/i.test(s))!;
+
+    sqls.length = 0;
+
+    await get('/customers/lista?search=S%C3%A3o%20Paulo').expect(200);
+    const sqlComAcento = sqls.find((s) => /fetch next 50 rows only/i.test(s))!;
+    const countComAcento = sqls.find((s) => /select count\(1\)/i.test(s))!;
+
+    expect(sqlSemAcento).toBe(sqlComAcento);
+    expect(countSemAcento).toBe(countComAcento);
+    expect(sqlSemAcento).toContain(
+      "or codcid in (select c.CODCID from TSICID c where c.CODCID > 0 and translate(upper(nvl(c.NOMECID, '')), 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC') like '%SAO%' and translate(upper(nvl(c.NOMECID, '')), 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC') like '%PAULO%')",
+    );
+  });
+
+  it('busca parcial por cidade funciona em GET /customers/lista e GET /customers (PDV/app)', async () => {
+    await get('/customers/lista?search=goian&pagina=2&limit=25').expect(200);
+    const sqlLista = sqls.find((s) => /offset 25 rows fetch next 25 rows only/i.test(s))!;
+    expect(sqlLista).toContain(
+      "codcid in (select c.CODCID from TSICID c where c.CODCID > 0 and translate(upper(nvl(c.NOMECID, '')), 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC') like '%GOIAN%')",
+    );
+
+    sqls.length = 0;
+
+    const resLegado = await get('/customers?search=Goi%C3%A2n&limit=100&pagina=1').expect(200);
+    expect(Array.isArray(resLegado.body.data)).toBe(true);
+    const sqlLegado = sqls[0];
+    expect(sqlLegado).toContain(
+      "codcid in (select c.CODCID from TSICID c where c.CODCID > 0 and translate(upper(nvl(c.NOMECID, '')), 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC') like '%GOIAN%')",
+    );
+    expect(sqlLegado).toContain('offset 0 rows fetch next 100 rows only');
+  });
+
+  it('cidade sem cliente devolve lista vazia sem erro em GET /customers/lista', async () => {
+    sankhya.query.mockResolvedValueOnce([]);
+    sankhya.queryFirst.mockResolvedValueOnce({ total: 0 });
+
+    const res = await get('/customers/lista?search=Atlantida').expect(200);
+
+    expect(res.body.status).toBe('success');
+    expect(res.body.data).toEqual({
+      items: [],
+      total: 0,
+      pagina: 1,
+      limit: 50,
+      total_paginas: 1,
+    });
+  });
+
+  it('cidade sem cliente em GET /customers mantém 404 sem erro interno (contrato PDV/app)', async () => {
+    sankhya.query.mockResolvedValueOnce([]);
+
+    await get('/customers?search=Atlantida').expect(404);
+  });
+
+  it('busca por cidade mantém a restrição da carteira do vendedor encapsulada com AND', async () => {
+    await get('/customers/lista?search=An%C3%A1polis').expect(200);
+    const sqlLista = sqls.find((s) => /fetch next 50 rows only/i.test(s))!;
+    const sqlCount = sqls.find((s) => /select count\(1\)/i.test(s))!;
+
+    for (const sql of [sqlCount, sqlLista]) {
+      expect(sql).toContain('TGFPAR.CODVEND = 414');
+      expect(sql).toContain('TGFPAR.CODASSESSOR = 414');
+      expect(sql).toContain('AD_PROMOTOR = 414');
+      // O `or` entre nome e cidade fica entre parênteses para não furar o `and` da carteira.
+      expect(sql).toMatch(
+        /and \(\(translate\(upper\(nvl\(razaosocial, ''\) \|\| ' ' \|\| nvl\(nomeparc, ''\)\).*like '%ANAPOLIS%'\) or codcid in \(select c\.CODCID from TSICID c where c\.CODCID > 0 and translate\(upper\(nvl\(c\.NOMECID, ''\)\).*like '%ANAPOLIS%'\)\)/,
+      );
+    }
+
+    sqls.length = 0;
+
+    await get('/customers?search=An%C3%A1polis').expect(200);
+    const sqlLegado = sqls[0];
+    expect(sqlLegado).toContain('TGFPAR.CODVEND = 414');
+    expect(sqlLegado).toMatch(
+      /and \(\(translate\(upper\(nvl\(razaosocial, ''\) \|\| ' ' \|\| nvl\(nomeparc, ''\)\).*like '%ANAPOLIS%'\) or codcid in \(select c\.CODCID from TSICID c where c\.CODCID > 0 and translate\(upper\(nvl\(c\.NOMECID, ''\)\).*like '%ANAPOLIS%'\)\)/,
+    );
+  });
 });

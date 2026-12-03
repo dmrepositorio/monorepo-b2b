@@ -33,6 +33,9 @@ export const IGNORA_SESSAO_KEY = 'ignoraSessao';
  */
 export const IgnoraSessao = () => SetMetadata(IGNORA_SESSAO_KEY, true);
 
+/** Origem do pedido derivada do papel da sessão (nunca do corpo da requisição). */
+export type OrigemPedido = 'vendedor' | 'empresa';
+
 /** Quem está logado, já com as permissões carregadas do banco. */
 export type Sessao = {
   id: number;
@@ -54,6 +57,17 @@ export type Sessao = {
    * preço e só compra como ele mesmo.
    */
   codparc: number | null;
+  /**
+   * CODEMP vinculado à sessão no login (`user_sessions.dados.empresa.codemp`
+   * ou `user_integrations.meta.codemp`). Nulo quando a sessão não definiu um.
+   */
+  codemp: number | null;
+  /** Origem do pedido derivada do papel da sessão; nulo para quem não emite pedido. */
+  origemPedido: OrigemPedido | null;
+  /** Somente sessão de vendedor pode ajustar preço unitário no pedido. */
+  podeAjustarPreco: boolean;
+  /** CNPJ/documento cadastrado em `users.documento` (14 dígitos para empresa). */
+  documento?: string | null;
   permissoes: Permissao[];
 };
 

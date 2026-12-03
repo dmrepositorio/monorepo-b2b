@@ -1,7 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, Min } from 'class-validator';
+import { Allow, IsInt, IsOptional, Min } from 'class-validator';
 import { DashboardService } from './dashboard.service';
 import {
   RequirePermission,
@@ -16,6 +16,17 @@ class MetaDto {
   @IsInt({ message: 'Vendedor inválido' })
   @Min(1, { message: 'Vendedor inválido' })
   seller_id!: number;
+}
+
+class SellerDashboardDto extends MetaDto {
+  @ApiPropertyOptional({
+    description:
+      'Mês de referência no formato AAAA-MM (últimos 12 meses). Opcional; sem ele retorna o mês corrente.',
+    example: '2026-11',
+  })
+  @IsOptional()
+  @Allow()
+  mes?: string;
 }
 
 class CompanyDto {
@@ -51,11 +62,15 @@ export class DashboardController {
   @Get('seller')
   @ApiOperation({
     summary:
-      'Home do vendedor: meta, visitas agendadas, checkups e follow-ups.',
+      'Home e relatório do vendedor: meta, visitas agendadas, checkups e follow-ups (aceita mes=AAAA-MM opcional).',
   })
-  async seller(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
+  async seller(
+    @Query() query: SellerDashboardDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
     return this.dashboardService.resumoVendedor(
       this.acesso.vendedor(usuario, query.seller_id),
+      query.mes,
     );
   }
 }

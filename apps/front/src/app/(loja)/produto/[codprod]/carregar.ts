@@ -4,6 +4,7 @@ import { ApiRequestError } from '@/lib/api/unwrap';
 import type { Produto, ProdutoDetalhe, UsuarioSessao } from '@/lib/api/types';
 import { getSession } from '@/features/auth/session';
 import { soVitrine } from '@/lib/api/produto-vitrine';
+import { sanitizarSimilarPublico } from '@/components/product/estoque-similar';
 
 export type ProdutoCarregado = {
   produto: ProdutoDetalhe;
@@ -74,12 +75,7 @@ export async function carregarRelacionados(
       `/public/products/${atual}/similares`,
       { timeoutMs: SSR_VITRINE_TIMEOUT_MS },
     );
-    return soVitrine(data.produtos, 8).map((p) => {
-      const { preco, codtab, ...resto } = p;
-      void preco;
-      void codtab;
-      return resto;
-    });
+    return soVitrine(data.produtos, 8).map(sanitizarSimilarPublico);
   } catch {
     return [];
   }

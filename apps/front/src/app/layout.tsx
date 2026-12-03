@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import localFont from 'next/font/local';
 import { getSession } from '@/features/auth/session';
+import { projetarSessaoPublica } from '@/features/auth/session-publica';
 import { SessionProvider } from '@/features/auth/session-provider';
 import { CartProvider } from '@/features/cart/cart-provider';
 import { carregarMarca } from '@/lib/api/marca';
@@ -63,6 +64,7 @@ export default async function RootLayout({
   children: ReactNode;
 }>) {
   const [sessao, marca] = await Promise.all([getSession(), carregarMarca()]);
+  const sessaoInicial = projetarSessaoPublica(sessao);
 
   return (
     <html
@@ -71,7 +73,7 @@ export default async function RootLayout({
     >
       <body className="min-h-screen bg-bg font-sans text-[14px] text-ink antialiased">
         <MarcaProvider logoUrl={marca.logoUrl}>
-          <SessionProvider initialSessao={sessao}>
+          <SessionProvider initialSessao={sessaoInicial}>
             <CartProvider>{children}</CartProvider>
           </SessionProvider>
         </MarcaProvider>

@@ -517,6 +517,44 @@ significa "envio em andamento" e devolve 409.
 Se a gravação falhar, a reserva é solta — senão um erro de cadastro (cliente sem
 conta de cobrança, produto sem custo) travaria aquele `uuid` para sempre.
 
+### Regra de propriedade e escopo de escrita (`DELETE /orders/:n` e rotas irmãs)
+
+Todas as rotas de escrita sobre um pedido existente (`DELETE /api/orders/:nunota`,
+`PATCH /api/orders/:nunota/itens`, `DELETE /api/orders/:nunota/itens/:sequencia`,
+`POST /api/orders/:nunota/confirmar`, além de `POST /api/orders/:nunota/pix` e
+refazer rascunho por `uuid` em `POST /api/orders`) passam por duas travas **antes**
+de qualquer alteração no ERP (`DatasetSP.removeRecord`, `incluirAlterarItemNota`,
+`excluirItemNota` ou `confirmarNota`):
+
+1. **Autenticação e permissão (`SessionGuard`):** exige sessão válida e a
+   permissão `pedidos.criar` (`@RequirePermission(PERMISSOES.PEDIDOS_CRIAR)`).
+   Papel (`perfil`), `codparc` (da `user_integrations` tipo `company`) e
+   `codvendSessao` (de `user_sessions.codvend`) saem sempre da sessão/banco,
+   nunca da requisição.
+2. **Posse do pedido (`AcessoService.exigirPedidoEscrita`):** lê o pedido direto
+   na `TGFCAB` (restrito a `TIPMOV = 'P'`) e valida quem pode operar:
+   - **`empresa` (cliente B2B):** somente quando `TGFCAB.CODPARC` é igual ao
+     `codparc` da sessão. Qualquer `nunota` de outro `codparc`, inexistente ou
+     que não seja pedido (`TIPMOV <> 'P'`) devolve **HTTP 403** com mensagem
+     neutra (`"Acesso negado."`), sem alterar o pedido e sem indicar se o
+     `nunota` existe.
+   - **`vendedor`:** somente quando o cliente do pedido está **na carteira atual**
+     do vendedor (`daCarteira`: `TGFPAR.CODVEND`, `TGFPAR.CODASSESSOR` ou
+     promotor). Cliente fora da carteira devolve **HTTP 403** (`"Acesso negado."`),
+     mesmo que o vendedor tenha sido o `TGFCAB.CODVEND` de um pedido antigo (a
+     leitura em `GET /api/orders/:nunota` continua permitindo abrir o histórico
+     de pedidos vendidos por ele).
+   - **`admin` / `gestor` (back office):** `admin` tem acesso integral; `gestor`
+     não recebe `pedidos.criar` por padrão (barrado com **403** no `SessionGuard`).
+3. **Somente rascunho em aberto (`OrderService.exigirRascunho`):** o `DELETE`
+   (e as demais rotas de escrita) cobre **apenas rascunhos** (`TIPMOV = 'P'`,
+   `AD_OFFLINE = 'S'` e `DTFATUR` vazia). Pedidos comuns em aberto no ERP
+   (`AD_OFFLINE <> 'S'`) e pedidos já enviados/confirmados (`DTFATUR` preenchida,
+   mesmo que `AD_OFFLINE` não tenha sido limpa) são recusados com **HTTP 400**.
+4. **Auditoria (`AuditMiddleware` + `AuditInterceptor`):** toda escrita e toda
+   recusa **403** ficam registradas em `audit_log` com `user_id`, `sid`,
+   `perfil`, `codvend`, `codparc`, `metodo`, `rota`, `status`, `nunota` e `ip`.
+
 ### Ciclo verificado em homologação
 
 | Passo | Resultado |

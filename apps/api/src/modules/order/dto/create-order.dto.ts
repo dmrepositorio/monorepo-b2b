@@ -5,13 +5,33 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
+
+/** UUID RFC 4122 (versões 1 a 5, variante 8/9/a/b). */
+export const ORDER_UUID_RFC4122_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Formato legado gerado pelo app Flutter publicado (`draft_local_datasource.dart`).
+ * Mantido até a migração do app para UUID v4 (RFC 4122).
+ */
+export const ORDER_UUID_FLUTTER_LEGACY_REGEX =
+  /^[0-9a-f]{10,20}-[0-9a-f]{16}$/i;
+
+/** Aceita UUID RFC 4122 ou o formato legado do app Flutter. */
+export const ORDER_UUID_REGEX = new RegExp(
+  `^(?:${ORDER_UUID_RFC4122_REGEX.source.slice(1, -1)}|${ORDER_UUID_FLUTTER_LEGACY_REGEX.source.slice(1, -1)})$`,
+  'i',
+);
 
 export class CreateOrderItemDto {
   @Type(() => Number)
@@ -71,16 +91,19 @@ export class CreateOrderItemDto {
 
 export class CreateOrderDto {
   /**
-   * Identificador do rascunho, gerado no aparelho quando o pedido nasce.
+   * Identificador do rascunho, gerado no cliente quando o pedido nasce.
    *
-   * É a trava contra pedido duplicado: o app offline reenvia até ter resposta,
-   * e sem isso um timeout viraria dois pedidos no ERP. Opcional para não
-   * quebrar quem já chama sem ele, mas o app deve sempre mandar.
+   * É a trava obrigatória contra pedido duplicado (reenvio de rede, timeout ou
+   * duplo clique). Aceita UUID RFC 4122 ou o formato legado do app Flutter
+   * publicado (`/^[0-9a-f]{10,20}-[0-9a-f]{16}$/i`).
    */
-  @IsOptional()
+  @IsNotEmpty({ message: 'uuid é obrigatório' })
   @IsString({ message: 'uuid inválido' })
   @MaxLength(64, { message: 'uuid inválido' })
-  uuid?: string;
+  @Matches(ORDER_UUID_REGEX, {
+    message: 'uuid deve ser um UUID válido (RFC 4122) ou formato legado do app',
+  })
+  uuid!: string;
 
   /**
    * Versão do rascunho, incrementada pelo app a cada edição.
@@ -121,11 +144,26 @@ export class CreateOrderDto {
   @Min(1, { message: 'Empresa inválida' })
   codemp!: number;
 
-  /** Tipo de negociação (prazo/forma de pagamento). */
+  /**
+   * Tipo de negociação (prazo/forma de pagamento).
+   * Obrigatório quando `pagamento_online` não é enviado; quando `pagamento_online`
+   * é informado, este campo é ignorado e o servidor usa o CODTIPVENDA das settings.
+   */
+  @ValidateIf((o: CreateOrderDto) => !o.pagamento_online)
   @Type(() => Number)
   @IsInt({ message: 'Negociação inválida' })
   @Min(1, { message: 'Negociação inválida' })
-  codtipvenda!: number;
+  codtipvenda?: number;
+
+  /**
+   * Pagamento online via Mercado Pago (somente empresa logada com CNPJ).
+   * Quando informado, resolve o CODTIPVENDA das settings e impede confirmação manual.
+   */
+  @IsOptional()
+  @IsIn(['cartao', 'pix', 'boleto'], {
+    message: 'Meio de pagamento online inválido',
+  })
+  pagamento_online?: 'cartao' | 'pix' | 'boleto';
 
   /**
    * Tipo de frete. 'S' (por conta do emitente) em 801.328 dos pedidos reais

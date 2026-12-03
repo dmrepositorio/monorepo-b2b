@@ -23,6 +23,9 @@ export default async function VendedorLayout({ children }: { children: ReactNode
           { href: '/vendedor/orcamentos', label: 'Orçamentos' },
         ]
       : []),
+    ...(pode(sessao, 'dashboard.ver')
+      ? [{ href: '/vendedor/relatorios', label: 'Relatórios' }]
+      : []),
     { href: '/vendedor/perfil', label: 'Perfil' },
   ];
 
@@ -31,7 +34,9 @@ export default async function VendedorLayout({ children }: { children: ReactNode
       <AbasVendedor abas={abas} />
       <FaixaAtendimento />
       {children}
-      {pode(sessao, 'orcamento.agente.usar') ? <AgenteOrcamento /> : null}
+      {pode(sessao, 'orcamento.agente.usar') ? (
+        <AgenteOrcamento podeCriarPedido={pode(sessao, 'pedidos.criar')} />
+      ) : null}
     </main>
   );
 }

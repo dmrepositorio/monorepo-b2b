@@ -25,9 +25,18 @@ import {
   getGoogleGeocodingConfig,
   saveGoogleGeocodingConfig,
   getUsoGeocoding,
+  getMercadoPagoConfig,
+  saveMercadoPagoConfig,
+  mercadoPagoWebhookUrl,
+  type SalvarMercadoPago,
   type SettingSlug,
   type SettingTexto,
 } from '../../lib/api';
+import {
+  formatarMascaraCnpj,
+  somenteDigitosCnpj,
+  validarCnpj,
+} from '../../lib/cnpj';
 
 /**
  * Configurações da vitrine.
@@ -43,9 +52,9 @@ import {
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<'vitrine' | 'agente' | 'email' | 'app' | 'google'>(
-    'vitrine',
-  );
+  const [aba, setAba] = useState<
+    'vitrine' | 'agente' | 'email' | 'app' | 'google' | 'mercadopago'
+  >('vitrine');
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -115,6 +124,13 @@ export default function SettingsPage() {
         >
           Google
         </button>
+        <button
+          type="button"
+          className={aba === 'mercadopago' ? 'tab active' : 'tab'}
+          onClick={() => setAba('mercadopago')}
+        >
+          Mercado Pago
+        </button>
       </nav>
 
       <div className="admin-content">
@@ -129,6 +145,7 @@ export default function SettingsPage() {
       ) : null}
       {aba === 'app' ? <CartaoAppVersao /> : null}
       {aba === 'google' ? <CartaoGoogleGeocoding /> : null}
+      {aba === 'mercadopago' ? <CartaoMercadoPago /> : null}
       {aba === 'vitrine' ? (
         <>
 
@@ -542,6 +559,579 @@ function CartaoGoogleGeocoding() {
             onClick={() => salvar.mutate('')}
           >
             Remover chave
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function parseCodtipvenda(valor: string): number | null {
+  const limpo = valor.trim();
+  if (!limpo) return null;
+  const n = Number(limpo);
+  return Number.isInteger(n) && n >= 1 ? n : null;
+}
+
+function formatarFinalSegredo(final: string | null | undefined): string {
+  const limpo = final?.trim();
+  if (!limpo) return '';
+  return limpo.startsWith('…') ? limpo : `…${limpo}`;
+}
+
+function textoSecretoStatus(
+  configurado: boolean | undefined,
+  final: string | null | undefined,
+  origem?: 'painel' | 'env' | null,
+): string {
+  if (!configurado) return 'Não configurado.';
+  const sufixo = final ? ` (${formatarFinalSegredo(final)})` : '';
+  if (origem === 'env') return `Configurado via .env${sufixo}. Digite para sobrescrever.`;
+  return `Configurado${sufixo}. Digite para trocar.`;
+}
+
+/**
+ * Pagamento online na loja via Mercado Pago (cartão, Pix e boleto).
+ *
+ * Nesta versão opera exclusivamente em modo teste, desligado por padrão e
+ * restrito ao CNPJ da empresa de teste configurada. Segue o padrão do SMTP:
+ * segredos nunca voltam em claro (apenas indicador e últimos 4 caracteres) e
+ * salvar com o campo secreto vazio mantém o valor já gravado.
+ */
+function CartaoMercadoPago() {
+  const qc = useQueryClient();
+  const [ativo, setAtivo] = useState(false);
+  const [confirmandoAtivacao, setConfirmandoAtivacao] = useState(false);
+  const [cnpjTeste, setCnpjTeste] = useState('');
+  const [testeAccessToken, setTesteAccessToken] = useState('');
+  const [testePublicKey, setTestePublicKey] = useState('');
+  const [testeWebhookSecret, setTesteWebhookSecret] = useState('');
+  const [publicKeyProducao, setPublicKeyProducao] = useState('');
+  const [codtipvendaCartao, setCodtipvendaCartao] = useState('');
+  const [codtipvendaPix, setCodtipvendaPix] = useState('');
+  const [codtipvendaBoleto, setCodtipvendaBoleto] = useState('');
+  const [copiadoUrl, setCopiadoUrl] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const config = useQuery({
+    queryKey: ['mercadopago-config'],
+    queryFn: getMercadoPagoConfig,
+  });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d) return;
+    setAtivo(Boolean(d.ativo));
+    setConfirmandoAtivacao(false);
+    setCnpjTeste(d.cnpj_teste ? formatarMascaraCnpj(d.cnpj_teste) : '');
+    setTestePublicKey(d.teste_public_key ?? '');
+    setPublicKeyProducao(d.public_key ?? '');
+    setCodtipvendaCartao(d.codtipvenda_cartao != null ? String(d.codtipvenda_cartao) : '');
+    setCodtipvendaPix(d.codtipvenda_pix != null ? String(d.codtipvenda_pix) : '');
+    setCodtipvendaBoleto(d.codtipvenda_boleto != null ? String(d.codtipvenda_boleto) : '');
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: (payload: SalvarMercadoPago) => saveMercadoPagoConfig(payload),
+    onSuccess: (_data, payload) => {
+      setErro(null);
+      if (payload.limpar_teste_access_token) {
+        setAviso('Access Token de teste removido.');
+      } else if (payload.limpar_teste_webhook_secret) {
+        setAviso('Segredo do webhook de teste removido.');
+      } else {
+        setAviso('Configurações do Mercado Pago salvas.');
+      }
+      setTesteAccessToken('');
+      setTesteWebhookSecret('');
+      setConfirmandoAtivacao(false);
+      qc.invalidateQueries({ queryKey: ['mercadopago-config'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar as configurações do Mercado Pago'));
+    },
+  });
+
+  const d = config.data;
+  const configPronta = Boolean(d) && !config.isLoading && !config.isError;
+  const webhookUrl = mercadoPagoWebhookUrl();
+
+  function alternarAtivo(proximo: boolean) {
+    setErro(null);
+    setAviso(null);
+    if (proximo && !ativo) {
+      setConfirmandoAtivacao(true);
+      return;
+    }
+    setConfirmandoAtivacao(false);
+    setAtivo(false);
+  }
+
+  function enviarFormulario() {
+    if (!configPronta) return;
+    setErro(null);
+    setAviso(null);
+
+    if (confirmandoAtivacao) {
+      setErro('Confirme ou cancele a ativação do Mercado Pago antes de salvar.');
+      return;
+    }
+
+    const digitosCnpj = somenteDigitosCnpj(cnpjTeste);
+    if (digitosCnpj.length > 0 && !validarCnpj(digitosCnpj)) {
+      setErro('CNPJ da empresa de teste inválido. Verifique os dígitos ou deixe vazio.');
+      return;
+    }
+
+    const camposCod: Array<[string, string]> = [
+      ['Cartão', codtipvendaCartao],
+      ['Pix', codtipvendaPix],
+      ['Boleto', codtipvendaBoleto],
+    ];
+    for (const [nome, bruto] of camposCod) {
+      if (bruto.trim() && parseCodtipvenda(bruto) === null) {
+        setErro(`CODTIPVENDA de ${nome} deve ser um número inteiro positivo.`);
+        return;
+      }
+    }
+
+    const payload: SalvarMercadoPago = {
+      ativo,
+      modo: 'teste',
+      cnpj_teste: digitosCnpj.length > 0 ? digitosCnpj : null,
+      teste_public_key: testePublicKey.trim() || null,
+      codtipvenda_cartao: parseCodtipvenda(codtipvendaCartao),
+      codtipvenda_pix: parseCodtipvenda(codtipvendaPix),
+      codtipvenda_boleto: parseCodtipvenda(codtipvendaBoleto),
+    };
+    // Segredos vazios NÃO são enviados — assim nunca apagam o valor já salvo.
+    if (testeAccessToken.trim()) {
+      payload.teste_access_token = testeAccessToken.trim();
+    }
+    if (testeWebhookSecret.trim()) {
+      payload.teste_webhook_secret = testeWebhookSecret.trim();
+    }
+
+    salvar.mutate(payload);
+  }
+
+  async function copiarWebhookUrl() {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiadoUrl(true);
+      setTimeout(() => setCopiadoUrl(false), 2000);
+    } catch {
+      // Sem permissão de área de transferência: a URL continua visível para cópia manual.
+    }
+  }
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        enviarFormulario();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Mercado Pago</h2>
+      <p className="muted">
+        Configuração do pagamento online na loja (apenas empresas logadas com CNPJ).
+        Campos secretos nunca aparecem em claro; deixe em branco ao salvar para manter
+        o valor atual.
+      </p>
+
+      {config.isLoading ? <p className="muted">Carregando configurações…</p> : null}
+      {config.isError ? (
+        <p style={{ color: '#E0343C' }}>
+          {apiErrorMessage(config.error, 'Não foi possível carregar as configurações do Mercado Pago')}
+        </p>
+      ) : null}
+
+      <div
+        style={{
+          marginTop: 12,
+          marginBottom: 16,
+          padding: 14,
+          borderRadius: 10,
+          border: '1px solid #E5E7EB',
+          background: ativo ? '#ECFDF3' : '#F9FAFB',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              fontWeight: 700,
+              cursor: 'pointer',
+              margin: 0,
+            }}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={ativo}
+              checked={ativo}
+              onChange={(e) => alternarAtivo(e.target.checked)}
+            />
+            <span>Mercado Pago ativo</span>
+          </label>
+          <span
+            className="badge"
+            style={{
+              background: ativo ? '#1E8E3E' : '#6B7280',
+              color: '#FFFFFF',
+              padding: '3px 10px',
+              borderRadius: 999,
+              fontSize: 12,
+              fontWeight: 700,
+            }}
+          >
+            {ativo ? 'Ligado' : 'Desligado'}
+          </span>
+        </div>
+
+        <small className="muted" style={{ display: 'block', marginTop: 6 }}>
+          Desligado por padrão. Ligue só para testar e desligue no fim.
+        </small>
+
+        {confirmandoAtivacao ? (
+          <div
+            role="alertdialog"
+            aria-label="Confirmar ativação do Mercado Pago"
+            style={{
+              marginTop: 12,
+              padding: 12,
+              borderRadius: 8,
+              border: '1px solid #F59E0B',
+              background: '#FFFBEB',
+            }}
+          >
+            <p style={{ margin: '0 0 10px', fontWeight: 600 }}>
+              Confirmar ativação do Mercado Pago em modo teste? Somente o CNPJ de teste
+              configurado verá o pagamento online na loja.
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setAtivo(true);
+                  setConfirmandoAtivacao(false);
+                  setErro(null);
+                }}
+              >
+                Confirmar ativação
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setConfirmandoAtivacao(false);
+                  setErro(null);
+                }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="form-grid">
+        <label>
+          Modo
+          <input
+            type="text"
+            value="Teste"
+            readOnly
+            aria-readonly="true"
+            style={{ background: '#F3F4F6', fontWeight: 600 }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Nesta versão só o modo teste funciona: o pedido de teste não vai para o ERP e só a
+            empresa de teste vê o pagamento.
+          </small>
+        </label>
+
+        <label>
+          CNPJ da empresa de teste
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={18}
+            value={cnpjTeste}
+            placeholder="00.000.000/0000-00"
+            onChange={(e) => {
+              setCnpjTeste(formatarMascaraCnpj(e.target.value));
+              setErro(null);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = ninguém vê
+          </small>
+        </label>
+      </div>
+
+      <h3 style={{ marginTop: 24, marginBottom: 4 }}>Credenciais de teste</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Usadas exclusivamente no modo teste. Campos secretos vazios não apagam os valores já
+        salvos.
+      </p>
+
+      <div className="form-grid">
+        <label>
+          Access Token de teste
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={testeAccessToken}
+            placeholder={textoSecretoStatus(
+              d?.teste_access_token_configurado,
+              d?.teste_access_token_final,
+            )}
+            onChange={(e) => {
+              setTesteAccessToken(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            {d?.teste_access_token_configurado
+              ? `Configurado${d.teste_access_token_final ? ` (${formatarFinalSegredo(d.teste_access_token_final)})` : ''}. Vazio ao salvar mantém o valor atual.`
+              : 'Obrigatório para gerar pagamentos em modo teste na API.'}
+          </small>
+        </label>
+
+        <label>
+          Public Key de teste
+          <input
+            type="text"
+            autoComplete="off"
+            value={testePublicKey}
+            placeholder="TEST-…"
+            onChange={(e) => {
+              setTestePublicKey(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Usada na loja para montar os campos seguros do cartão (Secure Fields) em modo teste.
+          </small>
+        </label>
+
+        <label style={{ gridColumn: '1 / -1' }}>
+          Segredo do webhook de teste
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={testeWebhookSecret}
+            placeholder={textoSecretoStatus(
+              d?.teste_webhook_secret_configurado,
+              d?.teste_webhook_secret_final,
+            )}
+            onChange={(e) => {
+              setTesteWebhookSecret(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            {d?.teste_webhook_secret_configurado
+              ? `Configurado${d.teste_webhook_secret_final ? ` (${formatarFinalSegredo(d.teste_webhook_secret_final)})` : ''}. Vazio ao salvar mantém o valor atual.`
+              : 'Assinatura secreta de teste gerada ao cadastrar o webhook no Mercado Pago.'}
+          </small>
+        </label>
+      </div>
+
+      <h3 style={{ marginTop: 24, marginBottom: 4 }}>
+        CODTIPVENDA por meio de pagamento
+      </h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Cada código é validado contra as negociações ativas do ERP.{' '}
+        <strong>vazio = meio desligado</strong>.
+      </p>
+
+      <div className="form-grid">
+        <label>
+          CODTIPVENDA — Cartão
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={codtipvendaCartao}
+            placeholder="vazio = meio desligado"
+            onChange={(e) => {
+              setCodtipvendaCartao(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = meio desligado
+            {d ? ` · ${d.meios_disponiveis.cartao ? 'Ativo na loja' : 'Desligado'}` : ''}
+          </small>
+        </label>
+
+        <label>
+          CODTIPVENDA — Pix
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={codtipvendaPix}
+            placeholder="vazio = meio desligado"
+            onChange={(e) => {
+              setCodtipvendaPix(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = meio desligado
+            {d ? ` · ${d.meios_disponiveis.pix ? 'Ativo na loja' : 'Desligado'}` : ''}
+          </small>
+        </label>
+
+        <label>
+          CODTIPVENDA — Boleto
+          <input
+            type="number"
+            min={1}
+            step={1}
+            inputMode="numeric"
+            value={codtipvendaBoleto}
+            placeholder="vazio = meio desligado"
+            onChange={(e) => {
+              setCodtipvendaBoleto(e.target.value);
+              setAviso(null);
+            }}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            vazio = meio desligado
+            {d ? ` · ${d.meios_disponiveis.boleto ? 'Ativo na loja' : 'Desligado'}` : ''}
+          </small>
+        </label>
+      </div>
+
+      <h3 style={{ marginTop: 24, marginBottom: 4 }}>URL do webhook</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Cadastre este endereço no painel de desenvolvedores do Mercado Pago (eventos de{' '}
+        <code>payment</code>) e <strong>use o segredo do webhook de TESTE nesse webhook</strong>:
+      </p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <input
+          type="text"
+          readOnly
+          aria-label="URL do webhook do Mercado Pago"
+          value={webhookUrl}
+          style={{ flex: '1 1 320px', fontFamily: 'monospace' }}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <button type="button" className="btn" onClick={() => void copiarWebhookUrl()}>
+          {copiadoUrl ? 'Copiado!' : 'Copiar URL'}
+        </button>
+      </div>
+
+      <details
+        style={{
+          marginTop: 24,
+          padding: 14,
+          borderRadius: 10,
+          border: '1px solid #E5E7EB',
+          background: '#F9FAFB',
+        }}
+      >
+        <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+          Produção (ainda não liberada)
+        </summary>
+        <p className="muted" style={{ marginTop: 8 }}>
+          Estas credenciais de produção estão desabilitadas e não são usadas em modo teste.
+        </p>
+        <div className="form-grid" style={{ marginTop: 12 }}>
+          <label>
+            Access Token (produção)
+            <input
+              type="password"
+              autoComplete="new-password"
+              value=""
+              disabled
+              placeholder={textoSecretoStatus(
+                d?.access_token_configurado,
+                d?.access_token_final,
+                d?.access_token_origem,
+              )}
+            />
+          </label>
+
+          <label>
+            Public Key (produção)
+            <input
+              type="text"
+              autoComplete="off"
+              value={publicKeyProducao}
+              disabled
+              placeholder="APP_USR-…"
+            />
+          </label>
+
+          <label style={{ gridColumn: '1 / -1' }}>
+            Segredo do webhook (produção)
+            <input
+              type="password"
+              autoComplete="new-password"
+              value=""
+              disabled
+              placeholder={textoSecretoStatus(
+                d?.webhook_secret_configurado,
+                d?.webhook_secret_final,
+                d?.webhook_secret_origem,
+              )}
+            />
+          </label>
+        </div>
+      </details>
+
+      {erro ? <p style={{ color: '#E0343C', marginTop: 12 }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E', marginTop: 12 }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={salvar.isPending || !configPronta}
+        >
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
+        </button>
+        {d?.teste_access_token_configurado ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={salvar.isPending || !configPronta}
+            onClick={() => salvar.mutate({ limpar_teste_access_token: true })}
+          >
+            Limpar Access Token de teste
+          </button>
+        ) : null}
+        {d?.teste_webhook_secret_configurado ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={salvar.isPending || !configPronta}
+            onClick={() => salvar.mutate({ limpar_teste_webhook_secret: true })}
+          >
+            Limpar segredo do webhook de teste
           </button>
         ) : null}
       </div>

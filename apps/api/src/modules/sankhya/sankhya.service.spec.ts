@@ -1,10 +1,13 @@
 import 'reflect-metadata';
 import {
+  ArgumentsHost,
+  HttpStatus,
   InternalServerErrorException,
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { SankhyaService } from './sankhya.service';
+import { SankhyaService, sqlString } from './sankhya.service';
+import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 
 /**
  * Login técnico no Sankhya: 1 nova tentativa em indisponibilidade e 503 em vez
@@ -349,5 +352,122 @@ describe('SankhyaService — login() e sessão técnica (B2B-9)', () => {
 
       expect(request).toHaveBeenCalledTimes(2);
     });
+
+    it('lança InternalServerErrorException (500) quando DbExplorerSP.executeQuery retorna status 0 com ORA-01756', async () => {
+      const { service, request } = criarService();
+
+      request
+        .mockResolvedValueOnce({
+          data: { status: '1', responseBody: { jsessionid: { $: 'sess-ok' } } },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            status: '0',
+            statusMessage: 'ORA-01756: string entre aspas nao finalizada adequadamente',
+          },
+        });
+
+      await expect(service.query('SELECT 1 FROM DUAL')).rejects.toThrow(
+        new InternalServerErrorException(
+          'ORA-01756: string entre aspas nao finalizada adequadamente',
+        ),
+      );
+      expect(error).toHaveBeenCalled();
+    });
+  });
+});
+
+describe('sqlString (B2B-18)', () => {
+  it('neutraliza comentários SQL (--, /*, */) inclusive em sequências aninhadas/recompostas', () => {
+    const maliciosos = [
+      'x--',
+      'x---y',
+      'a/*b*/c',
+      '-/*-',
+      '-*/-',
+      '//**',
+      '/*/*--*/*/',
+      "x--\n' OR 1=1 --",
+      'x\0--y',
+    ];
+
+    for (const entrada of maliciosos) {
+      const resultado = sqlString(entrada);
+      expect(resultado.startsWith("'")).toBe(true);
+      expect(resultado.endsWith("'")).toBe(true);
+      const miolo = resultado.slice(1, -1);
+      expect(miolo).not.toContain('--');
+      expect(miolo).not.toContain('/*');
+      expect(miolo).not.toContain('*/');
+      expect(miolo).not.toMatch(/[\r\n\0]/);
+    }
+
+    expect(sqlString('x--')).toBe("'x-'");
+    expect(sqlString('a/*b*/c')).toBe("'abc'");
+    expect(sqlString("a--\nb")).toBe("'a- b'");
+  });
+
+  it('preserva buscas legítimas com hífen simples, barras, asteriscos e escapa aspa simples', () => {
+    expect(sqlString('ABC-123')).toBe("'ABC-123'");
+    expect(sqlString('BOSCH - F000-ZS0-210')).toBe("'BOSCH - F000-ZS0-210'");
+    expect(sqlString('2026-12-02')).toBe("'2026-12-02'");
+    expect(sqlString('CHAVE 1/2 10*20')).toBe("'CHAVE 1/2 10*20'");
+    expect(sqlString("O'NEIL")).toBe("'O''NEIL'");
+  });
+});
+
+describe('saveRecord fallback sem statusMessage (B2B-18)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('fallback de gravação sem statusMessage passa pelo HttpExceptionFilter com show:true e sem "Sankhya"', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, request } = criarService();
+    request
+      .mockResolvedValueOnce({
+        data: { status: '1', responseBody: { jsessionid: { $: 'sess-ok' } } },
+      })
+      .mockResolvedValueOnce({
+        data: { status: '0' },
+      });
+
+    let erro: unknown;
+    try {
+      await service.saveRecord('Parceiro', { NOMEPARC: 'TESTE' });
+    } catch (e) {
+      erro = e;
+    }
+
+    expect(erro).toBeDefined();
+
+    const status = jest.fn();
+    const json = jest.fn();
+    status.mockReturnValue({ json });
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({ status }),
+        getRequest: () => ({
+          method: 'POST',
+          path: '/api/customers',
+          originalUrl: '/api/customers',
+          route: { path: '/api/customers' },
+        }),
+      }),
+    } as unknown as ArgumentsHost;
+
+    new HttpExceptionFilter().catch(erro, host);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+    const body = json.mock.calls[0][0];
+    expect(body).toEqual(
+      expect.objectContaining({
+        status: 'bad_request',
+        show: true,
+        error: 'Não foi possível gravar no ERP',
+      }),
+    );
+    expect(body.error).not.toBe('Erro interno');
+    expect(JSON.stringify(body)).not.toMatch(/Sankhya|Oracle|ORA-/i);
   });
 });
