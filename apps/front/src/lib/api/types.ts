@@ -182,6 +182,8 @@ export type Pedido = {
   redespacho?: { codparc: number; nome: string | null } | null;
   desconto?: number;
   observacao?: string | null;
+  /** Meio de pagamento online vinculado ao rascunho (quando retornado pela API). */
+  pagamento_online?: MeioPagamentoOnline | null;
   /** Verdadeiro quando o pedido foi criado em modo teste (nunota negativo, não enviado ao ERP). */
   teste?: boolean;
 };

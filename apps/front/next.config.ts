@@ -1,13 +1,14 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
 
-const STORE_CSP_REPORT_ONLY = [
+export const STORE_CSP_REPORT_ONLY = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' https://sdk.mercadopago.com https://http2.mlstatic.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://storage-s3.socialdistribuidora.com.br https://api-b2b.socialdistribuidora.com.br",
+  "img-src 'self' data: blob: https://storage-s3.socialdistribuidora.com.br https://api-b2b.socialdistribuidora.com.br https://http2.mlstatic.com",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://api.mercadopago.com https://api.mercadolibre.com https://sdk.mercadopago.com https://events.mercadopago.com",
+  "frame-src 'self' https://*.mercadopago.com https://*.mercadopago.com.br https://*.mercadolibre.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
