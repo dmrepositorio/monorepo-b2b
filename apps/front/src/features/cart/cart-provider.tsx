@@ -67,6 +67,12 @@ export type CartContextValue = CartSnapshot & {
   setUnidade: (codprod: number, codvol: string) => void;
   /** Preço combinado pelo vendedor; nulo volta ao preço do ERP. */
   setPreco: (codprod: number, preco: number | null) => void;
+  /**
+   * Avança a revisão persistida do carrinho para pelo menos `minima` (ou +1 se
+   * omitida), sem alterar os itens. Usado quando o checkout refaz o rascunho no
+   * servidor para que a revisão sobreviva a reload no storage do carrinho.
+   */
+  sincronizarRevisao: (minima?: number) => number;
   qtyOf: (codprod: number) => number;
   clear: () => void;
   /**
@@ -122,12 +128,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<CartSnapshot>(vazio);
   const [hydrated, setHydrated] = useState(false);
   const [aviso, setAviso] = useState<AvisoDuplicado | null>(null);
+  const snapshotRef = useRef<CartSnapshot>(state);
+  snapshotRef.current = state;
   const itensRef = useRef<CartItem[]>(state.itens);
   itensRef.current = state.itens;
   const similaresCacheRef = useRef<Map<number, Set<number>>>(new Map());
 
   useEffect(() => {
-    setState(lerStorage());
+    const loaded = lerStorage();
+    snapshotRef.current = loaded;
+    setState(loaded);
     setHydrated(true);
   }, []);
 
@@ -147,6 +157,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const commit = useCallback((updater: (prev: CartSnapshot) => CartSnapshot) => {
     setState((prev) => {
       const next = updater(prev);
+      snapshotRef.current = next;
       gravar(next);
       return next;
     });
@@ -316,8 +327,31 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const clear = useCallback(() => {
     const next = vazio();
+    snapshotRef.current = next;
     gravar(next);
     setState(next);
+  }, []);
+
+  const sincronizarRevisao = useCallback((minima?: number): number => {
+    const atual = snapshotRef.current;
+    const alvo =
+      typeof minima === 'number' && Number.isFinite(minima)
+        ? Math.max(atual.revisao, Math.floor(minima))
+        : atual.revisao + 1;
+    if (alvo <= atual.revisao) return atual.revisao;
+    const next: CartSnapshot = { ...atual, revisao: alvo };
+    snapshotRef.current = next;
+    gravar(next);
+    setState((prev) => {
+      if (prev.uuid !== atual.uuid) return prev;
+      const revisaoFinal = Math.max(prev.revisao, alvo);
+      if (revisaoFinal === prev.revisao) return prev;
+      const atualizado: CartSnapshot = { ...prev, revisao: revisaoFinal };
+      snapshotRef.current = atualizado;
+      gravar(atualizado);
+      return atualizado;
+    });
+    return alvo;
   }, []);
 
   const trocarCliente = useCallback(
@@ -452,6 +486,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setItem,
       setUnidade,
       setPreco,
+      sincronizarRevisao,
       qtyOf,
       clear,
       trocarCliente,
@@ -469,6 +504,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setItem,
       setUnidade,
       setPreco,
+      sincronizarRevisao,
       qtyOf,
       clear,
       trocarCliente,

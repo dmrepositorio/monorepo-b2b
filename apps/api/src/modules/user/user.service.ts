@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
 import {
   EscopoCooldown,
   MailService,
@@ -49,6 +49,9 @@ const DUMMY_PASSWORD_CODE_HASH =
   '$2b$10$nen9x4WMJpXL7csdWMRFXO5SOVtVcfZqbdY7WA4UTA0zn8/Vacktm';
 
 const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n;
+
+const EMAIL_BASICO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_INTERNO_SOCIAL = /@socialdistribuidora\.com\.br$/i;
 
 @Injectable()
 export class UserService {
@@ -157,8 +160,9 @@ export class UserService {
         return;
       }
 
-      emailParceiro = parceiro.email?.trim();
-      if (!emailParceiro) {
+      const emailResolvido = await this.resolverEmailCadastro(parceiro, cadastro);
+      emailParceiro = emailResolvido?.email;
+      if (!emailResolvido || !emailParceiro) {
         this.logger.log(
           'Cadastro ignorado em POST /api/user: cliente sem e-mail cadastrado no ERP.',
         );
@@ -315,6 +319,27 @@ export class UserService {
         throw err;
       }
 
+      if (emailResolvido.atualizarNoErp) {
+        try {
+          await this.sankhya.atualizarEmailParceiro(
+            parceiro.codparc,
+            emailParceiro,
+          );
+          this.logger.log(
+            `E-mail preenchido no ERP em POST /api/user: origem=${emailResolvido.origem}`,
+          );
+        } catch (err) {
+          // Não impede o envio do código se alguma trigger legada do TGFPAR
+          // recusar o saveRecord; a conta local já foi criada com o e-mail.
+          this.logger.warn(
+            `Falha ao atualizar e-mail no ERP em POST /api/user (origem=${emailResolvido.origem}): ${this.sanitizarErroParaLog(
+              err,
+              [documento, emailParceiro, cadastro?.email, code],
+            )}`,
+          );
+        }
+      }
+
       await this.enviarEmailComCooldown(
         'POST /api/user (E1)',
         emailParceiro,
@@ -333,6 +358,62 @@ export class UserService {
         )}`,
       );
     }
+  }
+
+  private async resolverEmailCadastro(
+    parceiro: Parceiro,
+    cadastro?: CreateCustomerDto,
+  ): Promise<{
+    email: string;
+    atualizarNoErp: boolean;
+    origem: 'erp_email' | 'erp_emailnfe' | 'erp_contato' | 'cadastro_formulario';
+  } | null> {
+    const direto = parceiro.email?.trim();
+    if (direto) {
+      return { email: direto, atualizarNoErp: false, origem: 'erp_email' };
+    }
+
+    const deEmailNfe = this.extrairPrimeiroEmailValido(parceiro.emailnfe, true);
+    if (deEmailNfe) {
+      return { email: deEmailNfe, atualizarNoErp: true, origem: 'erp_emailnfe' };
+    }
+
+    const emailsContato = await this.sankhya.findEmailsContatoParceiro(
+      parceiro.codparc,
+    );
+    for (const candidato of emailsContato) {
+      const deContato = this.extrairPrimeiroEmailValido(candidato, true);
+      if (deContato) {
+        return { email: deContato, atualizarNoErp: true, origem: 'erp_contato' };
+      }
+    }
+
+    const doFormulario = this.extrairPrimeiroEmailValido(cadastro?.email, false);
+    if (doFormulario) {
+      return {
+        email: doFormulario,
+        atualizarNoErp: true,
+        origem: 'cadastro_formulario',
+      };
+    }
+
+    return null;
+  }
+
+  private extrairPrimeiroEmailValido(
+    valor: string | null | undefined,
+    ignorarDominioInterno: boolean,
+  ): string | null {
+    if (!valor) return null;
+    const candidatos = valor
+      .split(/[;,]/)
+      .map((item) => item.trim())
+      .filter(
+        (item) =>
+          EMAIL_BASICO.test(item) &&
+          (!ignorarDominioInterno || !EMAIL_INTERNO_SOCIAL.test(item)),
+      );
+    return candidatos[0] ?? null;
   }
 
   /**

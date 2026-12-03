@@ -100,9 +100,24 @@ const CIF_FOB: Record<string, string> = {
   R: 'Retira',
 };
 
-/** Status de `mercadopago_orders` que bloqueiam edição/descarte do rascunho (F1). */
+/** Status de `mercadopago_orders` que bloqueiam edição/descarte in-place do rascunho (F1). */
 const STATUS_MP_ORDER_BLOQUEIA_EDICAO = new Set([
   'aguardando_pagamento',
+  'confirmando_erp',
+  'erro_confirmacao_erp',
+  'confirmado_erp',
+  'confirmado_teste',
+  'revisao_manual',
+]);
+
+/**
+ * Status de `mercadopago_orders` que bloqueiam refazer o rascunho via `POST /orders`
+ * com revisão maior (B2B-31). Diferente de PATCH/DELETE no mesmo NUNOTA, refazer
+ * cria um novo NUNOTA: só bloqueia se já houver pagamento ativo/aprovado ou pedido
+ * em confirmação/confirmado/revisão manual (permite refazer `aguardando_pagamento`
+ * sem nenhuma cobrança ativa, ex.: falha antes de gravar `POST /payments`).
+ */
+const STATUS_MP_ORDER_BLOQUEIA_REFAZER = new Set([
   'confirmando_erp',
   'erro_confirmacao_erp',
   'confirmado_erp',
@@ -214,14 +229,18 @@ export class OrderService {
       if (revisao <= anterior.revisao) {
         return {
           ...(await this.montarResposta(anterior.nunota, true)),
+          revisao: anterior.revisao,
           ...(dto.pagamento_online ? { teste: anterior.nunota < 0 } : {}),
         };
       }
 
-      await this.exigirPedidoSemPagamentoOnlineBloqueante(
+      const anteriorEraOnline = await this.exigirPodeRefazerRascunhoOnline(
         anterior.nunota,
-        'alterado',
       );
+
+      if (anteriorEraOnline) {
+        await this.cancelarPedidoOnlineSemPagamento(anterior.nunota);
+      }
 
       await this.descartarRascunho(anterior.nunota);
     }
@@ -245,6 +264,7 @@ export class OrderService {
 
       return {
         ...(await this.montarResposta(nunota, false)),
+        revisao,
         avisos,
         bloqueado,
         ...(dto.pagamento_online ? { teste: false } : {}),
@@ -283,15 +303,18 @@ export class OrderService {
         return {
           ...(await this.findByNunota(anterior.nunota)),
           duplicado: true,
+          revisao: anterior.revisao,
           avisos: [],
           bloqueado: false,
           teste: true,
         };
       }
-      await this.exigirPedidoSemPagamentoOnlineBloqueante(
+      const anteriorEraOnline = await this.exigirPodeRefazerRascunhoOnline(
         anterior.nunota,
-        'alterado',
       );
+      if (anteriorEraOnline) {
+        await this.cancelarPedidoOnlineSemPagamento(anterior.nunota);
+      }
     }
 
     try {
@@ -422,6 +445,7 @@ export class OrderService {
         observacao,
         itens: itensFormatados,
         duplicado: false,
+        revisao,
         avisos: [],
         bloqueado: false,
         teste: true,
@@ -476,6 +500,65 @@ export class OrderService {
     }
   }
 
+  /**
+   * Valida se um rascunho anterior pode ser refeito via `POST /orders` com revisão maior.
+   * Mantém o bloqueio (409) se houver qualquer cobrança ativa/aprovada ou confirmação
+   * em andamento/concluída, mas permite refazer rascunhos em `aguardando_pagamento`
+   * sem cobrança ativa (ex.: falha antes de gravar `POST /payments` ou troca para
+   * fluxo tradicional após reload).
+   */
+  private async exigirPodeRefazerRascunhoOnline(nunota: number): Promise<boolean> {
+    const [pedidoOnline, pagamentoAtivo] = await Promise.all([
+      this.prisma.mercadopago_orders.findUnique({
+        where: { nunota },
+        select: {
+          status: true,
+          confirmado_erp_em: true,
+          mp_payment_id_aprovado: true,
+        },
+      }),
+      this.prisma.mercadopago_payments.findFirst({
+        where: {
+          nunota,
+          status: { in: STATUS_MP_PAYMENT_BLOQUEIA_EDICAO },
+        },
+        select: { id: true, status: true },
+      }),
+    ]);
+
+    const orderBloqueia =
+      pedidoOnline !== null &&
+      (pedidoOnline.confirmado_erp_em !== null ||
+        pedidoOnline.mp_payment_id_aprovado !== null ||
+        STATUS_MP_ORDER_BLOQUEIA_REFAZER.has(pedidoOnline.status));
+
+    if (pagamentoAtivo || orderBloqueia) {
+      throw new ConflictException(
+        'Este pedido possui pagamento online em andamento ou aprovado e não pode ser alterado.',
+      );
+    }
+
+    return pedidoOnline !== null;
+  }
+
+  private async cancelarPedidoOnlineSemPagamento(nunota: number) {
+    if (typeof this.prisma.mercadopago_orders?.updateMany !== 'function') return;
+    await this.prisma.mercadopago_orders
+      .updateMany({
+        where: {
+          nunota,
+          status: 'aguardando_pagamento',
+          confirmado_erp_em: null,
+          mp_payment_id_aprovado: null,
+        },
+        data: {
+          status: 'cancelado',
+          updated_at: new Date(),
+        },
+      })
+      .catch(() => undefined);
+  }
+
   private async registrarPedidoPagamentoOnline(
     nunota: number,
     codparc: number,
@@ -507,6 +590,8 @@ export class OrderService {
    * reenvio — pior caso sobra um rascunho órfão, que é visível na lista.
    */
   private async descartarRascunho(nunota: number) {
+    if (nunota < 0) return;
+
     const pedido = await this.repo.findPedidoByNunota(nunota);
 
     if (pedido?.ad_offline !== 'S' || Boolean(pedido.dtfatur?.trim())) return;

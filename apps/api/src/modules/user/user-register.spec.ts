@@ -137,6 +137,7 @@ function criarMocks() {
   const integracoesDb = new Map<string, any>();
   const permissoesDb: Array<{ user_id: bigint; permission: string }> = [];
   const parceirosErp = new Map<string, Parceiro>();
+  const contatosErp = new Map<number, string[]>();
   const reservasAtivas = new Map<string, number>();
 
   const resetar = () => {
@@ -144,6 +145,7 @@ function criarMocks() {
     integracoesDb.clear();
     permissoesDb.length = 0;
     parceirosErp.clear();
+    contatosErp.clear();
     reservasAtivas.clear();
     nextUserId = 100n;
 
@@ -282,6 +284,10 @@ function criarMocks() {
       return parceirosErp.get(documento) ?? null;
     }),
     findFallbackSeller: jest.fn(async () => ({ codvend: 99 })),
+    findEmailsContatoParceiro: jest.fn(
+      async (codparc: number) => contatosErp.get(codparc) ?? [],
+    ),
+    atualizarEmailParceiro: jest.fn(async () => undefined),
   };
 
   const mail = {
@@ -344,7 +350,17 @@ function criarMocks() {
     }),
   };
 
-  return { prisma, sankhya, mail, customers, usuariosDb, reservasAtivas, resetar };
+  return {
+    prisma,
+    sankhya,
+    mail,
+    customers,
+    usuariosDb,
+    parceirosErp,
+    contatosErp,
+    reservasAtivas,
+    resetar,
+  };
 }
 
 describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, rate limit e varredura (B2B-16)', () => {
@@ -1202,5 +1218,207 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
       },
       30_000,
     );
+  });
+
+  describe('Fallback de e-mail e atualização de TGFPAR.EMAIL no ERP', () => {
+    const cadastroBase = (cnpj: string, email: string) => ({
+      name: 'EMPRESA FICTICIA',
+      document: cnpj,
+      person_type: 'J',
+      postal_code: '74000000',
+      email,
+    });
+
+    it('mantém TGFPAR.EMAIL direto sem consultar contatos nem atualizar o ERP', async () => {
+      await postUser({
+        cgc_cpf: CNPJ_NOVO,
+        password: SENHA_TESTE,
+        cadastro: cadastroBase(CNPJ_NOVO, 'outro-do-form@exemplo-ficticio.test'),
+      }).expect(200);
+      await userService.aguardarCadastrosPendentes();
+
+      expect(mocks.sankhya.findEmailsContatoParceiro).not.toHaveBeenCalled();
+      expect(mocks.sankhya.atualizarEmailParceiro).not.toHaveBeenCalled();
+      expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
+        EMAIL_NOVO,
+        expect.stringMatching(/^\d{6}$/),
+        '1 hora',
+        { reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }) },
+      );
+    });
+
+    it('usa EMAILNFE (ignorando @socialdistribuidora.com.br) antes de contato/formulário e grava em TGFPAR.EMAIL', async () => {
+      const cnpj = cnpjFicticio('20000001');
+      mocks.parceirosErp.set(
+        cnpj,
+        parceiroBase({
+          codparc: 9101,
+          cgc_cpf: cnpj,
+          email: null,
+          emailnfe: 'nfe@socialdistribuidora.com.br; loja.nfe@exemplo-ficticio.test',
+        }),
+      );
+      mocks.contatosErp.set(9101, ['contato@exemplo-ficticio.test']);
+
+      await postUser({
+        cgc_cpf: cnpj,
+        password: SENHA_TESTE,
+        cadastro: cadastroBase(cnpj, 'form@exemplo-ficticio.test'),
+      }).expect(200);
+      await userService.aguardarCadastrosPendentes();
+
+      expect(mocks.sankhya.findEmailsContatoParceiro).not.toHaveBeenCalled();
+      expect(mocks.prisma.users.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            documento: cnpj,
+            email: 'loja.nfe@exemplo-ficticio.test',
+          }),
+        }),
+      );
+      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledTimes(1);
+      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledWith(
+        9101,
+        'loja.nfe@exemplo-ficticio.test',
+      );
+      expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
+        'loja.nfe@exemplo-ficticio.test',
+        expect.stringMatching(/^\d{6}$/),
+        '1 hora',
+        { reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }) },
+      );
+    });
+
+    it('usa e-mail do contato ativo (TGFCTT) quando EMAIL e EMAILNFE não têm e-mail do cliente e grava em TGFPAR.EMAIL', async () => {
+      const cnpj = cnpjFicticio('20000002');
+      mocks.parceirosErp.set(
+        cnpj,
+        parceiroBase({
+          codparc: 9102,
+          cgc_cpf: cnpj,
+          email: null,
+          emailnfe: 'nfe@socialdistribuidora.com.br',
+        }),
+      );
+      mocks.contatosErp.set(9102, [
+        'interno@socialdistribuidora.com.br',
+        'contato.loja@exemplo-ficticio.test',
+      ]);
+
+      await postUser({
+        cgc_cpf: cnpj,
+        password: SENHA_TESTE,
+        cadastro: cadastroBase(cnpj, 'form@exemplo-ficticio.test'),
+      }).expect(200);
+      await userService.aguardarCadastrosPendentes();
+
+      expect(mocks.sankhya.findEmailsContatoParceiro).toHaveBeenCalledWith(9102);
+      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledWith(
+        9102,
+        'contato.loja@exemplo-ficticio.test',
+      );
+      expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
+        'contato.loja@exemplo-ficticio.test',
+        expect.stringMatching(/^\d{6}$/),
+        '1 hora',
+        { reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }) },
+      );
+    });
+
+    it('usa o e-mail enviado no formulário quando o ERP não tem nenhum e-mail e grava em TGFPAR.EMAIL', async () => {
+      const cnpj = cnpjFicticio('20000003');
+      mocks.parceirosErp.set(
+        cnpj,
+        parceiroBase({
+          codparc: 9103,
+          cgc_cpf: cnpj,
+          email: null,
+          emailnfe: null,
+        }),
+      );
+
+      await postUser({
+        cgc_cpf: cnpj,
+        password: SENHA_TESTE,
+        cadastro: cadastroBase(cnpj, 'novo.form@exemplo-ficticio.test'),
+      }).expect(200);
+      await userService.aguardarCadastrosPendentes();
+
+      expect(mocks.sankhya.findEmailsContatoParceiro).toHaveBeenCalledWith(9103);
+      expect(mocks.prisma.users.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            documento: cnpj,
+            email: 'novo.form@exemplo-ficticio.test',
+          }),
+        }),
+      );
+      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledWith(
+        9103,
+        'novo.form@exemplo-ficticio.test',
+      );
+      expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
+        'novo.form@exemplo-ficticio.test',
+        expect.stringMatching(/^\d{6}$/),
+        '1 hora',
+        { reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }) },
+      );
+    });
+
+    it('não grava no ERP quando o e-mail resolvido por fallback já está em uso em outra conta (E3)', async () => {
+      const cnpj = cnpjFicticio('20000004');
+      mocks.parceirosErp.set(
+        cnpj,
+        parceiroBase({
+          codparc: 9104,
+          cgc_cpf: cnpj,
+          email: null,
+          emailnfe: EMAIL_COMPARTILHADO,
+        }),
+      );
+
+      await postUser({ cgc_cpf: cnpj, password: SENHA_TESTE }).expect(200);
+      await userService.aguardarCadastrosPendentes();
+
+      expect(mocks.prisma.users.create).not.toHaveBeenCalled();
+      expect(mocks.sankhya.atualizarEmailParceiro).not.toHaveBeenCalled();
+      expect(mocks.mail.sendEmailAlreadyInUseNotice).toHaveBeenCalledWith(
+        EMAIL_COMPARTILHADO,
+        { reserva: expect.objectContaining({ permitido: true, escopo: 'aviso' }) },
+      );
+    });
+
+    it('cria a conta e envia o código mesmo se atualizarEmailParceiro falhar no ERP (loga warn sanitizado)', async () => {
+      const cnpj = cnpjFicticio('20000005');
+      const emailFallback = 'resiliente@exemplo-ficticio.test';
+      mocks.parceirosErp.set(
+        cnpj,
+        parceiroBase({
+          codparc: 9105,
+          cgc_cpf: cnpj,
+          email: null,
+          emailnfe: emailFallback,
+        }),
+      );
+      mocks.sankhya.atualizarEmailParceiro.mockRejectedValueOnce(
+        new Error(`ORA-20101 trigger rejeitou ${cnpj} ${emailFallback}`),
+      );
+
+      await postUser({ cgc_cpf: cnpj, password: SENHA_TESTE }).expect(200);
+      await userService.aguardarCadastrosPendentes();
+
+      expect(mocks.prisma.users.create).toHaveBeenCalledTimes(1);
+      expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
+        emailFallback,
+        expect.stringMatching(/^\d{6}$/),
+        '1 hora',
+        { reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }) },
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const warnLog = String(warnSpy.mock.calls[0][0]);
+      expect(warnLog).toContain('Falha ao atualizar e-mail no ERP');
+      expect(warnLog).not.toContain(cnpj);
+      expect(warnLog).not.toContain(emailFallback);
+    });
   });
 });
