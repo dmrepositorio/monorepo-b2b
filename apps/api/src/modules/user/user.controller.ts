@@ -10,9 +10,10 @@ import {
   Put,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserService } from './user.service';
 import { ChangePasswordDto, RegisterUserDto, VerifyCodeDto } from './dto/user.dto';
+import { Autenticado } from '../../common/auth/session.decorator';
 import {
   getUserExistsThrottleLimit,
   getUserExistsThrottleTtlMs,
@@ -26,13 +27,15 @@ export class UserController {
   constructor(private readonly userService: UserService) {}
 
   @Get('exists/:cpfCnpj')
+  @Autenticado()
+  @ApiBearerAuth()
   @Throttle({
     default: {
       limit: () => getUserExistsThrottleLimit(),
       ttl: () => getUserExistsThrottleTtlMs(),
     },
   })
-  @ApiOperation({ summary: 'Verifica se a empresa já tem conta.' })
+  @ApiOperation({ summary: 'Verifica se a empresa já tem conta (exige login).' })
   async exists(@Param('cpfCnpj') cpfCnpj: string) {
     if (await this.userService.exists(cpfCnpj)) {
       return { detalhes: 'Usuário já cadastrado. Faça login para acessar o APP' };

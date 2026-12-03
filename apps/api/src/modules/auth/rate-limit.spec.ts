@@ -21,6 +21,7 @@ import { ClientIpThrottlerGuard } from '../../common/throttle/client-ip-throttle
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 
 const API_KEY = 'chave-teste-b2b-15';
+const VALID_SESSION_TOKEN = 'token-sessao-valida';
 const VALID_CNPJ = '01784496000102';
 const VALID_CNPJ_FORMATTED = '01.784.496/0001-02';
 const SECOND_CNPJ = '11222333000181';
@@ -137,11 +138,21 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
       }),
     },
     users: {
-      findUnique: jest.fn(async ({ where }: any) => ({
-        id: where.id,
-        role: where.id === 10n || where.id === 11n ? 'empresa' : 'vendedor',
-        permissions: [],
-      })),
+      findUnique: jest.fn(async ({ where }: any) => {
+        const isEmpresa =
+          where.id === 10n || where.id === 11n || where.id === 10 || where.id === 11;
+        return {
+          id: where.id,
+          name: isEmpresa ? 'Empresa Teste' : 'Vendedor Teste',
+          email: isEmpresa ? 'empresa@teste.com' : 'vendedor@teste.com',
+          role: isEmpresa ? 'empresa' : 'vendedor',
+          released: true,
+          permissions: [],
+          user_integrations: isEmpresa
+            ? [{ type: 'company', seller_code: 7, erp_sync_id: '100', meta: null }]
+            : [{ type: 'vendor', seller_code: 7, erp_sync_id: '200', meta: { codemp: 1 } }],
+        };
+      }),
     },
   };
 
@@ -157,7 +168,11 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
   const tokens = {
     assinar: jest.fn(async () => 'token-sessao-teste'),
-    renovar: jest.fn(async () => null),
+    renovar: jest.fn(async (token: string) =>
+      token === VALID_SESSION_TOKEN
+        ? { sid: 'sid-rate-limit', userId: 10n, codvend: 7, codemp: 1 }
+        : null,
+    ),
     dados: jest.fn(async () => ({})),
     encerrar: jest.fn(async () => undefined),
   };
@@ -624,7 +639,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
   });
 
   describe('Rotas de /api/user', () => {
-    it('GET /api/user/exists/:cpfCnpj retorna 429 ao ultrapassar o limite padrão (5/min)', async () => {
+    it('GET /api/user/exists/:cpfCnpj com sessão válida retorna 200 até o limite (5/min) e 429 na 6ª do mesmo IP', async () => {
       const ip = nextIp();
 
       for (let i = 1; i <= 5; i++) {
@@ -632,7 +647,30 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
           .get(`/api/user/exists/${VALID_CNPJ}`)
           .set('X-API-KEY', API_KEY)
           .set('CF-Connecting-IP', ip)
+          .set('Authorization', `Bearer ${VALID_SESSION_TOKEN}`)
           .expect(200);
+      }
+
+      const blocked = await http()
+        .get(`/api/user/exists/${VALID_CNPJ}`)
+        .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', ip)
+        .set('Authorization', `Bearer ${VALID_SESSION_TOKEN}`)
+        .expect(429);
+
+      expect(blocked.body.show).toBe(true);
+      expect(blocked.body.error).toContain('Muitas tentativas');
+    });
+
+    it('GET /api/user/exists/:cpfCnpj sem token retorna 401 nas 5 primeiras e 429 na 6ª pelo balde de IP (throttle roda antes da sessão)', async () => {
+      const ip = nextIp();
+
+      for (let i = 1; i <= 5; i++) {
+        await http()
+          .get(`/api/user/exists/${VALID_CNPJ}`)
+          .set('X-API-KEY', API_KEY)
+          .set('CF-Connecting-IP', ip)
+          .expect(401);
       }
 
       const blocked = await http()
@@ -643,6 +681,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
       expect(blocked.body.show).toBe(true);
       expect(blocked.body.error).toContain('Muitas tentativas');
+      expect(userService.exists).not.toHaveBeenCalled();
     });
 
     it('PUT /api/user/regenerate/:cpfCnpj retorna 429 ao ultrapassar o limite padrão (3/min)', async () => {
