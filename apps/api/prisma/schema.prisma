@@ -617,3 +617,22 @@ model mercadopago_webhook_events {
   @@index([mp_payment_id, received_at(sort: Desc)], map: "mercadopago_webhook_events_mp_payment_id_index")
   @@index([nunota, received_at(sort: Desc)], map: "mercadopago_webhook_events_nunota_index")
 }
+
+/// Pedidos sintéticos de teste do Mercado Pago (nunota negativo vindo da
+/// sequence `mercadopago_teste_nunota_seq`).
+///
+/// Mantidos em tabela auxiliar própria (migration 032) para não alterar as
+/// tabelas da migration 031 e nunca escrever no ERP Sankhya durante testes.
+model mercadopago_test_orders {
+  nunota     Int      @id
+  codparc    Int
+  codemp     Int
+  codvend    Int
+  valor      Decimal  @db.Decimal(14, 2)
+  observacao String?  @db.Text
+  itens      Json     @default("[]")
+  created_at DateTime @default(now()) @db.Timestamp(0)
+  updated_at DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([codparc, created_at(sort: Desc)], map: "mercadopago_test_orders_codparc_created_at_index")
+}

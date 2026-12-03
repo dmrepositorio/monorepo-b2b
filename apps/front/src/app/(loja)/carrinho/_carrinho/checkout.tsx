@@ -16,11 +16,12 @@ import type {
   OrcamentoDetalhe,
   PagamentoMercadoPago,
   PagamentoMercadoPagoCartaoPayload,
+  PagamentosPedidoMercadoPago,
   Pedido,
   PedidoPrincipal,
   OpcaoEntrega,
-  UsuarioSessao,
 } from '@/lib/api/types';
+import { useSession, useSessionDetalhe } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
 import { formatBRL } from '@/lib/api/money';
@@ -31,6 +32,7 @@ import {
   ehStatusPendente,
   ehStatusRecusado,
   mensagemRecusaMercadoPago,
+  rotuloStatusMercadoPago,
 } from '@/lib/mercadopago/sdk';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
@@ -44,7 +46,28 @@ import { ehPedidoTeste, ResultadoPedidoTeste } from './faixa-teste-mp';
 import { ResumoPedido } from './resumo';
 import { ConfirmacaoPedido } from './confirmacao';
 
-export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
+const ROTULO_MEIO_ONLINE: Record<MeioPagamentoOnline, string> = {
+  cartao: 'Cartão de crédito',
+  pix: 'Pix',
+  boleto: 'Boleto bancário',
+};
+
+type ConflitoCheckout = {
+  mensagem: string;
+  nunota: number | null;
+  teste: boolean;
+  pagamentoPendente: PagamentoMercadoPago | null;
+  pedido: Pedido | null;
+};
+
+export function Checkout({ filial: filialInicial }: { filial: string | null }) {
+  const { sessao } = useSession();
+  const {
+    detalhe,
+    carregando: carregandoSessao,
+    erro: erroSessao,
+    recarregar: recarregarSessao,
+  } = useSessionDetalhe(Boolean(sessao));
   const cart = useCart();
   const [etapa, setEtapa] = useState<EtapaCheckout>('itens');
   const [entrega, setEntrega] = useState<OpcaoEntrega | null>(null);
@@ -65,9 +88,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const [gerandoOrcamento, setGerandoOrcamento] = useState(false);
   const [orcamentoSalvo, setOrcamentoSalvo] = useState<OrcamentoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [conflito, setConflito] = useState<ConflitoCheckout | null>(null);
   const [avisos, setAvisos] = useState<string[]>([]);
   const [nunota, setNunota] = useState<number | null>(null);
   const [revisaoEnviada, setRevisaoEnviada] = useState<number | null>(null);
+  const [revisaoCartEnviada, setRevisaoCartEnviada] = useState<number | null>(null);
   const [codtipvendaEnviado, setCodtipvendaEnviado] = useState<number | null>(
     null,
   );
@@ -103,24 +128,30 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const cartaoFormRef = useRef<HTMLFormElement | null>(null);
 
   const filial =
-    sessao.empresa.nomefantasia ?? sessao.empresa.razaosocial ?? null;
-  const codparc = sessao.customer?.codparc ?? null;
+    filialInicial ??
+    detalhe?.empresa.nomefantasia ??
+    detalhe?.empresa.razaosocial ??
+    null;
+  const codparc = detalhe?.customer?.codparc ?? null;
+  const codvend = detalhe?.codvend ?? null;
+  const codemp = detalhe?.empresa.codemp ?? null;
   // Vendedor envia pelo cliente em atendimento, com a TOP de vendedor.
   const vendedor = ehVendedor(sessao);
-  const podePagarOnline = ehEmpresaComCnpj(sessao);
+  const podePagarOnline = ehEmpresaComCnpj(detalhe);
 
   const carregarNegociacoes = useCallback(async () => {
+    if (codvend == null) return;
     setErroNegociacoes(null);
     try {
       const lista = await apiClient<Negociacao[]>(
-        `/negotiations?seller_id=${sessao.codvend}`,
+        `/negotiations?seller_id=${codvend}`,
       );
       setNegociacoes(lista);
       setCodtipvenda((atual) => atual ?? lista[0]?.codtipvenda ?? null);
     } catch (err) {
       setErroNegociacoes(mensagemDe(err));
     }
-  }, [sessao.codvend]);
+  }, [codvend]);
 
   const carregarConfigMp = useCallback(async () => {
     if (!podePagarOnline) return;
@@ -147,6 +178,11 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   async function atualizar() {
     setErro(null);
+    setConflito(null);
+    if (!detalhe) {
+      recarregarSessao();
+      return;
+    }
     await Promise.all([
       carregarNegociacoes(),
       podePagarOnline ? carregarConfigMp() : Promise.resolve(),
@@ -176,8 +212,9 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     setNunota(pedido.nunota);
     setPedidoRascunho(pedido);
     setRevisaoEnviada(revisao);
+    setRevisaoCartEnviada(cart.revisao);
     setCodtipvendaEnviado(pagamento);
-    setMeioOnlineEnviado(online);
+    setMeioOnlineEnviado(pedido.pagamento_online ?? online);
     setTranspEnviada(transp);
     setContatoEnviado(contato);
     setPrincipalEnviado(nunotaPrincipal);
@@ -190,6 +227,19 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     if (pedido.avisos?.length) setAvisos(pedido.avisos);
   }
 
+  // Ao sair de um rascunho de teste (nunota < 0) para envio tradicional,
+  // esquece o rascunho de teste mantendo `revisaoEnviada` para que o novo
+  // POST /orders suba com revisão+1 e nunca tente confirmar nunota negativo.
+  function limparRascunhoTesteSeHouver() {
+    if ((nunota != null && nunota < 0) || pedidoRascunho?.teste) {
+      setNunota(null);
+      setPedidoRascunho(null);
+      setMeioOnlineEnviado(null);
+      setCodtipvendaEnviado(null);
+      setSeqPorProd({});
+    }
+  }
+
   async function onQty(codprod: number, quantidade: number) {
     cart.setQty(codprod, quantidade);
     const seq = seqPorProd[codprod];
@@ -199,7 +249,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         method: 'PATCH',
         body: { sequencia: seq, quantidade },
       });
-      setRevisaoEnviada(cart.revisao + 1);
+      setRevisaoCartEnviada(cart.revisao + 1);
     } catch {
       // Falhou o PATCH: o POST com revisão maior no envio refaz o rascunho.
     }
@@ -231,7 +281,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     if (!nunota || nunota < 0 || pedidoRascunho?.teste || seq == null) return;
     try {
       await apiClient(`/orders/${nunota}/itens/${seq}`, { method: 'DELETE' });
-      setRevisaoEnviada(cart.revisao + 1);
+      setRevisaoCartEnviada(cart.revisao + 1);
       setSeqPorProd((prev) => {
         const next = { ...prev };
         delete next[codprod];
@@ -244,6 +294,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
   function avancar() {
     setErro(null);
+    setConflito(null);
     if (etapa === 'itens') {
       if (cart.itens.length === 0) {
         setErro('Inclua ao menos um item para avançar.');
@@ -300,6 +351,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   function escolherPrincipal(p: PedidoPrincipal | null, invalido: boolean) {
     if ((p?.nunota ?? null) !== (principal?.nunota ?? null)) setEntrega(null);
     if (p) {
+      limparRascunhoTesteSeHouver();
       setCodtipvenda(p.codtipvenda);
       setMeioOnline(null);
     }
@@ -308,6 +360,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   }
 
   async function gerarOrcamento() {
+    if (carregandoSessao || codemp == null) {
+      setErro('Aguarde o carregamento dos dados da sessão.');
+      return;
+    }
     if (!codparc) {
       setErro('Escolha o cliente antes de gerar o orçamento.');
       return;
@@ -325,7 +381,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         method: 'POST',
         body: {
           codparc,
-          codemp: sessao.empresa.codemp,
+          codemp,
           codtipvenda: codtipvenda ?? undefined,
           codparctransp: entrega?.codparc ?? undefined,
           codcontato_entrega: codcontato ?? undefined,
@@ -351,58 +407,44 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     }
   }
 
-  async function garantirRascunho(pagamentoOnline: MeioPagamentoOnline | null): Promise<Pedido> {
+  function montarContextoRascunho(pagamentoOnline: MeioPagamentoOnline | null) {
     const codparctransp = entrega?.codparc ?? null;
     // Complemento: a API ignora o endereço e herda o do principal.
     const codcontato = principal ? null : (endereco?.codcontato ?? null);
     const nunotaPrincipal = principal?.nunota ?? null;
     const obs = observacao.trim();
     const codtipvendaEfetivo = pagamentoOnline ? null : codtipvenda;
+    return {
+      codparctransp,
+      codcontato,
+      nunotaPrincipal,
+      obs,
+      codtipvendaEfetivo,
+    };
+  }
 
-    const headerMudou =
-      codtipvendaEfetivo !== codtipvendaEnviado ||
-      pagamentoOnline !== meioOnlineEnviado ||
-      codparctransp !== transpEnviada ||
-      codcontato !== contatoEnviado ||
-      nunotaPrincipal !== principalEnviado ||
-      aguarda !== aguardaEnviado ||
-      obs !== observacaoEnviada;
-    const precisaGravar =
-      nunota == null ||
-      revisaoEnviada !== cart.revisao ||
-      headerMudou ||
-      itemPendente;
-
-    if (!precisaGravar) {
-      if (pedidoRascunho && pedidoRascunho.nunota === nunota) {
-        return pedidoRascunho;
-      }
-      if (nunota != null && nunota > 0 && !pedidoRascunho?.teste) {
-        return apiClient<Pedido>(`/orders/${nunota}`);
-      }
-    }
-
-    let revisao = cart.revisao;
-    if (revisaoEnviada != null && revisao <= revisaoEnviada) {
-      revisao = revisaoEnviada + 1;
-    }
-
+  async function criarOuAtualizarRascunho(
+    pagamentoOnline: MeioPagamentoOnline | null,
+    revisao: number,
+    lembrar: boolean,
+  ): Promise<Pedido> {
+    const ctx = montarContextoRascunho(pagamentoOnline);
     const body: Record<string, unknown> = {
       uuid: cart.uuid,
       revisao,
       origem: vendedor ? 'vendedor' : 'empresa',
       codparc,
-      codvend: sessao.codvend,
-      codemp: sessao.empresa.codemp,
+      codvend,
+      codemp,
       // O ERP decide CIF/FOB pela transportadora e o total; o valor
       // vai só como estimativa — a API grava o frete calculado.
       tipfrete: 'S',
-      codparctransp: codparctransp ?? undefined,
+      codparctransp: ctx.codparctransp ?? undefined,
       // Só endereço salvo; o do cadastro o ERP já usa sozinho.
-      codcontato_entrega: codcontato ?? undefined,
-      nunota_principal: nunotaPrincipal ?? undefined,
+      codcontato_entrega: ctx.codcontato ?? undefined,
+      nunota_principal: ctx.nunotaPrincipal ?? undefined,
       aguarda_complemento: aguarda || undefined,
-      observacao: obs || undefined,
+      observacao: ctx.obs || undefined,
       vlrfrete: entrega?.vlrfrete || undefined,
       itens: cart.itens.map((i) => ({
         codprod: i.codprod,
@@ -426,21 +468,76 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       method: 'POST',
       body,
     });
-    lembrarRascunho(
-      pedido,
-      revisao,
-      codtipvendaEfetivo,
-      pagamentoOnline,
-      codparctransp,
-      codcontato,
-      nunotaPrincipal,
-      aguarda,
-      obs,
-    );
+    if (lembrar) {
+      lembrarRascunho(
+        pedido,
+        revisao,
+        ctx.codtipvendaEfetivo,
+        pagamentoOnline,
+        ctx.codparctransp,
+        ctx.codcontato,
+        ctx.nunotaPrincipal,
+        aguarda,
+        ctx.obs,
+      );
+    }
     return pedido;
   }
 
+  async function garantirRascunho(
+    pagamentoOnline: MeioPagamentoOnline | null,
+    opcoes?: { forcarNovaRevisao?: boolean; lembrar?: boolean },
+  ): Promise<{ pedido: Pedido; revisaoUsada: number; gravou: boolean }> {
+    const ctx = montarContextoRascunho(pagamentoOnline);
+
+    const headerMudou =
+      ctx.codtipvendaEfetivo !== codtipvendaEnviado ||
+      pagamentoOnline !== meioOnlineEnviado ||
+      ctx.codparctransp !== transpEnviada ||
+      ctx.codcontato !== contatoEnviado ||
+      ctx.nunotaPrincipal !== principalEnviado ||
+      aguarda !== aguardaEnviado ||
+      ctx.obs !== observacaoEnviada;
+    const precisaGravar =
+      Boolean(opcoes?.forcarNovaRevisao) ||
+      nunota == null ||
+      revisaoCartEnviada !== cart.revisao ||
+      headerMudou ||
+      itemPendente;
+
+    if (!precisaGravar) {
+      const revisaoAtual = revisaoEnviada ?? cart.revisao;
+      if (pedidoRascunho && pedidoRascunho.nunota === nunota) {
+        return { pedido: pedidoRascunho, revisaoUsada: revisaoAtual, gravou: false };
+      }
+      if (nunota != null && nunota > 0 && !pedidoRascunho?.teste) {
+        const pedido = await apiClient<Pedido>(`/orders/${nunota}`);
+        return { pedido, revisaoUsada: revisaoAtual, gravou: false };
+      }
+    }
+
+    let revisao = cart.revisao;
+    if (revisaoEnviada != null && revisao <= revisaoEnviada) {
+      revisao = revisaoEnviada + 1;
+    }
+
+    const pedido = await criarOuAtualizarRascunho(
+      pagamentoOnline,
+      revisao,
+      opcoes?.lembrar ?? true,
+    );
+    return { pedido, revisaoUsada: revisao, gravou: true };
+  }
+
   function validarAntesDeEnviar(exigirCodtipvenda: boolean): boolean {
+    if (erroSessao) {
+      setErro(erroSessao);
+      return false;
+    }
+    if (carregandoSessao || codvend == null || codemp == null) {
+      setErro('Aguarde o carregamento dos dados da sessão.');
+      return false;
+    }
     if (!codparc) {
       setErro(
         vendedor
@@ -470,6 +567,41 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     return true;
   }
 
+  function abrirPagamentoPendente(
+    pagamento: PagamentoMercadoPago,
+    pedidoBase: Pedido | null,
+  ) {
+    const pedidoParaTela: Pedido =
+      pedidoBase && pedidoBase.nunota === pagamento.nunota
+        ? pedidoBase
+        : {
+            nunota: pagamento.nunota,
+            numnota: null,
+            dtneg: null,
+            codparc: codparc ?? 0,
+            nomeparc: detalhe?.customer?.nomeparc ?? sessao?.customer?.nomeparc ?? null,
+            valor: pagamento.valor,
+            status: null,
+            status_desc: null,
+            pendente: true,
+            rascunho: true,
+            teste: Boolean(pagamento.teste || pagamento.nunota < 0),
+          };
+    cart.clear();
+    setConflito(null);
+    setErro(null);
+    setErroCartao(null);
+    if (pagamento.metodo === 'pix') {
+      setPixMp({ pedido: pedidoParaTela, pagamento });
+      return;
+    }
+    if (pagamento.metodo === 'boleto') {
+      setBoletoMp({ pedido: pedidoParaTela, pagamento });
+      return;
+    }
+    setCartaoEmAnalise({ pedido: pedidoParaTela, pagamento });
+  }
+
   async function enviarPagamentoOnline(
     meio: MeioPagamentoOnline,
     cartao?: PagamentoMercadoPagoCartaoPayload,
@@ -477,14 +609,155 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     if (!podePagarOnline || principal) return;
     if (!validarAntesDeEnviar(false)) return;
 
+    const nunotaAntes = nunota;
+    const meioAntes = meioOnlineEnviado;
+    let pedidoAtual: Pedido | null = null;
+
     setEnviando(true);
     setErro(null);
     setErroCartao(null);
+    setConflito(null);
     setAvisos([]);
 
     try {
       // Pedido nasce rascunho no ERP; front NÃO chama `/confirmar` no pagamento online.
-      const pedido = await garantirRascunho(meio);
+      const inicial = await garantirRascunho(meio, { lembrar: false });
+      let pedido = inicial.pedido;
+      let revisaoUsada = inicial.revisaoUsada;
+      let gravouRascunho = inicial.gravou;
+      pedidoAtual = pedido;
+
+      const lembrarPedidoAtual = () => {
+        if (!gravouRascunho) return;
+        const ctx = montarContextoRascunho(meio);
+        lembrarRascunho(
+          pedido,
+          revisaoUsada,
+          ctx.codtipvendaEfetivo,
+          meio,
+          ctx.codparctransp,
+          ctx.codcontato,
+          ctx.nunotaPrincipal,
+          aguarda,
+          ctx.obs,
+        );
+      };
+
+      // Nunca enviar POST /payments/mercadopago com método diferente do pedido.
+      if (pedido.pagamento_online && pedido.pagamento_online !== meio) {
+        setConflito({
+          mensagem: `Este pedido já foi criado para pagamento com ${ROTULO_MEIO_ONLINE[pedido.pagamento_online]}. Conclua o pagamento no meio original ou acompanhe o pedido.`,
+          nunota: pedido.nunota,
+          teste: ehPedidoTeste(pedido),
+          pagamentoPendente: null,
+          pedido,
+        });
+        return;
+      }
+
+      if (
+        pedido.duplicado &&
+        nunotaAntes != null &&
+        pedido.nunota === nunotaAntes &&
+        meioAntes !== meio
+      ) {
+        setMeioOnlineEnviado(meioAntes);
+        setConflito({
+          mensagem: meioAntes
+            ? `Este pedido já foi criado para pagamento com ${ROTULO_MEIO_ONLINE[meioAntes]}. Não é possível cobrar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo rascunho.`
+            : `Este pedido já foi criado como pagamento tradicional. Não é possível cobrar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo rascunho.`,
+          nunota: pedido.nunota,
+          teste: ehPedidoTeste(pedido),
+          pagamentoPendente: null,
+          pedido,
+        });
+        return;
+      }
+
+      // Após reload (nunota null), o POST /orders pode devolver um rascunho já
+      // existente (`duplicado: true`). Conferimos antes de cobrar para nunca
+      // enviar método diferente ou duplicar cobrança pendente válida.
+      if (pedido.duplicado && !ehPedidoTeste(pedido)) {
+        let consulta: PagamentosPedidoMercadoPago;
+        try {
+          consulta = await apiClient<PagamentosPedidoMercadoPago>(
+            `/payments/mercadopago/orders/${pedido.nunota}`,
+          );
+        } catch (errConsulta) {
+          const msgConsulta = mensagemConsultaDuplicado(errConsulta);
+          if (meio === 'cartao') {
+            setErroCartao(msgConsulta);
+          } else {
+            setErro(msgConsulta);
+          }
+          return;
+        }
+
+        const ultimo = consulta?.ultimo_pagamento ?? null;
+        if (consulta?.pedido_confirmado || (ultimo && ehStatusAprovado(ultimo.status))) {
+          cart.clear();
+          setSubtituloConfirmacao('Pagamento aprovado pelo Mercado Pago');
+          setPix(null);
+          setPagamentoConfirmado(ultimo);
+          setConfirmado({
+            ...pedido,
+            rascunho: false,
+            teste: Boolean(pedido.teste || ultimo?.teste),
+          });
+          return;
+        }
+        if (ultimo && ultimo.metodo !== meio) {
+          setMeioOnlineEnviado(ultimo.metodo);
+          setConflito({
+            mensagem: `Este pedido já possui um pagamento iniciado via ${ROTULO_MEIO_ONLINE[ultimo.metodo]}. Não é possível pagar com ${ROTULO_MEIO_ONLINE[meio]} no mesmo pedido.`,
+            nunota: pedido.nunota,
+            teste: ehPedidoTeste(pedido, ultimo),
+            pagamentoPendente: ehStatusPendente(ultimo.status) ? ultimo : null,
+            pedido,
+          });
+          return;
+        }
+        if (ultimo && ultimo.metodo === meio && ehStatusPendente(ultimo.status)) {
+          abrirPagamentoPendente(ultimo, pedido);
+          return;
+        }
+
+        // Após reload (nunotaAntes == null), rascunho duplicado sem pagamento_online
+        // e sem ultimo_pagamento no GET não pode ser cobrado (pode ter sido criado
+        // com CODTIPVENDA de outro meio): refaz o rascunho com revisão+1.
+        if (nunotaAntes == null && !pedido.pagamento_online && !ultimo) {
+          const novaRevisao = revisaoUsada + 1;
+          const novoPedido = await criarOuAtualizarRascunho(meio, novaRevisao, false);
+          pedido = novoPedido;
+          revisaoUsada = novaRevisao;
+          gravouRascunho = true;
+          pedidoAtual = novoPedido;
+
+          if (novoPedido.pagamento_online && novoPedido.pagamento_online !== meio) {
+            setConflito({
+              mensagem: `Este pedido já foi criado para pagamento com ${ROTULO_MEIO_ONLINE[novoPedido.pagamento_online]}. Conclua o pagamento no meio original ou acompanhe o pedido.`,
+              nunota: novoPedido.nunota,
+              teste: ehPedidoTeste(novoPedido),
+              pagamentoPendente: null,
+              pedido: novoPedido,
+            });
+            return;
+          }
+          if (novoPedido.duplicado && novoPedido.pagamento_online !== meio) {
+            setConflito({
+              mensagem:
+                'Não foi possível confirmar o meio de pagamento do pedido duplicado. Acompanhe o pedido ou tente novamente.',
+              nunota: novoPedido.nunota,
+              teste: ehPedidoTeste(novoPedido),
+              pagamentoPendente: null,
+              pedido: novoPedido,
+            });
+            return;
+          }
+        }
+      }
+
+      lembrarPedidoAtual();
 
       const payloadPagamento: Record<string, unknown> = {
         nunota: pedido.nunota,
@@ -533,8 +806,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       }
 
       if (meio === 'pix') {
+        // Limpa o carrinho assim que o Pix é gerado (inclusive em pedido de teste);
+        // pedido normal continua pagável em /pedidos/:nunota.
+        cart.clear();
         if (ehStatusAprovado(pagamento.status) || pagamento.pedido_confirmado) {
-          cart.clear();
           setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
           setPix(null);
           setPagamentoConfirmado(pagamento);
@@ -553,10 +828,17 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       cart.clear();
       setBoletoMp({ pedido, pagamento });
     } catch (err) {
-      const msg =
-        err instanceof ApiRequestError && err.status === 409
-          ? 'Este pedido já está sendo enviado. Aguarde uns segundos e tente de novo.'
-          : mensagemDe(err);
+      if (err instanceof ApiRequestError && err.status === 409) {
+        setConflito(
+          extrairConflito409(
+            err,
+            pedidoAtual ?? pedidoRascunho,
+            pedidoAtual?.nunota ?? nunota,
+          ),
+        );
+        return;
+      }
+      const msg = mensagemDe(err);
       if (meio === 'cartao') {
         setErroCartao(msg);
       } else {
@@ -570,12 +852,53 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   async function enviar() {
     if (!validarAntesDeEnviar(true)) return;
 
+    const eraPedidoTeste =
+      (nunota != null && nunota < 0) || Boolean(pedidoRascunho?.teste);
+    if (eraPedidoTeste) {
+      limparRascunhoTesteSeHouver();
+    }
+
+    let pedidoAtual: Pedido | null = null;
     setEnviando(true);
     setErro(null);
+    setConflito(null);
     setAvisos([]);
 
     try {
-      const pedido = await garantirRascunho(null);
+      const { pedido, revisaoUsada, gravou } = await garantirRascunho(null, {
+        forcarNovaRevisao: eraPedidoTeste,
+        lembrar: false,
+      });
+      pedidoAtual = pedido;
+
+      // Nunca chamar POST /orders/{nunota}/confirmar com nunota negativo ou pedido de teste.
+      if (pedido.nunota < 0 || ehPedidoTeste(pedido)) {
+        setRevisaoEnviada(revisaoUsada);
+        setNunota(null);
+        setPedidoRascunho(null);
+        setMeioOnlineEnviado(null);
+        setCodtipvendaEnviado(null);
+        setSeqPorProd({});
+        setErro(
+          'Não é possível confirmar um pedido de teste pelo envio tradicional. Tente novamente.',
+        );
+        return;
+      }
+
+      if (gravou) {
+        const ctx = montarContextoRascunho(null);
+        lembrarRascunho(
+          pedido,
+          revisaoUsada,
+          ctx.codtipvendaEfetivo,
+          null,
+          ctx.codparctransp,
+          ctx.codcontato,
+          ctx.nunotaPrincipal,
+          aguarda,
+          ctx.obs,
+        );
+      }
 
       // Pix: a API gera no confirmar, na ordem que a TOP exige, e devolve a
       // cobrança junto.
@@ -598,8 +921,12 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
       setConfirmado(final);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
-        setErro(
-          'Este pedido já está sendo enviado. Aguarde uns segundos e tente de novo.',
+        setConflito(
+          extrairConflito409(
+            err,
+            pedidoAtual ?? pedidoRascunho,
+            pedidoAtual?.nunota ?? nunota,
+          ),
         );
       } else {
         setErro(mensagemDe(err));
@@ -635,7 +962,6 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           pedido={pixMp.pedido}
           inicial={pixMp.pagamento}
           onAprovado={(pagamentoAprovado) => {
-            cart.clear();
             setSubtituloConfirmacao('Pix aprovado pelo Mercado Pago');
             setPix(null);
             setPagamentoConfirmado(pagamentoAprovado);
@@ -711,6 +1037,24 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
     entrega && entrega.cif_fob === 'F' ? entrega.vlrfrete : 0;
   const totalEstimado = cart.subtotal + freteCobrado;
 
+  const rascunhoSincronizado =
+    pedidoRascunho != null &&
+    nunota != null &&
+    pedidoRascunho.nunota === nunota &&
+    revisaoCartEnviada === cart.revisao &&
+    !itemPendente &&
+    meioOnline === meioOnlineEnviado &&
+    (entrega?.codparc ?? null) === transpEnviada &&
+    (principal ? null : (endereco?.codcontato ?? null)) === contatoEnviado &&
+    (principal?.nunota ?? null) === principalEnviado &&
+    aguarda === aguardaEnviado &&
+    observacao.trim() === observacaoEnviada &&
+    Number.isFinite(pedidoRascunho.valor) &&
+    pedidoRascunho.valor > 0;
+
+  const valorCartao = rascunhoSincronizado ? pedidoRascunho.valor : totalEstimado;
+  const valorCartaoEstimado = !rascunhoSincronizado;
+
   const labelAvancar =
     etapa !== 'pagamento'
       ? 'Avançar'
@@ -726,7 +1070,10 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
   const estouro = vendedor ? acimaDoMaximo(cart.itens, negociacao) : null;
 
   const bloquearEnvio =
-    !codparc || (etapa === 'pagamento' && !meioOnline && !codtipvenda);
+    carregandoSessao ||
+    !!erroSessao ||
+    !codparc ||
+    (etapa === 'pagamento' && !meioOnline && !codtipvenda);
 
   return (
     <main className="container-b2b py-8 loja:py-10">
@@ -744,18 +1091,36 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
 
       {vendedor ? (
         <p className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-accent-soft px-4 py-3 text-[13.5px] text-ink-2">
-          {sessao.customer ? (
+          {sessao?.customer ? (
             <span>
-              Pedido para <strong className="text-ink">{sessao.customer.nomeparc}</strong>{' '}
-              <span className="font-mono text-muted">#{sessao.customer.codparc}</span>
+              Pedido para <strong className="text-ink">{sessao.customer.nomeparc}</strong>
+              {codparc != null ? (
+                <>
+                  {' '}
+                  <span className="font-mono text-muted">#{codparc}</span>
+                </>
+              ) : null}
             </span>
           ) : (
             <strong className="text-ink">Nenhum cliente em atendimento.</strong>
           )}
           <Link href="/vendedor/clientes" className="font-bold text-accent">
-            {sessao.customer ? 'Trocar cliente' : 'Escolher cliente'}
+            {sessao?.customer ? 'Trocar cliente' : 'Escolher cliente'}
           </Link>
         </p>
+      ) : null}
+
+      {erroSessao ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-control bg-danger-soft px-4 py-3 text-[13.5px] font-semibold text-danger">
+          <span>{erroSessao}</span>
+          <button
+            type="button"
+            onClick={recarregarSessao}
+            className="underline hover:brightness-90"
+          >
+            Tentar novamente
+          </button>
+        </div>
       ) : null}
 
       <div className="mb-6">
@@ -776,6 +1141,58 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
         <p className="mb-4 rounded-control bg-danger-soft px-4 py-3 text-[13.5px] font-semibold text-danger">
           {erro}
         </p>
+      ) : null}
+
+      {conflito ? (
+        <div
+          role="alert"
+          data-testid="conflito-checkout"
+          className="mb-4 rounded-control border border-warn-line bg-warn-bg px-4 py-3 text-[13.5px] text-ink-2"
+        >
+          <p className="font-semibold text-danger">{conflito.mensagem}</p>
+          {conflito.pagamentoPendente ? (
+            <div className="mt-2 rounded-control border border-line bg-white px-3 py-2.5 text-[12.5px] text-ink-2">
+              <p className="font-bold text-ink">
+                Pagamento pendente ({ROTULO_MEIO_ONLINE[conflito.pagamentoPendente.metodo]}) ·{' '}
+                {rotuloStatusMercadoPago(conflito.pagamentoPendente.status)}
+              </p>
+              {conflito.pagamentoPendente.pix?.qr_code ? (
+                <p className="mt-1 break-all font-mono text-[11px] text-muted">
+                  {conflito.pagamentoPendente.pix.qr_code}
+                </p>
+              ) : null}
+              {conflito.pagamentoPendente.boleto?.linha_digitavel ? (
+                <p className="mt-1 break-all font-mono text-[11px] text-muted">
+                  {conflito.pagamentoPendente.boleto.linha_digitavel}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {conflito.pagamentoPendente ||
+          (!conflito.teste && conflito.nunota != null && conflito.nunota > 0) ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-3">
+              {conflito.pagamentoPendente ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    abrirPagamentoPendente(conflito.pagamentoPendente!, conflito.pedido)
+                  }
+                  className="inline-flex h-control-sm items-center rounded-control bg-accent px-3.5 text-[13px] font-extrabold text-white shadow-accent-sm hover:bg-accent-hover"
+                >
+                  Ver pagamento pendente
+                </button>
+              ) : null}
+              {!conflito.teste && conflito.nunota != null && conflito.nunota > 0 ? (
+                <Link
+                  href={`/pedidos/${conflito.nunota}`}
+                  className="inline-flex h-control-sm items-center rounded-control border border-line bg-white px-3.5 text-[13px] font-bold text-ink hover:bg-warm-2"
+                >
+                  Ver pedido {conflito.nunota}
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {orcamentoSalvo ? (
@@ -938,14 +1355,19 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
                   onMeioOnline={
                     podePagarOnline
                       ? (novoMeio) => {
+                          if (novoMeio === null) {
+                            limparRascunhoTesteSeHouver();
+                          }
                           setMeioOnline(novoMeio);
                           setErroCartao(null);
                           setErro(null);
+                          setConflito(null);
                         }
                       : undefined
                   }
-                  valorTotal={totalEstimado}
-                  documentoCliente={sessao.customer?.cgc_cpf ?? null}
+                  valorTotal={valorCartao}
+                  valorEstimado={valorCartaoEstimado}
+                  documentoCliente={detalhe?.customer?.cgc_cpf ?? null}
                   processandoCartao={enviando}
                   erroCartao={erroCartao}
                   onPagarCartao={
@@ -971,7 +1393,7 @@ export function Checkout({ sessao }: { sessao: UsuarioSessao }) {
           label={labelAvancar}
           onAvancar={avancar}
           onOrcamento={vendedor ? () => void gerarOrcamento() : undefined}
-          orcamentoDisabled={!codparc || cart.itens.length === 0}
+          orcamentoDisabled={carregandoSessao || !!erroSessao || !codparc || cart.itens.length === 0}
           orcamentoLoading={gerandoOrcamento}
         />
       </div>
@@ -983,4 +1405,87 @@ function mensagemDe(err: unknown): string {
   if (err instanceof ApiRequestError) return err.message;
   if (err instanceof Error) return err.message;
   return 'Não foi possível concluir. Tente de novo.';
+}
+
+function mensagemConsultaDuplicado(err: unknown): string {
+  if (err instanceof ApiRequestError) {
+    const msg = err.message.trim();
+    if (msg && msg !== 'Erro inesperado') return msg;
+    return 'Não foi possível verificar o estado do pedido anterior. Tente novamente.';
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  return 'Não foi possível verificar o estado do pedido anterior. Tente novamente.';
+}
+
+function ehPagamentoMercadoPago(v: unknown): v is PagamentoMercadoPago {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const obj = v as Record<string, unknown>;
+  return (
+    (obj.metodo === 'cartao' || obj.metodo === 'pix' || obj.metodo === 'boleto') &&
+    typeof obj.status === 'string' &&
+    typeof obj.nunota === 'number'
+  );
+}
+
+function lerNumeroValido(...candidatos: unknown[]): number | null {
+  for (const c of candidatos) {
+    if (typeof c === 'number' && Number.isFinite(c) && c !== 0) return c;
+  }
+  return null;
+}
+
+function extrairConflito409(
+  err: ApiRequestError,
+  pedidoFallback: Pedido | null,
+  nunotaFallback: number | null,
+): ConflitoCheckout {
+  const details = err.details;
+  const dataObj =
+    details &&
+    typeof details.data === 'object' &&
+    details.data !== null &&
+    !Array.isArray(details.data)
+      ? (details.data as Record<string, unknown>)
+      : null;
+
+  const candidatosPagamento = [
+    details?.pagamento_pendente,
+    details?.pagamento,
+    dataObj?.pagamento_pendente,
+    dataObj?.pagamento,
+    details,
+  ];
+  const pagamentoPendente =
+    candidatosPagamento.find(ehPagamentoMercadoPago) ?? null;
+
+  const nunotaConflito = lerNumeroValido(
+    details?.nunota,
+    dataObj?.nunota,
+    pagamentoPendente?.nunota,
+    pedidoFallback?.nunota,
+    nunotaFallback,
+  );
+
+  const teste = ehPedidoTeste(
+    {
+      nunota: nunotaConflito,
+      teste: Boolean(details?.teste ?? dataObj?.teste ?? pedidoFallback?.teste),
+    },
+    pagamentoPendente,
+  );
+
+  const mensagem =
+    err.message.trim() && err.message !== 'Erro inesperado'
+      ? err.message
+      : 'Não foi possível concluir o pedido por conflito de estado. Verifique a situação do pedido.';
+
+  return {
+    mensagem,
+    nunota: nunotaConflito,
+    teste,
+    pagamentoPendente,
+    pedido: pedidoFallback,
+  };
 }

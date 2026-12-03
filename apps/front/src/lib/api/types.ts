@@ -17,14 +17,15 @@ export type ApiErrorBody = {
 
 export type FieldErrors = Record<string, string[]>;
 
-/** Produto na listagem. `preco` e `codtab` só existem com sessão. */
+/** Produto na listagem. `preco`, `codtab` e `disponivel` só existem com sessão. */
 export type Produto = {
   codprod: number;
   descrprod: string | null;
   referencia: string | null;
   marca: string | null;
   unidade: string | null;
-  disponivel: number;
+  /** Ausente no catálogo público. Não inventar 0 (0 significa sem estoque). */
+  disponivel?: number;
   agrupamento_minimo: number | null;
   /** Nulo em ~66% dos produtos — é o caso comum, não o erro. */
   imagem: string | null;
@@ -51,7 +52,8 @@ export type UnidadeVenda = {
   padrao: boolean;
   preco?: number | null;
   preco_original?: number | null;
-  disponivel: number;
+  /** Ausente no catálogo público. */
+  disponivel?: number;
 };
 
 export type EstoqueLocal = {
@@ -86,7 +88,8 @@ export type DimensoesProduto = {
 export type ProdutoDetalhe = Produto & {
   dimensoes?: DimensoesProduto;
   imagens: string[];
-  estoque_por_local: EstoqueLocal[];
+  /** Ausente no catálogo público. */
+  estoque_por_local?: EstoqueLocal[];
   grupo: ProdutoGrupo | null;
   /**
    * Texto do ERP, um registro por linha (`\r`). Parsear com
@@ -182,6 +185,8 @@ export type Pedido = {
   redespacho?: { codparc: number; nome: string | null } | null;
   desconto?: number;
   observacao?: string | null;
+  /** Meio de pagamento online vinculado ao rascunho (quando retornado pela API). */
+  pagamento_online?: MeioPagamentoOnline | null;
   /** Verdadeiro quando o pedido foi criado em modo teste (nunota negativo, não enviado ao ERP). */
   teste?: boolean;
 };

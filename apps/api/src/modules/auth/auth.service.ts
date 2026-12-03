@@ -80,7 +80,7 @@ export class AuthService {
       // senha expirada) mostra o texto do Sankhya, que é o que resolve.
       const deSenha = !motivo || /senha|inv[áa]lid|incorret|n[ãa]o encontrad/i.test(motivo);
       throw new BadRequestException(
-        deSenha ? 'Usuário ou senha inválidos' : `O Sankhya recusou o login: ${motivo}`,
+        deSenha ? 'Usuário ou senha inválidos' : `O ERP recusou o login: ${motivo}`,
       );
     }
 

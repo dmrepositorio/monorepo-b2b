@@ -44,6 +44,7 @@ function tipoDocumentoInicial(doc: string | null | undefined): string {
 export function FormularioCartaoMercadoPago({
   publicKey,
   valor,
+  valorEstimado = true,
   documentoInicial,
   processando,
   erroExterno,
@@ -52,6 +53,8 @@ export function FormularioCartaoMercadoPago({
 }: {
   publicKey: string;
   valor: number;
+  /** Verdadeiro quando `valor` vem de subtotal + frete FOB e não de `pedido.valor` da API. */
+  valorEstimado?: boolean;
   documentoInicial?: string | null;
   processando: boolean;
   erroExterno?: string | null;
@@ -62,6 +65,7 @@ export function FormularioCartaoMercadoPago({
   const idNumero = `mp-card-number-${uid}`;
   const idValidade = `mp-expiration-date-${uid}`;
   const idCvv = `mp-security-code-${uid}`;
+  const idParcelas = `mp-installments-${uid}`;
 
   const mpRef = useRef<MercadoPagoInstance | null>(null);
   const binRef = useRef<string>('');
@@ -473,9 +477,19 @@ export function FormularioCartaoMercadoPago({
           </label>
         ) : null}
 
-        <label className="block">
-          <span className="mb-1 block text-[12px] font-bold text-ink-2">Parcelas</span>
+        <div>
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+            <label htmlFor={idParcelas} className="text-[12px] font-bold text-ink-2">
+              Parcelas
+            </label>
+            {valorEstimado ? (
+              <span className="text-[11.5px] font-semibold text-muted">
+                valor estimado
+              </span>
+            ) : null}
+          </div>
           <select
+            id={idParcelas}
             value={installments}
             disabled={ocupado || carregandoParcelas || parcelas.length === 0}
             onChange={(e) => setInstallments(Number(e.target.value))}
@@ -496,7 +510,12 @@ export function FormularioCartaoMercadoPago({
               ))
             )}
           </select>
-        </label>
+          <p className="mt-1 text-[11.5px] text-muted">
+            {valorEstimado
+              ? `Parcelas sobre valor estimado (${formatBRL(valor)}). O valor final cobrado pelo Mercado Pago segue o total calculado do pedido.`
+              : `Parcelas calculadas sobre o valor do pedido (${formatBRL(valor)}).`}
+          </p>
+        </div>
       </div>
 
       {mensagemErro ? (

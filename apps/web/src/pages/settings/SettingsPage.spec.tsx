@@ -301,4 +301,74 @@ describe('SettingsPage — seção Mercado Pago (modo teste)', () => {
       expect(saveSpy).toHaveBeenCalledWith({ limpar_teste_webhook_secret: true });
     });
   });
+
+  it('mantém botão Salvar desabilitado enquanto GET /settings/mercadopago ainda não carregou e não envia PATCH', async () => {
+    vi.spyOn(api, 'getMercadoPagoConfig').mockReturnValue(new Promise(() => {}));
+    const saveSpy = vi.spyOn(api, 'saveMercadoPagoConfig').mockResolvedValue(CONFIG_MP_MOCK);
+
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Carregando configurações/i)).toBeTruthy();
+    });
+
+    const btnSalvar = screen.getByRole('button', { name: 'Salvar' }) as HTMLButtonElement;
+    expect(btnSalvar.disabled).toBe(true);
+
+    // Mesmo tentando submeter o form diretamente (ex.: tecla Enter), o PATCH não é disparado.
+    fireEvent.submit(btnSalvar.closest('form')!);
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('mantém botão Salvar desabilitado quando GET /settings/mercadopago falha e não sobrescreve com null', async () => {
+    vi.spyOn(api, 'getMercadoPagoConfig').mockRejectedValue(new Error('Falha ao consultar API'));
+    const saveSpy = vi.spyOn(api, 'saveMercadoPagoConfig').mockResolvedValue(CONFIG_MP_MOCK);
+
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Falha ao consultar API/i)).toBeTruthy();
+    });
+
+    const btnSalvar = screen.getByRole('button', { name: 'Salvar' }) as HTMLButtonElement;
+    expect(btnSalvar.disabled).toBe(true);
+
+    fireEvent.submit(btnSalvar.closest('form')!);
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('quando public_key de produção vem do .env, produção segue desabilitada e salvar não envia public_key no PATCH', async () => {
+    vi.spyOn(api, 'getMercadoPagoConfig').mockResolvedValue({
+      ...CONFIG_MP_MOCK,
+      public_key: 'APP_USR-env-key-mock',
+      public_key_origem: 'env',
+    });
+    const saveSpy = vi.spyOn(api, 'saveMercadoPagoConfig').mockResolvedValue({
+      ...CONFIG_MP_MOCK,
+      public_key: 'APP_USR-env-key-mock',
+      public_key_origem: 'env',
+    });
+
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Mercado Pago' }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('TEST-public-key-mock')).toBeTruthy();
+    });
+
+    const btnSalvar = screen.getByRole('button', { name: 'Salvar' }) as HTMLButtonElement;
+    expect(btnSalvar.disabled).toBe(false);
+
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const enviado = saveSpy.mock.calls[0][0];
+    expect('public_key' in enviado).toBe(false);
+    expect(enviado.teste_public_key).toBe('TEST-public-key-mock');
+  });
 });

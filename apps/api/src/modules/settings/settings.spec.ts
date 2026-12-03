@@ -8,6 +8,7 @@ import { SettingsService } from './settings.service';
 import { CHAVES_DE_ARQUIVO } from './settings.catalog';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
+import { NegotiationService } from '../negotiation/negotiation.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { SessionGuard } from '../../common/auth/session.guard';
 import { TokenService } from '../../common/auth/token.service';
@@ -130,6 +131,10 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
         SettingsService,
         { provide: PrismaService, useValue: prisma },
         { provide: StorageService, useValue: storage },
+        {
+          provide: NegotiationService,
+          useValue: { findAtivasPorCodigo: jest.fn(async () => new Map()) },
+        },
         { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
         { provide: APP_GUARD, useClass: SessionGuard },

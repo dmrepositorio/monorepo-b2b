@@ -76,15 +76,25 @@ export function ProductRow({ produto, className }: ProductRowProps) {
             </div>
           ) : null}
           {logado ? (
-            <p
-              className={`mt-1 text-[12px] font-semibold ${
-                produto.disponivel > 0 ? 'text-success' : 'text-muted'
-              }`}
-            >
-              {produto.disponivel > 0
-                ? `Estoque ${produto.disponivel} ${unidade}`
-                : 'Sem estoque'}
-            </p>
+            (() => {
+              const saldoNumerico =
+                typeof produto.disponivel === 'number' &&
+                Number.isFinite(produto.disponivel);
+              const temEstoque = saldoNumerico && produto.disponivel! > 0;
+              return (
+                <p
+                  className={`mt-1 text-[12px] font-semibold ${
+                    temEstoque ? 'text-success' : 'text-muted'
+                  }`}
+                >
+                  {!saldoNumerico
+                    ? 'Estoque sob consulta'
+                    : temEstoque
+                      ? `Estoque ${produto.disponivel} ${unidade}`
+                      : 'Sem estoque'}
+                </p>
+              );
+            })()
           ) : null}
           <button
             type="button"

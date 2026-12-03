@@ -11,6 +11,7 @@ import { LoginLockoutService } from './login-lockout.service';
 import { UserPayloadBuilder } from './user-payload.builder';
 import { UserController } from '../user/user.controller';
 import { UserService } from '../user/user.service';
+import { RegisterScanDetector } from '../user/register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
@@ -190,6 +191,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
       providers: [
         AuthService,
         LoginLockoutService,
+        RegisterScanDetector,
         { provide: UserPayloadBuilder, useValue: payloadBuilder },
         { provide: UserService, useValue: userService },
         { provide: PrismaService, useValue: prisma },

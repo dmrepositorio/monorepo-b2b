@@ -177,9 +177,20 @@ function LinhaProduto({
             {produto.referencia ?? '—'}
             {produto.marca ? ` · ${produto.marca}` : ''}
             {' · '}
-            <span className={produto.disponivel > 0 ? 'font-semibold text-success' : ''}>
-              {produto.disponivel > 0 ? `estoque ${produto.disponivel} ${unidade}`.trim() : 'sem estoque'}
-            </span>
+            {typeof produto.disponivel === 'number' &&
+            Number.isFinite(produto.disponivel) ? (
+              <span
+                className={
+                  produto.disponivel > 0 ? 'font-semibold text-success' : ''
+                }
+              >
+                {produto.disponivel > 0
+                  ? `estoque ${produto.disponivel} ${unidade}`.trim()
+                  : 'sem estoque'}
+              </span>
+            ) : (
+              <span>estoque sob consulta</span>
+            )}
             {noPedido > 0 ? (
               <span className="font-extrabold text-success">
                 {' '}

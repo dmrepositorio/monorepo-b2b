@@ -11,6 +11,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
@@ -24,6 +25,7 @@ import {
   Min,
 } from 'class-validator';
 import { OrderService } from './order.service';
+import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { SaveOrderItemDto } from './dto/order-item.dto';
 import {
@@ -90,11 +92,11 @@ export class OrderController {
     // Vendedor e cliente da query não valem por si: a empresa vê só os dela,
     // o vendedor só os dele ou de cliente da carteira.
     if (!this.acesso.backOffice(usuario)) {
-      if (query.customer_id || usuario.codparc) {
+      if (usuario.perfil === 'empresa' || query.customer_id) {
         query.customer_id = await this.acesso.cliente(usuario, query.customer_id);
         query.seller_id = undefined;
       } else {
-        query.seller_id = this.acesso.vendedor(usuario);
+        query.seller_id = this.acesso.vendedor(usuario, query.seller_id);
       }
     }
 
@@ -123,6 +125,7 @@ export class OrderController {
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
+  @UseGuards(OrderCreateThrottlerGuard)
   @Post()
   // 200 e não o 201 padrão do Nest: o RestClient do app trata qualquer outro
   // código como erro. Com 201 o pedido entrava no ERP e a tela acusava falha,
@@ -137,25 +140,27 @@ export class OrderController {
       this.acesso.exigirEmpresaComCnpj(usuario);
     }
 
-    // Conta de cliente compra só como ela mesma, e sempre como venda passiva —
-    // o app não manda `origem`, e o login com CNPJ caía como vendedor.
-    if (usuario.codparc) {
-      body.codparc = usuario.codparc;
-      body.origem = 'empresa';
+    // Papel, origem, permissão de preço ajustado, vendedor e cliente saem
+    // sempre da sessão (SessionGuard/AcessoService) — o corpo não decide nada.
+    const origem = this.acesso.origemPedido(usuario);
+
+    if (body.itens.some((item) => item.preco_ajustado != null)) {
+      this.acesso.exigirPodeAjustarPreco(usuario);
     }
 
-    // O pedido entra no ERP pelo usuário técnico, então o vendedor é o que o
-    // login fixou na sessão — não o que o app manda.
-    if (!usuario.codvendSessao) {
-      throw new BadRequestException('Sua conta não tem vendedor vinculado para fazer pedidos.');
-    }
-    body.codvend = usuario.codvendSessao;
-    body.codparc = await this.acesso.cliente(usuario, body.codparc);
+    const codvend = this.acesso.vendedorDoPedido(usuario, body.codvend);
+    const codparc = await this.acesso.cliente(usuario, body.codparc);
+
+    body.origem = origem;
+    body.codvend = codvend;
+    body.codparc = codparc;
 
     // O uuid pode já ter pedido: só devolve ou refaz se o pedido for deste
     // usuário — senão um uuid vazado abriria (ou apagaria) o pedido alheio.
-    return this.orderService.create(body, (nunota) =>
-      this.acesso.exigirPedidoEscrita(usuario, nunota),
+    return this.orderService.create(
+      body,
+      (nunota) => this.acesso.exigirPedidoEscrita(usuario, nunota),
+      usuario,
     );
   }
 
@@ -171,10 +176,11 @@ export class OrderController {
     @Query('codparc', ParseIntPipe) codparc: number,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    // Cliente da carteira (ou a própria empresa); o principal() exige que o
-    // pedido seja desse cliente — é isso que garante que ele é do usuário.
-    const cliente = await this.acesso.cliente(usuario, codparc);
-    return this.orderService.principal(nunota, cliente);
+    // Exige que o codparc da query seja a própria empresa ou da carteira do
+    // vendedor (403 se for de terceiros); o principal() ainda exige que o
+    // pedido pertença a esse cliente.
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.orderService.principal(nunota, codparc);
   }
 
   @RequirePermission(PERMISSOES.PEDIDOS_VER)

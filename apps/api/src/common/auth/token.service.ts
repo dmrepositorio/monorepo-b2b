@@ -16,6 +16,8 @@ export type SessaoValida = {
   userId: number;
   /** Vendedor fixado no login; é o CODVEND dos pedidos desta sessão. */
   codvend: number | null;
+  /** Empresa fixada no login (`user_sessions.dados.empresa.codemp`). */
+  codemp?: number | null;
 };
 
 function hash(token: string) {
@@ -79,9 +81,19 @@ export class TokenService {
           created_at: { gt: new Date(agora - maxima) },
         },
         data: { last_used_at: new Date(agora) },
-        select: { id: true, user_id: true, codvend: true },
+        select: { id: true, user_id: true, codvend: true, dados: true },
       });
-      return { sid: linha.id, userId: Number(linha.user_id), codvend: linha.codvend };
+      const rawCodemp = Number(
+        (linha.dados as Record<string, any> | null)?.empresa?.codemp,
+      );
+      const codemp =
+        Number.isInteger(rawCodemp) && rawCodemp > 0 ? rawCodemp : null;
+      return {
+        sid: linha.id,
+        userId: Number(linha.user_id),
+        codvend: linha.codvend,
+        codemp,
+      };
     } catch (err) {
       // P2025 = nenhuma linha passou nos filtros: a sessão não vale mais.
       if ((err as { code?: string })?.code === 'P2025') return null;

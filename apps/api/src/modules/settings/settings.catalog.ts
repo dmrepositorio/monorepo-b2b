@@ -113,6 +113,12 @@ export function textoExiste(chave: string): boolean {
  * no código: vazios = meio de pagamento desligado.
  */
 export const MERCADOPAGO_CHAVES = {
+  ativo: 'mercadopago_ativo',
+  modo: 'mercadopago_modo',
+  cnpj_teste: 'mercadopago_cnpj_teste',
+  teste_access_token: 'mercadopago_teste_access_token',
+  teste_public_key: 'mercadopago_teste_public_key',
+  teste_webhook_secret: 'mercadopago_teste_webhook_secret',
   access_token: 'mercadopago_access_token',
   public_key: 'mercadopago_public_key',
   webhook_secret: 'mercadopago_webhook_secret',
@@ -122,3 +128,4 @@ export const MERCADOPAGO_CHAVES = {
 } as const;
 
 export type MeioPagamentoMercadoPago = 'cartao' | 'pix' | 'boleto';
+export type ModoMercadoPago = 'teste' | 'producao';

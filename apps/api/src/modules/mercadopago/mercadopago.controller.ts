@@ -50,7 +50,7 @@ export class MercadoPagoController {
   })
   async config(@UsuarioLogado() usuario: Sessao) {
     this.acesso.exigirEmpresaComCnpj(usuario);
-    return this.mercadoPago.configuracaoPublica();
+    return this.mercadoPago.configuracaoPublica(usuario);
   }
 
   @Post()
@@ -80,6 +80,19 @@ export class MercadoPagoController {
   ) {
     this.acesso.exigirEmpresaComCnpj(usuario);
     return this.mercadoPago.consultarPagamentosDoPedido(nunota, usuario);
+  }
+
+  @Post('admin/orders/:nunota/reprocessar')
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Reprocessa somente a confirmação no ERP de pedido preso em confirmando_erp ou erro_confirmacao_erp (F6).',
+  })
+  async reprocessarConfirmacaoErp(
+    @Param('nunota', ParseIntPipe) nunota: number,
+  ) {
+    return this.mercadoPago.reprocessarConfirmacaoErp(nunota);
   }
 
   @Get(':id')

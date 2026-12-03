@@ -392,7 +392,7 @@ export class CustomerService {
     // O gatilho do TGFPAR recusa vendedor inativo com um ORA-20101 cru.
     if (dto.seller_id && !(await this.repo.vendedorAtivo(dto.seller_id))) {
       throw new BadRequestException(
-        `O vendedor ${dto.seller_id} está inativo ou não existe no Sankhya, e o cliente entra na carteira dele. Peça para ativar o vendedor no ERP.`,
+        `O vendedor ${dto.seller_id} está inativo ou não existe no ERP, e o cliente entra na carteira dele. Peça para ativar o vendedor no ERP.`,
       );
     }
 
@@ -427,7 +427,7 @@ export class CustomerService {
 
     if (!codparc) {
       throw new BadRequestException(
-        'O Sankhya não retornou o código do parceiro criado',
+        'O ERP não retornou o código do parceiro criado',
       );
     }
 

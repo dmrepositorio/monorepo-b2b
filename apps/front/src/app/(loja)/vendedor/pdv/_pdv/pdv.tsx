@@ -5,12 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { DownloadSimple, FilePdf, ShareNetwork } from '@phosphor-icons/react';
 import { pararAtendimento } from '@/features/auth/actions';
-import { useSession } from '@/features/auth/session-provider';
+import { useSession, useSessionDetalhe } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { formatBRL } from '@/lib/api/money';
 import type { OrcamentoDetalhe } from '@/lib/api/types';
 import { compartilharOuBaixarOrcamento } from '@/lib/orcamento-pdf';
 import { ConfirmacaoPedido } from '@/app/(loja)/carrinho/_carrinho/confirmacao';
+import { Erro, botaoSecundario } from '../../_vendedor/ui';
 import { ClientePdv } from './cliente';
 import { ProdutosPdv } from './produtos';
 import { PedidoPdv, type Enviado } from './pedido';
@@ -21,16 +22,40 @@ import { PedidoPdv, type Enviado } from './pedido';
  * passar pelo carrinho.
  */
 export function Pdv() {
-  const { sessao } = useSession();
+  const { sessao, invalidarSessaoDetalhe } = useSession();
+  const { detalhe, carregando, erro: erroSessao, recarregar } = useSessionDetalhe(Boolean(sessao));
   const cart = useCart();
   const router = useRouter();
   const [enviado, setEnviado] = useState<Enviado | null>(null);
   const [orcamento, setOrcamento] = useState<OrcamentoDetalhe | null>(null);
   const [baixandoPdf, setBaixandoPdf] = useState(false);
+  const [trocandoCliente, setTrocandoCliente] = useState(false);
+  const [encerrandoAtendimento, setEncerrandoAtendimento] = useState(false);
+  const [erroOutroCliente, setErroOutroCliente] = useState<string | null>(null);
   const [, iniciar] = useTransition();
 
   if (!sessao) return null;
-  const cliente = sessao.customer;
+  if (!detalhe) {
+    if (erroSessao) {
+      return (
+        <div className="grid gap-3 rounded-card border border-line bg-card p-5">
+          <Erro>{erroSessao}</Erro>
+          <div>
+            <button type="button" onClick={recarregar} className={botaoSecundario}>
+              Tentar novamente
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <section className="rounded-card border border-line bg-card p-6 text-[13.5px] text-muted">
+        Carregando dados do atendimento…
+      </section>
+    );
+  }
+  const cliente = detalhe.customer;
+  const atualizandoSessao = carregando || trocandoCliente || encerrandoAtendimento;
 
   async function acaoPdf(apenasDownload: boolean) {
     if (!orcamento) return;
@@ -48,15 +73,30 @@ export function Pdv() {
 
   return (
     <>
+      {atualizandoSessao ? (
+        <p
+          role="status"
+          aria-live="polite"
+          className="mb-3 text-[12px] font-medium text-muted"
+        >
+          Atualizando dados do atendimento…
+        </p>
+      ) : null}
       <div className="grid items-start gap-4 loja:grid-cols-[minmax(0,1fr)_400px]">
         <div className="grid gap-4">
-          <ClientePdv codvend={sessao.codvend} codemp={sessao.empresa.codemp} cliente={cliente} />
-          <ProdutosPdv codemp={sessao.empresa.codemp} codparc={cliente?.codparc ?? null} />
+          <ClientePdv
+            codvend={detalhe.codvend}
+            codemp={detalhe.empresa.codemp}
+            cliente={cliente}
+            onTrocandoChange={setTrocandoCliente}
+          />
+          <ProdutosPdv codemp={detalhe.empresa.codemp} codparc={cliente?.codparc ?? null} />
         </div>
         <div className="loja:sticky loja:top-[96px]">
           <PedidoPdv
-            sessao={sessao}
+            sessao={detalhe}
             cliente={cliente}
+            carregando={atualizandoSessao}
             onEnviado={setEnviado}
             onOrcamento={setOrcamento}
           />
@@ -144,6 +184,11 @@ export function Pdv() {
       {enviado ? (
         <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-ink/40 px-4 py-10">
           <div className="w-full max-w-[560px]">
+            {erroOutroCliente ? (
+              <div className="mb-3">
+                <Erro>{erroOutroCliente}</Erro>
+              </div>
+            ) : null}
             <ConfirmacaoPedido
               pedido={enviado.pedido}
               pix={enviado.pix}
@@ -152,23 +197,41 @@ export function Pdv() {
                   <button
                     type="button"
                     autoFocus
-                    onClick={() => setEnviado(null)}
+                    onClick={() => {
+                      setErroOutroCliente(null);
+                      setEnviado(null);
+                    }}
                     className="inline-flex h-control items-center rounded-control bg-accent px-5 text-[14px] font-extrabold text-white shadow-accent-sm hover:bg-accent-hover"
                   >
                     Novo pedido p/ este cliente
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    disabled={encerrandoAtendimento}
+                    onClick={() => {
+                      if (encerrandoAtendimento) return;
+                      setErroOutroCliente(null);
+                      setEncerrandoAtendimento(true);
                       iniciar(async () => {
-                        await pararAtendimento();
-                        setEnviado(null);
-                        router.refresh();
-                      })
-                    }
-                    className="inline-flex h-control items-center rounded-control border border-line px-5 text-[14px] font-bold text-ink-2 hover:bg-warm-2"
+                        try {
+                          await pararAtendimento();
+                          invalidarSessaoDetalhe();
+                          setEnviado(null);
+                          router.refresh();
+                        } catch (err) {
+                          setErroOutroCliente(
+                            err instanceof Error && err.message
+                              ? err.message
+                              : 'Não foi possível encerrar o atendimento.',
+                          );
+                        } finally {
+                          setEncerrandoAtendimento(false);
+                        }
+                      });
+                    }}
+                    className="inline-flex h-control items-center rounded-control border border-line px-5 text-[14px] font-bold text-ink-2 hover:bg-warm-2 disabled:opacity-60"
                   >
-                    Outro cliente
+                    {encerrandoAtendimento ? 'Trocando…' : 'Outro cliente'}
                   </button>
                   <Link
                     href={`/pedidos/${enviado.pedido.nunota}`}
