@@ -34,9 +34,6 @@ export const USER_UNIFORM_MESSAGE =
 // Teto de trabalhos simultâneos de cadastro em segundo plano no processo.
 export const MAX_CONCURRENT_REGISTER_JOBS = 20;
 
-export const REGENERATE_UNIFORM_MESSAGE =
-  'Se o cadastro existir, enviaremos um código de verificação para o e-mail cadastrado.';
-
 // Piso mínimo de resposta no reenvio de código para que pequenas diferenças de
 // I/O local (atualização no Postgres) não revelem se o CNPJ tem conta.
 export const MIN_REGENERATE_DURATION_MS = 200;
@@ -414,10 +411,12 @@ export class UserService {
       await this.processarReenvioCodigo(documento, code, codeHashPromise);
     } finally {
       await codeHashPromise.catch(() => undefined);
+      // Aplica o piso também no caminho de exceção (ex.: falha de infraestrutura
+      // em conta elegível) para não vazar existência por latência (B2B-25).
+      await this.aguardarPiso(inicio, MIN_REGENERATE_DURATION_MS);
     }
 
-    await this.aguardarPiso(inicio, MIN_REGENERATE_DURATION_MS);
-    return REGENERATE_UNIFORM_MESSAGE;
+    return USER_UNIFORM_MESSAGE;
   }
 
   private async processarReenvioCodigo(
@@ -440,45 +439,45 @@ export class UserService {
     const emailUsuario = user.email?.trim();
     if (!emailUsuario) return;
 
-    // Preserva o cooldown de e-mail sem transformá-lo em oráculo de existência.
-    try {
-      await this.mail.exigirIntervaloCodigo(emailUsuario);
-    } catch (err) {
-      if (
-        err instanceof HttpException &&
-        err.getStatus() === HttpStatus.TOO_MANY_REQUESTS
-      ) {
-        return;
-      }
-      throw err;
-    }
+    // Reserva síncrona do cooldown antes de gravar novo código/disparar SMTP
+    // usando o mesmo helper compartilhado do POST /user (B2B-25).
+    const tentativa = await this.tentarReservarCooldown(emailUsuario);
+    if (tentativa.bloqueado) return;
 
     const isVerification = !user.email_verified_at;
     const ttl = isVerification ? VERIFICATION_TTL_MIN : PASSWORD_CODE_TTL_MIN;
-    const verificationCodeHash = await codeHashPromise;
 
-    await this.prisma.users.update({
-      where: { id: user.id },
-      data: {
-        verification_code: verificationCodeHash,
-        verification_expires_at: this.minutesFromNow(ttl),
-        updated_at: new Date(),
-      },
-    });
+    try {
+      const verificationCodeHash = await codeHashPromise;
+
+      await this.prisma.users.update({
+        where: { id: user.id },
+        data: {
+          verification_code: verificationCodeHash,
+          verification_expires_at: this.minutesFromNow(ttl),
+          updated_at: new Date(),
+        },
+      });
+    } catch (err) {
+      this.mail.liberarIntervaloCodigo(tentativa.reserva);
+      throw err;
+    }
 
     // Envio fora do caminho da resposta: latência de SMTP não deve revelar se
-    // a conta existe e disparou OTP.
-    const envio = isVerification
-      ? this.mail.sendVerificationCode(emailUsuario, code, '1 hora')
-      : this.mail.sendPasswordCode(emailUsuario, code, '15 minutos');
-
-    void envio.catch((err) => {
-      this.logger.error(
-        `Falha ao despachar código em segundo plano em PUT /api/user/regenerate: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    });
+    // a conta existe e disparou OTP. Em caso de falha, libera o cooldown.
+    void this.enviarEmailComCooldown(
+      'PUT /api/user/regenerate',
+      tentativa.reserva,
+      () =>
+        isVerification
+          ? this.mail.sendVerificationCode(emailUsuario, code, '1 hora', {
+              reserva: tentativa.reserva,
+            })
+          : this.mail.sendPasswordCode(emailUsuario, code, '15 minutos', {
+              reserva: tentativa.reserva,
+            }),
+      [documento, emailUsuario, code],
+    );
   }
 
   private async aguardarPiso(inicioMs: number, pisoMs: number): Promise<void> {

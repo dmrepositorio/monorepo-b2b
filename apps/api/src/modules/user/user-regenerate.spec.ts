@@ -9,28 +9,37 @@ import {
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import * as bcrypt from 'bcrypt';
+import * as nodemailer from 'nodemailer';
 import request from 'supertest';
 import { UserController } from './user.controller';
 import {
   MIN_REGENERATE_DURATION_MS,
-  REGENERATE_UNIFORM_MESSAGE,
+  USER_UNIFORM_MESSAGE,
   UserService,
 } from './user.service';
+import { RegisterScanDetector } from './register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
-import { MailService } from '../mail/mail.service';
+import { MailService, ReservaIntervaloCodigo } from '../mail/mail.service';
+import { SettingsService } from '../settings/settings.service';
 import { CustomerService } from '../customer/customer.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 
+jest.mock('nodemailer', () => ({
+  createTransport: jest.fn(),
+}));
+
 /**
- * Resposta uniforme e equalização de latência em PUT /api/user/regenerate/:cpfCnpj (B2B-20).
+ * Resposta uniforme, equalização de latência e reserva síncrona de cooldown
+ * em PUT /api/user/regenerate/:cpfCnpj (B2B-20 + B2B-25).
  *
  * Usa apenas CNPJs fictícios gerados matematicamente e mocks de Prisma/Mail para
  * provar que CNPJ existente, inexistente, inelegível e em cooldown retornam o
- * mesmo HTTP 200 e corpo, sem gerar/enviar OTP fora dos casos válidos e sem
- * bloquear a resposta HTTP no envio SMTP.
+ * mesmo HTTP 200 e corpo (constante única D1), que dois envios seguidos com SMTP
+ * lento caem no cooldown preservando o 1º código, que falha de envio libera o
+ * cooldown e que exceções de infraestrutura em conta elegível respeitam o piso.
  */
 
 const API_KEY = 'chave-de-teste-b2b-20';
@@ -83,12 +92,15 @@ type FakeUser = {
   password: string | null;
   email_verified_at: Date | null;
   reset_password: boolean;
+  verification_code?: string | null;
+  verification_expires_at?: Date | null;
 };
 
-describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () => {
+describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções (B2B-20 + B2B-25)', () => {
   let app: INestApplication;
   let errorSpy: jest.SpyInstance;
   let usuariosPorCnpj: Record<string, FakeUser | undefined>;
+  let reservasAtivas: Map<string, number>;
 
   const prisma = {
     user_integrations: {
@@ -100,7 +112,8 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
   };
 
   const mail = {
-    exigirIntervaloCodigo: jest.fn(),
+    reservarIntervaloCodigo: jest.fn(),
+    liberarIntervaloCodigo: jest.fn(),
     sendVerificationCode: jest.fn(),
     sendPasswordCode: jest.fn(),
   };
@@ -111,6 +124,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
       controllers: [UserController],
       providers: [
         UserService,
+        RegisterScanDetector,
         { provide: PrismaService, useValue: prisma },
         { provide: SankhyaRepository, useValue: {} },
         { provide: MailService, useValue: mail },
@@ -135,6 +149,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
   beforeEach(() => {
     jest.clearAllMocks();
+    reservasAtivas = new Map();
     errorSpy = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
@@ -190,17 +205,32 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
     prisma.users.update.mockResolvedValue({});
 
-    mail.exigirIntervaloCodigo.mockImplementation(async (email: string) => {
-      if (email === EMAIL_COOLDOWN) {
-        throw new HttpException(
-          'Já enviamos um código para este e-mail.',
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-    });
+    mail.reservarIntervaloCodigo.mockImplementation(
+      async (email: string): Promise<ReservaIntervaloCodigo | null> => {
+        const chave = email.trim().toLowerCase();
+        if (chave === EMAIL_COOLDOWN || reservasAtivas.has(chave)) {
+          throw new HttpException(
+            'Já enviamos um código para este e-mail.',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+        const reservadoEm = Date.now();
+        reservasAtivas.set(chave, reservadoEm);
+        return { chave, reservadoEm };
+      },
+    );
 
-    mail.sendVerificationCode.mockResolvedValue(undefined);
-    mail.sendPasswordCode.mockResolvedValue(undefined);
+    mail.liberarIntervaloCodigo.mockImplementation(
+      (reserva?: ReservaIntervaloCodigo | null) => {
+        if (!reserva) return;
+        if (reservasAtivas.get(reserva.chave) === reserva.reservadoEm) {
+          reservasAtivas.delete(reserva.chave);
+        }
+      },
+    );
+
+    mail.sendVerificationCode.mockResolvedValue(true);
+    mail.sendPasswordCode.mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -213,10 +243,10 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
   const corpoEsperado = {
     status: 'success',
-    data: { detalhes: REGENERATE_UNIFORM_MESSAGE },
+    data: { detalhes: USER_UNIFORM_MESSAGE },
   };
 
-  it('retorna exatamente o mesmo HTTP 200 e corpo para CNPJ inexistente, existente, inelegível, em cooldown e sem dígitos', async () => {
+  it('retorna exatamente a constante única D1 (HTTP 200) para CNPJ inexistente, existente, inelegível, em cooldown e sem dígitos', async () => {
     const entradas = [
       CNPJ_INEXISTENTE,
       CNPJ_PENDENTE,
@@ -240,6 +270,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
       expect(serializado).not.toContain('Usuário não encontrado');
       expect(serializado).not.toContain('Não é permitido');
       expect(serializado).not.toContain('empresa-ficticia.test');
+      expect(serializado).not.toContain('@');
       respostas.push({ status: res.status, body: res.body });
     }
 
@@ -255,7 +286,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(corpoEsperado);
-    expect(mail.exigirIntervaloCodigo).not.toHaveBeenCalled();
+    expect(mail.reservarIntervaloCodigo).not.toHaveBeenCalled();
     expect(prisma.users.update).not.toHaveBeenCalled();
     expect(mail.sendVerificationCode).not.toHaveBeenCalled();
     expect(mail.sendPasswordCode).not.toHaveBeenCalled();
@@ -268,7 +299,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(corpoEsperado);
-    expect(mail.exigirIntervaloCodigo).not.toHaveBeenCalled();
+    expect(mail.reservarIntervaloCodigo).not.toHaveBeenCalled();
     expect(prisma.users.update).not.toHaveBeenCalled();
     expect(mail.sendVerificationCode).not.toHaveBeenCalled();
     expect(mail.sendPasswordCode).not.toHaveBeenCalled();
@@ -281,7 +312,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(corpoEsperado);
-    expect(mail.exigirIntervaloCodigo).toHaveBeenCalledWith(EMAIL_COOLDOWN);
+    expect(mail.reservarIntervaloCodigo).toHaveBeenCalledWith(EMAIL_COOLDOWN);
     expect(prisma.users.update).not.toHaveBeenCalled();
     expect(mail.sendVerificationCode).not.toHaveBeenCalled();
     expect(mail.sendPasswordCode).not.toHaveBeenCalled();
@@ -299,11 +330,14 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
     expect(mail.sendVerificationCode).toHaveBeenCalledTimes(1);
     expect(mail.sendPasswordCode).not.toHaveBeenCalled();
 
-    const [emailEnviado, codigoEnviado, duracao] =
+    const [emailEnviado, codigoEnviado, duracao, opcoes] =
       mail.sendVerificationCode.mock.calls[0];
     expect(emailEnviado).toBe(EMAIL_PENDENTE);
     expect(codigoEnviado).toMatch(/^\d{6}$/);
     expect(duracao).toBe('1 hora');
+    expect(opcoes).toEqual({
+      reserva: expect.objectContaining({ chave: EMAIL_PENDENTE }),
+    });
 
     const updateArgs = prisma.users.update.mock.calls[0][0];
     expect(updateArgs.where).toEqual({ id: 101n });
@@ -327,10 +361,14 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
     expect(mail.sendPasswordCode).toHaveBeenCalledTimes(1);
     expect(mail.sendVerificationCode).not.toHaveBeenCalled();
 
-    const [emailEnviado, codigoEnviado, duracao] = mail.sendPasswordCode.mock.calls[0];
+    const [emailEnviado, codigoEnviado, duracao, opcoes] =
+      mail.sendPasswordCode.mock.calls[0];
     expect(emailEnviado).toBe(EMAIL_RESET);
     expect(codigoEnviado).toMatch(/^\d{6}$/);
     expect(duracao).toBe('15 minutos');
+    expect(opcoes).toEqual({
+      reserva: expect.objectContaining({ chave: EMAIL_RESET }),
+    });
 
     const updateArgs = prisma.users.update.mock.calls[0][0];
     expect(updateArgs.where).toEqual({ id: 102n });
@@ -342,18 +380,20 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
     expect(expMs).toBeLessThanOrEqual(16 * 60_000);
   });
 
-  it('falha no envio assíncrono de e-mail não derruba a resposta 200 e loga sem vazar e-mail nem código', async () => {
+  it('falha no envio assíncrono de e-mail libera o cooldown, não derruba a resposta 200 e loga sem vazar e-mail nem código', async () => {
     mail.sendVerificationCode.mockRejectedValueOnce(new Error('SMTP indisponível'));
 
     const res = await request(app.getHttpServer())
       .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
       .set('X-API-KEY', API_KEY);
 
-    // Deixa a microtask de rejeição assíncrona executar o .catch.
+    // Deixa a microtask de rejeição assíncrona executar o catch.
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(corpoEsperado);
+    expect(mail.liberarIntervaloCodigo).toHaveBeenCalledTimes(1);
+    expect(reservasAtivas.has(EMAIL_PENDENTE)).toBe(false);
     expect(errorSpy).toHaveBeenCalledTimes(1);
     const mensagemLog = String(errorSpy.mock.calls[0][0]);
     expect(mensagemLog).toContain('SMTP indisponível');
@@ -362,13 +402,13 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
     expect(mensagemLog).not.toContain(codigoEnviado);
   });
 
-  it('erro inesperado de infraestrutura (500) não é silenciado', async () => {
-    prisma.user_integrations.findFirst.mockRejectedValueOnce(
+  it('erro inesperado de infraestrutura (500) não é silenciado e libera reserva se ocorrer em users.update', async () => {
+    prisma.users.update.mockRejectedValueOnce(
       new Error('connection terminated unexpectedly'),
     );
 
     const res = await request(app.getHttpServer())
-      .put(`/api/user/regenerate/${CNPJ_INEXISTENTE}`)
+      .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
       .set('X-API-KEY', API_KEY);
 
     expect(res.status).toBe(500);
@@ -378,9 +418,278 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
       show: false,
       error: 'Erro interno',
     });
+    expect(mail.liberarIntervaloCodigo).toHaveBeenCalledTimes(1);
+    expect(reservasAtivas.has(EMAIL_PENDENTE)).toBe(false);
   });
 
-  describe('GET /api/user/exists/:cpfCnpj — contrato preservado (DECISÃO PENDENTE)', () => {
+  describe('D9a (B2B-25) com MailService real: reserva síncrona de cooldown e liberação em falha', () => {
+    let appRealMail: INestApplication;
+    let sendMailMock: jest.Mock;
+    let settingsMock: {
+      bloqueioEmail: jest.Mock;
+      ordemSmtp: jest.Mock;
+      credenciaisSmtp: jest.Mock;
+    };
+    let userState: FakeUser;
+    let prismaReal: any;
+
+    beforeEach(async () => {
+      sendMailMock = jest.fn();
+      (nodemailer.createTransport as jest.Mock).mockReturnValue({
+        sendMail: sendMailMock,
+      });
+
+      settingsMock = {
+        bloqueioEmail: jest.fn().mockResolvedValue({ ativo: true, minutos: 10 }),
+        ordemSmtp: jest.fn().mockResolvedValue({ primeiro: 'principal' }),
+        credenciaisSmtp: jest.fn(async (servidor: string) => ({
+          host: servidor === 'principal' ? 'smtp.principal.test' : '',
+          porta: 465,
+          usuario: 'noreply@social.test',
+          senha: 'secret',
+          remetente_nome: 'Social Distribuidora',
+          remetente_email: 'noreply@social.test',
+        })),
+      };
+
+      userState = {
+        id: 201n,
+        email: EMAIL_PENDENTE,
+        documento: CNPJ_PENDENTE,
+        password: 'hash',
+        email_verified_at: null,
+        reset_password: false,
+        verification_code: null,
+        verification_expires_at: null,
+      };
+
+      prismaReal = {
+        user_integrations: {
+          findFirst: jest.fn(async ({ where }: any) => {
+            if (where?.users?.documento === CNPJ_PENDENTE) {
+              return { users: userState };
+            }
+            return null;
+          }),
+        },
+        users: {
+          update: jest.fn(async ({ data }: any) => {
+            userState = { ...userState, ...data };
+            return userState;
+          }),
+        },
+      };
+
+      const moduloReal = await Test.createTestingModule({
+        controllers: [UserController],
+        providers: [
+          UserService,
+          MailService,
+          RegisterScanDetector,
+          { provide: SettingsService, useValue: settingsMock },
+          { provide: PrismaService, useValue: prismaReal },
+          { provide: SankhyaRepository, useValue: {} },
+          { provide: CustomerService, useValue: {} },
+          { provide: APP_GUARD, useClass: ApiKeyGuard },
+        ],
+      }).compile();
+
+      appRealMail = moduloReal.createNestApplication({ logger: false });
+      appRealMail.setGlobalPrefix('api');
+      appRealMail.useGlobalPipes(
+        new ValidationPipe({
+          whitelist: true,
+          transform: true,
+          forbidNonWhitelisted: true,
+        }),
+      );
+      appRealMail.useGlobalInterceptors(new ResponseWrapInterceptor());
+      appRealMail.useGlobalFilters(new HttpExceptionFilter());
+      await appRealMail.init();
+    });
+
+    afterEach(async () => {
+      await appRealMail.close();
+    });
+
+    it('dois PUT /api/user/regenerate/:cpfCnpj seguidos com SMTP lento: o 2º cai no cooldown e o código do 1º e-mail continua válido', async () => {
+      let resolverSmtp1: (() => void) | undefined;
+      sendMailMock.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolverSmtp1 = () => resolve();
+          }),
+      );
+
+      // 1ª chamada: grava 1º OTP, reserva cooldown sincronamente e inicia SMTP lento (ainda pendente).
+      const res1 = await request(appRealMail.getHttpServer())
+        .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
+        .set('X-API-KEY', API_KEY)
+        .expect(200);
+      expect(res1.body).toEqual(corpoEsperado);
+
+      const hashPrimeiroCodigo = userState.verification_code;
+      expect(hashPrimeiroCodigo).toBeTruthy();
+
+      // Aguarda apenas o início do sendMail (ainda sem resolver).
+      await new Promise((r) => setImmediate(r));
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      const htmlPrimeiroEmail = String(sendMailMock.mock.calls[0][0].html);
+      const matchCodigo1 = htmlPrimeiroEmail.match(/<strong>(\d{6})<\/strong>/);
+      expect(matchCodigo1).not.toBeNull();
+      const codigo1 = matchCodigo1![1];
+
+      // 2ª chamada seguida enquanto SMTP da 1ª ainda está pendente -> cai no cooldown!
+      const res2 = await request(appRealMail.getHttpServer())
+        .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
+        .set('X-API-KEY', API_KEY)
+        .expect(200);
+      expect(res2.body).toEqual(corpoEsperado);
+
+      // Não sobrescreveu o código nem disparou um 2º e-mail.
+      expect(prismaReal.users.update).toHaveBeenCalledTimes(1);
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+      expect(userState.verification_code).toBe(hashPrimeiroCodigo);
+
+      // Conclui o SMTP do 1º envio e valida que o 1º código funciona em PUT /api/user/verify!
+      resolverSmtp1?.();
+      await new Promise((r) => setImmediate(r));
+
+      await request(appRealMail.getHttpServer())
+        .put('/api/user/verify')
+        .set('X-API-KEY', API_KEY)
+        .send({ cgc_cpf: CNPJ_PENDENTE, code: codigo1 })
+        .expect(200);
+
+      expect(userState.email_verified_at).toBeInstanceOf(Date);
+    });
+
+    it('falha no envio SMTP libera o cooldown e permite reenvio subsequente imediato', async () => {
+      sendMailMock
+        .mockRejectedValueOnce(new Error(`550 Erro SMTP para ${EMAIL_PENDENTE}`))
+        .mockResolvedValueOnce({ messageId: 'ok-2' });
+
+      // 1ª tentativa: SMTP falha em segundo plano e libera a reserva.
+      await request(appRealMail.getHttpServer())
+        .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
+        .set('X-API-KEY', API_KEY)
+        .expect(200);
+
+      // Aguarda o envio falho completar em segundo plano.
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendMailMock).toHaveBeenCalledTimes(1);
+
+      // Log de falha do MailService não pode conter o e-mail nem o código.
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logFalha = String(errorSpy.mock.calls[0][0]);
+      expect(logFalha).not.toContain(EMAIL_PENDENTE);
+      expect(logFalha).not.toContain('@');
+
+      // 2ª tentativa imediata: cooldown foi liberado -> reenvia com sucesso.
+      await request(appRealMail.getHttpServer())
+        .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
+        .set('X-API-KEY', API_KEY)
+        .expect(200);
+
+      await new Promise((r) => setTimeout(r, 20));
+      expect(prismaReal.users.update).toHaveBeenCalledTimes(2);
+      expect(sendMailMock).toHaveBeenCalledTimes(2);
+    });
+
+    it(
+      'D9b (B2B-25): erro de infraestrutura em settings.bloqueioEmail ou users.update para conta elegível respeita o piso (< 50 ms de diferença vs CNPJ inexistente) e retorna 500 sem log de e-mail/código',
+      async () => {
+        const tempos = {
+          inexistente_200: [] as number[],
+          erro_bloqueio_email_500: [] as number[],
+          erro_users_update_500: [] as number[],
+        };
+
+        const AMOSTRAS = 8;
+
+        // Warmup
+        await request(appRealMail.getHttpServer())
+          .put(`/api/user/regenerate/${CNPJ_INEXISTENTE}`)
+          .set('X-API-KEY', API_KEY)
+          .expect(200);
+
+        for (let i = 0; i < AMOSTRAS; i++) {
+          // 1. CNPJ inexistente (200)
+          const t0 = performance.now();
+          await request(appRealMail.getHttpServer())
+            .put(`/api/user/regenerate/${CNPJ_INEXISTENTE}`)
+            .set('X-API-KEY', API_KEY)
+            .expect(200);
+          tempos.inexistente_200.push(performance.now() - t0);
+
+          // 2. Conta elegível com falha em settings.bloqueioEmail (500)
+          settingsMock.bloqueioEmail.mockRejectedValueOnce(
+            new Error('Postgres indisponível em settings'),
+          );
+          const t1 = performance.now();
+          const resBloqueio = await request(appRealMail.getHttpServer())
+            .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
+            .set('X-API-KEY', API_KEY)
+            .expect(500);
+          tempos.erro_bloqueio_email_500.push(performance.now() - t1);
+          expect(resBloqueio.body.error).toBe('Erro interno');
+
+          // 3. Conta elegível com falha em users.update (500)
+          prismaReal.users.update.mockRejectedValueOnce(
+            new Error('Postgres indisponível em users.update'),
+          );
+          const t2 = performance.now();
+          const resUpdate = await request(appRealMail.getHttpServer())
+            .put(`/api/user/regenerate/${CNPJ_PENDENTE}`)
+            .set('X-API-KEY', API_KEY)
+            .expect(500);
+          tempos.erro_users_update_500.push(performance.now() - t2);
+          expect(resUpdate.body.error).toBe('Erro interno');
+        }
+
+        const resumo = Object.fromEntries(
+          Object.entries(tempos).map(([k, v]) => [k, estatisticas(v)]),
+        );
+
+        // Todos os caminhos (inclusive 500) respeitam o piso mínimo.
+        expect(resumo.erro_bloqueio_email_500.mediana).toBeGreaterThanOrEqual(
+          MIN_REGENERATE_DURATION_MS - 5,
+        );
+        expect(resumo.erro_users_update_500.mediana).toBeGreaterThanOrEqual(
+          MIN_REGENERATE_DURATION_MS - 5,
+        );
+
+        // Diferença < 50 ms contra CNPJ inexistente.
+        const deltaBloqueioMediana = Math.abs(
+          resumo.erro_bloqueio_email_500.mediana - resumo.inexistente_200.mediana,
+        );
+        const deltaUpdateMediana = Math.abs(
+          resumo.erro_users_update_500.mediana - resumo.inexistente_200.mediana,
+        );
+        const deltaBloqueioMedia = Math.abs(
+          resumo.erro_bloqueio_email_500.media - resumo.inexistente_200.media,
+        );
+        const deltaUpdateMedia = Math.abs(
+          resumo.erro_users_update_500.media - resumo.inexistente_200.media,
+        );
+
+        expect(deltaBloqueioMediana).toBeLessThan(50);
+        expect(deltaUpdateMediana).toBeLessThan(50);
+        expect(deltaBloqueioMedia).toBeLessThan(50);
+        expect(deltaUpdateMedia).toBeLessThan(50);
+
+        // Nenhum log de erro vazou e-mail ou código.
+        for (const call of errorSpy.mock.calls) {
+          const texto = call.map(String).join(' ');
+          expect(texto).not.toContain(EMAIL_PENDENTE);
+          expect(texto).not.toMatch(/\b\d{6}\b/);
+        }
+      },
+      30_000,
+    );
+  });
+
+  describe('GET /api/user/exists/:cpfCnpj — contrato preservado (fora de escopo D7)', () => {
     it('mantém 200 para conta existente e 404 para inexistente para não quebrar web/Flutter', async () => {
       const existente = await request(app.getHttpServer())
         .get(`/api/user/exists/${CNPJ_JA_VERIFICADO}`)
@@ -404,7 +713,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
     });
   });
 
-  describe('equalização de tempo de resposta em amostra repetida', () => {
+  describe('equalização de tempo de resposta em amostra repetida (caminho 200)', () => {
     it(
       'mantém latência comparável entre CNPJ existente e inexistente mesmo com DB (15ms) e SMTP lento (400ms)',
       async () => {
@@ -418,8 +727,8 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
         });
 
         const simularSmtpLento = () =>
-          new Promise<void>((resolve) => {
-            const t = setTimeout(resolve, 400);
+          new Promise<boolean>((resolve) => {
+            const t = setTimeout(() => resolve(true), 400);
             pendentesSmtp.push(t);
           });
 
@@ -447,12 +756,13 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme (B2B-20)', () 
 
         // Executa amostras intercaladas para evitar viés temporal de CPU.
         for (let i = 0; i < AMOSTRAS; i++) {
+          reservasAtivas.clear();
           for (const c of cenarios) {
             const t0 = performance.now();
             const msg = await service.regenerateCode(c.cnpj);
             const duracao = performance.now() - t0;
 
-            expect(msg).toBe(REGENERATE_UNIFORM_MESSAGE);
+            expect(msg).toBe(USER_UNIFORM_MESSAGE);
             tempos[c.chave].push(duracao);
           }
         }
