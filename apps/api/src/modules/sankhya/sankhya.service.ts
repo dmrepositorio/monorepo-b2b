@@ -27,6 +27,17 @@ const ERROS_REDE_LEITURA = new Set([
 /** Espera antes da única nova tentativa do login técnico em indisponibilidade. */
 const ESPERA_NOVA_TENTATIVA_LOGIN_MS = 1_000;
 
+/**
+ * Esperas base (ms) antes de repetir leitura quando o ERP cancela por
+ * concorrência na mesma sessão HTTP (B2B-39). Soma-se um jitter curto para
+ * evitar que chamadas simultâneas repitam em sincronia.
+ */
+const ESPERAS_CONCORRENCIA_MS = [150, 350, 700];
+const JITTER_CONCORRENCIA_MS = 100;
+
+const MENSAGEM_ERP_INDISPONIVEL =
+  'ERP temporariamente indisponível. Tente novamente em instantes.';
+
 type SankhyaEnvelope = {
   status?: string;
   statusMessage?: string;
@@ -72,6 +83,15 @@ export class SankhyaService {
     return this.username;
   }
   private pendingLogin: Promise<string> | null = null;
+  /**
+   * Consultas SQL idênticas em voo compartilham a mesma execução HTTP
+   * (single-flight), reduzindo colisões de concorrência na sessão única do ERP
+   * sem criar cache nem enfileirar consultas diferentes.
+   */
+  private readonly inFlightQueries = new Map<
+    string,
+    Promise<Record<string, any>[]>
+  >();
 
   constructor() {
     this.url = process.env.API_SANKHYA_URL ?? '';
@@ -194,9 +214,7 @@ export class SankhyaService {
 
       if (!resultado.session) {
         if (resultado.indisponivel) {
-          throw new ServiceUnavailableException(
-            'ERP temporariamente indisponível. Tente novamente em instantes.',
-          );
+          throw new ServiceUnavailableException(MENSAGEM_ERP_INDISPONIVEL);
         }
         throw new InternalServerErrorException(
           'Não foi possível autenticar no Sankhya',
@@ -220,28 +238,57 @@ export class SankhyaService {
 
   /**
    * Executa SQL no Oracle do Sankhya via DbExplorerSP.executeQuery.
-   * Em sessão inválida refaz o login e repete a query uma vez — mesmo
-   * comportamento do DbExplorer antigo.
+   *
+   *  - Em sessão inválida refaz o login e repete a query uma vez — mesmo
+   *    comportamento do DbExplorer antigo.
+   *  - Em erro de concorrência da sessão HTTP compartilhada, repete com backoff
+   *    curto + jitter mantendo a mesma sessão; persistindo, lança 503 amigável.
+   *  - Chamadas idênticas em voo compartilham a mesma execução HTTP
+   *    (single-flight) para reduzir colisões sem criar cache.
    */
   async query<T = Record<string, any>>(sql: string): Promise<T[]> {
-    let token = await this.session_();
-
-    let envelope = await this.executeQuery(sql, token);
-
-    if (this.isSessionError(envelope)) {
-      token = await this.session_(true);
-      envelope = await this.executeQuery(sql, token);
+    let execucao = this.inFlightQueries.get(sql);
+    if (!execucao) {
+      execucao = (async () => {
+        try {
+          return await this.executarQuery(sql);
+        } finally {
+          if (this.inFlightQueries.get(sql) === execucao) {
+            this.inFlightQueries.delete(sql);
+          }
+        }
+      })();
+      this.inFlightQueries.set(sql, execucao);
     }
+
+    const rows = await execucao;
+    return rows.map((row) => ({ ...row }) as T);
+  }
+
+  private async executarQuery(sql: string): Promise<Record<string, any>[]> {
+    const envelope = await this.executarLeitura(
+      'DbExplorerSP.executeQuery',
+      (token) => this.executeQuery(sql, token),
+    );
 
     if (envelope?.status !== '1') {
       const message = envelope?.statusMessage
         ? this.decode(envelope.statusMessage)
         : 'Erro desconhecido no Sankhya';
+
+      if (this.isConcurrencyError(envelope)) {
+        this.logger.error(
+          `DbExplorerSP.executeQuery falhou por concorrência após ` +
+            `${ESPERAS_CONCORRENCIA_MS.length + 1} tentativas: ${message}`,
+        );
+        throw new ServiceUnavailableException(MENSAGEM_ERP_INDISPONIVEL);
+      }
+
       this.logger.error(`DbExplorerSP.executeQuery falhou: ${message}`);
       throw new InternalServerErrorException(message);
     }
 
-    return this.parseRows<T>(envelope);
+    return this.parseRows<Record<string, any>>(envelope);
   }
 
   /** Primeira linha, ou null. */
@@ -419,11 +466,55 @@ export class SankhyaService {
     return chamar(await this.session_(true));
   }
 
+  /**
+   * Executa uma chamada somente leitura com:
+   *  - no máximo 1 reconexão quando o ERP sinaliza sessão expirada;
+   *  - até `ESPERAS_CONCORRENCIA_MS.length` novas tentativas com a mesma sessão
+   *    e backoff curto + jitter quando o ERP cancela por concorrência.
+   */
+  private async executarLeitura(
+    operacao: string,
+    chamar: (token: string) => Promise<SankhyaEnvelope>,
+  ): Promise<SankhyaEnvelope> {
+    let token = await this.session_();
+    let reconectou = false;
+    let tentativasConcorrencia = 0;
+
+    for (;;) {
+      const envelope = await chamar(token);
+
+      if (this.isConcurrencyError(envelope)) {
+        if (tentativasConcorrencia < ESPERAS_CONCORRENCIA_MS.length) {
+          const base = ESPERAS_CONCORRENCIA_MS[tentativasConcorrencia];
+          const jitter = Math.floor(Math.random() * JITTER_CONCORRENCIA_MS);
+          const esperaMs = base + jitter;
+          tentativasConcorrencia++;
+          this.logger.warn(
+            `Sankhya ${operacao} cancelado por concorrência; repetindo com a mesma sessão ` +
+              `(${tentativasConcorrencia}/${ESPERAS_CONCORRENCIA_MS.length}) em ${esperaMs}ms`,
+          );
+          await new Promise((r) => setTimeout(r, esperaMs));
+          continue;
+        }
+        return envelope;
+      }
+
+      if (!reconectou && this.isSessionError(envelope)) {
+        reconectou = true;
+        token = await this.session_(true);
+        continue;
+      }
+
+      return envelope;
+    }
+  }
+
   private async post(
     serviceName: string,
     requestBody: Record<string, any>,
     token: string,
     extra: Record<string, string> = {},
+    somenteLeitura = false,
   ) {
     return this.enviarHttp<SankhyaEnvelope>(
       {
@@ -438,7 +529,7 @@ export class SankhyaService {
         data: { serviceName, requestBody },
         validateStatus: () => true,
       },
-      { somenteLeitura: false, operacao: serviceName },
+      { somenteLeitura, operacao: serviceName },
     );
   }
 
@@ -474,14 +565,29 @@ export class SankhyaService {
    * `codend = 0` é resposta legítima: aponta o TSIEND "SEM ENDERECO".
    */
   async lookupCep(cep: string): Promise<CepResult[]> {
-    const data = await this.comReconexao((token) =>
-      this.post('PesquisaCepSP.obterDadosDoCep', { cep: { $: cep } }, token),
+    const data = await this.executarLeitura(
+      'PesquisaCepSP.obterDadosDoCep',
+      (token) =>
+        this.post(
+          'PesquisaCepSP.obterDadosDoCep',
+          { cep: { $: cep } },
+          token,
+          {},
+          true,
+        ),
     );
 
     if (data?.status !== '1') {
       const message = data?.statusMessage
         ? this.decode(data.statusMessage)
         : 'sem detalhe';
+      if (this.isConcurrencyError(data)) {
+        this.logger.error(
+          `PesquisaCepSP(${cep}) falhou por concorrência após ` +
+            `${ESPERAS_CONCORRENCIA_MS.length + 1} tentativas: ${message}`,
+        );
+        throw new ServiceUnavailableException(MENSAGEM_ERP_INDISPONIVEL);
+      }
       this.logger.warn(`PesquisaCepSP(${cep}) falhou: ${message}`);
       return [];
     }
@@ -596,9 +702,7 @@ export class SankhyaService {
           this.logger.error(
             `Sankhya ${opcoes.operacao} indisponível (${code}): ${err?.message ?? ''}`,
           );
-          throw new ServiceUnavailableException(
-            'ERP temporariamente indisponível. Tente novamente em instantes.',
-          );
+          throw new ServiceUnavailableException(MENSAGEM_ERP_INDISPONIVEL);
         }
 
         throw err;
@@ -606,7 +710,22 @@ export class SankhyaService {
     }
   }
 
+  /**
+   * Identifica cancelamento por concorrência na mesma sessão HTTP do Sankhya:
+   * "O serviço foi cancelado por situação de concorrência. Essa mesma sessão
+   * HTTP fez a requisição duas vezes simultaneamente."
+   */
+  private isConcurrencyError(envelope: SankhyaEnvelope): boolean {
+    if (envelope?.status === '1') return false;
+    const message = envelope?.statusMessage ?? '';
+    if (!message) return false;
+    return /situa[çc][ãa]o de concorr[êe]ncia|requisi[çc][ãa]o duas vezes simultaneamente/i.test(
+      this.decode(message),
+    );
+  }
+
   private isSessionError(envelope: SankhyaEnvelope): boolean {
+    if (this.isConcurrencyError(envelope)) return false;
     if (envelope?.status === '3') return true;
     const message = envelope?.statusMessage ?? '';
     return /sess[ãa]o|session|n[ãa]o autenticado/i.test(this.decode(message));
