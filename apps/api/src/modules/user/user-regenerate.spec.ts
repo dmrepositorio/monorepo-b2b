@@ -26,8 +26,11 @@ import {
 import { SettingsService } from '../settings/settings.service';
 import { CustomerService } from '../customer/customer.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
+import { SessionGuard } from '../../common/auth/session.guard';
+import { TokenService } from '../../common/auth/token.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
+import { PERMISSOES } from '../admin/permissions.catalog';
 
 jest.mock('nodemailer', () => ({
   createTransport: jest.fn(),
@@ -98,11 +101,52 @@ type FakeUser = {
   verification_expires_at?: Date | null;
 };
 
+type MockSessaoUser = {
+  token: string;
+  sid: string;
+  userId: number;
+  role: 'empresa' | 'vendedor';
+  codvend: number | null;
+  codempDados: number | null;
+  codparc?: number | null;
+};
+
+const SESSOES_VALIDAS: Record<'empresa' | 'vendedor', MockSessaoUser> = {
+  empresa: {
+    token: 'tok-empresa-valido',
+    sid: 'sid-empresa-1',
+    userId: 10,
+    role: 'empresa',
+    codvend: 201,
+    codempDados: 1,
+    codparc: 5001,
+  },
+  vendedor: {
+    token: 'tok-vendedor-valido',
+    sid: 'sid-vendedor-1',
+    userId: 20,
+    role: 'vendedor',
+    codvend: 414,
+    codempDados: 4,
+  },
+};
+
 describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções (B2B-20 + B2B-25)', () => {
   let app: INestApplication;
   let errorSpy: jest.SpyInstance;
   let usuariosPorCnpj: Record<string, FakeUser | undefined>;
   let reservasAtivas: Map<string, number>;
+
+  const porToken = new Map(
+    Object.values(SESSOES_VALIDAS).map((u) => [u.token, u]),
+  );
+  const porId = new Map(
+    Object.values(SESSOES_VALIDAS).map((u) => [u.userId, u]),
+  );
+
+  const tokens = {
+    renovar: jest.fn(),
+  };
 
   const prisma = {
     user_integrations: {
@@ -110,6 +154,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
     },
     users: {
       update: jest.fn(),
+      findUnique: jest.fn(),
     },
   };
 
@@ -131,7 +176,9 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
         { provide: SankhyaRepository, useValue: {} },
         { provide: MailService, useValue: mail },
         { provide: CustomerService, useValue: {} },
+        { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
+        { provide: APP_GUARD, useClass: SessionGuard },
       ],
     }).compile();
 
@@ -206,6 +253,50 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
     });
 
     prisma.users.update.mockResolvedValue({});
+
+    tokens.renovar.mockImplementation(async (token: string) => {
+      const u = porToken.get(token);
+      if (!u) return null;
+      return {
+        sid: u.sid,
+        userId: u.userId,
+        codvend: u.codvend,
+        codemp: u.codempDados,
+      };
+    });
+
+    prisma.users.findUnique.mockImplementation(
+      async ({ where }: { where: { id: number | bigint } }) => {
+        const u = porId.get(Number(where.id));
+        if (!u) return null;
+        return {
+          id: BigInt(u.userId),
+          name: u.role === 'empresa' ? 'Empresa Fictícia' : 'Vendedor Fictício',
+          email: `${u.role}@empresa-ficticia.test`,
+          role: u.role,
+          released: true,
+          permissions: [{ permission: PERMISSOES.CATALOGO_VER }],
+          user_integrations:
+            u.role === 'vendedor'
+              ? [
+                  {
+                    type: 'vendor',
+                    seller_code: u.codvend,
+                    erp_sync_id: String(u.userId),
+                    meta: null,
+                  },
+                ]
+              : [
+                  {
+                    type: 'company',
+                    seller_code: u.codvend,
+                    erp_sync_id: String(u.codparc),
+                    meta: null,
+                  },
+                ],
+        };
+      },
+    );
 
     mail.reservarIntervaloCodigo.mockImplementation(
       async (
@@ -695,27 +786,101 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
     );
   });
 
-  describe('GET /api/user/exists/:cpfCnpj — contrato preservado (fora de escopo D7)', () => {
-    it('mantém 200 para conta existente e 404 para inexistente para não quebrar web/Flutter', async () => {
-      const existente = await request(app.getHttpServer())
-        .get(`/api/user/exists/${CNPJ_JA_VERIFICADO}`)
-        .set('X-API-KEY', API_KEY);
-      expect(existente.status).toBe(200);
-      expect(existente.body).toEqual({
-        status: 'success',
-        data: { detalhes: 'Usuário já cadastrado. Faça login para acessar o APP' },
-      });
+  describe('GET /api/user/exists/:cpfCnpj exige login (decisão do Gilliard, 02/12)', () => {
+    it('sem Authorization retorna 401 antes de chamar userService.exists', async () => {
+      const existsSpy = jest.spyOn(app.get(UserService), 'exists');
+      try {
+        const res = await request(app.getHttpServer())
+          .get(`/api/user/exists/${CNPJ_JA_VERIFICADO}`)
+          .set('X-API-KEY', API_KEY);
 
-      const inexistente = await request(app.getHttpServer())
-        .get(`/api/user/exists/${CNPJ_INEXISTENTE}`)
-        .set('X-API-KEY', API_KEY);
-      expect(inexistente.status).toBe(404);
-      expect(inexistente.body).toEqual({
-        status: 'not_found',
-        trace_id: expect.any(String),
-        show: true,
-        error: 'Usuário não encontrado',
-      });
+        expect(res.status).toBe(401);
+        expect(res.body).toEqual({
+          status: 'unauthorized',
+          trace_id: expect.any(String),
+          show: false,
+          error: 'Faça login para continuar.',
+        });
+        expect(existsSpy).not.toHaveBeenCalled();
+        expect(prisma.user_integrations.findFirst).not.toHaveBeenCalled();
+      } finally {
+        existsSpy.mockRestore();
+      }
+    });
+
+    it('com Bearer inválido ou vencido retorna 401 antes de chamar userService.exists', async () => {
+      const existsSpy = jest.spyOn(app.get(UserService), 'exists');
+      try {
+        for (const token of ['token-invalido', 'token-vencido']) {
+          const res = await request(app.getHttpServer())
+            .get(`/api/user/exists/${CNPJ_JA_VERIFICADO}`)
+            .set('X-API-KEY', API_KEY)
+            .set('Authorization', `Bearer ${token}`);
+
+          expect(res.status).toBe(401);
+          expect(res.body).toEqual({
+            status: 'unauthorized',
+            trace_id: expect.any(String),
+            show: false,
+            error: 'Sessão expirada. Faça login de novo.',
+          });
+        }
+        expect(existsSpy).not.toHaveBeenCalled();
+        expect(prisma.user_integrations.findFirst).not.toHaveBeenCalled();
+      } finally {
+        existsSpy.mockRestore();
+      }
+    });
+
+    it.each([
+      ['empresa', SESSOES_VALIDAS.empresa.token],
+      ['vendedor', SESSOES_VALIDAS.vendedor.token],
+    ])(
+      'com sessão válida de %s mantém 200 para conta existente e 404 para inexistente',
+      async (_perfil, token) => {
+        const existente = await request(app.getHttpServer())
+          .get(`/api/user/exists/${CNPJ_JA_VERIFICADO}`)
+          .set('X-API-KEY', API_KEY)
+          .set('Authorization', `Bearer ${token}`);
+        expect(existente.status).toBe(200);
+        expect(existente.body).toEqual({
+          status: 'success',
+          data: { detalhes: 'Usuário já cadastrado. Faça login para acessar o APP' },
+        });
+
+        const inexistente = await request(app.getHttpServer())
+          .get(`/api/user/exists/${CNPJ_INEXISTENTE}`)
+          .set('X-API-KEY', API_KEY)
+          .set('Authorization', `Bearer ${token}`);
+        expect(inexistente.status).toBe(404);
+        expect(inexistente.body).toEqual({
+          status: 'not_found',
+          trace_id: expect.any(String),
+          show: true,
+          error: 'Usuário não encontrado',
+        });
+      },
+    );
+
+    it('POST /api/user segue acessível sem token', async () => {
+      const registerSpy = jest
+        .spyOn(app.get(UserService), 'register')
+        .mockResolvedValueOnce('Código de verificação enviado');
+      try {
+        const res = await request(app.getHttpServer())
+          .post('/api/user')
+          .set('X-API-KEY', API_KEY)
+          .send({ cgc_cpf: CNPJ_INEXISTENTE, password: 'SenhaFicticia123' });
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({
+          status: 'success',
+          data: { detalhes: 'Código de verificação enviado' },
+        });
+        expect(registerSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        registerSpy.mockRestore();
+      }
     });
   });
 
