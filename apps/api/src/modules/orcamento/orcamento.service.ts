@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -150,7 +151,10 @@ export class OrcamentoService {
       const fator = un?.fator ?? 1;
 
       // Preço de tabela na unidade escolhida (com juro da negociação, se houver)
-      const precoTabelaPadrao = p?.preco != null ? Number(p.preco) : null;
+      const precoTabelaPadrao =
+        codtab != null && p?.preco != null && Number.isFinite(Number(p.preco))
+          ? Number(p.preco)
+          : null;
       const precoPromoPadrao =
         p?.preco_promo != null && Number(p.preco_promo) > 0
           ? Number(p.preco_promo)
@@ -165,10 +169,21 @@ export class OrcamentoService {
           ? arred2(precoPromoPadrao * fator * (1 + juroNoPreco / 100))
           : null;
 
+      if (
+        !usuario.podeAjustarPreco &&
+        (precoTabelaUn == null || !(precoTabelaUn > 0))
+      ) {
+        throw new BadRequestException(
+          `Produto ${entrada.codprod} sem preço disponível para este cliente.`,
+        );
+      }
+
       // Valor de referência (antes do desconto) e valor líquido (com desconto)
       let vlrOriginal =
         precoTabelaUn ??
-        (entrada.valor_unitario != null ? arred2(entrada.valor_unitario) : 0);
+        (usuario.podeAjustarPreco && entrada.valor_unitario != null
+          ? arred2(entrada.valor_unitario)
+          : 0);
       let vlrLiquido =
         precoPromoUn != null && precoPromoUn < vlrOriginal
           ? precoPromoUn
