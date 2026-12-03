@@ -51,6 +51,61 @@ export class MailService {
     );
   }
 
+  /**
+   * Reserva o intervalo de bloqueio de forma síncrona na decisão de envio
+   * (sem `await` entre a checagem e a gravação em `ultimoCodigo`), evitando
+   * que dois pedidos concorrentes ou seguidos passem ambos antes do SMTP
+   * terminar e invalidem o primeiro código.
+   *
+   * Em caso de falha antes ou durante o envio, chamar `liberarReservaCodigo`
+   * com o `token` devolvido.
+   */
+  async reservarIntervaloCodigo(
+    email: string,
+  ): Promise<{ permitido: boolean; token?: number }> {
+    const { ativo, minutos } = await this.settings.bloqueioEmail();
+    if (!ativo) return { permitido: true };
+
+    const chave = email.trim().toLowerCase();
+    const agora = Date.now();
+    const ultimo = this.ultimoCodigo.get(chave);
+    if (ultimo && ultimo + minutos * 60_000 - agora > 0) {
+      return { permitido: false };
+    }
+
+    this.ultimoCodigo.set(chave, agora);
+    return { permitido: true, token: agora };
+  }
+
+  /** Desfaz a reserva síncrona se a gravação no banco ou o envio SMTP falhar. */
+  liberarReservaCodigo(email: string, token?: number): void {
+    if (token === undefined) return;
+    const chave = email.trim().toLowerCase();
+    if (this.ultimoCodigo.get(chave) === token) {
+      this.ultimoCodigo.delete(chave);
+    }
+  }
+
+  /**
+   * Envia o código de redefinição sem logar o e-mail destinatário e propaga
+   * falhas SMTP para que o chamador libere a reserva de cooldown e logue de
+   * forma sanitizada.
+   */
+  async enviarCodigoRedefinicaoSenha(
+    to: string,
+    code: string,
+    duration: string,
+  ): Promise<void> {
+    await this.entregar(
+      to,
+      'Código para redefinição de senha',
+      `<p>Seu código para redefinir a senha é <strong>${code}</strong>.</p>
+       <p>Ele expira em ${duration}.</p>`,
+      { logarDestinatario: false },
+    );
+    this.ultimoCodigo.set(to.trim().toLowerCase(), Date.now());
+  }
+
   async sendVerificationCode(to: string, code: string, duration: string) {
     await this.sendCodigo(
       to,
@@ -113,10 +168,16 @@ export class MailService {
     }
   }
 
-  private async entregar(to: string, subject: string, html: string) {
+  private async entregar(
+    to: string,
+    subject: string,
+    html: string,
+    opcoes?: { logarDestinatario?: boolean },
+  ) {
     const { primeiro } = await this.settings.ordemSmtp();
     const segundo: ServidorSmtp = primeiro === 'principal' ? 'reserva' : 'principal';
     const nome = (s: ServidorSmtp) => (s === 'principal' ? 'Resend' : 'SendPulse');
+    const logarDestinatario = opcoes?.logarDestinatario ?? true;
 
     try {
       await this.entregarPor(primeiro, to, subject, html);
@@ -126,9 +187,16 @@ export class MailService {
 
       const motivo =
         errPrimeiro instanceof Error ? errPrimeiro.message : String(errPrimeiro);
-      this.logger.warn(
-        `${nome(primeiro)} falhou em "${subject}" para ${to} (${motivo}); tentando ${nome(segundo)}.`,
-      );
+      if (logarDestinatario) {
+        this.logger.warn(
+          `${nome(primeiro)} falhou em "${subject}" para ${to} (${motivo}); tentando ${nome(segundo)}.`,
+        );
+      } else {
+        const motivoSeguro = this.ocultarDestinatario(motivo, to);
+        this.logger.warn(
+          `${nome(primeiro)} falhou em "${subject}" (${motivoSeguro}); tentando ${nome(segundo)}.`,
+        );
+      }
       try {
         await this.entregarPor(segundo, to, subject, html);
       } catch (errSegundo) {
@@ -139,6 +207,13 @@ export class MailService {
         );
       }
     }
+  }
+
+  private ocultarDestinatario(texto: string, email: string): string {
+    const alvo = email.trim();
+    if (!alvo) return texto;
+    const escapado = alvo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return texto.replace(new RegExp(escapado, 'gi'), '[oculto]');
   }
 
   private async entregarPor(

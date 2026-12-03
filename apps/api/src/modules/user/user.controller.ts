@@ -16,6 +16,8 @@ import { ChangePasswordDto, RegisterUserDto, VerifyCodeDto } from './dto/user.dt
 import {
   getUserExistsThrottleLimit,
   getUserExistsThrottleTtlMs,
+  getUserPasswordRedefineThrottleLimit,
+  getUserPasswordRedefineThrottleTtlMs,
   getUserRegenerateThrottleLimit,
   getUserRegenerateThrottleTtlMs,
 } from '../../common/throttle/throttle-config.util';
@@ -77,10 +79,16 @@ export class UserController {
   }
 
   // O segmento se chama `id` por compatibilidade com o app, mas o valor é o
-  // CNPJ — é a resposta daqui que devolve o id usado no /password/change/:id.
+  // CNPJ — a resposta devolve o próprio CNPJ em `usuario` (compatível como
+  // inteiro com o app Flutter e a loja), nunca o id interno.
   @Post('password/redefine/:id')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Throttle({
+    default: {
+      limit: () => getUserPasswordRedefineThrottleLimit(),
+      ttl: () => getUserPasswordRedefineThrottleTtlMs(),
+    },
+  })
   @ApiOperation({ summary: 'Solicita a redefinição de senha (envia código).' })
   async redefinePassword(@Param('id') cpfCnpj: string) {
     return this.userService.redefinePassword(cpfCnpj);
