@@ -28,7 +28,7 @@ type CepApi = {
 
 type CadastroResposta = { detalhes: string };
 
-export function FormCriar({ irParaLogin }: { irParaLogin?: () => void }) {
+export function FormCriar(_props: { irParaLogin?: () => void }) {
   const router = useRouter();
   const [cnpj, setCnpj] = useState('');
   const [razao, setRazao] = useState('');
@@ -48,9 +48,6 @@ export function FormCriar({ irParaLogin }: { irParaLogin?: () => void }) {
   const [termos, setTermos] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [geral, setGeral] = useState<string | null>(null);
-  const [cnpjAviso, setCnpjAviso] = useState<string | null>(null);
-  const [cnpjJaExiste, setCnpjJaExiste] = useState(false);
-  const [checandoCnpj, setChecandoCnpj] = useState(false);
   const [fields, setFields] = useState<Record<string, string[]> | null>(null);
 
   function limparEndereco() {
@@ -71,38 +68,6 @@ export function FormCriar({ irParaLogin }: { irParaLogin?: () => void }) {
    * partir do CEP. Deixar digitar seria mentira: o valor seria descartado, e
    * mandá-lo junto derrubaria a request no `forbidNonWhitelisted`.
    */
-  /**
-   * Diz na hora se o CNPJ já tem conta ou nem é cliente.
-   *
-   * Antes, isso só aparecia depois de preencher o formulário inteiro e clicar
-   * em "Criar": a API recusa com "Usuário já cadastrado" e a tela voltava. A
-   * consulta leva ~2s (vai ao ERP), então roda em segundo plano enquanto a
-   * pessoa continua preenchendo — não trava nada.
-   */
-  async function checarCnpj(valor: string) {
-    const digits = soDigitos(valor);
-    if (digits.length !== 14) {
-      setCnpjAviso(null);
-      return;
-    }
-
-    setChecandoCnpj(true);
-    setCnpjAviso(null);
-    setCnpjJaExiste(false);
-    try {
-      // A rota é binária: 200 = já tem conta, 404 = livre para cadastrar.
-      // Por isso o sucesso aqui é a má notícia.
-      await apiClient<{ detalhes: string }>(`/user/exists/${digits}`);
-      setCnpjJaExiste(true);
-    } catch (err) {
-      const { status } = deApi(err);
-      // 404 é o caminho bom: ninguém cadastrou esse CNPJ ainda.
-      if (status !== 404) setCnpjAviso('Não foi possível conferir o CNPJ agora.');
-    } finally {
-      setChecandoCnpj(false);
-    }
-  }
-
   async function buscarCep(valor?: string) {
     // Recebe o valor por parâmetro quando vem do onChange: naquele instante o
     // state ainda tem o CEP anterior.
@@ -151,11 +116,6 @@ export function FormCriar({ irParaLogin }: { irParaLogin?: () => void }) {
       return;
     }
     setEnviando(true);
-    if (cnpjJaExiste) {
-      setGeral('Este CNPJ já tem conta. Entre com o CNPJ e a senha.');
-      return;
-    }
-
     setGeral(null);
     setFields(null);
     const cadastro: Record<string, string> = {
@@ -203,32 +163,12 @@ export function FormCriar({ irParaLogin }: { irParaLogin?: () => void }) {
         inputMode="numeric"
         autoComplete="off"
         value={cnpj}
-        onChange={(ev) => {
-          const novo = mascaraCnpj(ev.target.value);
-          setCnpj(novo);
-          void checarCnpj(novo);
-        }}
+        onChange={(ev) => setCnpj(mascaraCnpj(ev.target.value))}
         icon={<Buildings size={18} />}
         mono
-        error={
-          cnpjJaExiste
-            ? 'CNPJ já cadastrado.'
-            : campoErro(fields, 'cgc_cpf', 'document')
-        }
-        hint={checandoCnpj ? 'Conferindo o CNPJ…' : (cnpjAviso ?? undefined)}
+        error={campoErro(fields, 'cgc_cpf', 'document')}
         required
       />
-
-      {/* Avisar sem dar a saída faz a pessoa ficar presa no formulário. */}
-      {cnpjJaExiste && irParaLogin ? (
-        <button
-          type="button"
-          onClick={irParaLogin}
-          className="-mt-2 w-fit text-[13px] font-bold text-accent underline"
-        >
-          Entrar com este CNPJ
-        </button>
-      ) : null}
 
       <Campo
         label="Razão social"
