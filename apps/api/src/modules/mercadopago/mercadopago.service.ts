@@ -218,6 +218,7 @@ export class MercadoPagoService {
       throw new ForbiddenException('Este pedido não é seu.');
     }
     if (
+      pedidoOnline.status === 'cancelado' ||
       pedidoOnline.metodo !== dto.metodo ||
       (ehModoTeste && dto.nunota > 0) ||
       (!ehModoTeste && dto.nunota < 0)
