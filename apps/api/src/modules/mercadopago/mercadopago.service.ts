@@ -512,14 +512,26 @@ export class MercadoPagoService {
         await this.marcarRevisaoManual(dto.nunota, mpPaymentId, divergencia);
       } else if (ehModoTeste) {
         // T5: em modo teste marca localmente e NUNCA chama o ERP.
-        await this.confirmarPedidoTeste(dto.nunota, mpPaymentId);
-        pedidoConfirmado = true;
+        const resTeste = await this.confirmarPedidoTeste(dto.nunota, mpPaymentId);
+        if (resTeste.pagamentoDuplicado) {
+          this.logger.error(
+            `Pagamento duplicado aprovado (${mpPaymentId}) para pedido ${dto.nunota}, que já possuía pagamento aprovado (${resTeste.mpPaymentIdAprovado}). Sem estorno automático.`,
+          );
+          pedidoConfirmado = false;
+        } else {
+          pedidoConfirmado = resTeste.confirmado;
+        }
       } else {
         try {
           const resultado = await this.confirmarPedidoSeAprovado(
             dto.nunota,
             mpPaymentId,
           );
+          if (resultado.pagamentoDuplicado) {
+            this.logger.error(
+              `Pagamento duplicado aprovado (${mpPaymentId}) para pedido ${dto.nunota}, que já possuía pagamento aprovado (${resultado.mpPaymentIdAprovado}). Sem estorno automático.`,
+            );
+          }
           pedidoConfirmado = resultado.confirmado;
         } catch {
           // F2: pagamento foi aprovado no MP mas o ERP falhou; NÃO devolver
@@ -832,6 +844,10 @@ export class MercadoPagoService {
     let pagamentoLocal = await this.prisma.mercadopago_payments.findUnique({
       where: { mp_payment_id: mpPaymentId },
     });
+    let outroAprovadoPreExistente: {
+      id: bigint;
+      mp_payment_id: string | null;
+    } | null = null;
 
     // F5: pagamento desconhecido localmente -> tenta reconciliar por external_reference.
     if (!pagamentoLocal) {
@@ -863,6 +879,18 @@ export class MercadoPagoService {
               (t.status === 'creating' ||
                 t.status_detail === STATUS_DETAIL_TIMEOUT_REDE),
           );
+
+          if (statusConsultado === 'approved' && (pendenteSemId || config.ativo)) {
+            outroAprovadoPreExistente =
+              await this.prisma.mercadopago_payments.findFirst({
+                where: {
+                  nunota: nunotaRef,
+                  status: 'approved',
+                  ...(pendenteSemId ? { id: { not: pendenteSemId.id } } : {}),
+                },
+                select: { id: true, mp_payment_id: true },
+              });
+          }
 
           if (pendenteSemId) {
             pagamentoLocal = await this.prisma.mercadopago_payments.update({
@@ -967,6 +995,21 @@ export class MercadoPagoService {
         });
       }
 
+      // D1: verifica outro pagamento 'approved' no mesmo nunota (excluindo o próprio id)
+      // antes de gravar este como 'approved', evitando falso-positivo mútuo em corrida
+      // e garantindo que reentrega do mesmo pagamento não seja marcada como duplicado.
+      if (statusConsultado === 'approved') {
+        outroAprovadoPreExistente =
+          await this.prisma.mercadopago_payments.findFirst({
+            where: {
+              nunota: pagamentoLocal.nunota,
+              status: 'approved',
+              id: { not: pagamentoLocal.id },
+            },
+            select: { id: true, mp_payment_id: true },
+          });
+      }
+
       await this.prisma.mercadopago_payments.update({
         where: { id: pagamentoLocal.id },
         data: {
@@ -988,27 +1031,27 @@ export class MercadoPagoService {
         where: { nunota },
       });
 
-      // F7: se já havia OUTRO mp_payment_id aprovado para o mesmo pedido, registra
-      // pagamento_duplicado e log de erro (sem estorno automático), HTTP 200.
-      if (
+      const outroMpPaymentIdAprovado =
         pedidoOnline?.mp_payment_id_aprovado &&
         pedidoOnline.mp_payment_id_aprovado !== mpPaymentId
-      ) {
-        this.logger.error(
-          `Webhook Mercado Pago: pagamento duplicado aprovado (${mpPaymentId}) para pedido ${nunota}, que já possuía pagamento aprovado (${pedidoOnline.mp_payment_id_aprovado}). Sem estorno automático.`,
-        );
-        await this.finalizarEventoWebhook(evento.id, {
-          processado: true,
-          statusConsultado,
+          ? pedidoOnline.mp_payment_id_aprovado
+          : outroAprovadoPreExistente
+            ? (outroAprovadoPreExistente.mp_payment_id ??
+              `#${String(outroAprovadoPreExistente.id)}`)
+            : null;
+
+      // F7 / D1: se já havia OUTRO pagamento aprovado para o mesmo pedido
+      // (via mp_payment_id_aprovado ou outro mercadopago_payments 'approved' no mesmo
+      // nunota, inclusive após revisao_manual, em modo normal ou teste), registra
+      // pagamento_duplicado e log de erro (sem estorno automático), HTTP 200.
+      if (outroMpPaymentIdAprovado) {
+        return this.registrarPagamentoDuplicado({
+          eventoId: evento.id,
           nunota,
-          resultado: 'pagamento_duplicado',
+          mpPaymentId,
+          mpPaymentIdAnterior: outroMpPaymentIdAprovado,
+          statusConsultado,
         });
-        return {
-          recebido: true,
-          duplicado: false,
-          status: statusConsultado,
-          resultado: 'pagamento_duplicado',
-        };
       }
 
       // F1: verifica existência do pedido atual e compara transaction_amount (centavos)
@@ -1068,6 +1111,15 @@ export class MercadoPagoService {
       // T5: pedido de teste (nunota < 0) confirma SOMENTE localmente, nunca no ERP.
       if (nunota < 0) {
         const resTeste = await this.confirmarPedidoTeste(nunota, mpPaymentId);
+        if (resTeste.pagamentoDuplicado) {
+          return this.registrarPagamentoDuplicado({
+            eventoId: evento.id,
+            nunota,
+            mpPaymentId,
+            mpPaymentIdAnterior: resTeste.mpPaymentIdAprovado ?? 'desconhecido',
+            statusConsultado,
+          });
+        }
         const resultado = resTeste.jaConfirmado
           ? 'ja_confirmado'
           : 'confirmado_teste';
@@ -1098,6 +1150,15 @@ export class MercadoPagoService {
 
       try {
         const res = await this.confirmarPedidoSeAprovado(nunota, mpPaymentId);
+        if (res.pagamentoDuplicado) {
+          return this.registrarPagamentoDuplicado({
+            eventoId: evento.id,
+            nunota,
+            mpPaymentId,
+            mpPaymentIdAnterior: res.mpPaymentIdAprovado ?? 'desconhecido',
+            statusConsultado,
+          });
+        }
         const resultado = res.jaConfirmado ? 'ja_confirmado' : 'confirmado_erp';
         await this.finalizarEventoWebhook(evento.id, {
           processado: true,
@@ -1184,6 +1245,35 @@ export class MercadoPagoService {
       duplicado: false,
       status: statusConsultado,
       resultado: 'status_atualizado',
+    };
+  }
+
+  /**
+   * D1 / D2: registra evento `pagamento_duplicado`, emite `logger.error` sem
+   * segredos e responde HTTP 200 sem estorno automático e sem acionar o ERP.
+   */
+  private async registrarPagamentoDuplicado(params: {
+    eventoId: bigint;
+    nunota: number;
+    mpPaymentId: string;
+    mpPaymentIdAnterior: string;
+    statusConsultado: string;
+  }) {
+    this.logger.error(
+      `Webhook Mercado Pago: pagamento duplicado aprovado (${params.mpPaymentId}) para pedido ${params.nunota}, que já possuía pagamento aprovado (${params.mpPaymentIdAnterior}). Sem estorno automático.`,
+    );
+    await this.finalizarEventoWebhook(params.eventoId, {
+      processado: true,
+      statusConsultado: params.statusConsultado,
+      nunota: params.nunota,
+      resultado: 'pagamento_duplicado',
+    });
+    return {
+      recebido: true,
+      duplicado: false,
+      status: params.statusConsultado,
+      resultado: 'pagamento_duplicado',
+      ...(params.nunota < 0 ? { teste: true } : {}),
     };
   }
 
@@ -1422,7 +1512,12 @@ export class MercadoPagoService {
   private async confirmarPedidoTeste(
     nunota: number,
     mpPaymentId: string,
-  ): Promise<{ confirmado: boolean; jaConfirmado: boolean }> {
+  ): Promise<{
+    confirmado: boolean;
+    jaConfirmado: boolean;
+    pagamentoDuplicado: boolean;
+    mpPaymentIdAprovado?: string | null;
+  }> {
     const claimed = await this.prisma.mercadopago_orders.updateMany({
       where: {
         nunota,
@@ -1435,9 +1530,27 @@ export class MercadoPagoService {
         updated_at: new Date(),
       },
     });
+    if (claimed.count === 0) {
+      const atual = await this.prisma.mercadopago_orders.findUnique({
+        where: { nunota },
+        select: { status: true, mp_payment_id_aprovado: true },
+      });
+      const pagamentoDuplicado = Boolean(
+        atual?.mp_payment_id_aprovado &&
+          atual.mp_payment_id_aprovado !== mpPaymentId,
+      );
+      return {
+        confirmado: !pagamentoDuplicado && atual?.status === 'confirmado_teste',
+        jaConfirmado: !pagamentoDuplicado,
+        pagamentoDuplicado,
+        mpPaymentIdAprovado: atual?.mp_payment_id_aprovado ?? null,
+      };
+    }
     return {
       confirmado: true,
-      jaConfirmado: claimed.count === 0,
+      jaConfirmado: false,
+      pagamentoDuplicado: false,
+      mpPaymentIdAprovado: mpPaymentId,
     };
   }
 
@@ -1449,7 +1562,12 @@ export class MercadoPagoService {
   private async confirmarPedidoSeAprovado(
     nunota: number,
     mpPaymentId: string,
-  ): Promise<{ confirmado: boolean; jaConfirmado: boolean }> {
+  ): Promise<{
+    confirmado: boolean;
+    jaConfirmado: boolean;
+    pagamentoDuplicado: boolean;
+    mpPaymentIdAprovado?: string | null;
+  }> {
     const claimed = await this.prisma.mercadopago_orders.updateMany({
       where: {
         nunota,
@@ -1466,12 +1584,23 @@ export class MercadoPagoService {
     if (claimed.count === 0) {
       const atual = await this.prisma.mercadopago_orders.findUnique({
         where: { nunota },
-        select: { confirmado_erp_em: true, status: true },
+        select: {
+          confirmado_erp_em: true,
+          status: true,
+          mp_payment_id_aprovado: true,
+        },
       });
+      const pagamentoDuplicado = Boolean(
+        atual?.mp_payment_id_aprovado &&
+          atual.mp_payment_id_aprovado !== mpPaymentId,
+      );
       return {
         confirmado:
-          atual?.confirmado_erp_em !== null || atual?.status === 'confirmado_erp',
-        jaConfirmado: true,
+          !pagamentoDuplicado &&
+          (atual?.confirmado_erp_em !== null || atual?.status === 'confirmado_erp'),
+        jaConfirmado: !pagamentoDuplicado,
+        pagamentoDuplicado,
+        mpPaymentIdAprovado: atual?.mp_payment_id_aprovado ?? null,
       };
     }
 
@@ -1487,7 +1616,12 @@ export class MercadoPagoService {
           updated_at: new Date(),
         },
       });
-      return { confirmado: true, jaConfirmado: false };
+      return {
+        confirmado: true,
+        jaConfirmado: false,
+        pagamentoDuplicado: false,
+        mpPaymentIdAprovado: mpPaymentId,
+      };
     } catch (erro) {
       const mensagem =
         erro instanceof Error

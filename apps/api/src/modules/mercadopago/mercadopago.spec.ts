@@ -210,6 +210,7 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
     findClienteOrcamento: jest.Mock;
   };
   let sankhya: { queryFirst: jest.Mock };
+  let prismaMock: any;
 
   // Banco em memória simulado para Prisma
   let settingsMap: Map<string, string>;
@@ -474,7 +475,7 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       cep: '74080010',
     });
 
-    const prismaMock = {
+    prismaMock = {
       users: {
         findUnique: jest.fn(
           async ({ where }: any) => usuariosDb[String(where.id)] ?? null,
@@ -579,6 +580,16 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
             .filter((p) => {
               if (where.nunota !== undefined && p.nunota !== where.nunota)
                 return false;
+              if (where.id !== undefined) {
+                if (typeof where.id === 'bigint' || typeof where.id === 'number') {
+                  if (p.id !== where.id) return false;
+                } else if (
+                  where.id?.not !== undefined &&
+                  p.id === where.id.not
+                ) {
+                  return false;
+                }
+              }
               if (where.status !== undefined) {
                 if (typeof where.status === 'string' && p.status !== where.status)
                   return false;
@@ -2544,6 +2555,932 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
         .expect(401);
 
       expect(mpClient.consultarPagamento).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Rodada 5 (D1 / D2 / D3) — Pagamento duplicado, revisão manual e corrida', () => {
+    it('D3(a): recusa nova tentativa (409 devolvendo pagamento_pendente) enquanto existe boleto pendente e válido', async () => {
+      habilitarRamoProducaoParaTeste('boleto');
+
+      const vencimentoFuturo = new Date(Date.now() + 3 * 24 * 60 * 60_000).toISOString();
+      mpClient.criarPagamento.mockResolvedValueOnce({
+        id: 994001,
+        status: 'pending',
+        status_detail: 'pending_waiting_payment',
+        payment_method_id: 'bolbradesco',
+        date_of_expiration: vencimentoFuturo,
+        transaction_details: {
+          external_resource_url:
+            'https://www.mercadopago.com.br/payments/994001/ticket',
+        },
+        barcode: {
+          content: '23793381286008301352856000063307789840000045990',
+        },
+      });
+
+      await request(app.getHttpServer())
+        .post('/api/payments/mercadopago')
+        .set('X-API-KEY', API_KEY_TESTE)
+        .set('Authorization', 'Bearer token-empresa-a')
+        .send({ nunota: 3369100, metodo: 'boleto' })
+        .expect(200);
+
+      // Segunda tentativa enquanto o boleto segue pendente e não expirado -> 409 devolvendo pagamento_pendente
+      const dupRes = await request(app.getHttpServer())
+        .post('/api/payments/mercadopago')
+        .set('X-API-KEY', API_KEY_TESTE)
+        .set('Authorization', 'Bearer token-empresa-a')
+        .send({ nunota: 3369100, metodo: 'boleto' })
+        .expect(409);
+
+      expect(dupRes.body.pagamento_pendente).toMatchObject({
+        mp_payment_id: '994001',
+        metodo: 'boleto',
+        status: 'pending',
+        boleto: {
+          url: 'https://www.mercadopago.com.br/payments/994001/ticket',
+          linha_digitavel: '23793381286008301352856000063307789840000045990',
+          expira_em: vencimentoFuturo,
+        },
+      });
+      expect(mpClient.criarPagamento).toHaveBeenCalledTimes(1);
+    });
+
+    it('D3(b): Pix aprovado confirma 1x no ERP e depois boleto antigo aprovado = pagamento_duplicado + logger.error + 0 chamada extra ao ERP', async () => {
+      habilitarRamoProducaoParaTeste('pix');
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      // Pedido tem um boleto antigo ainda pendente e um Pix pendente no mesmo nunota
+      mpPayments.set(1n, {
+        id: 1n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'boleto',
+        idempotency_key: 'k-d3b-boleto',
+        mp_payment_id: '995001',
+        status: 'pending',
+        status_detail: 'pending_waiting_payment',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpPayments.set(2n, {
+        id: 2n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3b-pix',
+        mp_payment_id: '995002',
+        status: 'pending',
+        status_detail: 'pending_waiting_transfer',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // 1) Webhook aprova o Pix -> confirma 1 vez no ERP
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 995002,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+        date_approved: '2026-12-02T22:00:00.000Z',
+      });
+      const sigPix = assinarWebhook({ dataId: '995002', requestId: 'req-d3b-pix' });
+      const resPix = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=995002&type=payment')
+        .set('x-request-id', 'req-d3b-pix')
+        .set('x-signature', sigPix)
+        .send({ id: 'notif-d3b-pix', type: 'payment', data: { id: '995002' } })
+        .expect(200);
+
+      expect(resPix.body.data.resultado).toBe('confirmado_erp');
+      expect(orderService.confirmarPagamentoOnline).toHaveBeenCalledTimes(1);
+      expect(orderService.confirmarPagamentoOnline).toHaveBeenCalledWith(3369100);
+      expect(mpOrders.get(3369100)).toMatchObject({
+        status: 'confirmado_erp',
+        mp_payment_id_aprovado: '995002',
+      });
+      expect(errSpy).not.toHaveBeenCalled();
+
+      // 2) Depois, o boleto antigo também é pago -> pagamento_duplicado + logger.error + 0 chamada extra ao ERP
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 995001,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+        date_approved: '2026-12-02T22:05:00.000Z',
+      });
+      const sigBoleto = assinarWebhook({ dataId: '995001', requestId: 'req-d3b-bol' });
+      const resBoleto = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=995001&type=payment')
+        .set('x-request-id', 'req-d3b-bol')
+        .set('x-signature', sigBoleto)
+        .send({ id: 'notif-d3b-bol', type: 'payment', data: { id: '995001' } })
+        .expect(200);
+
+      expect(resBoleto.body.data).toMatchObject({
+        recebido: true,
+        duplicado: false,
+        status: 'approved',
+        resultado: 'pagamento_duplicado',
+      });
+      expect(mpWebhookEvents.get('notif:notif-d3b-bol:payment:995001')).toMatchObject({
+        processado: true,
+        resultado: 'pagamento_duplicado',
+        nunota: 3369100,
+      });
+      expect(orderService.confirmarPagamentoOnline).toHaveBeenCalledTimes(1);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls.join(' ')).toContain('995001');
+      expect(errSpy.mock.calls.join(' ')).toContain('995002');
+      expect(errSpy.mock.calls.join(' ')).not.toContain(ACCESS_TOKEN_MOCK);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(WEBHOOK_SECRET_MOCK);
+    });
+
+    it('D3(c): modo teste (nunota < 0) — Pix aprovado confirma localmente 1x e depois boleto aprovado = pagamento_duplicado + logger.error + 0 confirmação extra', async () => {
+      configurarModoTesteAtivo();
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const confirmarTesteSpy = jest.spyOn(
+        MercadoPagoService.prototype as any,
+        'confirmarPedidoTeste',
+      );
+
+      mpOrders.set(-88, {
+        nunota: -88,
+        codparc: 7007,
+        metodo: 'pix',
+        codtipvenda: 0,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpTestOrders.set(-88, {
+        nunota: -88,
+        codparc: 7007,
+        codemp: 1,
+        codvend: 5,
+        valor: 250.0,
+      });
+      mpPayments.set(1n, {
+        id: 1n,
+        nunota: -88,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'boleto',
+        idempotency_key: 'k-d3c-bol',
+        mp_payment_id: '996001',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpPayments.set(2n, {
+        id: 2n,
+        nunota: -88,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3c-pix',
+        mp_payment_id: '996002',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // 1) Pix aprovado em modo teste -> confirma localmente (nunca chama ERP)
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 996002,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 250.0,
+        external_reference: '-88',
+        date_approved: '2026-12-02T22:10:00.000Z',
+      });
+      const sigPix = assinarWebhook({
+        dataId: '996002',
+        requestId: 'req-d3c-pix',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resPix = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=996002&type=payment')
+        .set('x-request-id', 'req-d3c-pix')
+        .set('x-signature', sigPix)
+        .send({ id: 'notif-d3c-pix', type: 'payment', data: { id: '996002' } })
+        .expect(200);
+
+      expect(resPix.body.data).toMatchObject({
+        recebido: true,
+        resultado: 'confirmado_teste',
+        teste: true,
+      });
+      expect(confirmarTesteSpy).toHaveBeenCalledTimes(1);
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+
+      // 2) Boleto aprovado depois no mesmo nunota < 0 -> pagamento_duplicado + logger.error + 0 chamada extra
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 996001,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 250.0,
+        external_reference: '-88',
+        date_approved: '2026-12-02T22:15:00.000Z',
+      });
+      const sigBol = assinarWebhook({
+        dataId: '996001',
+        requestId: 'req-d3c-bol',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resBol = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=996001&type=payment')
+        .set('x-request-id', 'req-d3c-bol')
+        .set('x-signature', sigBol)
+        .send({ id: 'notif-d3c-bol', type: 'payment', data: { id: '996001' } })
+        .expect(200);
+
+      expect(resBol.body.data).toMatchObject({
+        recebido: true,
+        duplicado: false,
+        status: 'approved',
+        resultado: 'pagamento_duplicado',
+        teste: true,
+      });
+      expect(mpWebhookEvents.get('notif:notif-d3c-bol:payment:996001')).toMatchObject({
+        processado: true,
+        resultado: 'pagamento_duplicado',
+        nunota: -88,
+      });
+      expect(confirmarTesteSpy).toHaveBeenCalledTimes(1);
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(TESTE_ACCESS_TOKEN_MOCK);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(TESTE_WEBHOOK_SECRET_MOCK);
+    });
+
+    it('D3(d): 1º pagamento em revisao_manual (mp_payment_id_aprovado null) e depois 2º aprovado = pagamento_duplicado sem confirmar e mantendo revisao_manual (normal e teste)', async () => {
+      // --- Caso 1: modo normal (nunota > 0) ---
+      habilitarRamoProducaoParaTeste('pix');
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      mpPayments.set(1n, {
+        id: 1n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3d-1',
+        mp_payment_id: '997001',
+        status: 'pending',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpPayments.set(2n, {
+        id: 2n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'boleto',
+        idempotency_key: 'k-d3d-2',
+        mp_payment_id: '997002',
+        status: 'pending',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // 1º Pix aprovado com valor divergente -> revisao_manual com mp_payment_id_aprovado = null
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 997001,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 100.0, // divergente de 459.9
+        external_reference: '3369100',
+      });
+      const sig1 = assinarWebhook({ dataId: '997001', requestId: 'req-d3d-1' });
+      const res1 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=997001&type=payment')
+        .set('x-request-id', 'req-d3d-1')
+        .set('x-signature', sig1)
+        .send({ id: 'notif-d3d-1', type: 'payment', data: { id: '997001' } })
+        .expect(200);
+
+      expect(res1.body.data.resultado).toBe('revisao_manual');
+      expect(mpOrders.get(3369100)).toMatchObject({
+        status: 'revisao_manual',
+        mp_payment_id_aprovado: null,
+      });
+      expect(mpPayments.get(1n).status).toBe('approved');
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+
+      errSpy.mockClear();
+
+      // 2º pagamento (boleto com valor exato do pedido) aprovado -> pagamento_duplicado, 0 ERP, pedido SEGUE em revisao_manual!
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 997002,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+      });
+      const sig2 = assinarWebhook({ dataId: '997002', requestId: 'req-d3d-2' });
+      const res2 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=997002&type=payment')
+        .set('x-request-id', 'req-d3d-2')
+        .set('x-signature', sig2)
+        .send({ id: 'notif-d3d-2', type: 'payment', data: { id: '997002' } })
+        .expect(200);
+
+      expect(res2.body.data).toMatchObject({
+        recebido: true,
+        duplicado: false,
+        status: 'approved',
+        resultado: 'pagamento_duplicado',
+      });
+      expect(mpWebhookEvents.get('notif:notif-d3d-2:payment:997002')).toMatchObject({
+        processado: true,
+        resultado: 'pagamento_duplicado',
+        nunota: 3369100,
+      });
+      expect(mpOrders.get(3369100)).toMatchObject({
+        status: 'revisao_manual',
+        mp_payment_id_aprovado: null,
+      });
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls.join(' ')).toContain('997002');
+      expect(errSpy.mock.calls.join(' ')).toContain('997001');
+
+      // --- Caso 2: modo teste (nunota < 0) ---
+      configurarModoTesteAtivo();
+      const confirmarTesteSpy = jest.spyOn(
+        MercadoPagoService.prototype as any,
+        'confirmarPedidoTeste',
+      );
+      errSpy.mockClear();
+
+      mpOrders.set(-89, {
+        nunota: -89,
+        codparc: 7007,
+        metodo: 'pix',
+        codtipvenda: 0,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpTestOrders.set(-89, {
+        nunota: -89,
+        codparc: 7007,
+        codemp: 1,
+        codvend: 5,
+        valor: 250.0,
+      });
+      mpPayments.set(3n, {
+        id: 3n,
+        nunota: -89,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3d-t1',
+        mp_payment_id: '997101',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpPayments.set(4n, {
+        id: 4n,
+        nunota: -89,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'boleto',
+        idempotency_key: 'k-d3d-t2',
+        mp_payment_id: '997102',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // 1º em teste com valor divergente -> revisao_manual
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 997101,
+        status: 'approved',
+        transaction_amount: 50.0,
+        external_reference: '-89',
+      });
+      const sigT1 = assinarWebhook({
+        dataId: '997101',
+        requestId: 'req-d3d-t1',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resT1 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=997101&type=payment')
+        .set('x-request-id', 'req-d3d-t1')
+        .set('x-signature', sigT1)
+        .send({ id: 'notif-d3d-t1', type: 'payment', data: { id: '997101' } })
+        .expect(200);
+
+      expect(resT1.body.data.resultado).toBe('revisao_manual');
+      expect(mpOrders.get(-89)).toMatchObject({
+        status: 'revisao_manual',
+        mp_payment_id_aprovado: null,
+      });
+      expect(confirmarTesteSpy).not.toHaveBeenCalled();
+
+      errSpy.mockClear();
+
+      // 2º em teste com valor exato -> pagamento_duplicado, 0 confirmarPedidoTeste, segue em revisao_manual
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 997102,
+        status: 'approved',
+        transaction_amount: 250.0,
+        external_reference: '-89',
+      });
+      const sigT2 = assinarWebhook({
+        dataId: '997102',
+        requestId: 'req-d3d-t2',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const resT2 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=997102&type=payment')
+        .set('x-request-id', 'req-d3d-t2')
+        .set('x-signature', sigT2)
+        .send({ id: 'notif-d3d-t2', type: 'payment', data: { id: '997102' } })
+        .expect(200);
+
+      expect(resT2.body.data).toMatchObject({
+        recebido: true,
+        duplicado: false,
+        status: 'approved',
+        resultado: 'pagamento_duplicado',
+        teste: true,
+      });
+      expect(mpOrders.get(-89)).toMatchObject({
+        status: 'revisao_manual',
+        mp_payment_id_aprovado: null,
+      });
+      expect(confirmarTesteSpy).not.toHaveBeenCalled();
+      expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
+      expect(errSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('D3(e): reentrega do MESMO pagamento aprovado (com event_key diferente) NÃO é pagamento_duplicado (ja_confirmado e revisao_manual)', async () => {
+      habilitarRamoProducaoParaTeste('pix');
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      mpPayments.set(1n, {
+        id: 1n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3e-1',
+        mp_payment_id: '998001',
+        status: 'pending',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      // 1ª entrega aprova e confirma
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 998001,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+      });
+      const sig1 = assinarWebhook({ dataId: '998001', requestId: 'req-d3e-1' });
+      const r1 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=998001&type=payment')
+        .set('x-request-id', 'req-d3e-1')
+        .set('x-signature', sig1)
+        .send({ id: 'notif-d3e-1', type: 'payment', data: { id: '998001' } })
+        .expect(200);
+      expect(r1.body.data.resultado).toBe('confirmado_erp');
+
+      // Reentrega com notificationId diferente, mas MESMO mp_payment_id -> ja_confirmado (NÃO pagamento_duplicado!)
+      mpClient.consultarPagamento.mockResolvedValueOnce({
+        id: 998001,
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+      });
+      const sig2 = assinarWebhook({ dataId: '998001', requestId: 'req-d3e-2' });
+      const r2 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=998001&type=payment')
+        .set('x-request-id', 'req-d3e-2')
+        .set('x-signature', sig2)
+        .send({ id: 'notif-d3e-2', type: 'payment', data: { id: '998001' } })
+        .expect(200);
+
+      expect(r2.body.data.resultado).toBe('ja_confirmado');
+      expect(r2.body.data.resultado).not.toBe('pagamento_duplicado');
+      expect(mpWebhookEvents.get('notif:notif-d3e-2:payment:998001')).toMatchObject({
+        processado: true,
+        resultado: 'ja_confirmado',
+      });
+      expect(orderService.confirmarPagamentoOnline).toHaveBeenCalledTimes(1);
+      expect(errSpy).not.toHaveBeenCalled();
+
+      // Reentrega do MESMO pagamento em modo teste (nunota < 0) -> ja_confirmado, sem logger.error
+      configurarModoTesteAtivo();
+      mpOrders.set(-90, {
+        nunota: -90,
+        codparc: 7007,
+        metodo: 'pix',
+        codtipvenda: 0,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpTestOrders.set(-90, {
+        nunota: -90,
+        codparc: 7007,
+        codemp: 1,
+        codvend: 5,
+        valor: 250.0,
+      });
+      mpPayments.set(2n, {
+        id: 2n,
+        nunota: -90,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3e-t1',
+        mp_payment_id: '998002',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      mpClient.consultarPagamento
+        .mockResolvedValueOnce({
+          id: 998002,
+          status: 'approved',
+          transaction_amount: 250.0,
+          external_reference: '-90',
+        })
+        .mockResolvedValueOnce({
+          id: 998002,
+          status: 'approved',
+          transaction_amount: 250.0,
+          external_reference: '-90',
+        });
+
+      const sigT1 = assinarWebhook({
+        dataId: '998002',
+        requestId: 'req-d3e-t1',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const rT1 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=998002&type=payment')
+        .set('x-request-id', 'req-d3e-t1')
+        .set('x-signature', sigT1)
+        .send({ id: 'notif-d3e-t1', type: 'payment', data: { id: '998002' } })
+        .expect(200);
+      expect(rT1.body.data.resultado).toBe('confirmado_teste');
+
+      const sigT2 = assinarWebhook({
+        dataId: '998002',
+        requestId: 'req-d3e-t2',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const rT2 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=998002&type=payment')
+        .set('x-request-id', 'req-d3e-t2')
+        .set('x-signature', sigT2)
+        .send({ id: 'notif-d3e-t2', type: 'payment', data: { id: '998002' } })
+        .expect(200);
+      expect(rT2.body.data.resultado).toBe('ja_confirmado');
+      expect(errSpy).not.toHaveBeenCalled();
+
+      // Reentrega do MESMO pagamento que foi para revisao_manual -> segue revisao_manual (NÃO pagamento_duplicado!)
+      mpOrders.set(-91, {
+        nunota: -91,
+        codparc: 7007,
+        metodo: 'pix',
+        codtipvenda: 0,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpTestOrders.set(-91, {
+        nunota: -91,
+        codparc: 7007,
+        codemp: 1,
+        codvend: 5,
+        valor: 250.0,
+      });
+      mpPayments.set(3n, {
+        id: 3n,
+        nunota: -91,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3e-rev',
+        mp_payment_id: '998003',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      mpClient.consultarPagamento
+        .mockResolvedValueOnce({
+          id: 998003,
+          status: 'approved',
+          transaction_amount: 100.0,
+          external_reference: '-91',
+        })
+        .mockResolvedValueOnce({
+          id: 998003,
+          status: 'approved',
+          transaction_amount: 100.0,
+          external_reference: '-91',
+        });
+
+      const sigR1 = assinarWebhook({
+        dataId: '998003',
+        requestId: 'req-d3e-r1',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const rR1 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=998003&type=payment')
+        .set('x-request-id', 'req-d3e-r1')
+        .set('x-signature', sigR1)
+        .send({ id: 'notif-d3e-r1', type: 'payment', data: { id: '998003' } })
+        .expect(200);
+      expect(rR1.body.data.resultado).toBe('revisao_manual');
+
+      const sigR2 = assinarWebhook({
+        dataId: '998003',
+        requestId: 'req-d3e-r2',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const rR2 = await request(app.getHttpServer())
+        .post('/api/webhooks/mercadopago?data.id=998003&type=payment')
+        .set('x-request-id', 'req-d3e-r2')
+        .set('x-signature', sigR2)
+        .send({ id: 'notif-d3e-r2', type: 'payment', data: { id: '998003' } })
+        .expect(200);
+      expect(rR2.body.data.resultado).toBe('revisao_manual');
+      expect(rR2.body.data.resultado).not.toBe('pagamento_duplicado');
+    });
+
+    it('D3(f): corrida em Promise.all com dois pagamentos aprovados — quem perde o claim (count 0) grava pagamento_duplicado + logger.error + 0 ERP extra', async () => {
+      // --- Caso 1: modo normal (confirmarPedidoSeAprovado, claim count 0) ---
+      habilitarRamoProducaoParaTeste('pix');
+      const errSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      mpPayments.set(1n, {
+        id: 1n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3f-a',
+        mp_payment_id: '999001',
+        status: 'pending',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpPayments.set(2n, {
+        id: 2n,
+        nunota: 3369100,
+        codparc: 1001,
+        user_id: 1n,
+        metodo: 'boleto',
+        idempotency_key: 'k-d3f-b',
+        mp_payment_id: '999002',
+        status: 'pending',
+        valor: 459.9,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      mpClient.consultarPagamento.mockImplementation(async ({ mpPaymentId }: any) => ({
+        id: Number(mpPaymentId),
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 459.9,
+        external_reference: '3369100',
+        date_approved: '2026-12-02T22:20:00.000Z',
+      }));
+
+      // Barreira determinística em findFirst para garantir que ambos passem a leitura
+      // inicial simultaneamente e disputem o claim atômico (updateMany: 1 vence, 1 recebe count 0).
+      const findFirstOriginal = prismaMock.mercadopago_payments.findFirst.getMockImplementation();
+      let aguardandoBarreira = 0;
+      let liberarBarreira!: () => void;
+      const barreira = new Promise<void>((resolve) => {
+        liberarBarreira = resolve;
+      });
+      prismaMock.mercadopago_payments.findFirst.mockImplementation(async (args: any) => {
+        const res = await findFirstOriginal(args);
+        aguardandoBarreira += 1;
+        if (aguardandoBarreira === 2) {
+          liberarBarreira();
+        } else {
+          await barreira;
+        }
+        return res;
+      });
+
+      const sigA = assinarWebhook({ dataId: '999001', requestId: 'req-d3f-a' });
+      const sigB = assinarWebhook({ dataId: '999002', requestId: 'req-d3f-b' });
+
+      const [rA, rB] = await Promise.all([
+        request(app.getHttpServer())
+          .post('/api/webhooks/mercadopago?data.id=999001&type=payment')
+          .set('x-request-id', 'req-d3f-a')
+          .set('x-signature', sigA)
+          .send({ id: 'notif-d3f-a', type: 'payment', data: { id: '999001' } })
+          .expect(200),
+        request(app.getHttpServer())
+          .post('/api/webhooks/mercadopago?data.id=999002&type=payment')
+          .set('x-request-id', 'req-d3f-b')
+          .set('x-signature', sigB)
+          .send({ id: 'notif-d3f-b', type: 'payment', data: { id: '999002' } })
+          .expect(200),
+      ]);
+
+      expect([rA.body.data.resultado, rB.body.data.resultado].sort()).toEqual([
+        'confirmado_erp',
+        'pagamento_duplicado',
+      ]);
+      // Ambos chegaram no updateMany do claim: 1 recebeu count=1 e 1 recebeu count=0
+      expect(prismaMock.mercadopago_orders.updateMany).toHaveBeenCalledTimes(2);
+      const claimResults = await Promise.all(
+        prismaMock.mercadopago_orders.updateMany.mock.results.map((r: any) => r.value),
+      );
+      expect(claimResults.map((r: any) => r.count).sort((a: number, b: number) => a - b)).toEqual([
+        0, 1,
+      ]);
+      expect(orderService.confirmarPagamentoOnline).toHaveBeenCalledTimes(1);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(ACCESS_TOKEN_MOCK);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(WEBHOOK_SECRET_MOCK);
+
+      const eventosNormal = [
+        mpWebhookEvents.get('notif:notif-d3f-a:payment:999001')?.resultado,
+        mpWebhookEvents.get('notif:notif-d3f-b:payment:999002')?.resultado,
+      ].sort();
+      expect(eventosNormal).toEqual(['confirmado_erp', 'pagamento_duplicado']);
+
+      // --- Caso 2: modo teste (confirmarPedidoTeste, claim count 0) ---
+      configurarModoTesteAtivo();
+      errSpy.mockClear();
+      prismaMock.mercadopago_orders.updateMany.mockClear();
+
+      mpOrders.set(-92, {
+        nunota: -92,
+        codparc: 7007,
+        metodo: 'pix',
+        codtipvenda: 0,
+        status: 'aguardando_pagamento',
+        mp_payment_id_aprovado: null,
+        confirmado_erp_em: null,
+        ultimo_erro_erp: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpTestOrders.set(-92, {
+        nunota: -92,
+        codparc: 7007,
+        codemp: 1,
+        codvend: 5,
+        valor: 250.0,
+      });
+      mpPayments.set(3n, {
+        id: 3n,
+        nunota: -92,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'pix',
+        idempotency_key: 'k-d3f-ta',
+        mp_payment_id: '999101',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+      mpPayments.set(4n, {
+        id: 4n,
+        nunota: -92,
+        codparc: 7007,
+        user_id: 7n,
+        metodo: 'boleto',
+        idempotency_key: 'k-d3f-tb',
+        mp_payment_id: '999102',
+        status: 'pending',
+        valor: 250.0,
+        parcelas: 1,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      mpClient.consultarPagamento.mockImplementation(async ({ mpPaymentId }: any) => ({
+        id: Number(mpPaymentId),
+        status: 'approved',
+        status_detail: 'accredited',
+        transaction_amount: 250.0,
+        external_reference: '-92',
+        date_approved: '2026-12-02T22:25:00.000Z',
+      }));
+
+      let aguardandoBarreiraTeste = 0;
+      let liberarBarreiraTeste!: () => void;
+      const barreiraTeste = new Promise<void>((resolve) => {
+        liberarBarreiraTeste = resolve;
+      });
+      prismaMock.mercadopago_payments.findFirst.mockImplementation(async (args: any) => {
+        const res = await findFirstOriginal(args);
+        aguardandoBarreiraTeste += 1;
+        if (aguardandoBarreiraTeste === 2) {
+          liberarBarreiraTeste();
+        } else {
+          await barreiraTeste;
+        }
+        return res;
+      });
+
+      const sigTA = assinarWebhook({
+        dataId: '999101',
+        requestId: 'req-d3f-ta',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+      const sigTB = assinarWebhook({
+        dataId: '999102',
+        requestId: 'req-d3f-tb',
+        secret: TESTE_WEBHOOK_SECRET_MOCK,
+      });
+
+      const [rTA, rTB] = await Promise.all([
+        request(app.getHttpServer())
+          .post('/api/webhooks/mercadopago?data.id=999101&type=payment')
+          .set('x-request-id', 'req-d3f-ta')
+          .set('x-signature', sigTA)
+          .send({ id: 'notif-d3f-ta', type: 'payment', data: { id: '999101' } })
+          .expect(200),
+        request(app.getHttpServer())
+          .post('/api/webhooks/mercadopago?data.id=999102&type=payment')
+          .set('x-request-id', 'req-d3f-tb')
+          .set('x-signature', sigTB)
+          .send({ id: 'notif-d3f-tb', type: 'payment', data: { id: '999102' } })
+          .expect(200),
+      ]);
+
+      expect([rTA.body.data.resultado, rTB.body.data.resultado].sort()).toEqual([
+        'confirmado_teste',
+        'pagamento_duplicado',
+      ]);
+      expect(prismaMock.mercadopago_orders.updateMany).toHaveBeenCalledTimes(2);
+      const claimTesteResults = await Promise.all(
+        prismaMock.mercadopago_orders.updateMany.mock.results.map((r: any) => r.value),
+      );
+      expect(
+        claimTesteResults.map((r: any) => r.count).sort((a: number, b: number) => a - b),
+      ).toEqual([0, 1]);
+      expect(orderService.confirmarPagamentoOnline).toHaveBeenCalledTimes(1);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(TESTE_ACCESS_TOKEN_MOCK);
+      expect(errSpy.mock.calls.join(' ')).not.toContain(TESTE_WEBHOOK_SECRET_MOCK);
     });
   });
 });
