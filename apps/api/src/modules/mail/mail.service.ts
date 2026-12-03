@@ -1,10 +1,32 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { createTransport } from 'nodemailer';
 import { ServidorSmtp, SettingsService } from '../settings/settings.service';
 
+export const EMAIL_CONTA_JA_EXISTE_TEXTO =
+  "Este CNPJ já tem conta na loja B2B. Para entrar, use 'Esqueci a senha' na tela de entrada. Se não foi você, ignore este e-mail.";
+
+export const EMAIL_EM_USO_OUTRA_CONTA_TEXTO =
+  'O e-mail cadastrado para este CNPJ já está em uso em outra conta da loja. Fale com o seu vendedor para atualizar o cadastro.';
+
+export type ReservaIntervaloCodigo = {
+  chave: string;
+  reservadoEm: number;
+};
+
+export type OpcoesEnvioCodigo = {
+  reserva?: ReservaIntervaloCodigo | null;
+};
+
+type ConteudoEmail = {
+  html?: string;
+  text?: string;
+};
+
 /**
- * Envio dos 3 e-mails do fluxo de conta (código de verificação, código de
- * senha e aviso de senha alterada).
+ * Envio dos e-mails do fluxo de conta (código de verificação, código de
+ * senha, avisos de cadastro já existente / e-mail em uso e aviso de senha
+ * alterada).
  *
  * O original enfileirava com delay (15s/60s). Aqui o envio é direto: sem fila
  * no projeto, o delay só encurtaria a janela de validade do código.
@@ -21,8 +43,8 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
 
   /**
-   * Último código entregue por e-mail. Em memória: reiniciar a API zera, o
-   * que no pior caso deixa passar um código a mais.
+   * Último envio (ou reserva ativa) por e-mail. Em memória: reiniciar a API
+   * zera, o que no pior caso deixa passar um envio a mais.
    */
   private readonly ultimoCodigo = new Map<string, number>();
 
@@ -33,14 +55,151 @@ export class MailService {
    * antes do intervalo. Chamado **antes** de gerar o código novo: depois,
    * o código que a pessoa já recebeu deixaria de valer.
    */
-  async exigirIntervaloCodigo(email: string) {
+  async exigirIntervaloCodigo(email: string): Promise<void> {
     const { ativo, minutos } = await this.settings.bloqueioEmail();
     if (!ativo) return;
 
-    const ultimo = this.ultimoCodigo.get(email.trim().toLowerCase());
-    if (!ultimo) return;
+    this.validarIntervalo(this.normalizarEmail(email), minutos, Date.now());
+  }
 
-    const faltaMs = ultimo + minutos * 60_000 - Date.now();
+  /**
+   * Valida o cooldown e grava a reserva em `ultimoCodigo` de forma síncrona
+   * ANTES do disparo SMTP (sem TTL novo: usa a janela de cooldown existente).
+   *
+   * Se o envio não ocorrer ou falhar, chamar `liberarIntervaloCodigo(reserva)`
+   * para devolver a janela.
+   */
+  async reservarIntervaloCodigo(
+    email: string,
+  ): Promise<ReservaIntervaloCodigo | null> {
+    const { ativo, minutos } = await this.settings.bloqueioEmail();
+    if (!ativo) return null;
+
+    const chave = this.normalizarEmail(email);
+    const agora = Date.now();
+    this.validarIntervalo(chave, minutos, agora);
+
+    this.ultimoCodigo.set(chave, agora);
+    return { chave, reservadoEm: agora };
+  }
+
+  /** Libera uma reserva criada por `reservarIntervaloCodigo` caso ela ainda seja a ativa. */
+  liberarIntervaloCodigo(reserva: ReservaIntervaloCodigo | null | undefined): void {
+    if (!reserva) return;
+    if (this.ultimoCodigo.get(reserva.chave) === reserva.reservadoEm) {
+      this.ultimoCodigo.delete(reserva.chave);
+    }
+  }
+
+  async sendVerificationCode(
+    to: string,
+    code: string,
+    duration: string,
+    opcoes?: OpcoesEnvioCodigo,
+  ): Promise<boolean> {
+    return this.sendCodigo(
+      to,
+      'Código de verificação',
+      {
+        html: `<p>Seu código de verificação é <strong>${code}</strong>.</p>
+       <p>Ele expira em ${duration}.</p>`,
+      },
+      opcoes,
+    );
+  }
+
+  async sendPasswordCode(
+    to: string,
+    code: string,
+    duration: string,
+    opcoes?: OpcoesEnvioCodigo,
+  ): Promise<boolean> {
+    return this.sendCodigo(
+      to,
+      'Código para redefinição de senha',
+      {
+        html: `<p>Seu código para redefinir a senha é <strong>${code}</strong>.</p>
+       <p>Ele expira em ${duration}.</p>`,
+      },
+      opcoes,
+    );
+  }
+
+  /** E2: aviso em texto simples quando o CNPJ já tem conta cadastrada. */
+  async sendAccountAlreadyExistsNotice(
+    to: string,
+    opcoes?: OpcoesEnvioCodigo,
+  ): Promise<boolean> {
+    return this.sendCodigo(
+      to,
+      'Conta já existente na loja B2B',
+      { text: EMAIL_CONTA_JA_EXISTE_TEXTO },
+      opcoes,
+    );
+  }
+
+  /** E3: aviso em texto simples quando o e-mail do CNPJ já está em uso em outra conta. */
+  async sendEmailAlreadyInUseNotice(
+    to: string,
+    opcoes?: OpcoesEnvioCodigo,
+  ): Promise<boolean> {
+    return this.sendCodigo(
+      to,
+      'E-mail já em uso na loja B2B',
+      { text: EMAIL_EM_USO_OUTRA_CONTA_TEXTO },
+      opcoes,
+    );
+  }
+
+  async sendPasswordRedefinition(to: string): Promise<void> {
+    await this.send(to, 'Senha alterada', {
+      html: `<p>Sua senha foi alterada com sucesso.</p>
+       <p>Se não foi você, entre em contato com o seu vendedor.</p>`,
+    });
+  }
+
+  /**
+   * E-mail de teste do painel. Ao contrário dos outros, a falha sobe, e vai
+   * só pelo servidor escolhido: testar com reserva esconderia a falha.
+   */
+  async sendTest(to: string, servidor: ServidorSmtp = 'principal') {
+    await this.entregarPor(servidor, to, 'Teste de e-mail', {
+      html: '<p>Se você recebeu esta mensagem, o envio de e-mail do B2B está funcionando.</p>',
+    });
+  }
+
+  private normalizarEmail(email: string): string {
+    return email.trim().toLowerCase();
+  }
+
+  /** Identificador curto por hash SHA-256 para logs sem expor o endereço real. */
+  private hashEmailParaLog(email: string): string {
+    return createHash('sha256')
+      .update(this.normalizarEmail(email))
+      .digest('hex')
+      .slice(0, 12);
+  }
+
+  private sanitizarMotivoErro(err: unknown, email: string): string {
+    const bruto = err instanceof Error ? err.message : String(err);
+    const normalizado = email.trim();
+    const semEmail = normalizado
+      ? bruto.replace(
+          new RegExp(normalizado.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
+          '[dest]',
+        )
+      : bruto;
+    return semEmail.replace(
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+      '[dest]',
+    );
+  }
+
+  private validarIntervalo(chave: string, minutos: number, agora: number): void {
+    const ultimo = this.ultimoCodigo.get(chave);
+    if (ultimo === undefined) return;
+
+    const faltaMs = ultimo + minutos * 60_000 - agora;
     if (faltaMs <= 0) return;
 
     const falta = Math.ceil(faltaMs / 60_000);
@@ -51,91 +210,78 @@ export class MailService {
     );
   }
 
-  async sendVerificationCode(to: string, code: string, duration: string) {
-    await this.sendCodigo(
-      to,
-      'Código de verificação',
-      `<p>Seu código de verificação é <strong>${code}</strong>.</p>
-       <p>Ele expira em ${duration}.</p>`,
-    );
-  }
-
-  async sendPasswordCode(to: string, code: string, duration: string) {
-    await this.sendCodigo(
-      to,
-      'Código para redefinição de senha',
-      `<p>Seu código para redefinir a senha é <strong>${code}</strong>.</p>
-       <p>Ele expira em ${duration}.</p>`,
-    );
-  }
-
-  async sendPasswordRedefinition(to: string) {
-    await this.send(
-      to,
-      'Senha alterada',
-      `<p>Sua senha foi alterada com sucesso.</p>
-       <p>Se não foi você, entre em contato com o seu vendedor.</p>`,
-    );
-  }
-
   /**
-   * E-mail de teste do painel. Ao contrário dos outros, a falha sobe, e vai
-   * só pelo servidor escolhido: testar com reserva esconderia a falha.
+   * Como `send`, mantendo consistência com `ultimoCodigo`:
+   * - Quando há reserva prévia (`opcoes?.reserva !== undefined`), não regrava
+   *   `ultimoCodigo` no sucesso e libera a reserva se o envio falhar.
+   * - Sem reserva prévia (ex.: `redefinePassword`), grava `ultimoCodigo` só
+   *   após o envio confirmar.
    */
-  async sendTest(to: string, servidor: ServidorSmtp = 'principal') {
-    await this.entregarPor(
-      servidor,
-      to,
-      'Teste de e-mail',
-      '<p>Se você recebeu esta mensagem, o envio de e-mail do B2B está funcionando.</p>',
-    );
-  }
+  private async sendCodigo(
+    to: string,
+    subject: string,
+    conteudo: ConteudoEmail,
+    opcoes?: OpcoesEnvioCodigo,
+  ): Promise<boolean> {
+    const temReserva = opcoes !== undefined && 'reserva' in opcoes;
+    const enviado = await this.send(to, subject, conteudo);
 
-  /** Como `send`, mas marca a hora para o bloqueio — só se saiu de fato. */
-  private async sendCodigo(to: string, subject: string, html: string) {
-    if (await this.send(to, subject, html)) {
-      this.ultimoCodigo.set(to.trim().toLowerCase(), Date.now());
+    if (temReserva) {
+      if (!enviado) {
+        this.liberarIntervaloCodigo(opcoes.reserva);
+      }
+      return enviado;
     }
+
+    if (enviado) {
+      this.ultimoCodigo.set(this.normalizarEmail(to), Date.now());
+    }
+    return enviado;
   }
 
-  private async send(to: string, subject: string, html: string): Promise<boolean> {
+  private async send(
+    to: string,
+    subject: string,
+    conteudo: ConteudoEmail,
+  ): Promise<boolean> {
     try {
-      await this.entregar(to, subject, html);
+      await this.entregar(to, subject, conteudo);
       return true;
     } catch (err) {
       // Não derruba o fluxo: o código já foi gravado e pode ser reenviado.
+      const destHash = this.hashEmailParaLog(to);
+      const motivo = this.sanitizarMotivoErro(err, to);
       this.logger.error(
-        `Falha ao enviar "${subject}" para ${to}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `Falha ao enviar "${subject}" para dest=${destHash}: ${motivo}`,
       );
       return false;
     }
   }
 
-  private async entregar(to: string, subject: string, html: string) {
+  private async entregar(to: string, subject: string, conteudo: ConteudoEmail) {
     const { primeiro } = await this.settings.ordemSmtp();
     const segundo: ServidorSmtp = primeiro === 'principal' ? 'reserva' : 'principal';
     const nome = (s: ServidorSmtp) => (s === 'principal' ? 'Resend' : 'SendPulse');
 
     try {
-      await this.entregarPor(primeiro, to, subject, html);
+      await this.entregarPor(primeiro, to, subject, conteudo);
     } catch (errPrimeiro) {
       const outro = await this.settings.credenciaisSmtp(segundo);
       if (!outro.host) throw errPrimeiro;
 
-      const motivo =
-        errPrimeiro instanceof Error ? errPrimeiro.message : String(errPrimeiro);
+      const destHash = this.hashEmailParaLog(to);
+      const motivo = this.sanitizarMotivoErro(errPrimeiro, to);
       this.logger.warn(
-        `${nome(primeiro)} falhou em "${subject}" para ${to} (${motivo}); tentando ${nome(segundo)}.`,
+        `${nome(primeiro)} falhou em "${subject}" para dest=${destHash} (${motivo}); tentando ${nome(segundo)}.`,
       );
       try {
-        await this.entregarPor(segundo, to, subject, html);
+        await this.entregarPor(segundo, to, subject, conteudo);
       } catch (errSegundo) {
         throw new Error(
-          `${nome(primeiro)}: ${motivo}; ${nome(segundo)}: ${
-            errSegundo instanceof Error ? errSegundo.message : String(errSegundo)
-          }`,
+          `${nome(primeiro)}: ${motivo}; ${nome(segundo)}: ${this.sanitizarMotivoErro(
+            errSegundo,
+            to,
+          )}`,
         );
       }
     }
@@ -145,7 +291,7 @@ export class MailService {
     servidor: ServidorSmtp,
     to: string,
     subject: string,
-    html: string,
+    conteudo: ConteudoEmail,
   ) {
     const c = await this.settings.credenciaisSmtp(servidor);
     if (!c.host) {
@@ -172,7 +318,8 @@ export class MailService {
       from: `"${c.remetente_nome}" <${c.remetente_email ?? c.usuario}>`,
       to,
       subject,
-      html,
+      ...(conteudo.html !== undefined ? { html: conteudo.html } : {}),
+      ...(conteudo.text !== undefined ? { text: conteudo.text } : {}),
     });
   }
 }

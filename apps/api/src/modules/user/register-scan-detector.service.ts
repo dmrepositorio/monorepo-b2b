@@ -2,31 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { onlyDigits } from '../../common/utils/documento.util';
 
-export type RequisicaoIp = {
-  headers?: Record<string, string | string[] | undefined>;
-  ip?: string;
-  socket?: { remoteAddress?: string };
-};
-
-/**
- * Resolve o IP do cliente respeitando Cloudflare (`CF-Connecting-IP`) quando
- * habilitado, com fallback para `req.ip` e `socket.remoteAddress`.
- *
- * Mantido local ao módulo `user` para não criar conflito com o PR #63 / B2B-15;
- * quando `resolverIpReal` entrar na `homolog`, pode ser unificado lá.
- */
-export function resolverIpCliente(
-  req: RequisicaoIp,
-  confiarCf = process.env.THROTTLE_CONFIAR_CF !== 'false',
-): string {
-  if (confiarCf) {
-    const cf = req.headers?.['cf-connecting-ip'];
-    const ip = Array.isArray(cf) ? cf[0] : cf;
-    if (typeof ip === 'string' && ip.trim()) return ip.trim();
-  }
-  return req.ip ?? req.socket?.remoteAddress ?? 'desconhecido';
-}
-
 export const VARREDURA_JANELA_MS = 10 * 60_000;
 export const VARREDURA_LIMIAR_DOCUMENTOS = 5;
 const MAX_IPS_RASTREADOS = 10_000;

@@ -9,7 +9,10 @@ import {
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
-import { MailService } from '../mail/mail.service';
+import {
+  MailService,
+  ReservaIntervaloCodigo,
+} from '../mail/mail.service';
 import { CustomerService } from '../customer/customer.service';
 import { CreateCustomerDto } from '../customer/dto/customer.dto';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
@@ -25,12 +28,11 @@ const VERIFICATION_TTL_MIN = 60;
 // venceria antes de a pessoa poder pedir outro.
 const PASSWORD_CODE_TTL_MIN = 15;
 
-export const REGISTER_UNIFORM_MESSAGE =
-  'Se o cadastro existir, enviaremos um código de verificação para o e-mail cadastrado.';
+export const USER_UNIFORM_MESSAGE =
+  'Enviamos um e-mail para o endereço cadastrado desse CNPJ, com o código ou com o que precisa ser corrigido. Se não receber em alguns minutos, fale com o seu vendedor.';
 
-// Piso mínimo de resposta no cadastro anônimo para que pequenas diferenças de
-// I/O (leituras/escritas locais no Postgres) não revelem o estado do CNPJ.
-export const MIN_REGISTER_DURATION_MS = 300;
+// Teto de trabalhos simultâneos de cadastro em segundo plano no processo.
+export const MAX_CONCURRENT_REGISTER_JOBS = 20;
 
 export const REGENERATE_UNIFORM_MESSAGE =
   'Se o cadastro existir, enviaremos um código de verificação para o e-mail cadastrado.';
@@ -42,6 +44,7 @@ export const MIN_REGENERATE_DURATION_MS = 200;
 @Injectable()
 export class UserService {
   private readonly logger = new Logger(UserService.name);
+  private readonly registerJobsPendentes = new Set<Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -67,9 +70,10 @@ export class UserService {
    * que o CNPJ é um parceiro ativo e para trazer CODPARC, e-mail e vendedor.
    *
    * Para não expor enumeração de clientes nem vazar e-mail (mesmo mascarado)
-   * antes da autenticação, todo CNPJ válido devolve a mesma mensagem genérica
-   * com status 200, mesma ordem de trabalho criptográfico e envio do e-mail
-   * fora do caminho da resposta.
+   * antes da autenticação, valida apenas formato (CNPJ PJ; senha já validada
+   * pelo DTO), responde HTTP 200 imediatamente com a mensagem uniforme e
+   * executa consulta ao ERP, autocadastro, gravação no Postgres e envio de
+   * e-mail (E1/E2/E3) em segundo plano.
    */
   async register(
     cgcCpf: string,
@@ -82,155 +86,291 @@ export class UserService {
       );
     }
 
-    const inicio = performance.now();
-    const documento = onlyDigits(cgcCpf);
-    const code = generateVerificationCode();
-
-    // Executa os dois hashes de bcrypt em todo CNPJ válido (em paralelo com as
-    // consultas) para evitar distinção por tempo de CPU entre caminhos.
-    const hashesPromise = Promise.all([
-      bcrypt.hash(password, BCRYPT_ROUNDS),
-      bcrypt.hash(code, BCRYPT_ROUNDS),
-    ]);
-
-    try {
-      await this.processarCadastro(documento, code, hashesPromise, cadastro);
-    } finally {
-      await hashesPromise.catch(() => undefined);
+    if (this.registerJobsPendentes.size >= MAX_CONCURRENT_REGISTER_JOBS) {
+      this.logger.warn(
+        `Limite de ${MAX_CONCURRENT_REGISTER_JOBS} cadastros simultâneos em segundo plano atingido; solicitação descartada.`,
+      );
+      return USER_UNIFORM_MESSAGE;
     }
 
-    await this.aguardarPiso(inicio, MIN_REGISTER_DURATION_MS);
-    return REGISTER_UNIFORM_MESSAGE;
+    const documento = onlyDigits(cgcCpf);
+    const job = this.executarCadastroEmSegundoPlano(
+      documento,
+      password,
+      cadastro,
+    ).finally(() => {
+      this.registerJobsPendentes.delete(job);
+    });
+    this.registerJobsPendentes.add(job);
+    void job;
+
+    return USER_UNIFORM_MESSAGE;
   }
 
-  private async processarCadastro(
+  /** Aguarda a conclusão dos cadastros em segundo plano (útil em testes e shutdown). */
+  async aguardarCadastrosPendentes(): Promise<void> {
+    while (this.registerJobsPendentes.size > 0) {
+      await Promise.allSettled([...this.registerJobsPendentes]);
+    }
+  }
+
+  private async executarCadastroEmSegundoPlano(
     documento: string,
-    code: string,
-    hashesPromise: Promise<[string, string]>,
+    password: string,
     cadastro?: CreateCustomerDto,
   ): Promise<void> {
-    let parceiro = await this.sankhya.findParceiroByDocumento(documento);
+    let emailParceiro: string | undefined;
+    let code: string | undefined;
 
-    // Autocadastro: o CNPJ ainda não é parceiro, então o cadastro vem junto.
-    if (!parceiro && cadastro) {
-      try {
-        await this.customers.create({ ...cadastro, document: documento });
-        parceiro = await this.sankhya.findParceiroByDocumento(documento);
-      } catch (err) {
-        if (err instanceof HttpException && err.getStatus() < 500) {
-          this.logger.warn(
-            `Autocadastro recusado em POST /api/user (status ${err.getStatus()})`,
+    try {
+      let parceiro = await this.sankhya.findParceiroByDocumento(documento);
+
+      // Autocadastro: o CNPJ ainda não é parceiro, então o cadastro vem junto.
+      if (!parceiro && cadastro) {
+        try {
+          await this.customers.create({ ...cadastro, document: documento });
+          parceiro = await this.sankhya.findParceiroByDocumento(documento);
+        } catch (err) {
+          if (err instanceof HttpException && err.getStatus() < 500) {
+            this.logger.warn(
+              `Cadastro ignorado em POST /api/user: autocadastro recusado (status ${err.getStatus()})`,
+            );
+            return;
+          }
+          throw err;
+        }
+      }
+
+      if (!parceiro) {
+        this.logger.log(
+          'Cadastro ignorado em POST /api/user: CNPJ não encontrado no ERP.',
+        );
+        return;
+      }
+
+      emailParceiro = parceiro.email?.trim();
+      if (!emailParceiro) {
+        this.logger.log(
+          'Cadastro ignorado em POST /api/user: cliente sem e-mail cadastrado no ERP.',
+        );
+        return;
+      }
+
+      const existing = await this.prisma.users.findFirst({ where: { documento } });
+
+      // E2: CNPJ já tem conta ativa na loja.
+      if (existing?.password) {
+        const tentativa = await this.tentarReservarCooldown(emailParceiro);
+        if (tentativa.bloqueado) {
+          this.logger.log(
+            'Cadastro ignorado em POST /api/user: e-mail em cooldown (conta já existente).',
           );
           return;
         }
+        await this.enviarEmailComCooldown(
+          'POST /api/user (E2)',
+          tentativa.reserva,
+          () =>
+            this.mail.sendAccountAlreadyExistsNotice(emailParceiro!, {
+              reserva: tentativa.reserva,
+            }),
+          [documento, emailParceiro],
+        );
+        return;
+      }
+
+      // E3: `users.email` é único e o e-mail do ERP já está em uso em outra conta.
+      const mesmoEmail = await this.prisma.users.findFirst({
+        // `documento: null` à parte: conta de vendedor não tem documento, e o
+        // `NOT documento = x` do SQL descarta as linhas nulas.
+        where: {
+          email: { equals: emailParceiro, mode: 'insensitive' },
+          OR: [{ documento: null }, { documento: { not: documento } }],
+        },
+        select: { id: true },
+      });
+      if (mesmoEmail) {
+        const tentativa = await this.tentarReservarCooldown(emailParceiro);
+        if (tentativa.bloqueado) {
+          this.logger.log(
+            'Cadastro ignorado em POST /api/user: e-mail em cooldown (e-mail em outra conta).',
+          );
+          return;
+        }
+        await this.enviarEmailComCooldown(
+          'POST /api/user (E3)',
+          tentativa.reserva,
+          () =>
+            this.mail.sendEmailAlreadyInUseNotice(emailParceiro!, {
+              reserva: tentativa.reserva,
+            }),
+          [documento, emailParceiro],
+        );
+        return;
+      }
+
+      // E1: cliente elegível — reserva cooldown síncrono antes de gravar/enviar.
+      const tentativa = await this.tentarReservarCooldown(emailParceiro);
+      if (tentativa.bloqueado) {
+        this.logger.log(
+          'Cadastro ignorado em POST /api/user: e-mail em cooldown.',
+        );
+        return;
+      }
+
+      try {
+        code = generateVerificationCode();
+        const codvend =
+          parceiro.codvend ??
+          (await this.sankhya.findFallbackSeller())?.codvend ??
+          null;
+
+        const [passwordHash, verificationCodeHash] = await Promise.all([
+          bcrypt.hash(password, BCRYPT_ROUNDS),
+          bcrypt.hash(code, BCRYPT_ROUNDS),
+        ]);
+        const now = new Date();
+
+        const data = {
+          name: parceiro.nomeparc ?? parceiro.razaosocial ?? documento,
+          email: emailParceiro,
+          documento,
+          password: passwordHash,
+          email_verified_at: null,
+          verification_code: verificationCodeHash,
+          verification_expires_at: this.minutesFromNow(VERIFICATION_TTL_MIN),
+          reset_password: false,
+          released: true,
+          // 'empresa', e não o default 'vendedor' do schema: é conta de cliente
+          // PJ. O perfil é o que decide o conjunto de permissões abaixo.
+          role: 'empresa',
+          updated_at: now,
+        };
+
+        const user = existing
+          ? await this.prisma.users.update({ where: { id: existing.id }, data })
+          : await this.prisma.users.create({ data: { ...data, created_at: now } });
+
+        await this.prisma.user_integrations.upsert({
+          where: { user_id_type: { user_id: user.id, type: 'company' } },
+          create: {
+            user_id: user.id,
+            type: 'company',
+            erp_sync_id: String(parceiro.codparc),
+            seller_code: codvend,
+            created_at: now,
+            updated_at: now,
+          },
+          update: {
+            erp_sync_id: String(parceiro.codparc),
+            seller_code: codvend,
+            updated_at: now,
+          },
+        });
+
+        // Sem isto a conta entra e não vê nada: `/api/products`, `/api/orders` e o
+        // dashboard exigem permissão, o guard lê `user_permissions` a cada request,
+        // e uma conta recém-criada não tinha nenhuma linha lá. A home logada ficava
+        // vazia com "o catálogo não respondeu".
+        //
+        // `createMany` com `skipDuplicates` porque o cadastro pode ser refeito por
+        // quem existia sem senha, e aí as linhas já estão gravadas.
+        await this.prisma.user_permissions.createMany({
+          data: PERMISSOES_DO_PERFIL.empresa.map((permission) => ({
+            user_id: user.id,
+            permission,
+          })),
+          skipDuplicates: true,
+        });
+      } catch (err) {
+        this.mail.liberarIntervaloCodigo(tentativa.reserva);
         throw err;
       }
+
+      await this.enviarEmailComCooldown(
+        'POST /api/user (E1)',
+        tentativa.reserva,
+        () =>
+          this.mail.sendVerificationCode(emailParceiro!, code!, '1 hora', {
+            reserva: tentativa.reserva,
+          }),
+        [documento, emailParceiro, code],
+      );
+    } catch (err) {
+      this.logger.error(
+        `Falha ao processar cadastro em segundo plano: ${this.sanitizarErroParaLog(
+          err,
+          [documento, emailParceiro, cadastro?.email, code],
+        )}`,
+      );
     }
+  }
 
-    if (!parceiro) return;
-
-    const emailParceiro = parceiro.email?.trim();
-    if (!emailParceiro) return;
-
-    const existing = await this.prisma.users.findFirst({ where: { documento } });
-
-    if (existing?.password) return;
-
-    // `users.email` é único: o e-mail vem do parceiro no ERP e pode já estar
-    // numa conta de outro CNPJ. Sem isto o create estourava P2002 ("Erro interno").
-    const mesmoEmail = await this.prisma.users.findFirst({
-      // `documento: null` à parte: conta de vendedor não tem documento, e o
-      // `NOT documento = x` do SQL descarta as linhas nulas.
-      where: {
-        email: { equals: emailParceiro, mode: 'insensitive' },
-        OR: [{ documento: null }, { documento: { not: documento } }],
-      },
-      select: { id: true },
-    });
-    if (mesmoEmail) return;
-
-    // Preserva o cooldown de e-mail sem transformá-lo em oráculo de existência.
+  /**
+   * Helper compartilhado de reserva síncrona do cooldown (POST /user e PUT /user/regenerate).
+   * Usa a janela de cooldown existente em `MailService`, sem TTL novo.
+   */
+  private async tentarReservarCooldown(
+    email: string,
+  ): Promise<
+    | { bloqueado: true }
+    | { bloqueado: false; reserva: ReservaIntervaloCodigo | null }
+  > {
     try {
-      await this.mail.exigirIntervaloCodigo(emailParceiro);
+      const reserva = await this.mail.reservarIntervaloCodigo(email);
+      return { bloqueado: false, reserva };
     } catch (err) {
       if (
         err instanceof HttpException &&
         err.getStatus() === HttpStatus.TOO_MANY_REQUESTS
       ) {
-        return;
+        return { bloqueado: true };
       }
       throw err;
     }
+  }
 
-    const codvend =
-      parceiro.codvend ?? (await this.sankhya.findFallbackSeller())?.codvend ?? null;
+  /**
+   * Helper compartilhado de envio com liberação de cooldown em caso de falha
+   * (retorno `false` do `MailService` ou exceção lançada), sem vazar PII/código.
+   */
+  private async enviarEmailComCooldown(
+    contexto: string,
+    reserva: ReservaIntervaloCodigo | null,
+    enviar: () => Promise<boolean | void>,
+    sensiveis: Array<string | undefined | null> = [],
+  ): Promise<void> {
+    try {
+      const enviado = await enviar();
+      if (enviado === false) {
+        this.mail.liberarIntervaloCodigo(reserva);
+      }
+    } catch (err) {
+      this.mail.liberarIntervaloCodigo(reserva);
+      this.logger.error(
+        `Falha ao despachar e-mail em segundo plano (${contexto}): ${this.sanitizarErroParaLog(
+          err,
+          sensiveis,
+        )}`,
+      );
+    }
+  }
 
-    const [passwordHash, verificationCodeHash] = await hashesPromise;
-    const now = new Date();
-
-    const data = {
-      name: parceiro.nomeparc ?? parceiro.razaosocial ?? documento,
-      email: emailParceiro,
-      documento,
-      password: passwordHash,
-      email_verified_at: null,
-      verification_code: verificationCodeHash,
-      verification_expires_at: this.minutesFromNow(VERIFICATION_TTL_MIN),
-      reset_password: false,
-      released: true,
-      // 'empresa', e não o default 'vendedor' do schema: é conta de cliente
-      // PJ. O perfil é o que decide o conjunto de permissões abaixo.
-      role: 'empresa',
-      updated_at: now,
-    };
-
-    const user = existing
-      ? await this.prisma.users.update({ where: { id: existing.id }, data })
-      : await this.prisma.users.create({ data: { ...data, created_at: now } });
-
-    await this.prisma.user_integrations.upsert({
-      where: { user_id_type: { user_id: user.id, type: 'company' } },
-      create: {
-        user_id: user.id,
-        type: 'company',
-        erp_sync_id: String(parceiro.codparc),
-        seller_code: codvend,
-        created_at: now,
-        updated_at: now,
-      },
-      update: {
-        erp_sync_id: String(parceiro.codparc),
-        seller_code: codvend,
-        updated_at: now,
-      },
-    });
-
-    // Sem isto a conta entra e não vê nada: `/api/products`, `/api/orders` e o
-    // dashboard exigem permissão, o guard lê `user_permissions` a cada request,
-    // e uma conta recém-criada não tinha nenhuma linha lá. A home logada ficava
-    // vazia com "o catálogo não respondeu".
-    //
-    // `createMany` com `skipDuplicates` porque o cadastro pode ser refeito por
-    // quem existia sem senha, e aí as linhas já estão gravadas.
-    await this.prisma.user_permissions.createMany({
-      data: PERMISSOES_DO_PERFIL.empresa.map((permission) => ({
-        user_id: user.id,
-        permission,
-      })),
-      skipDuplicates: true,
-    });
-
-    // Envio fora do caminho da resposta: latência de SMTP não deve revelar se
-    // o cliente existe e recebeu o código.
-    void this.mail
-      .sendVerificationCode(emailParceiro, code, '1 hora')
-      .catch((err) => {
-        this.logger.error(
-          `Falha ao despachar código de verificação em segundo plano: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      });
+  private sanitizarErroParaLog(
+    err: unknown,
+    sensiveis: Array<string | undefined | null> = [],
+  ): string {
+    let texto = err instanceof Error ? err.message : String(err);
+    for (const valor of sensiveis) {
+      const limpo = valor?.trim();
+      if (!limpo) continue;
+      const escapado = limpo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      texto = texto.replace(new RegExp(escapado, 'gi'), '[redacted]');
+    }
+    return texto
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+      .replace(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g, '[cnpj]')
+      .replace(/\b\d{14}\b/g, '[cnpj]');
   }
 
   /** Confirma o e-mail com o código recebido. */

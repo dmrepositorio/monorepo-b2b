@@ -9,26 +9,25 @@ import {
 } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
+import { ClientIpThrottlerGuard } from '../../common/throttle/client-ip-throttler.guard';
 import { isCnpj } from '../../common/utils/documento.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CustomerService } from '../customer/customer.service';
-import { MailService } from '../mail/mail.service';
+import { MailService, ReservaIntervaloCodigo } from '../mail/mail.service';
 import { SankhyaRepository, Parceiro } from '../sankhya/sankhya.repository';
 import { UserController } from './user.controller';
 import {
-  MIN_REGISTER_DURATION_MS,
-  REGISTER_UNIFORM_MESSAGE,
+  MAX_CONCURRENT_REGISTER_JOBS,
+  USER_UNIFORM_MESSAGE,
   UserService,
 } from './user.service';
-import {
-  RegisterScanDetector,
-  resolverIpCliente,
-} from './register-scan-detector.service';
+import { RegisterScanDetector } from './register-scan-detector.service';
+import * as scanDetectorModule from './register-scan-detector.service';
 
 /**
  * Gera um CNPJ fictício matematicamente válido (DVs corretos) a partir de uma
@@ -69,12 +68,14 @@ const CNPJ_MESMO_EMAIL = cnpjFicticio('10000006');
 const CNPJ_COOLDOWN = cnpjFicticio('10000007');
 const CNPJ_AUTOCADASTRO_OK = cnpjFicticio('10000008');
 const CNPJ_AUTOCADASTRO_ERRO = cnpjFicticio('10000009');
+const CNPJ_ERP_500 = cnpjFicticio('10000010');
 const CPF_FICTICIO_EXISTENTE = '12345678909';
 const CPF_FICTICIO_AUSENTE = '98765432100';
 
 const EMAIL_NOVO = 'contato.ficticio@empresa-ficticia.test';
 const EMAIL_EXISTENTE = 'conta.ja.existe@exemplo-ficticio.test';
 const EMAIL_COMPARTILHADO = 'duplicado@outro-dominio.test';
+const EMAIL_COOLDOWN = 'cooldown@exemplo-ficticio.test';
 
 function parceiroBase(overrides: Partial<Parceiro> = {}): Parceiro {
   return {
@@ -110,7 +111,8 @@ function estatisticas(amostras: number[]) {
     ordenadas.length % 2 === 0
       ? (ordenadas[meio - 1] + ordenadas[meio]) / 2
       : ordenadas[meio];
-  const p95 = ordenadas[Math.min(ordenadas.length - 1, Math.floor(ordenadas.length * 0.95))];
+  const p95 =
+    ordenadas[Math.min(ordenadas.length - 1, Math.floor(ordenadas.length * 0.95))];
   return {
     min: ordenadas[0],
     media: soma / ordenadas.length,
@@ -125,12 +127,14 @@ function criarMocks() {
   const integracoesDb = new Map<string, any>();
   const permissoesDb: Array<{ user_id: bigint; permission: string }> = [];
   const parceirosErp = new Map<string, Parceiro>();
+  const reservasAtivas = new Map<string, number>();
 
   const resetar = () => {
     usuariosDb.clear();
     integracoesDb.clear();
     permissoesDb.length = 0;
     parceirosErp.clear();
+    reservasAtivas.clear();
     nextUserId = 100n;
 
     parceirosErp.set(
@@ -166,7 +170,7 @@ function criarMocks() {
       parceiroBase({
         codparc: 9007,
         cgc_cpf: CNPJ_COOLDOWN,
-        email: 'cooldown@exemplo-ficticio.test',
+        email: EMAIL_COOLDOWN,
       }),
     );
     // Simula CPF presente no ERP para provar que a rota não o consulta.
@@ -206,7 +210,8 @@ function criarMocks() {
         }
         if (where?.email?.equals) {
           const alvo = String(where.email.equals).toLowerCase();
-          const excluirDoc = where.OR?.find((c: any) => c?.documento?.not)?.documento?.not;
+          const excluirDoc = where.OR?.find((c: any) => c?.documento?.not)?.documento
+            ?.not;
           for (const u of usuariosDb.values()) {
             if (
               String(u.email ?? '').toLowerCase() === alvo &&
@@ -261,22 +266,43 @@ function criarMocks() {
 
   const sankhya = {
     findParceiroByDocumento: jest.fn(async (documento: string) => {
+      if (documento === CNPJ_ERP_500) {
+        throw new Error(`ORA-12541 falha ERP para ${documento} ${EMAIL_NOVO}`);
+      }
       return parceirosErp.get(documento) ?? null;
     }),
     findFallbackSeller: jest.fn(async () => ({ codvend: 99 })),
   };
 
   const mail = {
-    exigirIntervaloCodigo: jest.fn(async (email: string) => {
-      if (email === 'cooldown@exemplo-ficticio.test') {
-        throw new HttpException(
-          'Já enviamos um código para este e-mail.',
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
+    reservarIntervaloCodigo: jest.fn(
+      async (email: string): Promise<ReservaIntervaloCodigo | null> => {
+        const chave = email.trim().toLowerCase();
+        if (chave === EMAIL_COOLDOWN || reservasAtivas.has(chave)) {
+          throw new HttpException(
+            'Já enviamos um código para este e-mail.',
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+        const reservadoEm = Date.now();
+        reservasAtivas.set(chave, reservadoEm);
+        return { chave, reservadoEm };
+      },
+    ),
+    liberarIntervaloCodigo: jest.fn((reserva?: ReservaIntervaloCodigo | null) => {
+      if (!reserva) return;
+      if (reservasAtivas.get(reserva.chave) === reserva.reservadoEm) {
+        reservasAtivas.delete(reserva.chave);
       }
     }),
-    sendVerificationCode: jest.fn<Promise<void>, [string, string, string]>(
-      async () => undefined,
+    sendVerificationCode: jest.fn<Promise<boolean>, [string, string, string, unknown?]>(
+      async () => true,
+    ),
+    sendAccountAlreadyExistsNotice: jest.fn<Promise<boolean>, [string, unknown?]>(
+      async () => true,
+    ),
+    sendEmailAlreadyInUseNotice: jest.fn<Promise<boolean>, [string, unknown?]>(
+      async () => true,
     ),
   };
 
@@ -297,18 +323,31 @@ function criarMocks() {
     }),
   };
 
-  return { prisma, sankhya, mail, customers, usuariosDb, resetar };
+  return { prisma, sankhya, mail, customers, usuariosDb, reservasAtivas, resetar };
 }
 
-describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e varredura (B2B-16)', () => {
+describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, rate limit e varredura (B2B-16)', () => {
   let app: INestApplication;
   let mocks: ReturnType<typeof criarMocks>;
   let scanDetector: RegisterScanDetector;
+  let userService: UserService;
+  let logSpy: jest.SpyInstance;
   let warnSpy: jest.SpyInstance;
   let errorSpy: jest.SpyInstance;
 
+  const ENV_KEYS = [
+    'USER_REGISTER_THROTTLE_LIMIT',
+    'USER_REGISTER_THROTTLE_TTL_MS',
+    'THROTTLE_TRUST_PROXY_HEADERS',
+  ] as const;
+
+  const clearEnv = () => {
+    for (const k of ENV_KEYS) delete process.env[k];
+  };
+
   beforeAll(async () => {
     process.env.API_KEY = API_KEY;
+    clearEnv();
     mocks = criarMocks();
 
     const modulo = await Test.createTestingModule({
@@ -324,11 +363,12 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
         { provide: MailService, useValue: mocks.mail },
         { provide: CustomerService, useValue: mocks.customers },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
-        { provide: APP_GUARD, useClass: ThrottlerGuard },
+        { provide: APP_GUARD, useClass: ClientIpThrottlerGuard },
       ],
     }).compile();
 
     scanDetector = modulo.get(RegisterScanDetector);
+    userService = modulo.get(UserService);
     app = modulo.createNestApplication({ logger: false });
     app.useGlobalPipes(
       new ValidationPipe({
@@ -343,6 +383,8 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
   });
 
   afterAll(async () => {
+    await userService.aguardarCadastrosPendentes();
+    clearEnv();
     await app.close();
   });
 
@@ -350,14 +392,18 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
   const proximoIp = () => `198.51.100.${contadorIp++}`;
 
   beforeEach(() => {
+    clearEnv();
     mocks.resetar();
     scanDetector.limpar();
     jest.clearAllMocks();
+    logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await userService.aguardarCadastrosPendentes();
+    logSpy.mockRestore();
     warnSpy.mockRestore();
     errorSpy.mockRestore();
   });
@@ -369,25 +415,30 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
       .set('CF-Connecting-IP', ip)
       .send(body);
 
-  describe('resposta uniforme e ausência de e-mail/domínio', () => {
-    it('via HTTP POST /user devolve o mesmo status 200 e o mesmo corpo para os 4 cenários principais de CNPJ', async () => {
-      const cenariosHttp = [
-        { nome: 'CNPJ inexistente', cnpj: CNPJ_INEXISTENTE },
-        { nome: 'cliente sem e-mail', cnpj: CNPJ_SEM_EMAIL },
-        { nome: 'cliente com e-mail e sem conta', cnpj: CNPJ_NOVO },
-        { nome: 'conta já existente', cnpj: CNPJ_CONTA_EXISTENTE },
+  describe('D1 + D2: resposta uniforme, e-mails E1/E2/E3 e silêncio nos demais casos', () => {
+    it('devolve exatamente a constante D1 com HTTP 200 e sem e-mail/domínio para todos os cenários de CNPJ', async () => {
+      expect(USER_UNIFORM_MESSAGE).toBe(
+        'Enviamos um e-mail para o endereço cadastrado desse CNPJ, com o código ou com o que precisa ser corrigido. Se não receber em alguns minutos, fale com o seu vendedor.',
+      );
+
+      const cenarios = [
+        CNPJ_INEXISTENTE,
+        CNPJ_SEM_EMAIL,
+        CNPJ_EMAIL_ESPACOS,
+        CNPJ_NOVO,
+        CNPJ_CONTA_EXISTENTE,
+        CNPJ_MESMO_EMAIL,
+        CNPJ_COOLDOWN,
+        CNPJ_ERP_500,
       ];
 
       const esperado = {
         status: 'success',
-        data: { detalhes: REGISTER_UNIFORM_MESSAGE },
+        data: { detalhes: USER_UNIFORM_MESSAGE },
       };
 
-      // 4 chamadas seguidas ficam dentro do limite de 5/min e exercitam toda
-      // a pilha HTTP (ValidationPipe, ApiKeyGuard, ThrottlerGuard,
-      // ResponseWrapInterceptor e HttpExceptionFilter).
-      for (const c of cenariosHttp) {
-        const res = await postUser({ cgc_cpf: c.cnpj, password: SENHA_TESTE }).expect(200);
+      for (const cnpj of cenarios) {
+        const res = await postUser({ cgc_cpf: cnpj, password: SENHA_TESTE }).expect(200);
         expect(res.body).toEqual(esperado);
 
         const texto = JSON.stringify(res.body);
@@ -396,131 +447,211 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
         expect(texto).not.toMatch(/empresa-ficticia|exemplo-ficticio|outro-dominio/i);
       }
 
-      // Apenas o CNPJ_NOVO deve ter gravado usuário e disparado envio de código.
+      await userService.aguardarCadastrosPendentes();
+
+      // E1: apenas CNPJ_NOVO gravou conta e enviou código.
       expect(mocks.prisma.users.create).toHaveBeenCalledTimes(1);
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledTimes(1);
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
         EMAIL_NOVO,
         expect.stringMatching(/^\d{6}$/),
         '1 hora',
+        { reserva: expect.objectContaining({ chave: EMAIL_NOVO }) },
       );
+
+      // E2: CNPJ_CONTA_EXISTENTE recebeu aviso de conta já existente (sem criar/alterar conta).
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).toHaveBeenCalledTimes(1);
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).toHaveBeenCalledWith(
+        EMAIL_EXISTENTE,
+        { reserva: expect.objectContaining({ chave: EMAIL_EXISTENTE }) },
+      );
+
+      // E3: CNPJ_MESMO_EMAIL recebeu aviso de e-mail já em uso em outra conta.
+      expect(mocks.mail.sendEmailAlreadyInUseNotice).toHaveBeenCalledTimes(1);
+      expect(mocks.mail.sendEmailAlreadyInUseNotice).toHaveBeenCalledWith(
+        EMAIL_COMPARTILHADO,
+        { reserva: expect.objectContaining({ chave: EMAIL_COMPARTILHADO }) },
+      );
+
+      // Erro 500 do ERP ficou só em log, sem CNPJ completo nem e-mail.
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const errLog = String(errorSpy.mock.calls[0][0]);
+      expect(errLog).not.toContain(CNPJ_ERP_500);
+      expect(errLog).not.toContain(EMAIL_NOVO);
+      expect(errLog).not.toContain('@');
     });
 
-    it('mantém a mesma resposta uniforme para e-mail em branco, e-mail já usado em outra conta e cooldown ativo', async () => {
-      const service = app.get(UserService);
-      const cenariosExtras = [
-        CNPJ_EMAIL_ESPACOS,
-        CNPJ_MESMO_EMAIL,
-        CNPJ_COOLDOWN,
-      ];
+    it('nunca envia e-mail para endereço digitado pelo usuário quando o CNPJ já existe no ERP', async () => {
+      await postUser({
+        cgc_cpf: CNPJ_CONTA_EXISTENTE,
+        password: SENHA_TESTE,
+        cadastro: {
+          name: 'ATACANTE',
+          document: CNPJ_CONTA_EXISTENTE,
+          person_type: 'J',
+          postal_code: '74000000',
+          email: 'atacante@malicioso.test',
+        },
+      }).expect(200);
 
-      for (const cnpj of cenariosExtras) {
-        const detalhes = await service.register(cnpj, SENHA_TESTE);
-        expect(detalhes).toBe(REGISTER_UNIFORM_MESSAGE);
-        expect(detalhes).not.toContain('@');
-        expect(detalhes).not.toContain('*');
-        expect(detalhes).not.toMatch(/empresa-ficticia|exemplo-ficticio|outro-dominio/i);
-      }
+      await userService.aguardarCadastrosPendentes();
 
-      expect(mocks.prisma.users.create).not.toHaveBeenCalled();
-      expect(mocks.prisma.users.update).not.toHaveBeenCalled();
-      expect(mocks.mail.sendVerificationCode).not.toHaveBeenCalled();
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).toHaveBeenCalledTimes(1);
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).toHaveBeenCalledWith(
+        EMAIL_EXISTENTE,
+        expect.any(Object),
+      );
+      expect(mocks.customers.create).not.toHaveBeenCalled();
     });
 
-    it('autocadastro com erro 4xx no ERP devolve a mesma resposta uniforme 200 sem virar oráculo', async () => {
-      const service = app.get(UserService);
-      const detalhes = await service.register(CNPJ_AUTOCADASTRO_ERRO, SENHA_TESTE, {
+    it('E1, E2 e E3 compartilham o mesmo cooldown por e-mail e falha de envio libera o cooldown', async () => {
+      // Primeira chamada E2 -> envia e reserva cooldown.
+      await userService.register(CNPJ_CONTA_EXISTENTE, SENHA_TESTE);
+      await userService.aguardarCadastrosPendentes();
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).toHaveBeenCalledTimes(1);
+
+      // Segunda chamada E2 no mesmo endereço -> bloqueada pelo cooldown (não reenvia).
+      await userService.register(CNPJ_CONTA_EXISTENTE, SENHA_TESTE);
+      await userService.aguardarCadastrosPendentes();
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).toHaveBeenCalledTimes(1);
+
+      // Agora testa liberação em caso de falha SMTP (retorno false) no E3.
+      mocks.mail.sendEmailAlreadyInUseNotice.mockResolvedValueOnce(false);
+      await userService.register(CNPJ_MESMO_EMAIL, SENHA_TESTE);
+      await userService.aguardarCadastrosPendentes();
+      expect(mocks.mail.liberarIntervaloCodigo).toHaveBeenCalledTimes(1);
+      expect(mocks.reservasAtivas.has(EMAIL_COMPARTILHADO)).toBe(false);
+
+      // Cooldown liberado -> nova tentativa de E3 dispara normalmente.
+      await userService.register(CNPJ_MESMO_EMAIL, SENHA_TESTE);
+      await userService.aguardarCadastrosPendentes();
+      expect(mocks.mail.sendEmailAlreadyInUseNotice).toHaveBeenCalledTimes(2);
+    });
+
+    it('autocadastro recusado (4xx no ERP) devolve 200 uniforme, não envia e-mail e loga warn sem CNPJ/e-mail', async () => {
+      const detalhes = await userService.register(CNPJ_AUTOCADASTRO_ERRO, SENHA_TESTE, {
         name: 'EMPRESA FICTICIA',
         document: CNPJ_AUTOCADASTRO_ERRO,
         person_type: 'J',
         postal_code: '00000000',
         email: 'nao-vazar@dominio-ficticio.test',
       });
+      await userService.aguardarCadastrosPendentes();
 
-      expect(detalhes).toBe(REGISTER_UNIFORM_MESSAGE);
-      expect(detalhes).not.toContain('@');
+      expect(detalhes).toBe(USER_UNIFORM_MESSAGE);
       expect(mocks.prisma.users.create).not.toHaveBeenCalled();
       expect(mocks.mail.sendVerificationCode).not.toHaveBeenCalled();
+      expect(mocks.mail.sendAccountAlreadyExistsNotice).not.toHaveBeenCalled();
+      expect(mocks.mail.sendEmailAlreadyInUseNotice).not.toHaveBeenCalled();
       expect(warnSpy).toHaveBeenCalledTimes(1);
       const logMsg = String(warnSpy.mock.calls[0][0]);
       expect(logMsg).not.toContain(CNPJ_AUTOCADASTRO_ERRO);
       expect(logMsg).not.toContain('nao-vazar@dominio-ficticio.test');
     });
 
-    it('falha no envio de e-mail em segundo plano é tratada sem derrubar a resposta e sem logar o e-mail', async () => {
-      mocks.mail.sendVerificationCode.mockRejectedValueOnce(new Error('SMTP timeout'));
-      const service = app.get(UserService);
+    it('falha no envio de E1 em segundo plano libera cooldown e loga sem CNPJ, e-mail ou código', async () => {
+      mocks.mail.sendVerificationCode.mockRejectedValueOnce(
+        new Error(`SMTP timeout para ${EMAIL_NOVO}`),
+      );
 
-      const detalhes = await service.register(CNPJ_NOVO, SENHA_TESTE);
-      // Aguarda microtask do .catch() em segundo plano.
-      await new Promise((r) => setImmediate(r));
+      const detalhes = await userService.register(CNPJ_NOVO, SENHA_TESTE);
+      await userService.aguardarCadastrosPendentes();
 
-      expect(detalhes).toBe(REGISTER_UNIFORM_MESSAGE);
+      expect(detalhes).toBe(USER_UNIFORM_MESSAGE);
+      expect(mocks.mail.liberarIntervaloCodigo).toHaveBeenCalledTimes(1);
+      expect(mocks.reservasAtivas.has(EMAIL_NOVO)).toBe(false);
       expect(errorSpy).toHaveBeenCalledTimes(1);
-      expect(String(errorSpy.mock.calls[0][0])).not.toContain(EMAIL_NOVO);
+      const errLog = String(errorSpy.mock.calls[0][0]);
+      expect(errLog).not.toContain(EMAIL_NOVO);
+      expect(errLog).not.toContain(CNPJ_NOVO);
+      const [, codigoGerado] = mocks.mail.sendVerificationCode.mock.calls[0];
+      expect(errLog).not.toContain(codigoGerado);
+    });
+  });
+
+  describe('D3: execução em segundo plano com teto de 20 trabalhos simultâneos', () => {
+    it('descarta acima de 20 trabalhos simultâneos, devolve 200 uniforme e loga warn sem CNPJ/e-mail', async () => {
+      const resolvers: Array<() => void> = [];
+      const origFind = mocks.sankhya.findParceiroByDocumento.getMockImplementation()!;
+      mocks.sankhya.findParceiroByDocumento.mockImplementation(
+        () =>
+          new Promise<Parceiro | null>((resolve) => {
+            resolvers.push(() => resolve(null));
+          }),
+      );
+
+      try {
+        for (let i = 1; i <= MAX_CONCURRENT_REGISTER_JOBS; i++) {
+          const msg = await userService.register(
+            cnpjFicticio(`6000${String(i).padStart(4, '0')}`),
+            SENHA_TESTE,
+          );
+          expect(msg).toBe(USER_UNIFORM_MESSAGE);
+        }
+        expect(warnSpy).not.toHaveBeenCalled();
+
+        // 21º trabalho simultâneo -> descartado com warn, sem chamar ERP.
+        const cnpjExtra = cnpjFicticio('60009999');
+        const msgExtra = await userService.register(cnpjExtra, SENHA_TESTE);
+        expect(msgExtra).toBe(USER_UNIFORM_MESSAGE);
+        expect(mocks.sankhya.findParceiroByDocumento).toHaveBeenCalledTimes(
+          MAX_CONCURRENT_REGISTER_JOBS,
+        );
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const warnMsg = String(warnSpy.mock.calls[0][0]);
+        expect(warnMsg).toContain(String(MAX_CONCURRENT_REGISTER_JOBS));
+        expect(warnMsg).not.toContain(cnpjExtra);
+        expect(warnMsg).not.toContain('@');
+
+        // Restaura implementação normal, libera os 20 pendentes e confirma que novos trabalhos voltam a ser aceitos.
+        mocks.sankhya.findParceiroByDocumento.mockImplementation(origFind);
+        resolvers.forEach((r) => r());
+        await userService.aguardarCadastrosPendentes();
+
+        await userService.register(cnpjExtra, SENHA_TESTE);
+        await userService.aguardarCadastrosPendentes();
+        expect(mocks.sankhya.findParceiroByDocumento).toHaveBeenCalledTimes(
+          MAX_CONCURRENT_REGISTER_JOBS + 1,
+        );
+      } finally {
+        mocks.sankhya.findParceiroByDocumento.mockImplementation(origFind);
+        resolvers.forEach((r) => r());
+      }
     });
   });
 
   describe('CPF (não PJ) não revela existência na base', () => {
     it('responde 400 idêntico para CPF existente e ausente sem consultar ERP nem Postgres', async () => {
-      const moduloCpf = await Test.createTestingModule({
-        controllers: [UserController],
-        providers: [
-          UserService,
-          RegisterScanDetector,
-          { provide: PrismaService, useValue: mocks.prisma },
-          { provide: SankhyaRepository, useValue: mocks.sankhya },
-          { provide: MailService, useValue: mocks.mail },
-          { provide: CustomerService, useValue: mocks.customers },
-          { provide: APP_GUARD, useClass: ApiKeyGuard },
-        ],
-      }).compile();
+      const resExistente = await postUser({
+        cgc_cpf: CPF_FICTICIO_EXISTENTE,
+        password: SENHA_TESTE,
+      }).expect(400);
 
-      const appCpf = moduloCpf.createNestApplication({ logger: false });
-      appCpf.useGlobalPipes(
-        new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
-      );
-      appCpf.useGlobalInterceptors(new ResponseWrapInterceptor());
-      appCpf.useGlobalFilters(new HttpExceptionFilter());
-      await appCpf.init();
+      const resAusente = await postUser({
+        cgc_cpf: CPF_FICTICIO_AUSENTE,
+        password: SENHA_TESTE,
+      }).expect(400);
 
-      try {
-        const resExistente = await request(appCpf.getHttpServer())
-          .post('/user')
-          .set('X-API-KEY', API_KEY)
-          .send({ cgc_cpf: CPF_FICTICIO_EXISTENTE, password: SENHA_TESTE })
-          .expect(400);
-
-        const resAusente = await request(appCpf.getHttpServer())
-          .post('/user')
-          .set('X-API-KEY', API_KEY)
-          .send({ cgc_cpf: CPF_FICTICIO_AUSENTE, password: SENHA_TESTE })
-          .expect(400);
-
-        expect(resExistente.body).toEqual({
-          status: 'bad_request',
-          trace_id: expect.any(String),
-          show: true,
-          error: 'Apenas pessoas jurídicas podem criar uma conta B2B',
-        });
-        expect({ ...resExistente.body, trace_id: 'fixed' }).toEqual({
-          ...resAusente.body,
-          trace_id: 'fixed',
-        });
-        expect(mocks.sankhya.findParceiroByDocumento).not.toHaveBeenCalled();
-        expect(mocks.prisma.users.findFirst).not.toHaveBeenCalled();
-      } finally {
-        await appCpf.close();
-      }
+      expect(resExistente.body).toEqual({
+        status: 'bad_request',
+        trace_id: expect.any(String),
+        show: true,
+        error: 'Apenas pessoas jurídicas podem criar uma conta B2B',
+      });
+      expect({ ...resExistente.body, trace_id: 'fixed' }).toEqual({
+        ...resAusente.body,
+        trace_id: 'fixed',
+      });
+      expect(mocks.sankhya.findParceiroByDocumento).not.toHaveBeenCalled();
+      expect(mocks.prisma.users.findFirst).not.toHaveBeenCalled();
     });
   });
 
   describe('fluxo /entrar -> /entrar/verificar', () => {
     it('cliente válido recebe código de 6 dígitos por e-mail e confirma em PUT /user/verify', async () => {
-      const service = app.get(UserService);
-
-      const detalhes = await service.register(CNPJ_NOVO, SENHA_TESTE);
-      expect(detalhes).toBe(REGISTER_UNIFORM_MESSAGE);
+      const detalhes = await userService.register(CNPJ_NOVO, SENHA_TESTE);
+      expect(detalhes).toBe(USER_UNIFORM_MESSAGE);
+      await userService.aguardarCadastrosPendentes();
 
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledTimes(1);
       const [emailDestino, codigoEnviado, duracao] =
@@ -532,6 +663,7 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
       const resVerify = await request(app.getHttpServer())
         .put('/user/verify')
         .set('X-API-KEY', API_KEY)
+        .set('CF-Connecting-IP', proximoIp())
         .send({ cgc_cpf: CNPJ_NOVO, code: codigoEnviado })
         .expect(200);
 
@@ -543,225 +675,156 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
     });
 
     it('autocadastro válido cria parceiro, grava conta e dispara código de verificação', async () => {
-      const service = app.get(UserService);
-
-      const detalhes = await service.register(CNPJ_AUTOCADASTRO_OK, SENHA_TESTE, {
+      const detalhes = await userService.register(CNPJ_AUTOCADASTRO_OK, SENHA_TESTE, {
         name: 'AUTOPECAS FICTICIA',
         document: CNPJ_AUTOCADASTRO_OK,
         person_type: 'J',
         postal_code: '74000000',
         email: 'autocadastro@exemplo-ficticio.test',
       });
+      await userService.aguardarCadastrosPendentes();
 
-      expect(detalhes).toBe(REGISTER_UNIFORM_MESSAGE);
+      expect(detalhes).toBe(USER_UNIFORM_MESSAGE);
       expect(mocks.customers.create).toHaveBeenCalledTimes(1);
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
         'autocadastro@exemplo-ficticio.test',
         expect.stringMatching(/^\d{6}$/),
         '1 hora',
+        expect.any(Object),
       );
     });
   });
 
-  describe('rate limit por IP (HTTP 429)', () => {
-    it('decora POST /user com @Throttle de 5 req/min', () => {
+  describe('D5: rate limit por IP real (ClientIpThrottlerGuard + env) e detector de varredura', () => {
+    it('lê USER_REGISTER_THROTTLE_LIMIT e USER_REGISTER_THROTTLE_TTL_MS via throttle-config.util.ts', () => {
       const handler = UserController.prototype.register;
-      expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(5);
-      expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(60_000);
+      const limitMeta = Reflect.getMetadata('THROTTLER:LIMITdefault', handler);
+      const ttlMeta = Reflect.getMetadata('THROTTLER:TTLdefault', handler);
+
+      expect(typeof limitMeta).toBe('function');
+      expect(typeof ttlMeta).toBe('function');
+      expect(limitMeta()).toBe(5);
+      expect(ttlMeta()).toBe(60_000);
+
+      process.env.USER_REGISTER_THROTTLE_LIMIT = '3';
+      process.env.USER_REGISTER_THROTTLE_TTL_MS = '120000';
+      expect(limitMeta()).toBe(3);
+      expect(ttlMeta()).toBe(120_000);
     });
 
-    it('responde 429 na 6ª requisição seguida do mesmo IP', async () => {
-      // Instância isolada para garantir balde limpo no ThrottlerGuard.
-      const moduloLocal = await Test.createTestingModule({
-        imports: [
-          ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
-        ],
-        controllers: [UserController],
-        providers: [
-          {
-            provide: UserService,
-            useValue: { register: jest.fn(async () => REGISTER_UNIFORM_MESSAGE) },
-          },
-          RegisterScanDetector,
-          { provide: APP_GUARD, useClass: ApiKeyGuard },
-          { provide: APP_GUARD, useClass: ThrottlerGuard },
-        ],
-      }).compile();
+    it('responde 429 após 5 requisições seguidas do mesmo IP real sem afetar outro IP', async () => {
+      const ipAtacante = proximoIp();
+      const ipLegitimo = proximoIp();
 
-      const appLocal = moduloLocal.createNestApplication({ logger: false });
-      appLocal.useGlobalPipes(
-        new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
-      );
-      appLocal.useGlobalInterceptors(new ResponseWrapInterceptor());
-      appLocal.useGlobalFilters(new HttpExceptionFilter());
-      await appLocal.init();
-
-      try {
-        for (let i = 1; i <= 5; i++) {
-          const res = await request(appLocal.getHttpServer())
-            .post('/user')
-            .set('X-API-KEY', API_KEY)
-            .send({ cgc_cpf: cnpjFicticio(`2000000${i}`), password: SENHA_TESTE })
-            .expect(200);
-
-          expect(res.body).toEqual({
-            status: 'success',
-            data: { detalhes: REGISTER_UNIFORM_MESSAGE },
-          });
-        }
-
-        // 6ª tentativa seguida do mesmo IP -> 429 Too Many Requests.
-        const bloqueada = await request(appLocal.getHttpServer())
-          .post('/user')
-          .set('X-API-KEY', API_KEY)
-          .send({ cgc_cpf: cnpjFicticio('20000006'), password: SENHA_TESTE })
-          .expect(429);
-
-        expect(JSON.stringify(bloqueada.body)).not.toContain('@');
-      } finally {
-        await appLocal.close();
+      for (let i = 1; i <= 5; i++) {
+        const res = await postUser(
+          { cgc_cpf: cnpjFicticio(`2000000${i}`), password: SENHA_TESTE },
+          ipAtacante,
+        ).expect(200);
+        expect(res.body).toEqual({
+          status: 'success',
+          data: { detalhes: USER_UNIFORM_MESSAGE },
+        });
       }
+
+      const bloqueada = await postUser(
+        { cgc_cpf: cnpjFicticio('20000006'), password: SENHA_TESTE },
+        ipAtacante,
+      ).expect(429);
+      expect(JSON.stringify(bloqueada.body)).not.toContain('@');
+      expect(bloqueada.body.show).toBe(true);
+
+      // Outro IP (CF-Connecting-IP diferente) continua passando normalmente.
+      await postUser(
+        { cgc_cpf: cnpjFicticio('20000007'), password: SENHA_TESTE },
+        ipLegitimo,
+      ).expect(200);
     });
-  });
 
-  describe('detecção de varredura sequencial de CNPJs', () => {
-    it('registra alerta em log ao atingir 5 CNPJs distintos do mesmo IP sem vazar CNPJ completo nem e-mail', () => {
-      const detector = new RegisterScanDetector();
-      const ip = '203.0.113.50';
-      const sequencia = [1, 2, 3, 4, 5].map((n) => cnpjFicticio(`3000000${n}`));
+    it('respeita limite customizado via USER_REGISTER_THROTTLE_LIMIT', async () => {
+      process.env.USER_REGISTER_THROTTLE_LIMIT = '2';
+      const ip = proximoIp();
 
-      for (let i = 0; i < 4; i++) {
-        const res = detector.registrar(ip, sequencia[i], 1_000_000 + i * 1_000);
-        expect(res.suspeito).toBe(false);
-        expect(res.documentosDistintos).toBe(i + 1);
-      }
-      expect(warnSpy).not.toHaveBeenCalled();
+      await postUser({ cgc_cpf: cnpjFicticio('21000001'), password: SENHA_TESTE }, ip).expect(200);
+      await postUser({ cgc_cpf: cnpjFicticio('21000002'), password: SENHA_TESTE }, ip).expect(200);
+      await postUser({ cgc_cpf: cnpjFicticio('21000003'), password: SENHA_TESTE }, ip).expect(429);
+    });
 
-      const quinto = detector.registrar(ip, sequencia[4], 1_005_000);
-      expect(quinto.suspeito).toBe(true);
-      expect(quinto.documentosDistintos).toBe(5);
-      expect(warnSpy).toHaveBeenCalledTimes(1);
+    it('removeu resolverIpCliente próprio e usa resolveClientIp no detector de varredura (só log, sem CNPJ/e-mail)', async () => {
+      expect('resolverIpCliente' in scanDetectorModule).toBe(false);
 
-      const mensagemLog = String(warnSpy.mock.calls[0][0]);
-      expect(mensagemLog).toContain(ip);
-      expect(mensagemLog).toContain('5 documentos distintos');
+      const ip = proximoIp();
+      const sequencia = [1, 2, 3, 4, 5].map((n) => cnpjFicticio(`5000000${n}`));
+
       for (const cnpj of sequencia) {
-        expect(mensagemLog).not.toContain(cnpj);
+        await postUser({ cgc_cpf: cnpj, password: SENHA_TESTE }, ip).expect(200);
       }
-      expect(mensagemLog).not.toContain('@');
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const logMsg = String(warnSpy.mock.calls[0][0]);
+      expect(logMsg).toContain(ip);
+      expect(logMsg).toContain('5 documentos distintos');
+      for (const cnpj of sequencia) expect(logMsg).not.toContain(cnpj);
+      expect(logMsg).not.toContain('@');
     });
 
-    it('não dispara alerta quando o mesmo IP repete o mesmo CNPJ', () => {
+    it('não dispara alerta quando o mesmo IP repete o mesmo CNPJ e isola IPs distintos', () => {
       const detector = new RegisterScanDetector();
-      const ip = '203.0.113.51';
-
       for (let i = 0; i < 8; i++) {
-        const res = detector.registrar(ip, CNPJ_NOVO, 1_000_000 + i * 500);
+        const res = detector.registrar('203.0.113.51', CNPJ_NOVO, 1_000_000 + i * 500);
         expect(res.suspeito).toBe(false);
         expect(res.documentosDistintos).toBe(1);
       }
-      expect(warnSpy).not.toHaveBeenCalled();
-    });
-
-    it('isola contagens entre IPs distintos e resolve CF-Connecting-IP corretamente', () => {
-      expect(
-        resolverIpCliente(
-          { headers: { 'cf-connecting-ip': ' 198.51.100.9 ' }, ip: '172.18.0.2' },
-          true,
-        ),
-      ).toBe('198.51.100.9');
-      expect(
-        resolverIpCliente(
-          { headers: { 'cf-connecting-ip': '198.51.100.9' }, ip: '172.18.0.2' },
-          false,
-        ),
-      ).toBe('172.18.0.2');
-
-      const detector = new RegisterScanDetector();
       for (let i = 1; i <= 4; i++) {
         detector.registrar('198.51.100.10', cnpjFicticio(`4000000${i}`), 1_000_000);
         detector.registrar('198.51.100.11', cnpjFicticio(`4000000${i}`), 1_000_000);
       }
       expect(warnSpy).not.toHaveBeenCalled();
     });
-
-    it('aciona detector de varredura pela rota HTTP POST /user', async () => {
-      const ip = proximoIp();
-      const sequencia = [1, 2, 3, 4, 5].map((n) => cnpjFicticio(`5000000${n}`));
-
-      // Usa app dedicada sem bater no limite compartilhado de outros testes.
-      const moduloLocal = await Test.createTestingModule({
-        imports: [
-          ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
-        ],
-        controllers: [UserController],
-        providers: [
-          {
-            provide: UserService,
-            useValue: { register: jest.fn(async () => REGISTER_UNIFORM_MESSAGE) },
-          },
-          RegisterScanDetector,
-          { provide: APP_GUARD, useClass: ApiKeyGuard },
-          { provide: APP_GUARD, useClass: ThrottlerGuard },
-        ],
-      }).compile();
-
-      const appLocal = moduloLocal.createNestApplication({ logger: false });
-      appLocal.useGlobalPipes(
-        new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
-      );
-      appLocal.useGlobalInterceptors(new ResponseWrapInterceptor());
-      appLocal.useGlobalFilters(new HttpExceptionFilter());
-      await appLocal.init();
-
-      try {
-        for (const cnpj of sequencia) {
-          await request(appLocal.getHttpServer())
-            .post('/user')
-            .set('X-API-KEY', API_KEY)
-            .set('CF-Connecting-IP', ip)
-            .send({ cgc_cpf: cnpj, password: SENHA_TESTE })
-            .expect(200);
-        }
-
-        expect(warnSpy).toHaveBeenCalledTimes(1);
-        const logMsg = String(warnSpy.mock.calls[0][0]);
-        expect(logMsg).toContain(ip);
-        expect(logMsg).toContain('5 documentos distintos');
-        for (const cnpj of sequencia) expect(logMsg).not.toContain(cnpj);
-      } finally {
-        await appLocal.close();
-      }
-    });
   });
 
-  describe('equalização de tempo de resposta em amostra repetida', () => {
+  describe('D8: medição de tempo de resposta em amostra repetida (sem piso de 300ms)', () => {
     it(
-      'diferença de tempo entre os 4 cenários não permite distingui-los mesmo com SMTP lento (400ms)',
+      'POST /user responde imediatamente em todos os cenários mesmo com ERP lento (250ms), DB lento (20ms) e SMTP lento (400ms)',
       async () => {
         const atrasar = (ms: number) => new Promise((r) => setTimeout(r, ms));
-        const pendentesSmtp: NodeJS.Timeout[] = [];
+        const pendentes: NodeJS.Timeout[] = [];
+        const aguardar = (ms: number) =>
+          new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, ms);
+            pendentes.push(t);
+          });
 
-        const service = app.get(UserService);
-
-        // Simula latência realista de banco local (15ms) na gravação e SMTP lento (400ms).
+        // Simula ERP lento (80ms / 250ms), DB local (20ms) e SMTP lento (400ms),
+        // exercitando todos os caminhos reais em segundo plano.
+        const origFindParceiro = mocks.sankhya.findParceiroByDocumento.getMockImplementation()!;
+        mocks.sankhya.findParceiroByDocumento.mockImplementation(async (doc: string) => {
+          await atrasar(doc === CNPJ_AUTOCADASTRO_OK ? 250 : 80);
+          return origFindParceiro(doc);
+        });
+        mocks.customers.create.mockImplementation(async (dto: any) => {
+          await atrasar(250);
+          return { codparc: 9010, document: dto.document };
+        });
         mocks.prisma.users.create.mockImplementation(async ({ data }: any) => {
-          await atrasar(15);
+          await atrasar(20);
           return { ...data, id: 500n };
         });
-        mocks.mail.sendVerificationCode.mockImplementation(
-          () =>
-            new Promise<void>((resolve) => {
-              const t = setTimeout(resolve, 400);
-              pendentesSmtp.push(t);
-            }),
-        );
+        mocks.mail.sendVerificationCode.mockImplementation(async () => {
+          await aguardar(400);
+          return true;
+        });
+        mocks.mail.sendAccountAlreadyExistsNotice.mockImplementation(async () => {
+          await aguardar(400);
+          return true;
+        });
 
         const cenarios = [
           { chave: 'inexistente', cnpj: CNPJ_INEXISTENTE },
           { chave: 'sem_email', cnpj: CNPJ_SEM_EMAIL },
           { chave: 'novo_cadastro', cnpj: CNPJ_NOVO },
           { chave: 'conta_existente', cnpj: CNPJ_CONTA_EXISTENTE },
+          { chave: 'autocadastro_erp_lento', cnpj: CNPJ_AUTOCADASTRO_OK },
         ] as const;
 
         const tempos: Record<string, number[]> = {
@@ -769,26 +832,46 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
           sem_email: [],
           novo_cadastro: [],
           conta_existente: [],
+          autocadastro_erp_lento: [],
         };
 
         const AMOSTRAS = 10;
 
-        // Warmup de 1 chamada para estabilizar JIT/bcrypt antes da medição.
-        await service.register(CNPJ_INEXISTENTE, SENHA_TESTE);
+        // Warmup HTTP antes da medição.
+        await postUser({ cgc_cpf: CNPJ_INEXISTENTE, password: SENHA_TESTE }).expect(200);
+        await userService.aguardarCadastrosPendentes();
 
-        // Executa amostras intercaladas para evitar viés temporal de CPU.
         for (let i = 0; i < AMOSTRAS; i++) {
           for (const c of cenarios) {
+            const body: Record<string, unknown> = {
+              cgc_cpf: c.cnpj,
+              password: SENHA_TESTE,
+            };
+            if (c.chave === 'autocadastro_erp_lento') {
+              body.cadastro = {
+                name: 'AUTOPECAS LENTA',
+                document: c.cnpj,
+                person_type: 'J',
+                postal_code: '74000000',
+                email: 'lento@exemplo-ficticio.test',
+              };
+            }
+
             const t0 = performance.now();
-            const msg = await service.register(c.cnpj, SENHA_TESTE);
+            const res = await postUser(body).expect(200);
             const duracao = performance.now() - t0;
 
-            expect(msg).toBe(REGISTER_UNIFORM_MESSAGE);
+            expect(res.body.data.detalhes).toBe(USER_UNIFORM_MESSAGE);
             tempos[c.chave].push(duracao);
           }
+          // Aguarda rodada para não estourar o teto de 20 jobs simultâneos e
+          // limpa reservas/usuário novo para exercitar todo o fluxo a cada rodada.
+          await userService.aguardarCadastrosPendentes();
+          mocks.reservasAtivas.clear();
+          mocks.usuariosDb.delete(CNPJ_NOVO);
         }
 
-        pendentesSmtp.forEach(clearTimeout);
+        pendentes.forEach(clearTimeout);
 
         const resumo = Object.fromEntries(
           Object.entries(tempos).map(([k, v]) => [k, estatisticas(v)]),
@@ -799,15 +882,13 @@ describe('POST /api/user — resposta uniforme, anti-enumeração, rate limit e 
         const deltaMedianas = Math.max(...medianas) - Math.min(...medianas);
         const deltaMedias = Math.max(...medias) - Math.min(...medias);
 
-        // Envio de SMTP (400ms) não bloqueia o retorno da rota.
-        expect(resumo.novo_cadastro.mediana).toBeLessThan(380);
-        expect(resumo.novo_cadastro.mediana).toBeGreaterThanOrEqual(
-          MIN_REGISTER_DURATION_MS - 5,
-        );
-
-        // Medianas e médias ficam coladas entre os 4 cenários (diferença irrelevante).
-        expect(deltaMedianas).toBeLessThan(25);
-        expect(deltaMedias).toBeLessThan(25);
+        // Sem piso de 300ms e sem esperar ERP/DB/SMTP: todas as medianas ficam muito abaixo de 80ms.
+        for (const r of Object.values(resumo)) {
+          expect(r.mediana).toBeLessThan(80);
+        }
+        // Diferença entre cenários não permite distingui-los.
+        expect(deltaMedianas).toBeLessThan(20);
+        expect(deltaMedias).toBeLessThan(20);
       },
       30_000,
     );
