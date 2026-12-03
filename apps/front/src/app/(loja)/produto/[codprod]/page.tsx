@@ -47,6 +47,7 @@ export default async function ProdutoPage({ params }: Props) {
   const {
     preco,
     preco_original,
+    codtab,
     caracteristicas,
     estoque_por_local,
     disponivel,
@@ -56,14 +57,25 @@ export default async function ProdutoPage({ params }: Props) {
     ? produto
     : {
         ...publico,
-        disponivel: 0,
-        // Saldo por unidade também fica de fora para quem não entrou.
-        unidades: publico.unidades?.map((u) => ({ ...u, disponivel: 0 })),
+        // Preço e saldo por unidade também ficam de fora para quem não entrou.
+        unidades: publico.unidades?.map((u) => {
+          const {
+            preco: precoU,
+            preco_original: precoOriginalU,
+            disponivel: disponivelU,
+            ...restoU
+          } = u;
+          void precoU;
+          void precoOriginalU;
+          void disponivelU;
+          return restoU;
+        }),
       };
+  void codtab;
   void disponivel;
 
   const filialSessao = sessao
-    ? produto.estoque_por_local.find((l) => l.codemp === sessao.empresa.codemp)
+    ? produto.estoque_por_local?.find((l) => l.codemp === sessao.empresa.codemp)
     : null;
   const estoqueFilial =
     filialSessao?.empresa ??
@@ -135,7 +147,7 @@ export default async function ProdutoPage({ params }: Props) {
       />
 
       {logado ? (
-        <Estoque locais={estoque_por_local} />
+        <Estoque locais={estoque_por_local ?? []} />
       ) : (
         <section className="mt-10">
           <h2 className="mb-4 text-[18px] font-extrabold tracking-tight text-ink">

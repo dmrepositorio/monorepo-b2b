@@ -19,9 +19,9 @@ export function produtoNaUnidade(produto: Produto, codvol: string | null | undef
   return {
     ...produto,
     unidade: u.codvol,
-    disponivel: u.disponivel,
+    // Catálogo público não traz saldo nem preço: continua sem.
+    disponivel: produto.disponivel === undefined ? undefined : u.disponivel,
     agrupamento_minimo: u.passo > 1 ? u.passo : null,
-    // Catálogo público não traz preço: continua sem.
     preco: produto.preco === undefined ? undefined : (u.preco ?? null),
     preco_original: produto.preco === undefined ? undefined : (u.preco_original ?? null),
   };

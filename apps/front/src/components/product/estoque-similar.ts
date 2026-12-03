@@ -48,7 +48,8 @@ export function resolverEstoqueSimilar(params: {
 
 /**
  * Remove preço e saldo real dos similares antes de enviá-los ao client quando
- * não há sessão, espelhando `produtoCliente` em `/produto/[codprod]/page.tsx`.
+ * vêm da rota pública, espelhando `produtoCliente` em `/produto/[codprod]/page.tsx`.
+ * Omite `disponivel` em vez de zerar para nunca virar "Indisponível" falso.
  */
 export function sanitizarSimilarPublico(produto: Produto): Produto {
   const { preco, preco_original, codtab, disponivel, ...resto } = produto;
@@ -59,7 +60,6 @@ export function sanitizarSimilarPublico(produto: Produto): Produto {
 
   return {
     ...resto,
-    disponivel: 0,
     unidades: resto.unidades?.map((u) => {
       const {
         preco: precoU,
@@ -70,7 +70,7 @@ export function sanitizarSimilarPublico(produto: Produto): Produto {
       void precoU;
       void precoOriginalU;
       void disponivelU;
-      return { ...restoU, disponivel: 0 };
+      return restoU;
     }),
   };
 }

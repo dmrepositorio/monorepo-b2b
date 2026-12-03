@@ -680,7 +680,9 @@ function ResumoProduto({ produto }: { produto: Produto }) {
       <span className="block truncate font-bold text-ink">{produto.descrprod}</span>
       <span className="block font-mono text-[11.5px] text-muted">
         #{produto.codprod} · {produto.referencia ?? '—'} · {produto.marca ?? '—'} · estoque{' '}
-        {produto.disponivel}
+        {typeof produto.disponivel === 'number' && Number.isFinite(produto.disponivel)
+          ? produto.disponivel
+          : 'sob consulta'}
       </span>
     </span>
   );
