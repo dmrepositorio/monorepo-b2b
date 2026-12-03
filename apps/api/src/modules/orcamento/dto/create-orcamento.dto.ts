@@ -29,7 +29,10 @@ export class CreateOrcamentoItemDto {
   @MaxLength(6, { message: 'Unidade inválida' })
   codvol?: string;
 
-  /** Preço unitário de referência da tela (fallback se o ERP não devolver preço). */
+  /**
+   * Preço unitário de referência da tela (fallback só para quem pode ajustar
+   * preço quando o ERP não devolve preço).
+   */
   @IsOptional()
   @Type(() => Number)
   @IsNumber({}, { message: 'Valor unitário inválido' })
