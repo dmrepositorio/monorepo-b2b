@@ -574,14 +574,25 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       expect(sankhya.queryFirst).not.toHaveBeenCalled();
     });
 
-    it('ignora seller_id de outro vendedor e consulta sempre o CODVEND da sessão (com e sem mes)', async () => {
+    it('recusa seller_id de outro vendedor (com e sem mes) (403)', async () => {
+      const resMes = await get('/dashboard/seller?seller_id=777&mes=2026-11').expect(403);
+      expect(resMes.body.error).toContain('outro vendedor');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(prisma.visits.count).not.toHaveBeenCalled();
+
+      const resAtual = await get('/dashboard/seller?seller_id=777').expect(403);
+      expect(resAtual.body.error).toContain('outro vendedor');
+      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(prisma.visits.count).not.toHaveBeenCalled();
+    });
+
+    it('aceita seller_id do próprio vendedor (414) com HTTP 200 (com e sem mes)', async () => {
       respostaMeta = META_MES_PASSADO;
 
-      await get('/dashboard/seller?seller_id=777&mes=2026-11').expect(200);
+      await get('/dashboard/seller?seller_id=414&mes=2026-11').expect(200);
 
       const sqlMes = sankhya.queryFirst.mock.calls[0][0] as string;
       expect(sqlMes).toContain('v.CODVEND = 414');
-      expect(sqlMes).not.toContain('CODVEND = 777');
       expect(prisma.visits.count).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ seller_code: 414 }),
@@ -592,11 +603,10 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       prisma.visits.count.mockClear();
       respostaMeta = META_MES_CORRENTE;
 
-      await get('/dashboard/seller?seller_id=777').expect(200);
+      await get('/dashboard/seller?seller_id=414').expect(200);
 
       const sqlAtual = sankhya.queryFirst.mock.calls[0][0] as string;
       expect(sqlAtual).toContain('v.CODVEND = 414');
-      expect(sqlAtual).not.toContain('CODVEND = 777');
       expect(prisma.visits.count).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ seller_code: 414 }),
