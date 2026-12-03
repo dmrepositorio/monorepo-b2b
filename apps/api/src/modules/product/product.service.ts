@@ -49,6 +49,8 @@ export class ProductService {
     limit?: number;
     /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
     semPreco?: boolean;
+    /** Catálogo público: não consulta saldo de estoque na TGFEST/TGFLOC. */
+    semSaldo?: boolean;
     /** Conta de empresa: esconde os produtos de 1 centavo (ver centavo). */
     esconderCentavo?: boolean;
     /** PDV: só a peça do código, marca exata e sem similares. */
@@ -67,6 +69,7 @@ export class ProductService {
       termo: params.termo,
       codemp: params.codemp,
       codtab,
+      semSaldo: params.semSaldo,
       codparc: params.codparc,
       grupoDe: faixa?.de,
       grupoAte: faixa?.ate,

@@ -1643,6 +1643,8 @@ export class SankhyaRepository {
     codemp: number;
     /** Nulo = catálogo público: a query nem chama o SNK_PRECO. */
     codtab: number | null;
+    /** Catálogo público: não consulta saldo de estoque na TGFEST/TGFLOC. */
+    semSaldo?: boolean;
     /** Cliente da promoção; sem ele valem só as promoções gerais. */
     codparc?: number;
     /** Faixa da subárvore da categoria; ver produtosPorFiltro. */
@@ -1876,6 +1878,7 @@ export class SankhyaRepository {
     params: {
       codemp: number;
       codtab: number | null;
+      semSaldo?: boolean;
       codparc?: number;
       grupoDe?: number;
       grupoAte?: number;
@@ -1938,23 +1941,31 @@ export class SankhyaRepository {
         ? 'null'
         : `SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD)`;
 
-    return this.sankhya.query<ProdutoBusca>(
-      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
-              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
-              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
-              b.DISPONIVEL as disponivel,
-              ${preco} as preco,
-              ${precoPromoSql(params)} as preco_promo
-         from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
-                      nvl(p.AGRUPMIN, 1) as AGRUPMIN,
-                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
+    // Catálogo público não exibe saldo (PublicCatalogService.semSaldo remove os
+    // campos). Omitir a subconsulta de TGFEST/TGFLOC/TSIEMP aqui evita trabalho
+    // descartado no Oracle e reforça que saldo não sai do ERP na vitrine aberta.
+    const disponivelInterno = params.semSaldo
+      ? ''
+      : `,
                       nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                              from TGFEST e
                              join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                             where e.CODPROD = p.CODPROD
                               and ${empresasDoGrupo(params.codemp)}
                               and ${LOCAL_VENDA_LIBERADO}), 0)
-                        as DISPONIVEL${nivelP ? `,
+                        as DISPONIVEL`;
+    const disponivelExterno = params.semSaldo ? 'null' : 'b.DISPONIVEL';
+
+    return this.sankhya.query<ProdutoBusca>(
+      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
+              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
+              ${disponivelExterno} as disponivel,
+              ${preco} as preco,
+              ${precoPromoSql(params)} as preco_promo
+         from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
+                      nvl(p.AGRUPMIN, 1) as AGRUPMIN,
+                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP${disponivelInterno}${nivelP ? `,
                       ${nivelP} as NIVEL` : ''}
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
