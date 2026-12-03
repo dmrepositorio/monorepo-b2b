@@ -42,6 +42,8 @@ function criarSessao(overrides: Partial<Sessao> = {}): Sessao {
     codvend: null,
     codparc: 1234,
     codemp: null,
+    origemPedido: 'empresa',
+    podeAjustarPreco: false,
     documento: CNPJ_TESTE,
     permissoes: [PERMISSOES.PEDIDOS_CRIAR, PERMISSOES.PEDIDOS_VER],
     ...overrides,
@@ -499,6 +501,8 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
       perfil: 'vendedor',
       codparc: null,
       codvend: 5,
+      origemPedido: 'vendedor',
+      podeAjustarPreco: true,
       documento: null,
     });
 

@@ -212,17 +212,76 @@ describe('B2B-21 — GET /products* valida codemp contra a sessão', () => {
     productService.search.mockResolvedValue({
       codtab: 0,
       proximo: null,
-      produtos: [{ codprod: 1, preco: 495.99, preco_original: null }],
+      produtos: [
+        {
+          codprod: 1,
+          preco: 495.99,
+          preco_original: null,
+          disponivel: 12,
+          unidades: [
+            {
+              codvol: 'UN',
+              descricao: 'UNIDADE',
+              fator: 1,
+              multiplicador: 1,
+              passo: 1,
+              padrao: true,
+              disponivel: 12,
+            },
+          ],
+        },
+      ],
     });
     productService.findOne.mockResolvedValue({
       codprod: 1,
       codtab: 0,
       preco: 495.99,
       preco_original: null,
-      estoque_por_local: [],
+      disponivel: 12,
+      unidades: [
+        {
+          codvol: 'UN',
+          descricao: 'UNIDADE',
+          fator: 1,
+          multiplicador: 1,
+          passo: 1,
+          padrao: true,
+          disponivel: 12,
+        },
+      ],
+      estoque_por_local: [
+        {
+          codemp: 1,
+          empresa: 'FILIAL TESTE',
+          codlocal: 101,
+          local: 'DEPOSITO PRINCIPAL',
+          estoque: 15,
+          reservado: 3,
+          disponivel: 12,
+          atualizado_em: null,
+        },
+      ],
     });
     productService.findSimilares.mockResolvedValue({
-      produtos: [{ codprod: 2, preco: 120.0, preco_original: null }],
+      produtos: [
+        {
+          codprod: 2,
+          preco: 120.0,
+          preco_original: null,
+          disponivel: 8,
+          unidades: [
+            {
+              codvol: 'UN',
+              descricao: 'UNIDADE',
+              fator: 1,
+              multiplicador: 1,
+              passo: 1,
+              padrao: true,
+              disponivel: 8,
+            },
+          ],
+        },
+      ],
     });
     productService.promocoes.mockResolvedValue({
       produtos: [],
@@ -467,7 +526,7 @@ describe('B2B-21 — GET /products* valida codemp contra a sessão', () => {
   });
 
   describe('Regressão: catálogo público (/public/products) não muda', () => {
-    it('continua aceitando codemp como filial livre e sem preço', async () => {
+    it('continua aceitando codemp como filial livre, sem preço e sem saldo', async () => {
       const res = await request(app.getHttpServer())
         .get('/public/products?codemp=4')
         .set('X-API-KEY', API_KEY);
@@ -477,6 +536,18 @@ describe('B2B-21 — GET /products* valida codemp contra a sessão', () => {
         expect.objectContaining({ codemp: 4, semPreco: true }),
       );
       expect(res.body.data.produtos[0].preco).toBeUndefined();
+      expect(res.body.data.produtos[0]).not.toHaveProperty('preco');
+      expect(res.body.data.produtos[0]).not.toHaveProperty('disponivel');
+      expect(res.body.data.produtos[0]).not.toHaveProperty('estoque_por_local');
+      expect(res.body.data.produtos[0].unidades[0]).not.toHaveProperty('disponivel');
+      expect(res.body.data.produtos[0].unidades[0]).toMatchObject({
+        codvol: 'UN',
+        descricao: 'UNIDADE',
+        fator: 1,
+        multiplicador: 1,
+        passo: 1,
+        padrao: true,
+      });
     });
   });
 });
@@ -542,6 +613,8 @@ describe('AcessoService.empresa — regras diretas', () => {
     codvend: null,
     codparc: 500,
     codemp: 4,
+    origemPedido: 'empresa',
+    podeAjustarPreco: false,
     permissoes: [],
   };
 

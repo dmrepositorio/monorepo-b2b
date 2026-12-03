@@ -73,6 +73,7 @@ export function EtapaPagamento({
   meioOnline,
   onMeioOnline,
   valorTotal,
+  valorEstimado,
   documentoCliente,
   processandoCartao,
   erroCartao,
@@ -89,6 +90,7 @@ export function EtapaPagamento({
   meioOnline?: MeioPagamentoOnline | null;
   onMeioOnline?: (meio: MeioPagamentoOnline | null) => void;
   valorTotal?: number;
+  valorEstimado?: boolean;
   documentoCliente?: string | null;
   processandoCartao?: boolean;
   erroCartao?: string | null;
@@ -199,6 +201,7 @@ export function EtapaPagamento({
             <FormularioCartaoMercadoPago
               publicKey={configMercadoPago.public_key}
               valor={valorTotal ?? 0}
+              valorEstimado={valorEstimado}
               documentoInicial={documentoCliente}
               processando={Boolean(processandoCartao)}
               erroExterno={erroCartao}

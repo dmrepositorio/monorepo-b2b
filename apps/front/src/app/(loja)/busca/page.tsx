@@ -147,12 +147,28 @@ export default async function BuscaPage({ searchParams }: Props) {
   );
 }
 
-/** ProductRow é client: `preco` no objeto vaza no RSC mesmo com <Price> nulo. */
+/** ProductRow é client: `preco` e `disponivel` no objeto vazam no RSC mesmo com <Price> nulo. */
 function semPrecoPublico(p: Produto): Produto {
-  const { preco, codtab, ...resto } = p;
+  const { preco, preco_original, codtab, disponivel, ...resto } = p;
   void preco;
+  void preco_original;
   void codtab;
-  return { ...resto, disponivel: 0 };
+  void disponivel;
+  return {
+    ...resto,
+    unidades: resto.unidades?.map((u) => {
+      const {
+        preco: precoU,
+        preco_original: precoOriginalU,
+        disponivel: disponivelU,
+        ...restoU
+      } = u;
+      void precoU;
+      void precoOriginalU;
+      void disponivelU;
+      return restoU;
+    }),
+  };
 }
 
 function tituloDaBusca(f: ReturnType<typeof parseFiltros>): string {

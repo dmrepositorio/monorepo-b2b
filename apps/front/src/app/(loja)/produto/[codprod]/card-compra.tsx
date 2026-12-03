@@ -97,7 +97,9 @@ export function CardCompra({
         <p className="mt-4 text-[13px] leading-relaxed text-ink-2">{texto}</p>
       ) : null}
 
-      {logado ? (
+      {logado &&
+      typeof produto.disponivel === 'number' &&
+      Number.isFinite(produto.disponivel) ? (
         <p className="mt-3 text-[13px] font-semibold text-success">
           {produto.disponivel.toLocaleString('pt-BR')} {unidade}
           {estoqueFilial ? (

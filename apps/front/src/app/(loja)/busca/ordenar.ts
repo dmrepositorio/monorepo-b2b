@@ -5,6 +5,10 @@ function texto(v: string | null | undefined) {
   return (v ?? '').trim().toLocaleLowerCase('pt-BR');
 }
 
+function saldoOrdenavel(v: number | undefined): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
 /**
  * A API pagina por cursor e não aceita `sort`. Ordena só o lote já carregado
  * — igual o catálogo do Bruno aplica sort na lista da página, sem inventar
@@ -26,7 +30,9 @@ export function ordenarProdutos(
       const d = pa - pb;
       return ordem === 'preco_desc' ? -d : d;
     }
-    if (usaEstoque) return (b.disponivel ?? 0) - (a.disponivel ?? 0);
+    if (usaEstoque) {
+      return saldoOrdenavel(b.disponivel) - saldoOrdenavel(a.disponivel);
+    }
     const na = texto(a.descrprod);
     const nb = texto(b.descrprod);
     const d = na.localeCompare(nb, 'pt-BR');

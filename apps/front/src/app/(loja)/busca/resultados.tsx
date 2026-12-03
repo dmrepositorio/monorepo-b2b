@@ -14,12 +14,28 @@ import { ProductCard } from '@/components/product/ProductCard';
 import { FiltrosBusca, filtrosAtivos, hrefBusca, type OrdemBusca } from './query';
 import { ordenarProdutos } from './ordenar';
 
-/** Preço no objeto client vaza mesmo com <Price> nulo. */
+/** Preço e saldo no objeto client vazam mesmo com <Price> nulo. */
 function semPrecoPublico(p: Produto): Produto {
-  const { preco, codtab, ...resto } = p;
+  const { preco, preco_original, codtab, disponivel, ...resto } = p;
   void preco;
+  void preco_original;
   void codtab;
-  return { ...resto, disponivel: 0 };
+  void disponivel;
+  return {
+    ...resto,
+    unidades: resto.unidades?.map((u) => {
+      const {
+        preco: precoU,
+        preco_original: precoOriginalU,
+        disponivel: disponivelU,
+        ...restoU
+      } = u;
+      void precoU;
+      void precoOriginalU;
+      void disponivelU;
+      return restoU;
+    }),
+  };
 }
 
 type Vista = 'lista' | 'cards';
@@ -59,7 +75,12 @@ export function Resultados({
   function afinar(lista: Produto[]) {
     let out = ordenarProdutos(lista, filtros.ordem, logado);
     if (logado && filtros.soEstoque) {
-      out = out.filter((p) => p.disponivel > 0);
+      out = out.filter(
+        (p) =>
+          typeof p.disponivel !== 'number' ||
+          !Number.isFinite(p.disponivel) ||
+          p.disponivel > 0,
+      );
     }
     if (logado && filtros.precoMin) {
       const min = Number(filtros.precoMin);
@@ -85,7 +106,7 @@ export function Resultados({
       const lista = await apiClient<ListaProdutos>(
         `${caminhoBase}${sep}depois_de=${proximo}`,
       );
-      const pagina = (caminhoBase.startsWith('/public/')
+      const pagina = (!logado
         ? lista.produtos.map(semPrecoPublico)
         : lista.produtos
       ).filter(produtoVitrineOk);

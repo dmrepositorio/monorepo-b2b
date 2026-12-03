@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   GatewayTimeoutException,
   Injectable,
   Logger,
@@ -1127,7 +1128,7 @@ export class OrderService {
     if (ajustados.length === 0) return;
 
     if ((dto.origem ?? 'vendedor') !== 'vendedor') {
-      throw new BadRequestException('Só o vendedor pode ajustar o preço.');
+      throw new ForbiddenException('Só o vendedor pode ajustar o preço.');
     }
 
     const codtab = await this.repo.findCodtabDoCliente(dto.codparc);

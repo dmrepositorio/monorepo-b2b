@@ -73,7 +73,7 @@ export type Produto = {
   referencia: string | null
   marca: string | null
   unidade: string | null
-  disponivel: number
+  disponivel?: number            // só com sessão; catálogo público não traz
   agrupamento_minimo: number | null
   imagem: string | null          // null é o caso comum (~66%)
   preco?: number | null          // só com sessão; catálogo público não traz
@@ -95,7 +95,7 @@ export type ProdutoGrupo = { codigo: number; descricao: string | null }
 
 export type ProdutoDetalhe = Produto & {
   imagens: string[]
-  estoque_por_local: EstoqueLocal[]
+  estoque_por_local?: EstoqueLocal[] // só com sessão; catálogo público não traz
   grupo: ProdutoGrupo | null
   caracteristicas: string | null  // parsear com parseAplicacoes
   complemento?: string | null
@@ -279,8 +279,8 @@ const lista = await apiServer<ListaProdutos>(
 )
 ```
 
-Catálogo **deslogado**: `GET /public/products` (sem `preco`).
-Catálogo **logado**: `GET /products` (com `preco` e `codtab`).
+Catálogo **deslogado**: `GET /public/products` (sem preço e sem saldo).
+Catálogo **logado**: `GET /products` (com `preco`, `codtab` e saldo).
 
 ---
 
@@ -730,7 +730,7 @@ if (sessao) {
     `/products?codemp=${sessao.empresa.codemp}&codparc=${sessao.customer?.codparc}&search=&limit=40`,
   )
 } else {
-  // sem preço — é o que impede o valor de existir no HTML
+  // sem preço e sem saldo — é o que impede esses valores de existir no HTML
   await apiServer<ListaProdutos>('/public/products?limit=40')
 }
 ```
