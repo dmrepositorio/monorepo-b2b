@@ -19,11 +19,13 @@ export function EnderecoEntregaPicker({
   codparc,
   valor,
   onChange,
+  carregando = false,
 }: {
   codparc: number | null;
   /** Nulo = cidade escolhida ainda sem endereço. */
   valor: EnderecoEntrega | null;
   onChange: (endereco: EnderecoEntrega | null) => void;
+  carregando?: boolean;
 }) {
   const [enderecos, setEnderecos] = useState<EnderecoEntrega[] | null>(null);
   const [cidades, setCidades] = useState<CidadesUf | null>(null);
@@ -143,6 +145,7 @@ export function EnderecoEntregaPicker({
         <FormEndereco
           codparc={codparc}
           codcid={codcid}
+          carregando={carregando}
           podeFechar={daCidade.length > 0}
           onFechar={() => setCadastrando(false)}
           onCriado={(novo) => {
@@ -177,12 +180,14 @@ function linhaEndereco(e: EnderecoEntrega): string {
 function FormEndereco({
   codparc,
   codcid,
+  carregando = false,
   podeFechar,
   onFechar,
   onCriado,
 }: {
   codparc: number;
   codcid: number;
+  carregando?: boolean;
   podeFechar: boolean;
   onFechar: () => void;
   onCriado: (novo: EnderecoEntrega) => void;
@@ -215,6 +220,7 @@ function FormEndereco({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (carregando || enviando) return;
     setErro(null);
     if (soDigitos(cep).length !== 8) return setErro('Informe o CEP com 8 dígitos.');
     if (!numero.trim()) return setErro('Informe o número (ou S/N).');
@@ -316,7 +322,7 @@ function FormEndereco({
         <p className="rounded-control bg-danger-soft px-3 py-2 text-[12.5px] font-semibold text-danger">{erro}</p>
       ) : null}
       <div className="flex gap-2">
-        <button type="submit" disabled={enviando} className={botaoPrimario}>
+        <button type="submit" disabled={carregando || enviando} className={botaoPrimario}>
           {enviando ? 'Salvando…' : 'Salvar endereço'}
         </button>
         {podeFechar ? (

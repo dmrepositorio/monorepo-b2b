@@ -414,7 +414,12 @@ export function PedidoPdv({
             {/* Escondido, não desmontado: limpar o principal volta à escolha
                 que já estava feita. */}
             <div className={principal ? 'hidden' : undefined}>
-              <EnderecoEntregaPicker codparc={codparc} valor={endereco} onChange={escolherEndereco} />
+              <EnderecoEntregaPicker
+                codparc={codparc}
+                valor={endereco}
+                onChange={escolherEndereco}
+                carregando={carregando}
+              />
             </div>
           </div>
 
