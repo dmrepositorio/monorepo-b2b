@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CardAuth } from './card-auth';
 import { FormCriar } from './form-criar';
+import {
+  lerAvisoVerificacao,
+  limparAvisoVerificacao,
+  MENSAGEM_VERIFICACAO_D1,
+} from './verificacao-aviso';
 
 const pushMock = vi.fn();
 const replaceMock = vi.fn();
@@ -64,6 +69,7 @@ async function preencherFormularioCompleto() {
 describe('FormCriar — cadastro PJ sem consulta a /user/exists (B2B-30)', () => {
   afterEach(() => {
     cleanup();
+    limparAvisoVerificacao();
     vi.restoreAllMocks();
     pushMock.mockReset();
     replaceMock.mockReset();
@@ -221,5 +227,81 @@ describe('FormCriar — cadastro PJ sem consulta a /user/exists (B2B-30)', () =>
 
     expect(replaceMock).toHaveBeenCalledWith('/entrar', { scroll: false });
     expect(await screen.findByText('Esqueci a senha')).toBeTruthy();
+  });
+
+  it('salva o texto D1 retornado em detalhes do POST /user para /entrar/verificar (B2B-34)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes(`/customers/cep/${CEP_FICTICIO}`)) {
+        return jsonResponse({
+          status: 'success',
+          data: {
+            cep: CEP_FICTICIO,
+            logradouro: 'Rua Ficticia',
+            bairro: 'Centro',
+            cidade: 'Goiania',
+            uf: 'GO',
+          },
+        });
+      }
+      if (url === '/api/user') {
+        return jsonResponse({
+          status: 'success',
+          data: { detalhes: MENSAGEM_VERIFICACAO_D1 },
+        });
+      }
+      return jsonResponse({ status: 'error', error: 'Rota inesperada' }, 500);
+    });
+
+    render(<FormCriar />);
+    await preencherFormularioCompleto();
+    fireEvent.click(screen.getByRole('button', { name: 'Criar conta PJ' }));
+
+    await waitFor(() => {
+      expect(pushMock).toHaveBeenCalledWith(
+        `/entrar/verificar?cnpj=${CNPJ_FICTICIO}`,
+      );
+    });
+
+    expect(lerAvisoVerificacao(CNPJ_FICTICIO)).toBe(MENSAGEM_VERIFICACAO_D1);
+  });
+
+  it('exibe mensagem clara em 429 no POST /user sem texto cru de ThrottlerException (B2B-34)', async () => {
+    const mensagem429 = 'Muitas tentativas. Aguarde um momento e tente novamente.';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes(`/customers/cep/${CEP_FICTICIO}`)) {
+        return jsonResponse({
+          status: 'success',
+          data: {
+            cep: CEP_FICTICIO,
+            logradouro: 'Rua Ficticia',
+            bairro: 'Centro',
+            cidade: 'Goiania',
+            uf: 'GO',
+          },
+        });
+      }
+      if (url === '/api/user') {
+        return jsonResponse(
+          {
+            status: 'exception',
+            trace_id: 'trace-429-cadastro',
+            show: true,
+            error: mensagem429,
+          },
+          429,
+        );
+      }
+      return jsonResponse({ status: 'error', error: 'Rota inesperada' }, 500);
+    });
+
+    render(<FormCriar />);
+    await preencherFormularioCompleto();
+    fireEvent.click(screen.getByRole('button', { name: 'Criar conta PJ' }));
+
+    expect(await screen.findByText(mensagem429)).toBeTruthy();
+    expect(screen.queryByText(/ThrottlerException/i)).toBeNull();
+    expect(pushMock).not.toHaveBeenCalled();
   });
 });
