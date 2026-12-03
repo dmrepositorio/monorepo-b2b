@@ -156,6 +156,7 @@ function criarDepsOrder(opcoes?: {
   const mpOrders = new Map<number, any>();
   const mpTestOrders = new Map<number, any>();
   const mpPayments: any[] = [];
+  const orderSubmissions = new Map<string, { uuid: string; nunota: number | null; revisao: number }>();
   let seqTeste = 0;
 
   const prisma = {
@@ -180,10 +181,38 @@ function criarDepsOrder(opcoes?: {
       }),
     },
     order_submissions: {
-      create: jest.fn(async () => ({})),
-      findUnique: jest.fn(async () => null),
-      update: jest.fn(async () => ({})),
-      deleteMany: jest.fn(async () => ({ count: 0 })),
+      create: jest.fn(async ({ data }: any) => {
+        if (orderSubmissions.has(data.uuid)) {
+          throw new Error('Unique constraint failed on uuid');
+        }
+        const row = { uuid: data.uuid, nunota: null, revisao: 0 };
+        orderSubmissions.set(data.uuid, row);
+        return row;
+      }),
+      findUnique: jest.fn(async ({ where }: any) => orderSubmissions.get(where.uuid) ?? null),
+      update: jest.fn(async ({ where, data }: any) => {
+        const atual = orderSubmissions.get(where.uuid);
+        const atualizado = {
+          uuid: where.uuid,
+          nunota: data.nunota ?? atual?.nunota ?? null,
+          revisao: data.revisao ?? atual?.revisao ?? 0,
+        };
+        orderSubmissions.set(where.uuid, atualizado);
+        return atualizado;
+      }),
+      deleteMany: jest.fn(async ({ where }: any) => {
+        let count = 0;
+        for (const [k, v] of orderSubmissions.entries()) {
+          if (
+            (where.uuid !== undefined && k === where.uuid && (where.nunota === undefined || v.nunota === where.nunota)) ||
+            (where.uuid === undefined && where.nunota !== undefined && v.nunota === where.nunota)
+          ) {
+            orderSubmissions.delete(k);
+            count += 1;
+          }
+        }
+        return { count };
+      }),
     },
     mercadopago_orders: {
       create: jest.fn(async ({ data }: any) => {
@@ -212,6 +241,17 @@ function criarDepsOrder(opcoes?: {
         return salvo;
       }),
       findUnique: jest.fn(async ({ where }: any) => mpOrders.get(where.nunota) ?? null),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const atual = mpOrders.get(where.nunota);
+        if (!atual) return { count: 0 };
+        if (where.status !== undefined && atual.status !== where.status) return { count: 0 };
+        if (where.confirmado_erp_em === null && atual.confirmado_erp_em !== null) return { count: 0 };
+        if (where.mp_payment_id_aprovado === null && atual.mp_payment_id_aprovado !== null) {
+          return { count: 0 };
+        }
+        mpOrders.set(where.nunota, { ...atual, ...data });
+        return { count: 1 };
+      }),
     },
     mercadopago_test_orders: {
       create: jest.fn(async ({ data }: any) => {
@@ -267,6 +307,7 @@ function criarDepsOrder(opcoes?: {
     mpOrders,
     mpTestOrders,
     mpPayments,
+    orderSubmissions,
   };
 }
 
@@ -821,5 +862,157 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
     ).rejects.toThrow(
       new BadRequestException('Pedido complemento não suporta pagamento online.'),
     );
+  });
+
+  describe('B2B-31 — revisão no refazer de rascunho online, migração para tradicional e idempotência', () => {
+    it('reenvio com mesma revisão devolve duplicado: true + revisao atual sem criar novo pedido', async () => {
+      const { controller, sankhya } = criarDepsOrder({ liberarProducaoMock: true });
+      const sessao = criarSessao();
+      const uuid = randomUUID();
+
+      const r1 = await controller.create(
+        {
+          uuid,
+          revisao: 1,
+          codparc: 1234,
+          codvend: 5,
+          codemp: 1,
+          pagamento_online: 'pix',
+          itens: [{ codprod: 100, quantidade: 2 }],
+        },
+        sessao,
+      );
+      expect(r1.duplicado).toBe(false);
+      expect((r1 as any).revisao).toBe(1);
+
+      const r2 = await controller.create(
+        {
+          uuid,
+          revisao: 1,
+          codparc: 1234,
+          codvend: 5,
+          codemp: 1,
+          pagamento_online: 'pix',
+          itens: [{ codprod: 100, quantidade: 2 }],
+        },
+        sessao,
+      );
+      expect(r2.duplicado).toBe(true);
+      expect(r2.nunota).toBe(r1.nunota);
+      expect((r2 as any).revisao).toBe(1);
+      expect(
+        sankhya.invokeCom.mock.calls.filter(([svc]) => svc === 'CACSP.incluirNota'),
+      ).toHaveLength(1);
+    });
+
+    it('permite refazer rascunho online sem pagamento ativo (aguardando_pagamento) para outro online ou tradicional e confirmar sem 409', async () => {
+      const { controller, orderService, sankhya, mpOrders } = criarDepsOrder({
+        liberarProducaoMock: true,
+      });
+      let seqNunota = 3369100;
+      sankhya.invokeCom.mockImplementation(async (servico: string) => {
+        if (servico === 'CACSP.incluirNota') {
+          seqNunota += 1;
+          return { pk: { NUNOTA: { $: String(seqNunota) } } };
+        }
+        return {};
+      });
+
+      const sessao = criarSessao();
+      const uuid = randomUUID();
+
+      // 1) Rascunho online rev=1 (POST /payments falha antes de gravar: sem linha em mercadopago_payments)
+      const r1 = await controller.create(
+        {
+          uuid,
+          revisao: 1,
+          codparc: 1234,
+          codvend: 5,
+          codemp: 1,
+          pagamento_online: 'pix',
+          itens: [{ codprod: 100, quantidade: 2 }],
+        },
+        sessao,
+      );
+      expect(r1.nunota).toBe(3369101);
+      expect(mpOrders.get(3369101).status).toBe('aguardando_pagamento');
+
+      // 2) Refaz online com rev=2 -> cancela 3369101 e cria 3369102
+      const r2 = await controller.create(
+        {
+          uuid,
+          revisao: 2,
+          codparc: 1234,
+          codvend: 5,
+          codemp: 1,
+          pagamento_online: 'pix',
+          itens: [{ codprod: 100, quantidade: 2 }],
+        },
+        sessao,
+      );
+      expect(r2.duplicado).toBe(false);
+      expect(r2.nunota).toBe(3369102);
+      expect((r2 as any).revisao).toBe(2);
+      expect(mpOrders.get(3369101).status).toBe('cancelado');
+      expect(mpOrders.get(3369102).status).toBe('aguardando_pagamento');
+
+      // 3) Refaz para fluxo tradicional (codtipvenda 343) com rev=3 -> cancela 3369102, cria 3369103 tradicional e confirma sem 409!
+      const r3 = await controller.create(
+        {
+          uuid,
+          revisao: 3,
+          codparc: 1234,
+          codvend: 5,
+          codemp: 1,
+          codtipvenda: 343,
+          itens: [{ codprod: 100, quantidade: 2 }],
+        },
+        sessao,
+      );
+      expect(r3.duplicado).toBe(false);
+      expect(r3.nunota).toBe(3369103);
+      expect((r3 as any).revisao).toBe(3);
+      expect(mpOrders.get(3369102).status).toBe('cancelado');
+      expect(mpOrders.has(3369103)).toBe(false);
+
+      // Confirmar o novo pedido tradicional NÃO devolve 409!
+      await expect(orderService.confirmar(3369103)).resolves.toBeDefined();
+    });
+
+    it('continua bloqueando (409) refazer de rascunho online que já possui pagamento pendente ou aprovado', async () => {
+      const { controller, mpPayments } = criarDepsOrder({ liberarProducaoMock: true });
+      const sessao = criarSessao();
+      const uuid = randomUUID();
+
+      const r1 = await controller.create(
+        {
+          uuid,
+          revisao: 1,
+          codparc: 1234,
+          codvend: 5,
+          codemp: 1,
+          pagamento_online: 'pix',
+          itens: [{ codprod: 100, quantidade: 2 }],
+        },
+        sessao,
+      );
+
+      mpPayments.push({ id: 1n, nunota: r1.nunota, status: 'pending' });
+
+      await expect(
+        controller.create(
+          {
+            uuid,
+            revisao: 2,
+            codparc: 1234,
+            codvend: 5,
+            codemp: 1,
+            codtipvenda: 343,
+            itens: [{ codprod: 100, quantidade: 2 }],
+          },
+          sessao,
+        ),
+      ).rejects.toThrow(ConflictException);
+    });
   });
 });
