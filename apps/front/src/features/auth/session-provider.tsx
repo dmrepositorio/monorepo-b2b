@@ -28,6 +28,8 @@ export type SessionContextValue = {
    * `cgc_cpf` ou `situacao` sem embutir esses campos no HTML inicial.
    */
   carregarSessaoDetalhe: (opcoes?: { forcar?: boolean }) => Promise<UsuarioSessao>;
+  /** Indica que o detalhe em memória foi invalidado e aguarda recarga da sessão. */
+  detalheInvalidado: boolean;
   /** Limpa o cache em memória (ex.: após trocar o cliente em atendimento ou e-mail). */
   invalidarSessaoDetalhe: () => void;
 };
@@ -47,6 +49,8 @@ type CacheDetalhe = {
 
 export function SessionProvider({ initialSessao, children }: Props) {
   const [ocultarPrecos, setOcultarPrecosState] = useState(false);
+  const [invalidadaPara, setInvalidadaPara] = useState<SessaoPublica | null>(null);
+  const versaoRef = useRef(0);
   const cacheRef = useRef<CacheDetalhe>({
     inicial: initialSessao,
     dados: null,
@@ -57,12 +61,17 @@ export function SessionProvider({ initialSessao, children }: Props) {
   // login, logout ou troca de cliente em atendimento), descarta o detalhe em
   // memória para nunca servir dados do atendimento anterior.
   if (cacheRef.current.inicial !== initialSessao) {
+    versaoRef.current += 1;
     cacheRef.current = {
       inicial: initialSessao,
       dados: null,
       promessa: null,
     };
   }
+
+  useEffect(() => {
+    setInvalidadaPara((atual) => (atual && atual !== initialSessao ? null : atual));
+  }, [initialSessao]);
 
   useEffect(() => {
     try {
@@ -86,8 +95,10 @@ export function SessionProvider({ initialSessao, children }: Props) {
   }, [ocultarPrecos, setOcultarPrecos]);
 
   const invalidarSessaoDetalhe = useCallback(() => {
+    versaoRef.current += 1;
     cacheRef.current.dados = null;
     cacheRef.current.promessa = null;
+    setInvalidadaPara(cacheRef.current.inicial);
   }, []);
 
   const carregarSessaoDetalhe = useCallback(
@@ -105,20 +116,28 @@ export function SessionProvider({ initialSessao, children }: Props) {
       }
 
       const inicialAtual = initialSessao;
+      const versaoAtual = versaoRef.current;
       const promessa = apiClient<UsuarioSessao | Record<string, never>>('/gateway/sessao')
         .then((dados) => {
           if (!dados || !('nomeusu' in dados)) {
             throw new Error('Não foi possível carregar os dados da sessão.');
           }
           const completo = dados as UsuarioSessao;
-          if (cacheRef.current.inicial === inicialAtual) {
+          if (
+            cacheRef.current.inicial === inicialAtual &&
+            versaoRef.current === versaoAtual
+          ) {
             cacheRef.current.dados = completo;
             cacheRef.current.promessa = null;
+            setInvalidadaPara((atual) => (atual === inicialAtual ? null : atual));
           }
           return completo;
         })
         .catch((err) => {
-          if (cacheRef.current.inicial === inicialAtual) {
+          if (
+            cacheRef.current.inicial === inicialAtual &&
+            versaoRef.current === versaoAtual
+          ) {
             cacheRef.current.promessa = null;
           }
           throw err;
@@ -130,6 +149,9 @@ export function SessionProvider({ initialSessao, children }: Props) {
     [initialSessao],
   );
 
+  const detalheInvalidado =
+    invalidadaPara !== null && invalidadaPara === initialSessao;
+
   const value = useMemo<SessionContextValue>(
     () => ({
       sessao: initialSessao,
@@ -138,6 +160,7 @@ export function SessionProvider({ initialSessao, children }: Props) {
       setOcultarPrecos,
       toggleOcultarPrecos,
       carregarSessaoDetalhe,
+      detalheInvalidado,
       invalidarSessaoDetalhe,
     }),
     [
@@ -146,6 +169,7 @@ export function SessionProvider({ initialSessao, children }: Props) {
       setOcultarPrecos,
       toggleOcultarPrecos,
       carregarSessaoDetalhe,
+      detalheInvalidado,
       invalidarSessaoDetalhe,
     ],
   );
@@ -173,10 +197,17 @@ export function useSessionDetalhe(ativo = true): {
   erro: string | null;
   recarregar: () => void;
 } {
-  const { sessao, logado, carregarSessaoDetalhe } = useSession();
-  const [detalhe, setDetalhe] = useState<UsuarioSessao | null>(null);
-  const [carregando, setCarregando] = useState(Boolean(ativo && logado));
-  const [erro, setErro] = useState<string | null>(null);
+  const { sessao, logado, detalheInvalidado, carregarSessaoDetalhe } = useSession();
+  const [estado, setEstado] = useState<{
+    sessao: SessaoPublica | null;
+    detalhe: UsuarioSessao | null;
+    erro: string | null;
+  }>({
+    sessao: null,
+    detalhe: null,
+    erro: null,
+  });
+  const [carregandoEfeito, setCarregandoEfeito] = useState(Boolean(ativo && logado));
   const [tentativa, setTentativa] = useState(0);
 
   const recarregar = useCallback(() => {
@@ -185,32 +216,33 @@ export function useSessionDetalhe(ativo = true): {
 
   useEffect(() => {
     if (!ativo || !logado) {
-      setDetalhe(null);
-      setCarregando(false);
-      setErro(null);
+      setEstado({ sessao: null, detalhe: null, erro: null });
+      setCarregandoEfeito(false);
       return;
     }
 
     let cancelado = false;
-    setCarregando(true);
-    setErro(null);
+    setCarregandoEfeito(true);
+    setEstado((atual) => (atual.erro ? { ...atual, erro: null } : atual));
 
     carregarSessaoDetalhe({ forcar: tentativa > 0 })
       .then((dados) => {
         if (cancelado) return;
-        setDetalhe(dados);
+        setEstado({ sessao, detalhe: dados, erro: null });
       })
       .catch((err) => {
         if (cancelado) return;
-        setDetalhe(null);
-        setErro(
-          err instanceof Error && err.message
-            ? err.message
-            : 'Não foi possível carregar os dados da sessão.',
-        );
+        setEstado({
+          sessao,
+          detalhe: null,
+          erro:
+            err instanceof Error && err.message
+              ? err.message
+              : 'Não foi possível carregar os dados da sessão.',
+        });
       })
       .finally(() => {
-        if (!cancelado) setCarregando(false);
+        if (!cancelado) setCarregandoEfeito(false);
       });
 
     return () => {
@@ -218,5 +250,15 @@ export function useSessionDetalhe(ativo = true): {
     };
   }, [ativo, logado, sessao, carregarSessaoDetalhe, tentativa]);
 
-  return { detalhe, carregando, erro, recarregar };
+  const aguardandoNovaSessao = Boolean(ativo && logado && estado.sessao !== sessao);
+  const carregando =
+    Boolean(ativo && logado) &&
+    (carregandoEfeito || detalheInvalidado || aguardandoNovaSessao);
+
+  return {
+    detalhe: estado.detalhe,
+    carregando,
+    erro: estado.erro,
+    recarregar,
+  };
 }

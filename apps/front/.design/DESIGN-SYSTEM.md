@@ -164,7 +164,7 @@ Card de produto: imagem 150px, código mono 10,5px, nome 14,5px/700 (min-height 
 preço 20px/800 com `/un`, e rodapé com stepper + botão "Comprar" laranja.
 
 Dados: categorias → `GET /api/product-groups`; produtos → `GET /api/public/products`
-(deslogado) ou `GET /api/products` (logado). Banner, marcas e newsletter **não têm
+(deslogado, sem preço e sem saldo) ou `GET /api/products` (logado). Banner, marcas e newsletter **não têm
 endpoint** — deixar como conteúdo estático nesta fase e marcar com um comentário.
 
 ### 3. Pesquisa de Produtos (`busca/`)

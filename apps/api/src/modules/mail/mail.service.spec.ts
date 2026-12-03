@@ -96,76 +96,149 @@ describe('MailService — avisos E2/E3, reserva de cooldown e logs sem e-mail (B
     });
   });
 
-  describe('reserva síncrona e liberação de cooldown (D4)', () => {
-    it('reserva síncrona bloqueia uma segunda chamada imediata (429) antes mesmo do SMTP terminar', async () => {
-      const reserva1 = await service.reservarIntervaloCodigo(EMAIL_TESTE);
-      expect(reserva1).not.toBeNull();
+  describe('reserva síncrona, liberação de cooldown e escopos codigo/aviso (D4 + Parte B)', () => {
+    it('reserva síncrona devolve { permitido, token, escopo } sem lançar 429 e bloqueia segunda chamada no mesmo escopo', async () => {
+      const reserva1 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'codigo');
+      expect(reserva1.permitido).toBe(true);
+      expect(reserva1.escopo).toBe('codigo');
+      expect(typeof reserva1.token).toBe('number');
 
-      await expect(service.reservarIntervaloCodigo(EMAIL_NORM)).rejects.toMatchObject({
-        status: HttpStatus.TOO_MANY_REQUESTS,
-      });
+      const reserva2 = await service.reservarIntervaloCodigo(EMAIL_NORM, 'codigo');
+      expect(reserva2).toEqual({ permitido: false, escopo: 'codigo' });
+
       await expect(service.exigirIntervaloCodigo(EMAIL_NORM)).rejects.toBeInstanceOf(
         HttpException,
       );
+      await expect(service.exigirIntervaloCodigo(EMAIL_NORM)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+      });
     });
 
-    it('falha no envio SMTP com reserva prévia libera automaticamente o cooldown', async () => {
+    it('escopos codigo (E1/regenerate/redefine) e aviso (E2/E3) são isolados por endereço', async () => {
+      // Aviso (E2) reservado não bloqueia codigo (E1/regenerate/redefine).
+      const aviso1 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso');
+      expect(aviso1.permitido).toBe(true);
+
+      const codigo1 = await service.reservarIntervaloCodigo(EMAIL_NORM, 'codigo');
+      expect(codigo1.permitido).toBe(true);
+
+      // Dentro do mesmo escopo, ambos continuam bloqueando repetição.
+      expect(await service.reservarIntervaloCodigo(EMAIL_NORM, 'aviso')).toEqual({
+        permitido: false,
+        escopo: 'aviso',
+      });
+      expect(await service.reservarIntervaloCodigo(EMAIL_NORM, 'codigo')).toEqual({
+        permitido: false,
+        escopo: 'codigo',
+      });
+
+      // Liberar aviso não libera codigo, e token incorreto não libera a reserva ativa.
+      service.liberarReservaCodigo(EMAIL_TESTE, (aviso1.token ?? 0) + 1, 'aviso');
+      expect(await service.estaEmCooldown(EMAIL_TESTE, 'aviso')).toBe(true);
+
+      service.liberarReservaCodigo(EMAIL_TESTE, aviso1.token, 'aviso');
+      expect(await service.estaEmCooldown(EMAIL_TESTE, 'aviso')).toBe(false);
+      expect(await service.estaEmCooldown(EMAIL_TESTE, 'codigo')).toBe(true);
+
+      // Liberar codigo não afeta nova reserva de aviso.
+      const aviso2 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso');
+      expect(aviso2.permitido).toBe(true);
+
+      service.liberarReservaCodigo(EMAIL_TESTE, codigo1.token, 'codigo');
+      expect(await service.estaEmCooldown(EMAIL_TESTE, 'codigo')).toBe(false);
+      expect(await service.estaEmCooldown(EMAIL_TESTE, 'aviso')).toBe(true);
+    });
+
+    it('falha no envio SMTP com reserva prévia libera automaticamente apenas o escopo daquela reserva', async () => {
       sendMailMock.mockRejectedValue(new Error('SMTP timeout'));
 
-      const reserva = await service.reservarIntervaloCodigo(EMAIL_TESTE);
+      const reservaAviso = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso');
+      const reservaCodigo = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'codigo');
+      expect(reservaAviso.permitido).toBe(true);
+      expect(reservaCodigo.permitido).toBe(true);
+
       const enviado = await service.sendVerificationCode(
         EMAIL_TESTE,
         '123456',
         '1 hora',
-        { reserva },
+        { reserva: reservaCodigo },
       );
 
       expect(enviado).toBe(false);
-      // Cooldown foi liberado: nova reserva deve passar imediatamente.
-      const novaReserva = await service.reservarIntervaloCodigo(EMAIL_TESTE);
-      expect(novaReserva).not.toBeNull();
+      // Cooldown de 'codigo' foi liberado, mas 'aviso' permanece intacto.
+      expect(await service.estaEmCooldown(EMAIL_TESTE, 'aviso')).toBe(true);
+      const novaReservaCodigo = await service.reservarIntervaloCodigo(
+        EMAIL_TESTE,
+        'codigo',
+      );
+      expect(novaReservaCodigo.permitido).toBe(true);
     });
 
-    it('falha no envio de E2 ou E3 libera o cooldown e sucesso mantém o cooldown ativo para o mesmo e-mail', async () => {
+    it('falha no envio de E2 ou E3 libera escopo aviso e sucesso bloqueia outro aviso sem bloquear codigo', async () => {
       sendMailMock.mockRejectedValueOnce(new Error('principal fail'));
       sendMailMock.mockRejectedValueOnce(new Error('reserva fail'));
 
-      const r1 = await service.reservarIntervaloCodigo(EMAIL_TESTE);
+      const r1 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso');
       const ok1 = await service.sendAccountAlreadyExistsNotice(EMAIL_TESTE, {
         reserva: r1,
       });
       expect(ok1).toBe(false);
 
-      // Liberado após falha -> permite tentar E3.
+      // Liberado após falha -> permite tentar E3 no escopo aviso.
       sendMailMock.mockResolvedValueOnce({ messageId: 'ok' });
-      const r2 = await service.reservarIntervaloCodigo(EMAIL_TESTE);
+      const r2 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso');
+      expect(r2.permitido).toBe(true);
       const ok2 = await service.sendEmailAlreadyInUseNotice(EMAIL_TESTE, {
         reserva: r2,
       });
       expect(ok2).toBe(true);
 
-      // Após sucesso, bloqueia próximo envio na janela configurada.
-      await expect(service.reservarIntervaloCodigo(EMAIL_TESTE)).rejects.toMatchObject({
-        status: HttpStatus.TOO_MANY_REQUESTS,
+      // Após sucesso, bloqueia próximo envio no escopo aviso...
+      expect(await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso')).toEqual({
+        permitido: false,
+        escopo: 'aviso',
       });
+      // ...mas NÃO bloqueia o escopo codigo (E1/regenerate/redefine).
+      const rCodigo = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'codigo');
+      expect(rCodigo.permitido).toBe(true);
     });
 
-    it('fluxo legado sem reserva prévia (redefinePassword) continua gravando cooldown após sucesso', async () => {
-      await service.exigirIntervaloCodigo(EMAIL_TESTE);
+    it('fluxo sem reserva prévia (sendPasswordCode) grava cooldown no escopo codigo sem bloquear aviso', async () => {
+      await service.exigirIntervaloCodigo(EMAIL_TESTE, 'codigo');
       const ok = await service.sendPasswordCode(EMAIL_TESTE, '999999', '15 minutos');
       expect(ok).toBe(true);
 
-      await expect(service.exigirIntervaloCodigo(EMAIL_TESTE)).rejects.toMatchObject({
+      await expect(service.exigirIntervaloCodigo(EMAIL_TESTE, 'codigo')).rejects.toMatchObject({
         status: HttpStatus.TOO_MANY_REQUESTS,
       });
+      expect((await service.reservarIntervaloCodigo(EMAIL_TESTE, 'aviso')).permitido).toBe(
+        true,
+      );
     });
 
-    it('quando bloqueio de e-mail está desligado no painel retorna reserva null sem bloquear', async () => {
+    it('enviarCodigoRedefinicaoSenha propaga falha SMTP e não grava o e-mail no log (inclusive se o erro ecoar o endereço)', async () => {
+      sendMailMock
+        .mockRejectedValueOnce(new Error(`550 User <${EMAIL_TESTE}> rejected`))
+        .mockRejectedValueOnce(new Error(`421 Deferred for ${EMAIL_NORM}`));
+
+      await expect(
+        service.enviarCodigoRedefinicaoSenha(EMAIL_TESTE, '654321', '15 minutos'),
+      ).rejects.toThrow();
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const warnMsg = String(warnSpy.mock.calls[0][0]);
+      expect(warnMsg).toContain(`dest=${EMAIL_HASH}`);
+      expect(warnMsg).not.toContain(EMAIL_TESTE);
+      expect(warnMsg).not.toContain(EMAIL_NORM);
+      expect(warnMsg).not.toContain('@');
+    });
+
+    it('quando bloqueio de e-mail está desligado no painel permite sem token e sem bloquear', async () => {
       settings.bloqueioEmail.mockResolvedValue({ ativo: false, minutos: 0 });
-      const r1 = await service.reservarIntervaloCodigo(EMAIL_TESTE);
-      const r2 = await service.reservarIntervaloCodigo(EMAIL_TESTE);
-      expect(r1).toBeNull();
-      expect(r2).toBeNull();
+      const r1 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'codigo');
+      const r2 = await service.reservarIntervaloCodigo(EMAIL_TESTE, 'codigo');
+      expect(r1).toEqual({ permitido: true, escopo: 'codigo' });
+      expect(r2).toEqual({ permitido: true, escopo: 'codigo' });
     });
   });
 

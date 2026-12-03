@@ -23,15 +23,15 @@ API NestJS no mesmo repositório (`../src`). Base local `http://localhost:8000/a
 
 | Rota | Devolve |
 |---|---|
-| `GET /api/public/products?search&depois_de&limit&codemp?&codgrupoprod?` | `{ proximo, produtos[] }` — **sem `preco` e sem `codtab`** |
-| `GET /api/public/products/:codprod?codemp?` | produto + `imagens[]`, `estoque_por_local[]`, `grupo`, `caracteristicas` — **sem preço** |
+| `GET /api/public/products?search&depois_de&limit&codemp?&codgrupoprod?` | `{ proximo, produtos[] }` — **sem preço e sem saldo** (sem `preco`, `codtab`, `disponivel` e `unidades[].disponivel`) |
+| `GET /api/public/products/:codprod?codemp?` | produto + `imagens[]`, `grupo`, `caracteristicas` — **sem preço e sem saldo** (sem `disponivel`, `unidades[].disponivel` e `estoque_por_local`) |
 | `GET /api/companies` | `{ empresas: [{ codemp, nome, razao_social, cnpj }] }` |
 | `GET /api/product-groups?grau&codgrupai` | `{ grau, categorias: [{ nome, codigo, codigos[] }] }` — padrão GRAU 2 |
 
-Produto na listagem:
+Produto na listagem pública:
 ```jsonc
 { "codprod": 16114, "descrprod": "...", "referencia": "HF01", "marca": "HIPPER FREIOS",
-  "unidade": "PC", "disponivel": 32228, "agrupamento_minimo": 2,
+  "unidade": "PC", "agrupamento_minimo": 2,
   "imagem": "https://storage-s3.../Img_Produtos/16114_1.png" }   // null é o caso comum (~66%)
 ```
 
@@ -41,8 +41,8 @@ Produto na listagem:
 |---|---|
 | `POST /api/gateway/login?type=b2b` | `{ cgc_cpf, password }` → `{ autorizado, token, usuario }`. Credencial errada = **400**, não 401 |
 | `GET /api/gateway/me` | `{ id, nome, email, perfil, codvend, permissoes[] }` |
-| `GET /api/products?codemp&search&codparc&codgrupoprod&depois_de&limit` | igual ao público **+ `preco` e `codtab`** |
-| `GET /api/products/:codprod?codemp&codparc` | idem, com preço |
+| `GET /api/products?codemp&search&codparc&codgrupoprod&depois_de&limit` | igual ao público **+ `preco`, `codtab` e saldo (`disponivel`)** |
+| `GET /api/products/:codprod?codemp&codparc` | idem, com preço e saldo (`disponivel`, `unidades[].disponivel`, `estoque_por_local[]`) |
 | `GET /api/plate/:placa` | `{ placa, marca, modelo, ano, ... }` — **consulta paga**, cache 24h |
 | `GET /api/catalog/parts?marca&modelo&ano&codemp` | peças por veículo |
 | `GET /api/negotiations?seller_id&limit` | **condições de pagamento** → `codtipvenda` |

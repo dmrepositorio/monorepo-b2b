@@ -22,10 +22,12 @@ export function ClientePdv({
   codvend,
   codemp,
   cliente,
+  onTrocandoChange,
 }: {
   codvend: number;
   codemp: number;
   cliente: ClienteSessao | null;
+  onTrocandoChange?: (trocando: boolean) => void;
 }) {
   const router = useRouter();
   const { invalidarSessaoDetalhe } = useSession();
@@ -33,12 +35,20 @@ export function ClientePdv({
   const [lista, setLista] = useState<ClienteSessao[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [trocando, iniciar] = useTransition();
+  const [trocandoAcao, setTrocandoAcao] = useState(false);
+  const [trocandoTransition, iniciar] = useTransition();
   const busca = useRef<ReturnType<typeof setTimeout> | null>(null);
   const carteira = useRef<ClienteSessao[] | null>(null);
+  const trocasAtivasRef = useRef(0);
+  const onTrocandoChangeRef = useRef(onTrocandoChange);
+  onTrocandoChangeRef.current = onTrocandoChange;
 
   useEffect(() => () => {
     if (busca.current) clearTimeout(busca.current);
+    if (trocasAtivasRef.current > 0) {
+      trocasAtivasRef.current = 0;
+      onTrocandoChangeRef.current?.(false);
+    }
   }, []);
 
   function buscar(termo: string) {
@@ -74,25 +84,49 @@ export function ClientePdv({
     }, 300);
   }
 
+  function iniciarTroca(acao: () => Promise<void>) {
+    trocasAtivasRef.current += 1;
+    setTrocandoAcao(true);
+    onTrocandoChangeRef.current?.(true);
+    iniciar(async () => {
+      try {
+        await acao();
+      } catch (err) {
+        setErro(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível atualizar o cliente em atendimento.',
+        );
+      } finally {
+        trocasAtivasRef.current = Math.max(0, trocasAtivasRef.current - 1);
+        if (trocasAtivasRef.current === 0) {
+          setTrocandoAcao(false);
+          onTrocandoChangeRef.current?.(false);
+        }
+      }
+    });
+  }
+
   function escolher(c: ClienteSessao) {
     if (c.codparc === cliente?.codparc) return;
-    iniciar(async () => {
+    iniciarTroca(async () => {
       setErro(null);
       const r = await atenderCliente(c.codparc);
       if (!r.ok) {
         setErro(r.motivo);
         return;
       }
-      invalidarSessaoDetalhe();
       // Os itens seguem para o novo cliente, com o preço da tabela dele.
       await levarCarrinhoPara(cart, c.codparc, codemp);
+      invalidarSessaoDetalhe();
       router.refresh();
     });
   }
 
   function limpar() {
     if (cart.count > 0 && !confirm('Tirar o cliente esvazia o pedido. Continuar?')) return;
-    iniciar(async () => {
+    iniciarTroca(async () => {
+      setErro(null);
       cart.clear();
       await pararAtendimento();
       invalidarSessaoDetalhe();
@@ -116,7 +150,7 @@ export function ClientePdv({
         texto={(c) => `${c.codparc} ${c.nomeparc ?? ''} ${c.razaosocial ?? ''} ${c.cgc_cpf ?? ''}`}
         filtrarLocal={false}
         onBusca={buscar}
-        carregando={carregando || trocando}
+        carregando={carregando || trocandoAcao || trocandoTransition}
         selecionado={cliente ? cliente.nomeparc ?? cliente.razaosocial : null}
         onEscolher={escolher}
         onLimpar={limpar}

@@ -100,7 +100,7 @@ describe('SimilaresStrip — exibição de estoque', () => {
       makeProduto({
         codprod: 103,
         descrprod: 'ESTOQUE AUSENTE',
-        disponivel: undefined as unknown as number,
+        disponivel: undefined,
         unidade: 'PC',
       }),
     ];
@@ -142,6 +142,44 @@ describe('SimilaresStrip — exibição de estoque', () => {
     expect(screen.queryByText(/30/)).toBeNull();
     expect(screen.queryByText('Indisponível')).toBeNull();
     expect(apiClientMock).not.toHaveBeenCalled();
+  });
+
+  it('renderiza resposta pública sem disponivel quando deslogado e mostra "Estoque sob consulta"', async () => {
+    const semIniciais: Produto[] = [];
+    const similarPublicoSemSaldo: Produto = {
+      codprod: 205,
+      descrprod: 'PASTILHA PUBLICA SEM SALDO',
+      referencia: 'PP-205',
+      marca: 'COBREQ',
+      unidade: 'JG',
+      agrupamento_minimo: 1,
+      imagem: null,
+      unidades: [
+        {
+          codvol: 'JG',
+          descricao: 'Jogo',
+          fator: 1,
+          multiplicador: 1,
+          passo: 1,
+          padrao: true,
+        },
+      ],
+    };
+    apiClientMock.mockResolvedValueOnce({ produtos: [similarPublicoSemSaldo] });
+
+    render(
+      <SessionProvider initialSessao={null}>
+        <SimilaresStrip codprod={99} iniciais={semIniciais} />
+      </SessionProvider>,
+    );
+
+    expect(await screen.findByText('PASTILHA PUBLICA SEM SALDO')).toBeTruthy();
+    expect(screen.getByText('Entrar para ver preço')).toBeTruthy();
+    expect(screen.getByText('Estoque sob consulta')).toBeTruthy();
+    expect(screen.queryByText('Indisponível')).toBeNull();
+    expect(screen.queryByText(/Estoque:\s*\d/)).toBeNull();
+    expect(apiClientMock).toHaveBeenCalledTimes(1);
+    expect(apiClientMock).toHaveBeenCalledWith('/public/products/99/similares');
   });
 
   it('exibe estoque igualmente para vendedor logado (mesma regra da página do produto)', () => {

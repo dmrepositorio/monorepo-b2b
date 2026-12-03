@@ -9,9 +9,12 @@ export const EMAIL_CONTA_JA_EXISTE_TEXTO =
 export const EMAIL_EM_USO_OUTRA_CONTA_TEXTO =
   'O e-mail cadastrado para este CNPJ já está em uso em outra conta da loja. Fale com o seu vendedor para atualizar o cadastro.';
 
+export type EscopoCooldown = 'codigo' | 'aviso';
+
 export type ReservaIntervaloCodigo = {
-  chave: string;
-  reservadoEm: number;
+  permitido: boolean;
+  escopo: EscopoCooldown;
+  token?: number;
 };
 
 export type OpcoesEnvioCodigo = {
@@ -43,8 +46,11 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
 
   /**
-   * Último envio (ou reserva ativa) por e-mail. Em memória: reiniciar a API
-   * zera, o que no pior caso deixa passar um envio a mais.
+   * Último envio (ou reserva ativa) por chave `${escopo}:${email}`.
+   * Os escopos `'codigo'` (E1, regenerate, redefine) e `'aviso'` (E2, E3)
+   * ficam isolados no mesmo mapa para que um aviso não bloqueie recuperação
+   * de senha nem vice-versa. Em memória: reiniciar a API zera, o que no pior
+   * caso deixa passar um envio a mais.
    */
   private readonly ultimoCodigo = new Map<string, number>();
 
@@ -55,40 +61,95 @@ export class MailService {
    * antes do intervalo. Chamado **antes** de gerar o código novo: depois,
    * o código que a pessoa já recebeu deixaria de valer.
    */
-  async exigirIntervaloCodigo(email: string): Promise<void> {
+  async exigirIntervaloCodigo(
+    email: string,
+    escopo: EscopoCooldown = 'codigo',
+  ): Promise<void> {
     const { ativo, minutos } = await this.settings.bloqueioEmail();
     if (!ativo) return;
 
-    this.validarIntervalo(this.normalizarEmail(email), minutos, Date.now());
+    this.validarIntervalo(this.chaveCooldown(email, escopo), minutos, Date.now());
   }
 
   /**
-   * Valida o cooldown e grava a reserva em `ultimoCodigo` de forma síncrona
-   * ANTES do disparo SMTP (sem TTL novo: usa a janela de cooldown existente).
+   * Verifica sem modificar o estado se o endereço está em cooldown ativo
+   * no escopo informado.
+   */
+  async estaEmCooldown(
+    email: string,
+    escopo: EscopoCooldown = 'codigo',
+  ): Promise<boolean> {
+    const { ativo, minutos } = await this.settings.bloqueioEmail();
+    if (!ativo) return false;
+
+    const chave = this.chaveCooldown(email, escopo);
+    const ultimo = this.ultimoCodigo.get(chave);
+    return ultimo !== undefined && ultimo + minutos * 60_000 - Date.now() > 0;
+  }
+
+  /**
+   * Reserva o intervalo de bloqueio de forma síncrona na decisão de envio
+   * (sem `await` entre a checagem e a gravação em `ultimoCodigo`), evitando
+   * que dois pedidos concorrentes ou seguidos passem ambos antes do SMTP
+   * terminar e invalidem o primeiro código.
    *
-   * Se o envio não ocorrer ou falhar, chamar `liberarIntervaloCodigo(reserva)`
-   * para devolver a janela.
+   * Nunca lança 429: devolve `{ permitido: false, escopo }` para que todos
+   * os chamadores (POST /user, regenerate e redefine) preservem resposta
+   * uniforme sem oráculo.
+   *
+   * Em caso de falha antes ou durante o envio, chamar `liberarReservaCodigo`
+   * com o `token` e o `escopo` devolvidos.
    */
   async reservarIntervaloCodigo(
     email: string,
-  ): Promise<ReservaIntervaloCodigo | null> {
+    escopo: EscopoCooldown = 'codigo',
+  ): Promise<ReservaIntervaloCodigo> {
     const { ativo, minutos } = await this.settings.bloqueioEmail();
-    if (!ativo) return null;
+    if (!ativo) return { permitido: true, escopo };
 
-    const chave = this.normalizarEmail(email);
+    const chave = this.chaveCooldown(email, escopo);
     const agora = Date.now();
-    this.validarIntervalo(chave, minutos, agora);
+    const ultimo = this.ultimoCodigo.get(chave);
+    if (ultimo !== undefined && ultimo + minutos * 60_000 - agora > 0) {
+      return { permitido: false, escopo };
+    }
 
     this.ultimoCodigo.set(chave, agora);
-    return { chave, reservadoEm: agora };
+    return { permitido: true, token: agora, escopo };
   }
 
-  /** Libera uma reserva criada por `reservarIntervaloCodigo` caso ela ainda seja a ativa. */
-  liberarIntervaloCodigo(reserva: ReservaIntervaloCodigo | null | undefined): void {
-    if (!reserva) return;
-    if (this.ultimoCodigo.get(reserva.chave) === reserva.reservadoEm) {
-      this.ultimoCodigo.delete(reserva.chave);
+  /**
+   * Desfaz uma reserva síncrona criada por `reservarIntervaloCodigo` se a
+   * gravação no banco ou o envio SMTP falhar, conferindo o `token` e o
+   * `escopo` para nunca liberar uma reserva posterior ou de outro escopo.
+   */
+  liberarReservaCodigo(
+    email: string,
+    token?: number,
+    escopo: EscopoCooldown = 'codigo',
+  ): void {
+    if (token === undefined) return;
+    const chave = this.chaveCooldown(email, escopo);
+    if (this.ultimoCodigo.get(chave) === token) {
+      this.ultimoCodigo.delete(chave);
     }
+  }
+
+  /**
+   * Envia o código de redefinição sem logar o e-mail destinatário e propaga
+   * falhas SMTP para que o chamador libere a reserva de cooldown e logue de
+   * forma sanitizada.
+   */
+  async enviarCodigoRedefinicaoSenha(
+    to: string,
+    code: string,
+    duration: string,
+  ): Promise<void> {
+    await this.entregar(to, 'Código para redefinição de senha', {
+      html: `<p>Seu código para redefinir a senha é <strong>${code}</strong>.</p>
+       <p>Ele expira em ${duration}.</p>`,
+    });
+    this.ultimoCodigo.set(this.chaveCooldown(to, 'codigo'), Date.now());
   }
 
   async sendVerificationCode(
@@ -104,6 +165,7 @@ export class MailService {
         html: `<p>Seu código de verificação é <strong>${code}</strong>.</p>
        <p>Ele expira em ${duration}.</p>`,
       },
+      'codigo',
       opcoes,
     );
   }
@@ -121,6 +183,7 @@ export class MailService {
         html: `<p>Seu código para redefinir a senha é <strong>${code}</strong>.</p>
        <p>Ele expira em ${duration}.</p>`,
       },
+      'codigo',
       opcoes,
     );
   }
@@ -134,6 +197,7 @@ export class MailService {
       to,
       'Conta já existente na loja B2B',
       { text: EMAIL_CONTA_JA_EXISTE_TEXTO },
+      'aviso',
       opcoes,
     );
   }
@@ -147,6 +211,7 @@ export class MailService {
       to,
       'E-mail já em uso na loja B2B',
       { text: EMAIL_EM_USO_OUTRA_CONTA_TEXTO },
+      'aviso',
       opcoes,
     );
   }
@@ -170,6 +235,10 @@ export class MailService {
 
   private normalizarEmail(email: string): string {
     return email.trim().toLowerCase();
+  }
+
+  private chaveCooldown(email: string, escopo: EscopoCooldown = 'codigo'): string {
+    return `${escopo}:${this.normalizarEmail(email)}`;
   }
 
   /** Identificador curto por hash SHA-256 para logs sem expor o endereço real. */
@@ -214,13 +283,14 @@ export class MailService {
    * Como `send`, mantendo consistência com `ultimoCodigo`:
    * - Quando há reserva prévia (`opcoes?.reserva !== undefined`), não regrava
    *   `ultimoCodigo` no sucesso e libera a reserva se o envio falhar.
-   * - Sem reserva prévia (ex.: `redefinePassword`), grava `ultimoCodigo` só
+   * - Sem reserva prévia, grava `ultimoCodigo` no escopo correspondente só
    *   após o envio confirmar.
    */
   private async sendCodigo(
     to: string,
     subject: string,
     conteudo: ConteudoEmail,
+    escopo: EscopoCooldown,
     opcoes?: OpcoesEnvioCodigo,
   ): Promise<boolean> {
     const temReserva = opcoes !== undefined && 'reserva' in opcoes;
@@ -228,13 +298,17 @@ export class MailService {
 
     if (temReserva) {
       if (!enviado) {
-        this.liberarIntervaloCodigo(opcoes.reserva);
+        this.liberarReservaCodigo(
+          to,
+          opcoes.reserva?.token,
+          opcoes.reserva?.escopo ?? escopo,
+        );
       }
       return enviado;
     }
 
     if (enviado) {
-      this.ultimoCodigo.set(this.normalizarEmail(to), Date.now());
+      this.ultimoCodigo.set(this.chaveCooldown(to, escopo), Date.now());
     }
     return enviado;
   }

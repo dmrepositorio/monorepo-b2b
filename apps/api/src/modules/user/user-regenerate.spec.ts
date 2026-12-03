@@ -1,7 +1,5 @@
 import 'reflect-metadata';
 import {
-  HttpException,
-  HttpStatus,
   INestApplication,
   Logger,
   ValidationPipe,
@@ -20,7 +18,11 @@ import {
 import { RegisterScanDetector } from './register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
-import { MailService, ReservaIntervaloCodigo } from '../mail/mail.service';
+import {
+  EscopoCooldown,
+  MailService,
+  ReservaIntervaloCodigo,
+} from '../mail/mail.service';
 import { SettingsService } from '../settings/settings.service';
 import { CustomerService } from '../customer/customer.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
@@ -113,7 +115,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
 
   const mail = {
     reservarIntervaloCodigo: jest.fn(),
-    liberarIntervaloCodigo: jest.fn(),
+    liberarReservaCodigo: jest.fn(),
     sendVerificationCode: jest.fn(),
     sendPasswordCode: jest.fn(),
   };
@@ -206,25 +208,29 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
     prisma.users.update.mockResolvedValue({});
 
     mail.reservarIntervaloCodigo.mockImplementation(
-      async (email: string): Promise<ReservaIntervaloCodigo | null> => {
-        const chave = email.trim().toLowerCase();
-        if (chave === EMAIL_COOLDOWN || reservasAtivas.has(chave)) {
-          throw new HttpException(
-            'Já enviamos um código para este e-mail.',
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
+      async (
+        email: string,
+        escopo: EscopoCooldown = 'codigo',
+      ): Promise<ReservaIntervaloCodigo> => {
+        const chave = `${escopo}:${email.trim().toLowerCase()}`;
+        if (
+          (escopo === 'codigo' && email.trim().toLowerCase() === EMAIL_COOLDOWN) ||
+          reservasAtivas.has(chave)
+        ) {
+          return { permitido: false, escopo };
         }
-        const reservadoEm = Date.now();
-        reservasAtivas.set(chave, reservadoEm);
-        return { chave, reservadoEm };
+        const token = Date.now();
+        reservasAtivas.set(chave, token);
+        return { permitido: true, token, escopo };
       },
     );
 
-    mail.liberarIntervaloCodigo.mockImplementation(
-      (reserva?: ReservaIntervaloCodigo | null) => {
-        if (!reserva) return;
-        if (reservasAtivas.get(reserva.chave) === reserva.reservadoEm) {
-          reservasAtivas.delete(reserva.chave);
+    mail.liberarReservaCodigo.mockImplementation(
+      (email: string, token?: number, escopo: EscopoCooldown = 'codigo') => {
+        if (token === undefined) return;
+        const chave = `${escopo}:${email.trim().toLowerCase()}`;
+        if (reservasAtivas.get(chave) === token) {
+          reservasAtivas.delete(chave);
         }
       },
     );
@@ -312,7 +318,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(corpoEsperado);
-    expect(mail.reservarIntervaloCodigo).toHaveBeenCalledWith(EMAIL_COOLDOWN);
+    expect(mail.reservarIntervaloCodigo).toHaveBeenCalledWith(EMAIL_COOLDOWN, 'codigo');
     expect(prisma.users.update).not.toHaveBeenCalled();
     expect(mail.sendVerificationCode).not.toHaveBeenCalled();
     expect(mail.sendPasswordCode).not.toHaveBeenCalled();
@@ -336,7 +342,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
     expect(codigoEnviado).toMatch(/^\d{6}$/);
     expect(duracao).toBe('1 hora');
     expect(opcoes).toEqual({
-      reserva: expect.objectContaining({ chave: EMAIL_PENDENTE }),
+      reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }),
     });
 
     const updateArgs = prisma.users.update.mock.calls[0][0];
@@ -367,7 +373,7 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
     expect(codigoEnviado).toMatch(/^\d{6}$/);
     expect(duracao).toBe('15 minutos');
     expect(opcoes).toEqual({
-      reserva: expect.objectContaining({ chave: EMAIL_RESET }),
+      reserva: expect.objectContaining({ permitido: true, escopo: 'codigo' }),
     });
 
     const updateArgs = prisma.users.update.mock.calls[0][0];
@@ -392,8 +398,8 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual(corpoEsperado);
-    expect(mail.liberarIntervaloCodigo).toHaveBeenCalledTimes(1);
-    expect(reservasAtivas.has(EMAIL_PENDENTE)).toBe(false);
+    expect(mail.liberarReservaCodigo).toHaveBeenCalledTimes(1);
+    expect(reservasAtivas.has(`codigo:${EMAIL_PENDENTE}`)).toBe(false);
     expect(errorSpy).toHaveBeenCalledTimes(1);
     const mensagemLog = String(errorSpy.mock.calls[0][0]);
     expect(mensagemLog).toContain('SMTP indisponível');
@@ -418,8 +424,8 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
       show: false,
       error: 'Erro interno',
     });
-    expect(mail.liberarIntervaloCodigo).toHaveBeenCalledTimes(1);
-    expect(reservasAtivas.has(EMAIL_PENDENTE)).toBe(false);
+    expect(mail.liberarReservaCodigo).toHaveBeenCalledTimes(1);
+    expect(reservasAtivas.has(`codigo:${EMAIL_PENDENTE}`)).toBe(false);
   });
 
   describe('D9a (B2B-25) com MailService real: reserva síncrona de cooldown e liberação em falha', () => {

@@ -48,7 +48,7 @@ Ordem de cima para baixo:
 ### 3. Produtos mais procurados
 
 - Logado + `codemp > 0`: `GET /products?codemp&limit=5` (+ `codparc` se houver).
-- Senão: `GET /public/products?limit=5` — **sem `preco` no HTML**.
+- Senão: `GET /public/products?limit=5` — **sem preço e sem saldo no HTML**.
 - Grid até **5** `ProductCard`: foto, código, referência, nome, preço (só se veio), qty + Comprar / Entrar para comprar.
 - Link “Ver catálogo” → `/busca`.
 - Falha API: empty state.

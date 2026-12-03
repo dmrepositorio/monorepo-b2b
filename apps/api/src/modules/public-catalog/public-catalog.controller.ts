@@ -62,9 +62,11 @@ class PublicDetailDto {
 }
 
 /**
- * Sem `@RequirePermission`: é o catálogo aberto, e o `SessionGuard` deixa
- * passar rota que não pede permissão nem autenticação. A `X-API-KEY` continua
- * obrigatória — o guard dela é global e não tem exceção aqui.
+ * Sem `@RequirePermission`: é o catálogo aberto (sem preço e sem saldo), e o
+ * `SessionGuard` deixa passar rota que não pede permissão nem autenticação.
+ * A `X-API-KEY` continua obrigatória — o guard dela é global e não tem exceção
+ * aqui. Mesmo quando um `Bearer` é enviado, a resposta pública nunca inclui
+ * preço nem saldo de estoque.
  */
 @ApiTags('public-catalog')
 @Controller('public/products')
@@ -72,7 +74,7 @@ export class PublicCatalogController {
   constructor(private readonly publicCatalogService: PublicCatalogService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Catálogo público paginado, sem preço.' })
+  @ApiOperation({ summary: 'Catálogo público paginado, sem preço e sem saldo.' })
   async search(@Query() query: PublicSearchDto) {
     return this.publicCatalogService.search({
       termo: query.search,
@@ -85,7 +87,7 @@ export class PublicCatalogController {
   }
 
   @Get(':codprod/similares')
-  @ApiOperation({ summary: 'Similares públicos (TGFPAL), sem preço.' })
+  @ApiOperation({ summary: 'Similares públicos (TGFPAL), sem preço e sem saldo.' })
   async similares(
     @Param('codprod', ParseIntPipe) codprod: number,
     @Query() query: PublicDetailDto,
@@ -97,7 +99,7 @@ export class PublicCatalogController {
   }
 
   @Get(':codprod')
-  @ApiOperation({ summary: 'Detalhe público do produto, sem preço.' })
+  @ApiOperation({ summary: 'Detalhe público do produto, sem preço e sem saldo.' })
   async findOne(
     @Param('codprod', ParseIntPipe) codprod: number,
     @Query() query: PublicDetailDto,

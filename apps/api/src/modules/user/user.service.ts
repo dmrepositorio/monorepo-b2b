@@ -1,25 +1,21 @@
 import {
   BadRequestException,
   HttpException,
-  HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import {
+  EscopoCooldown,
   MailService,
   ReservaIntervaloCodigo,
 } from '../mail/mail.service';
 import { CustomerService } from '../customer/customer.service';
 import { CreateCustomerDto } from '../customer/dto/customer.dto';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
-import {
-  generateVerificationCode,
-  maskEmail,
-} from '../../common/utils/verification-code.util';
+import { generateVerificationCode } from '../../common/utils/verification-code.util';
 import { PERMISSOES_DO_PERFIL } from '../admin/permissions.catalog';
 
 const BCRYPT_ROUNDS = 10;
@@ -37,6 +33,22 @@ export const MAX_CONCURRENT_REGISTER_JOBS = 20;
 // Piso mínimo de resposta no reenvio de código para que pequenas diferenças de
 // I/O local (atualização no Postgres) não revelem se o CNPJ tem conta.
 export const MIN_REGENERATE_DURATION_MS = 200;
+
+export const REDEFINE_UNIFORM_MESSAGE =
+  'Se este CNPJ tiver conta, enviamos um código para o e-mail cadastrado. Se não receber em alguns minutos, fale com o seu vendedor.';
+
+export const CHANGE_PASSWORD_INVALID_CODE_MESSAGE =
+  'Código inválido ou expirado';
+
+// Piso mínimo de resposta na solicitação de redefinição de senha (B2B-26).
+export const MIN_REDEFINE_DURATION_MS = 200;
+
+// Hash bcrypt fixo (custo 10, mesmo de BCRYPT_ROUNDS) usado em `changePassword`
+// quando não há usuário ou código gravado, para equalizar o tempo de CPU.
+const DUMMY_PASSWORD_CODE_HASH =
+  '$2b$10$nen9x4WMJpXL7csdWMRFXO5SOVtVcfZqbdY7WA4UTA0zn8/Vacktm';
+
+const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n;
 
 @Injectable()
 export class UserService {
@@ -85,7 +97,7 @@ export class UserService {
 
     if (this.registerJobsPendentes.size >= MAX_CONCURRENT_REGISTER_JOBS) {
       this.logger.warn(
-        `Limite de ${MAX_CONCURRENT_REGISTER_JOBS} cadastros simultâneos em segundo plano atingido; solicitação descartada.`,
+        `[register-descartado] em_andamento=${this.registerJobsPendentes.size} teto=${MAX_CONCURRENT_REGISTER_JOBS}`,
       );
       return USER_UNIFORM_MESSAGE;
     }
@@ -155,9 +167,22 @@ export class UserService {
 
       const existing = await this.prisma.users.findFirst({ where: { documento } });
 
-      // E2: CNPJ já tem conta ativa na loja.
+      // E2: CNPJ já tem conta na loja.
       if (existing?.password) {
-        const tentativa = await this.tentarReservarCooldown(emailParceiro);
+        // Se a conta acabou de ser criada (ainda não verificada) e o envio do
+        // código de verificação (E1) está no cooldown ativo (ex.: duplo clique
+        // ou SMTP lento), não dispara E2 por cima do E1.
+        if (
+          !existing.email_verified_at &&
+          (await this.mail.estaEmCooldown(emailParceiro, 'codigo'))
+        ) {
+          this.logger.log(
+            'Cadastro ignorado em POST /api/user: e-mail em cooldown (verificação pendente).',
+          );
+          return;
+        }
+
+        const tentativa = await this.tentarReservarCooldown(emailParceiro, 'aviso');
         if (tentativa.bloqueado) {
           this.logger.log(
             'Cadastro ignorado em POST /api/user: e-mail em cooldown (conta já existente).',
@@ -166,6 +191,7 @@ export class UserService {
         }
         await this.enviarEmailComCooldown(
           'POST /api/user (E2)',
+          emailParceiro,
           tentativa.reserva,
           () =>
             this.mail.sendAccountAlreadyExistsNotice(emailParceiro!, {
@@ -187,7 +213,7 @@ export class UserService {
         select: { id: true },
       });
       if (mesmoEmail) {
-        const tentativa = await this.tentarReservarCooldown(emailParceiro);
+        const tentativa = await this.tentarReservarCooldown(emailParceiro, 'aviso');
         if (tentativa.bloqueado) {
           this.logger.log(
             'Cadastro ignorado em POST /api/user: e-mail em cooldown (e-mail em outra conta).',
@@ -196,6 +222,7 @@ export class UserService {
         }
         await this.enviarEmailComCooldown(
           'POST /api/user (E3)',
+          emailParceiro,
           tentativa.reserva,
           () =>
             this.mail.sendEmailAlreadyInUseNotice(emailParceiro!, {
@@ -207,7 +234,7 @@ export class UserService {
       }
 
       // E1: cliente elegível — reserva cooldown síncrono antes de gravar/enviar.
-      const tentativa = await this.tentarReservarCooldown(emailParceiro);
+      const tentativa = await this.tentarReservarCooldown(emailParceiro, 'codigo');
       if (tentativa.bloqueado) {
         this.logger.log(
           'Cadastro ignorado em POST /api/user: e-mail em cooldown.',
@@ -280,12 +307,17 @@ export class UserService {
           skipDuplicates: true,
         });
       } catch (err) {
-        this.mail.liberarIntervaloCodigo(tentativa.reserva);
+        this.mail.liberarReservaCodigo(
+          emailParceiro,
+          tentativa.reserva.token,
+          tentativa.reserva.escopo,
+        );
         throw err;
       }
 
       await this.enviarEmailComCooldown(
         'POST /api/user (E1)',
+        emailParceiro,
         tentativa.reserva,
         () =>
           this.mail.sendVerificationCode(emailParceiro!, code!, '1 hora', {
@@ -305,26 +337,21 @@ export class UserService {
 
   /**
    * Helper compartilhado de reserva síncrona do cooldown (POST /user e PUT /user/regenerate).
-   * Usa a janela de cooldown existente em `MailService`, sem TTL novo.
+   * Usa a janela de cooldown existente em `MailService`, sem TTL novo,
+   * separando os escopos `'codigo'` (E1/regenerate/redefine) e `'aviso'` (E2/E3).
    */
   private async tentarReservarCooldown(
     email: string,
+    escopo: EscopoCooldown,
   ): Promise<
     | { bloqueado: true }
-    | { bloqueado: false; reserva: ReservaIntervaloCodigo | null }
+    | { bloqueado: false; reserva: ReservaIntervaloCodigo }
   > {
-    try {
-      const reserva = await this.mail.reservarIntervaloCodigo(email);
-      return { bloqueado: false, reserva };
-    } catch (err) {
-      if (
-        err instanceof HttpException &&
-        err.getStatus() === HttpStatus.TOO_MANY_REQUESTS
-      ) {
-        return { bloqueado: true };
-      }
-      throw err;
+    const reserva = await this.mail.reservarIntervaloCodigo(email, escopo);
+    if (!reserva.permitido) {
+      return { bloqueado: true };
     }
+    return { bloqueado: false, reserva };
   }
 
   /**
@@ -333,17 +360,18 @@ export class UserService {
    */
   private async enviarEmailComCooldown(
     contexto: string,
-    reserva: ReservaIntervaloCodigo | null,
+    email: string,
+    reserva: ReservaIntervaloCodigo,
     enviar: () => Promise<boolean | void>,
     sensiveis: Array<string | undefined | null> = [],
   ): Promise<void> {
     try {
       const enviado = await enviar();
       if (enviado === false) {
-        this.mail.liberarIntervaloCodigo(reserva);
+        this.mail.liberarReservaCodigo(email, reserva.token, reserva.escopo);
       }
     } catch (err) {
-      this.mail.liberarIntervaloCodigo(reserva);
+      this.mail.liberarReservaCodigo(email, reserva.token, reserva.escopo);
       this.logger.error(
         `Falha ao despachar e-mail em segundo plano (${contexto}): ${this.sanitizarErroParaLog(
           err,
@@ -441,7 +469,7 @@ export class UserService {
 
     // Reserva síncrona do cooldown antes de gravar novo código/disparar SMTP
     // usando o mesmo helper compartilhado do POST /user (B2B-25).
-    const tentativa = await this.tentarReservarCooldown(emailUsuario);
+    const tentativa = await this.tentarReservarCooldown(emailUsuario, 'codigo');
     if (tentativa.bloqueado) return;
 
     const isVerification = !user.email_verified_at;
@@ -459,7 +487,11 @@ export class UserService {
         },
       });
     } catch (err) {
-      this.mail.liberarIntervaloCodigo(tentativa.reserva);
+      this.mail.liberarReservaCodigo(
+        emailUsuario,
+        tentativa.reserva.token,
+        tentativa.reserva.escopo,
+      );
       throw err;
     }
 
@@ -467,6 +499,7 @@ export class UserService {
     // a conta existe e disparou OTP. Em caso de falha, libera o cooldown.
     void this.enviarEmailComCooldown(
       'PUT /api/user/regenerate',
+      emailUsuario,
       tentativa.reserva,
       () =>
         isVerification
@@ -486,71 +519,228 @@ export class UserService {
     await new Promise<void>((resolve) => setTimeout(resolve, restante));
   }
 
-  /** Abre a redefinição de senha e envia o código. */
-  async redefinePassword(cgcCpf: string): Promise<{ usuario: number; detalhes: string }> {
-    const documento = onlyDigits(cgcCpf);
-
-    const integration = await this.prisma.user_integrations.findFirst({
-      where: { type: 'company', users: { documento } },
-      include: { users: true },
-    });
-
-    if (!integration?.users) {
-      throw new NotFoundException('Usuário não encontrado');
+  /**
+   * Abre a redefinição de senha e envia o código de forma uniforme (B2B-26).
+   *
+   * Qualquer CNPJ de formato válido recebe sempre HTTP 200 com o mesmo corpo
+   * (sem e-mail mascarado e sem id interno), executa bcrypt em paralelo à
+   * consulta, cumpre o piso mínimo de tempo inclusive no caminho de exceção
+   * e reserva o cooldown de forma síncrona antes de gravar/disparar o e-mail.
+   */
+  async redefinePassword(
+    cgcCpf: string,
+  ): Promise<{ usuario: number; detalhes: string }> {
+    const bruto = String(cgcCpf ?? '').trim();
+    const documento = onlyDigits(bruto);
+    if (!bruto || !/^[\d.\-/\s]+$/.test(bruto) || !isCnpj(documento)) {
+      throw new BadRequestException('Documento inválido');
     }
 
-    const user = integration.users;
-    await this.mail.exigirIntervaloCodigo(user.email);
-
+    const inicio = performance.now();
     const code = generateVerificationCode();
+    const codeHashPromise = bcrypt.hash(code, BCRYPT_ROUNDS);
 
-    await this.prisma.users.update({
-      where: { id: user.id },
-      data: {
-        verification_code: await bcrypt.hash(code, BCRYPT_ROUNDS),
-        verification_expires_at: this.minutesFromNow(PASSWORD_CODE_TTL_MIN),
-        reset_password: true,
-        updated_at: new Date(),
-      },
-    });
+    let reservaAtiva: { email: string; token: number } | null = null;
 
-    await this.mail.sendPasswordCode(user.email, code, '15 minutos');
+    try {
+      const integration = await this.prisma.user_integrations.findFirst({
+        where: { type: 'company', users: { documento } },
+        include: { users: true },
+      });
+
+      const user = integration?.users;
+      if (!user) {
+        this.logger.log(
+          'POST /api/user/password/redefine ignorado: motivo=usuario_inexistente',
+        );
+      } else {
+        const emailUsuario = user.email?.trim();
+        if (!emailUsuario) {
+          this.logger.log(
+            'POST /api/user/password/redefine ignorado: motivo=sem_email_cadastrado',
+          );
+        } else {
+          const reserva = await this.mail.reservarIntervaloCodigo(
+            emailUsuario,
+            'codigo',
+          );
+          if (!reserva.permitido) {
+            this.logger.log(
+              'POST /api/user/password/redefine ignorado: motivo=cooldown',
+            );
+          } else {
+            if (reserva.token !== undefined) {
+              reservaAtiva = { email: emailUsuario, token: reserva.token };
+            }
+
+            const verificationCodeHash = await codeHashPromise;
+
+            await this.prisma.users.update({
+              where: { id: user.id },
+              data: {
+                verification_code: verificationCodeHash,
+                verification_expires_at: this.minutesFromNow(
+                  PASSWORD_CODE_TTL_MIN,
+                ),
+                reset_password: true,
+                updated_at: new Date(),
+              },
+            });
+
+            // A partir daqui a liberação da reserva em caso de falha passa a
+            // ser responsabilidade do envio em segundo plano.
+            const tokenReserva = reserva.token;
+            reservaAtiva = null;
+
+            this.logger.log(
+              'POST /api/user/password/redefine disparado: motivo=codigo_enviado',
+            );
+
+            void this.mail
+              .enviarCodigoRedefinicaoSenha(emailUsuario, code, '15 minutos')
+              .catch((err) => {
+                this.mail.liberarReservaCodigo(
+                  emailUsuario,
+                  tokenReserva,
+                  'codigo',
+                );
+                const detalheSeguro = this.sanitizarErroParaLog(err, [
+                  documento,
+                  emailUsuario,
+                  code,
+                ]);
+                this.logger.error(
+                  `Falha ao despachar código em segundo plano em POST /api/user/password/redefine: ${detalheSeguro}`,
+                );
+              });
+          }
+        }
+      }
+    } catch (err) {
+      if (reservaAtiva) {
+        this.mail.liberarReservaCodigo(
+          reservaAtiva.email,
+          reservaAtiva.token,
+          'codigo',
+        );
+      }
+      throw err;
+    } finally {
+      await codeHashPromise.catch(() => undefined);
+      await this.aguardarPiso(inicio, MIN_REDEFINE_DURATION_MS);
+    }
 
     return {
-      usuario: Number(user.id),
-      detalhes: `Código de verificação enviado para o e-mail ${maskEmail(user.email)}`,
+      usuario: Number(documento),
+      detalhes: REDEFINE_UNIFORM_MESSAGE,
     };
   }
 
-  /** Conclui a troca de senha. */
+  /**
+   * Conclui a troca de senha.
+   *
+   * Aceita `:id` como CNPJ (14 dígitos ou inteiro sem zeros à esquerda vindo
+   * do app Flutter/loja) e mantém compatibilidade com o id numérico interno
+   * para fluxos abertos antes do deploy (expiram em 15 min).
+   *
+   * Qualquer recusa (inexistente, sem reset aberto, expirado ou código errado)
+   * executa `bcrypt.compare` e devolve o mesmo 400 genérico; o motivo exato
+   * fica apenas no log do servidor, sem CNPJ completo nem e-mail.
+   */
   async changePassword(id: string, code: string, password: string): Promise<void> {
-    const userId = this.parseId(id);
+    if (!/^\d+$/.test(id)) {
+      throw new BadRequestException('Identificador inválido');
+    }
 
-    const user = await this.prisma.users.findUnique({ where: { id: userId } });
+    const user = await this.findUserForPasswordChange(id);
 
+    const hasValidHash =
+      typeof user?.verification_code === 'string' &&
+      user.verification_code.startsWith('$2');
+    const codeMatches =
+      (await bcrypt.compare(
+        code,
+        hasValidHash ? user!.verification_code! : DUMMY_PASSWORD_CODE_HASH,
+      )) && hasValidHash;
+
+    const now = new Date();
+    let motivoRejeicao: string | null = null;
     if (!user) {
-      throw new BadRequestException('Usuário não encontrado');
+      motivoRejeicao = 'usuario_inexistente';
+    } else if (!user.reset_password) {
+      motivoRejeicao = 'reset_nao_aberto';
+    } else if (!user.verification_code || !user.verification_expires_at) {
+      motivoRejeicao = 'sem_codigo_pendente';
+    } else if (now > user.verification_expires_at) {
+      motivoRejeicao = 'codigo_expirado';
+    } else if (!codeMatches) {
+      motivoRejeicao = 'codigo_invalido';
     }
 
-    if (!user.reset_password) {
-      throw new BadRequestException('Redefinição de senha não permitida');
+    if (motivoRejeicao) {
+      this.logger.warn(
+        `PUT /api/user/password/change rejeitado: motivo=${motivoRejeicao}`,
+      );
+      throw new BadRequestException(CHANGE_PASSWORD_INVALID_CODE_MESSAGE);
     }
-
-    await this.assertValidCode(user, code);
 
     await this.prisma.users.update({
-      where: { id: user.id },
+      where: { id: user!.id },
       data: {
         password: await bcrypt.hash(password, BCRYPT_ROUNDS),
-        email_verified_at: user.email_verified_at ?? new Date(),
+        email_verified_at: user!.email_verified_at ?? now,
         reset_password: false,
         verification_code: null,
         verification_expires_at: null,
-        updated_at: new Date(),
+        updated_at: now,
       },
     });
 
-    await this.mail.sendPasswordRedefinition(user.email);
+    await this.mail.sendPasswordRedefinition(user!.email);
+  }
+
+  private async findUserForPasswordChange(id: string) {
+    if (id.length === 14) {
+      const integration = await this.prisma.user_integrations.findFirst({
+        where: { type: 'company', users: { documento: id } },
+        include: { users: true },
+      });
+      return integration?.users ?? null;
+    }
+
+    if (id.length > 14) {
+      return null;
+    }
+
+    // `usuario` sai como `number` para compatibilidade com o app Flutter (`num`/`int`).
+    // CNPJs com zero(s) à esquerda chegam aqui com menos de 14 dígitos e são
+    // reconstruídos via padStart(14, '0') antes do fallback por id numérico legado.
+    const cnpjComZeros = id.padStart(14, '0');
+    let empresaPorCnpj = null;
+    if (isCnpj(cnpjComZeros)) {
+      const integration = await this.prisma.user_integrations.findFirst({
+        where: { type: 'company', users: { documento: cnpjComZeros } },
+        include: { users: true },
+      });
+      empresaPorCnpj = integration?.users ?? null;
+      if (empresaPorCnpj?.reset_password) {
+        return empresaPorCnpj;
+      }
+    }
+
+    const numericId = BigInt(id);
+    if (numericId <= 0n || numericId > MAX_POSTGRES_BIGINT) {
+      return empresaPorCnpj;
+    }
+
+    const usuarioPorId = await this.prisma.users.findUnique({
+      where: { id: numericId },
+    });
+    if (usuarioPorId?.reset_password) {
+      return usuarioPorId;
+    }
+
+    return empresaPorCnpj ?? usuarioPorId ?? null;
   }
 
   private async findCompanyUser(documento: string) {
@@ -581,13 +771,6 @@ export class UserService {
     if (!(await bcrypt.compare(code, user.verification_code))) {
       throw new BadRequestException('Código de verificação inválido');
     }
-  }
-
-  private parseId(id: string): bigint {
-    if (!/^\d+$/.test(id)) {
-      throw new BadRequestException('Identificador inválido');
-    }
-    return BigInt(id);
   }
 
   private minutesFromNow(minutes: number): Date {
