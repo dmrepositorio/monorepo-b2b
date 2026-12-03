@@ -157,6 +157,33 @@ export class MercadoPagoClient {
     }
   }
 
+  /**
+   * F5: Consulta pagamentos existentes no Mercado Pago por `external_reference`
+   * (NUNOTA) antes de reenviar cobrança após timeout/erro de rede.
+   */
+  async buscarPagamentosPorReferencia(params: {
+    accessToken: string;
+    externalReference: string;
+  }): Promise<MercadoPagoPaymentResponse[]> {
+    try {
+      const { data } = await this.http.get<{
+        results?: MercadoPagoPaymentResponse[];
+      }>('/v1/payments/search', {
+        params: {
+          external_reference: params.externalReference,
+          sort: 'date_created',
+          criteria: 'desc',
+        },
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+      });
+      return Array.isArray(data?.results) ? data.results : [];
+    } catch (erro) {
+      this.tratarErro(erro, 'buscar pagamentos por referência');
+    }
+  }
+
   private tratarErro(erro: unknown, operacao: string): never {
     const ax = erro as AxiosError<{
       message?: string;

@@ -458,7 +458,14 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
   };
 
   const settings = {
+    codtipvendasMercadoPagoConfigurados: jest.fn(async () => new Set()),
     codtipvendaMercadoPago: jest.fn(async () => null),
+    credenciaisMercadoPago: jest.fn(async () => ({
+      ativo: false,
+      modo: 'teste',
+      cnpj_teste: null,
+      meios_disponiveis: { cartao: false, pix: false, boleto: false },
+    })),
   };
 
   const tokens = {

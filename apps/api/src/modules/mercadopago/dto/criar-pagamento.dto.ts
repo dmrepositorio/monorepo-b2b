@@ -7,6 +7,7 @@ import {
   Max,
   MaxLength,
   Min,
+  NotEquals,
 } from 'class-validator';
 import type { MeioPagamentoMercadoPago } from '../../settings/settings.catalog';
 
@@ -20,9 +21,10 @@ import type { MeioPagamentoMercadoPago } from '../../settings/settings.catalog';
  *   `PciCardDataGuard`).
  */
 export class CriarPagamentoMercadoPagoDto {
+  /** Positivo para pedido real no ERP; negativo (sequence) para pedido de teste (T5). */
   @Type(() => Number)
   @IsInt({ message: 'Pedido inválido' })
-  @Min(1, { message: 'Pedido inválido' })
+  @NotEquals(0, { message: 'Pedido inválido' })
   nunota!: number;
 
   @IsIn(['cartao', 'pix', 'boleto'], {
