@@ -283,7 +283,19 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         { provide: SankhyaRepository, useValue: repo },
         { provide: NegotiationService, useValue: negotiationService },
         { provide: CustomerService, useValue: customerService },
-        { provide: SettingsService, useValue: { codtipvendaMercadoPago: jest.fn(async () => null) } },
+        {
+          provide: SettingsService,
+          useValue: {
+            codtipvendasMercadoPagoConfigurados: jest.fn(async () => new Set<number>()),
+            codtipvendaMercadoPago: jest.fn(async () => null),
+            credenciaisMercadoPago: jest.fn(async () => ({
+              ativo: false,
+              modo: 'teste',
+              cnpj_teste: null,
+              meios_disponiveis: { cartao: false, pix: false, boleto: false },
+            })),
+          },
+        },
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },

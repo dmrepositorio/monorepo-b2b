@@ -157,8 +157,10 @@ export class OrderController {
 
     // O uuid pode já ter pedido: só devolve ou refaz se o pedido for deste
     // usuário — senão um uuid vazado abriria (ou apagaria) o pedido alheio.
-    return this.orderService.create(body, (nunota) =>
-      this.acesso.exigirPedidoEscrita(usuario, nunota),
+    return this.orderService.create(
+      body,
+      (nunota) => this.acesso.exigirPedidoEscrita(usuario, nunota),
+      usuario,
     );
   }
 

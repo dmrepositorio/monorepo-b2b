@@ -17,8 +17,12 @@ export const THROTTLE_DEFAULTS = {
   LOGIN_LOCKOUT_DURATION_MS: 60_000,
   USER_EXISTS_LIMIT: 5,
   USER_EXISTS_TTL_MS: 60_000,
+  USER_REGISTER_LIMIT: 5,
+  USER_REGISTER_TTL_MS: 60_000,
   USER_REGENERATE_LIMIT: 3,
   USER_REGENERATE_TTL_MS: 60_000,
+  USER_PASSWORD_REDEFINE_LIMIT: 3,
+  USER_PASSWORD_REDEFINE_TTL_MS: 60_000,
 } as const;
 
 export function getLoginThrottleLimit(): number {
@@ -66,6 +70,20 @@ export function getUserExistsThrottleTtlMs(): number {
   );
 }
 
+export function getUserRegisterThrottleLimit(): number {
+  return readPositiveIntEnv(
+    'USER_REGISTER_THROTTLE_LIMIT',
+    THROTTLE_DEFAULTS.USER_REGISTER_LIMIT,
+  );
+}
+
+export function getUserRegisterThrottleTtlMs(): number {
+  return readPositiveIntEnv(
+    'USER_REGISTER_THROTTLE_TTL_MS',
+    THROTTLE_DEFAULTS.USER_REGISTER_TTL_MS,
+  );
+}
+
 export function getUserRegenerateThrottleLimit(): number {
   return readPositiveIntEnv(
     'USER_REGENERATE_THROTTLE_LIMIT',
@@ -77,5 +95,19 @@ export function getUserRegenerateThrottleTtlMs(): number {
   return readPositiveIntEnv(
     'USER_REGENERATE_THROTTLE_TTL_MS',
     THROTTLE_DEFAULTS.USER_REGENERATE_TTL_MS,
+  );
+}
+
+export function getUserPasswordRedefineThrottleLimit(): number {
+  return readPositiveIntEnv(
+    'USER_PASSWORD_REDEFINE_THROTTLE_LIMIT',
+    THROTTLE_DEFAULTS.USER_PASSWORD_REDEFINE_LIMIT,
+  );
+}
+
+export function getUserPasswordRedefineThrottleTtlMs(): number {
+  return readPositiveIntEnv(
+    'USER_PASSWORD_REDEFINE_THROTTLE_TTL_MS',
+    THROTTLE_DEFAULTS.USER_PASSWORD_REDEFINE_TTL_MS,
   );
 }

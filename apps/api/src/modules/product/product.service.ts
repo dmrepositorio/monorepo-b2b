@@ -4,6 +4,7 @@ import {
   ProdutoBusca,
   ProdutoDetalhe,
   SankhyaRepository,
+  UnidadeVendaRow,
 } from '../sankhya/sankhya.repository';
 import { ProductImageService } from '../product-image/product-image.service';
 import { naUnidade, unidadesPorProduto } from './unidades';
@@ -28,6 +29,45 @@ import { naUnidade, unidadesPorProduto } from './unidades';
  */
 @Injectable()
 export class ProductService {
+  /**
+   * Caches em memória apenas para metadados quase estáticos (mesmo padrão
+   * Map+TTL do BrandService/ProductGroupService; o projeto não tem Redis).
+   *
+   * Preço (`SNK_PRECO`), promoção (`FC_GET_VLR_PROMO*`) e saldo (`TGFEST`)
+   * NUNCA são cacheados — continuam ao vivo no ERP em toda consulta.
+   *
+   * - `codtabCache`: `TGFPAR.CODTAB` por cliente (`codparc`), TTL curto de 5m;
+   *   evita repetir a consulta ao parceiro entre busca, PDP e similares sem
+   *   tocar no `OrderService` (que lê `repo.findCodtabDoCliente` direto).
+   * - `similaresCodigosCache`: lista de `CODPROD` similares ativos (`TGFPAL`)
+   *   por produto, TTL 30m; evita reexecutar a subconsulta em `TGFPAL` e
+   *   curto-circuita em 0 idas ao ERP quando o produto não tem similares.
+   * - `unidadesCache`: unidades de venda (`TGFPRO.CODVOL` + `TGFVOA`) por
+   *   produto, TTL 30m; a conversão de preço/saldo continua sobre os valores
+   *   ao vivo recém-retornados pelo ERP.
+   *
+   * Falhas do ERP nunca entram em cache.
+   */
+  private readonly codtabCache = new Map<number, { at: number; codtab: number }>();
+  private readonly codtabPending = new Map<number, Promise<number>>();
+  private readonly CODTAB_TTL = 5 * 60 * 1000;
+  private readonly MAX_CODTAB_CHAVES = 1_000;
+
+  private readonly similaresCodigosCache = new Map<
+    number,
+    { at: number; codprods: number[] }
+  >();
+  private readonly SIMILARES_TTL = 30 * 60 * 1000;
+  private readonly MAX_SIMILARES_CHAVES = 2_000;
+
+  private readonly unidadesCache = new Map<
+    number,
+    { at: number; linhas: UnidadeVendaRow[] }
+  >();
+  private readonly unidadesPending = new Map<number, Promise<UnidadeVendaRow[]>>();
+  private readonly UNIDADES_TTL = 30 * 60 * 1000;
+  private readonly MAX_UNIDADES_CHAVES = 5_000;
+
   constructor(
     private readonly repo: SankhyaRepository,
     private readonly imagens: ProductImageService,
@@ -56,7 +96,7 @@ export class ProductService {
   }) {
     const codtab = params.semPreco
       ? null
-      : await this.repo.findCodtabDoCliente(params.codparc);
+      : await this.codtabDoCliente(params.codparc);
     const limit = params.limit ?? 40;
 
     const faixa = params.codgrupoprod
@@ -120,7 +160,7 @@ export class ProductService {
   }) {
     const codtab = params.semPreco
       ? null
-      : await this.repo.findCodtabDoCliente(params.codparc);
+      : await this.codtabDoCliente(params.codparc);
 
     const produto = await this.repo.findProdutoDetalhe(
       params.codprod,
@@ -189,20 +229,47 @@ export class ProductService {
     /** Conta de empresa: esconde os produtos de 1 centavo (ver centavo). */
     esconderCentavo?: boolean;
   }) {
+    const cacheSimilares = this.similaresCodigosCache.get(params.codprod);
+    const similaresCacheados =
+      cacheSimilares && Date.now() - cacheSimilares.at < this.SIMILARES_TTL
+        ? cacheSimilares.codprods
+        : undefined;
+
+    // Produto já verificado sem similares ativos na TGFPAL: 0 idas ao ERP.
+    if (similaresCacheados && similaresCacheados.length === 0) {
+      return { produtos: [] };
+    }
+
     const codtab = params.semPreco
       ? null
-      : await this.repo.findCodtabDoCliente(params.codparc);
+      : await this.codtabDoCliente(params.codparc);
 
     const itens = await this.repo.findSimilares({
       codprod: params.codprod,
       codemp: params.codemp,
       codtab,
       codparc: params.codparc,
+      ...(similaresCacheados ? { codprods: similaresCacheados } : {}),
     });
+
+    // Guarda a lista bruta (antes de `esconderCentavo`) porque o filtro de
+    // 1 centavo só vale para perfil `empresa` — vendedor precisa ver todos.
+    if (!similaresCacheados) {
+      guardarLimitado(
+        this.similaresCodigosCache,
+        params.codprod,
+        { at: Date.now(), codprods: itens.map((p) => Number(p.codprod)) },
+        this.MAX_SIMILARES_CHAVES,
+      );
+    }
 
     const formatados = itens
       .map((p) => this.format(p))
       .filter((p) => !params.esconderCentavo || !centavo(p.preco));
+    if (formatados.length === 0) {
+      return { produtos: [] };
+    }
+
     const [capas, comUnidades] = await Promise.all([
       this.imagens.capas(formatados.map((p) => p.codprod)),
       this.comUnidades(formatados),
@@ -232,7 +299,7 @@ export class ProductService {
     codemp: number;
     codparc?: number;
   }) {
-    const codtab = await this.repo.findCodtabDoCliente(params.codparc);
+    const codtab = await this.codtabDoCliente(params.codparc);
     const linhas = await this.repo.findPrecosPromocao({ ...params, codtab });
 
     return {
@@ -243,15 +310,50 @@ export class ProductService {
   }
 
   /**
+   * Resolve o `CODTAB` do cliente com cache curto em memória (5m) e
+   * coalescência de chamadas concorrentes (ex.: PDP + similares em paralelo).
+   */
+  private async codtabDoCliente(codparc?: number): Promise<number> {
+    if (!codparc) return 0;
+
+    const guardado = this.codtabCache.get(codparc);
+    if (guardado && Date.now() - guardado.at < this.CODTAB_TTL) {
+      return guardado.codtab;
+    }
+
+    const emCurso = this.codtabPending.get(codparc);
+    if (emCurso) return emCurso;
+
+    const carga = this.repo.findCodtabDoCliente(codparc).then((codtab) => {
+      guardarLimitado(
+        this.codtabCache,
+        codparc,
+        { at: Date.now(), codtab },
+        this.MAX_CODTAB_CHAVES,
+      );
+      return codtab;
+    });
+
+    this.codtabPending.set(codparc, carga);
+    try {
+      return await carga;
+    } finally {
+      this.codtabPending.delete(codparc);
+    }
+  }
+
+  /**
    * Junta as unidades de venda (padrão + alternativas da TGFVOA), com preço e
-   * saldo já convertidos. Uma consulta para a lista toda.
+   * saldo já convertidos. Busca no ERP só os produtos ainda fora do cache.
    */
   private async comUnidades<T extends ReturnType<ProductService['format']>>(
     produtos: T[],
   ) {
-    const linhas = await this.repo.findUnidadesVenda({
-      codprods: produtos.map((p) => p.codprod),
-    });
+    if (produtos.length === 0) return [];
+
+    const linhas = await this.unidadesDosProdutos(
+      produtos.map((p) => p.codprod),
+    );
     const agrupamento = new Map(
       produtos.map((p) => [p.codprod, p.agrupamento_minimo]),
     );
@@ -263,6 +365,93 @@ export class ProductService {
         naUnidade(u, p.preco, p.preco_original, p.disponivel),
       ),
     }));
+  }
+
+  private async unidadesDosProdutos(
+    codprods: number[],
+  ): Promise<UnidadeVendaRow[]> {
+    const unicos = [...new Set(codprods)];
+    if (unicos.length === 0) return [];
+
+    const agora = Date.now();
+    const linhas: UnidadeVendaRow[] = [];
+    const promessasEmCurso: Promise<UnidadeVendaRow[]>[] = [];
+    const faltando: number[] = [];
+
+    for (const codprod of unicos) {
+      const guardado = this.unidadesCache.get(codprod);
+      if (guardado && agora - guardado.at < this.UNIDADES_TTL) {
+        linhas.push(...guardado.linhas);
+        continue;
+      }
+      const emCurso = this.unidadesPending.get(codprod);
+      if (emCurso) {
+        promessasEmCurso.push(emCurso);
+        continue;
+      }
+      faltando.push(codprod);
+    }
+
+    let lotePromise: Promise<Map<number, UnidadeVendaRow[]>> | null = null;
+    if (faltando.length > 0) {
+      const lote = this.carregarUnidades(faltando);
+      lotePromise = lote;
+      for (const codprod of faltando) {
+        const derivada = lote.then((porProd) => porProd.get(codprod) ?? []);
+        derivada.catch(() => undefined);
+        this.unidadesPending.set(codprod, derivada);
+      }
+      lote
+        .finally(() => {
+          for (const codprod of faltando) {
+            this.unidadesPending.delete(codprod);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    const [novasPorProd, deEmCurso] = await Promise.all([
+      lotePromise,
+      promessasEmCurso.length > 0
+        ? Promise.all(promessasEmCurso)
+        : Promise.resolve([] as UnidadeVendaRow[][]),
+    ]);
+
+    if (novasPorProd) {
+      for (const codprod of faltando) {
+        linhas.push(...(novasPorProd.get(codprod) ?? []));
+      }
+    }
+    for (const grupo of deEmCurso) {
+      linhas.push(...grupo);
+    }
+
+    return linhas;
+  }
+
+  private async carregarUnidades(
+    codprods: number[],
+  ): Promise<Map<number, UnidadeVendaRow[]>> {
+    const linhas = await this.repo.findUnidadesVenda({ codprods });
+    const porProd = new Map<number, UnidadeVendaRow[]>(
+      codprods.map((c) => [c, []]),
+    );
+    for (const l of linhas) {
+      const codprod = Number(l.codprod);
+      const lista = porProd.get(codprod);
+      if (lista) lista.push(l);
+      else porProd.set(codprod, [l]);
+    }
+    const agora = Date.now();
+    for (const [codprod, itens] of porProd) {
+      guardarLimitado(
+        this.unidadesCache,
+        codprod,
+        { at: agora, linhas: itens },
+        this.MAX_UNIDADES_CHAVES,
+      );
+    }
+    return porProd;
   }
 
   private format(p: ProdutoBusca | ProdutoDetalhe) {
@@ -345,4 +534,19 @@ function medida(valor: number | null | undefined): number | null {
 function peso(valor: number | null | undefined): number | null {
   const n = Number(valor ?? 0);
   return n >= 0.001 ? n : null;
+}
+
+/** Reinsere no fim (ordem de inserção do Map) e descarta a chave mais antiga. */
+function guardarLimitado<K, V>(
+  mapa: Map<K, V>,
+  chave: K,
+  valor: V,
+  limite: number,
+) {
+  mapa.delete(chave);
+  mapa.set(chave, valor);
+  while (mapa.size > limite) {
+    const maisAntiga = mapa.keys().next().value as K;
+    mapa.delete(maisAntiga);
+  }
 }

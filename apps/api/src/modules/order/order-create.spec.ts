@@ -287,7 +287,14 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
   };
 
   const settings = {
+    codtipvendasMercadoPagoConfigurados: jest.fn(async () => new Set<number>()),
     codtipvendaMercadoPago: jest.fn(async () => null),
+    credenciaisMercadoPago: jest.fn(async () => ({
+      ativo: false,
+      modo: 'teste',
+      cnpj_teste: null,
+      meios_disponiveis: { cartao: false, pix: false, boleto: false },
+    })),
   };
 
   const exigirDonoPedido = jest.fn(async (usuario: any, nunota: number) => {

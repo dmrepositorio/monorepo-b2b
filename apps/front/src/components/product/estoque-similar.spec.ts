@@ -119,7 +119,7 @@ describe('resolverEstoqueSimilar', () => {
 });
 
 describe('sanitizarSimilarPublico', () => {
-  it('remove preço e zera saldos reais para não vazar no payload RSC deslogado', () => {
+  it('remove preço e saldos reais (sem injetar 0 falso) para não vazar no payload RSC', () => {
     const bruto: Produto = {
       codprod: 1001,
       descrprod: 'FILTRO DE OLEO',
@@ -152,10 +152,10 @@ describe('sanitizarSimilarPublico', () => {
     expect(limpo).not.toHaveProperty('preco');
     expect(limpo).not.toHaveProperty('preco_original');
     expect(limpo).not.toHaveProperty('codtab');
-    expect(limpo.disponivel).toBe(0);
+    expect(limpo).not.toHaveProperty('disponivel');
     expect(limpo.unidades?.[0]).not.toHaveProperty('preco');
     expect(limpo.unidades?.[0]).not.toHaveProperty('preco_original');
-    expect(limpo.unidades?.[0].disponivel).toBe(0);
+    expect(limpo.unidades?.[0]).not.toHaveProperty('disponivel');
     expect(limpo.codprod).toBe(1001);
     expect(limpo.descrprod).toBe('FILTRO DE OLEO');
   });

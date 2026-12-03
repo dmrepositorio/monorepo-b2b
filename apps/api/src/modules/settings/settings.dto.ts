@@ -141,6 +141,52 @@ const transformarCodtipvenda = ({ value }: { value: unknown }) => {
 };
 
 export class SalvarMercadoPagoDto {
+  /** Chave geral liga/desliga do Mercado Pago (padrão desligado; sem env). */
+  @IsOptional()
+  @IsBoolean({ message: 'Valor inválido para ativo' })
+  ativo?: boolean;
+
+  /** Modo operacional: somente 'teste' liberado nesta entrega ('producao' -> 409 no service). */
+  @IsOptional()
+  @IsIn(['teste', 'producao'], { message: 'Modo do Mercado Pago inválido' })
+  modo?: 'teste' | 'producao';
+
+  /** CNPJ da única empresa autorizada em modo teste (14 dígitos; null/vazio = ninguém vê). */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsString({ message: 'CNPJ de teste inválido' })
+  @MaxLength(30, { message: 'CNPJ de teste inválido' })
+  cnpj_teste?: string | null;
+
+  /** Vazio ou ausente mantém o access token de teste atual no painel. */
+  @IsOptional()
+  @IsString({ message: 'Access token de teste inválido' })
+  @MaxLength(300, { message: 'Access token de teste muito longo' })
+  teste_access_token?: string;
+
+  /** Quando true, remove o access token de teste salvo no painel. */
+  @IsOptional()
+  @IsBoolean({ message: 'Valor inválido para limpar_teste_access_token' })
+  limpar_teste_access_token?: boolean;
+
+  /** Public key de teste do Mercado Pago. Vazio/null remove do painel. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsString({ message: 'Public key de teste inválida' })
+  @MaxLength(300, { message: 'Public key de teste muito longa' })
+  teste_public_key?: string | null;
+
+  /** Vazio ou ausente mantém o segredo de webhook de teste atual no painel. */
+  @IsOptional()
+  @IsString({ message: 'Webhook secret de teste inválido' })
+  @MaxLength(300, { message: 'Webhook secret de teste muito longo' })
+  teste_webhook_secret?: string;
+
+  /** Quando true, remove o segredo de webhook de teste salvo no painel. */
+  @IsOptional()
+  @IsBoolean({ message: 'Valor inválido para limpar_teste_webhook_secret' })
+  limpar_teste_webhook_secret?: boolean;
+
   /** Vazio ou ausente mantém o access token atual no painel. */
   @IsOptional()
   @IsString({ message: 'Access token inválido' })
