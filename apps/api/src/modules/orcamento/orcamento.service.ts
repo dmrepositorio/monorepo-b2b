@@ -39,6 +39,10 @@ export class OrcamentoService {
    * ERP e as miniaturas de produto.
    */
   async criar(dto: CreateOrcamentoDto, usuario: Sessao): Promise<OrcamentoDados> {
+    if (dto.itens.some((item) => item.preco_ajustado != null)) {
+      this.acesso.exigirPodeAjustarPreco(usuario);
+    }
+
     const codvend = usuario.codvendSessao ?? 0;
     const codparc = await this.acesso.cliente(usuario, dto.codparc);
     const codprods = [...new Set(dto.itens.map((i) => i.codprod))];
