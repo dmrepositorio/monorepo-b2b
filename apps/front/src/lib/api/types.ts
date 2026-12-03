@@ -169,6 +169,8 @@ export type Pedido = {
   qtd_itens?: number | null;
   itens?: PedidoItem[];
   duplicado?: boolean;
+  /** Revisão gravada no servidor para o uuid do rascunho (quando retornada por POST /orders). */
+  revisao?: number;
   avisos?: string[];
   bloqueado?: boolean;
   cgc_cpf?: string | null;

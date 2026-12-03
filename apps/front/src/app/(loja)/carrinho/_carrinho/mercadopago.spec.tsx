@@ -24,6 +24,14 @@ import {
 
 const mockApiClient = vi.fn();
 const mockClearCart = vi.fn();
+let revisaoCartMock = 1;
+const mockSincronizarRevisao = vi.fn((minima?: number) => {
+  const alvo = typeof minima === 'number' && Number.isFinite(minima)
+    ? Math.max(revisaoCartMock, Math.floor(minima))
+    : revisaoCartMock + 1;
+  revisaoCartMock = alvo;
+  return revisaoCartMock;
+});
 
 vi.mock('@/lib/api/client', () => ({
   apiClient: (...args: unknown[]) => mockApiClient(...args),
@@ -43,7 +51,7 @@ function renderCheckout(sessao: UsuarioSessao) {
 vi.mock('@/features/cart/cart-provider', () => ({
   useCart: () => ({
     uuid: 'cart-uuid-teste',
-    revisao: 1,
+    revisao: revisaoCartMock,
     hydrated: true,
     count: 1,
     subtotal: 250,
@@ -68,6 +76,7 @@ vi.mock('@/features/cart/cart-provider', () => ({
     setItem: vi.fn(),
     setUnidade: vi.fn(),
     setPreco: vi.fn(),
+    sincronizarRevisao: mockSincronizarRevisao,
     qtyOf: () => 2,
     clear: mockClearCart,
     trocarCliente: vi.fn(),
@@ -265,6 +274,8 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
   beforeEach(() => {
     mockApiClient.mockReset();
     mockClearCart.mockReset();
+    revisaoCartMock = 1;
+    mockSincronizarRevisao.mockClear();
     _resetarLoaderMercadoPagoParaTeste();
     delete window.MercadoPago;
     document.head.innerHTML = '';
@@ -1283,6 +1294,7 @@ describe('Checkout — elegibilidade e contrato PR #93 do Mercado Pago', () => {
       'POST /orders rev=2 meio=cartao',
       'POST /payments nunota=90999 metodo=cartao',
     ]);
+    expect(mockSincronizarRevisao).toHaveBeenCalledWith(2);
 
     // 2º clique: revisão 2 já está na memória (lembrarRascunho), não repete POST /orders
     fireEvent.click(screen.getByRole('button', { name: 'Pagar com cartão' }));
