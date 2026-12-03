@@ -8,6 +8,7 @@ export type Parceiro = {
   razaosocial: string | null;
   cgc_cpf: string | null;
   email: string | null;
+  emailnfe?: string | null;
   cep: string | null;
   tippessoa: string | null;
   ativo: string | null;
@@ -390,6 +391,7 @@ const PARCEIRO_FIELDS = [
   'razaosocial',
   'cgc_cpf',
   'email',
+  'emailnfe',
   'cep',
   'tippessoa',
   'ativo',
@@ -510,7 +512,41 @@ export class SankhyaRepository {
     return this.sankhya.queryFirst<Parceiro>(
       `select ${PARCEIRO_FIELDS} from TGFPAR
         where trim(cgc_cpf) = ${sqlString(documento)}
-          and ativo = 'S' and cliente = 'S'`,
+          and ativo = 'S' and cliente = 'S'
+        order by case when trim(email) is not null then 0
+                      when trim(emailnfe) is not null then 1
+                      else 2 end,
+                 codparc`,
+    );
+  }
+
+  /**
+   * E-mails de contatos ativos do parceiro na TGFCTT (em ordem de CODCONTATO).
+   * Usado como fallback no cadastro B2B quando TGFPAR.EMAIL e EMAILNFE estão vazios.
+   */
+  async findEmailsContatoParceiro(codparc: number): Promise<string[]> {
+    const rows = await this.sankhya.query<{ email: string | null }>(
+      `select trim(email) as email
+         from TGFCTT
+        where codparc = ${sqlInt(codparc)}
+          and ativo = 'S'
+          and trim(email) is not null
+        order by codcontato`,
+    );
+    return rows
+      .map((row) => row.email?.trim() ?? '')
+      .filter((email) => email.length > 0);
+  }
+
+  /**
+   * Grava TGFPAR.EMAIL no ERP via saveRecord (respeitando triggers do parceiro).
+   * Usado no cadastro B2B quando o parceiro já existia sem EMAIL preenchido.
+   */
+  async atualizarEmailParceiro(codparc: number, email: string): Promise<void> {
+    await this.sankhya.saveRecord(
+      'Parceiro',
+      { EMAIL: email },
+      { CODPARC: codparc },
     );
   }
 
