@@ -371,6 +371,7 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
 
   beforeEach(() => {
     sqls.length = 0;
+    (app.get(PublicCatalogService) as any).cache.clear();
     sankhya.query.mockReset();
     sankhya.query.mockImplementation(async (sql: string) => {
       sqls.push(sql);
