@@ -41,12 +41,11 @@ export class NegotiationController {
     summary: 'Todas as formas de pagamento ativas (TGFTPV), as do vendedor primeiro.',
   })
   async list(@Query() query: ListNegotiationsDto, @UsuarioLogado() usuario: Sessao) {
-    // Só ordena pelas mais usadas do vendedor: fora do back office é sempre o
-    // da sessão (para a empresa, o vendedor que a atende).
+    // Só ordena pelas mais usadas do vendedor: back office escolhe qualquer
+    // vendedor; empresa usa sempre o vendedor de atendimento da sessão;
+    // vendedor só pode consultar o próprio seller_id (403 se outro).
     return this.negotiationService.list(
-      this.acesso.backOffice(usuario)
-        ? query.seller_id
-        : (usuario.codvendSessao ?? undefined),
+      this.acesso.vendedorParaNegociacoes(usuario, query.seller_id),
     );
   }
 }
