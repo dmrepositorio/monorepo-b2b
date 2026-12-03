@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import {
   BadRequestException,
+  GatewayTimeoutException,
   INestApplication,
+  Logger,
   ValidationPipe,
 } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
@@ -11,6 +13,7 @@ import { PublicCatalogController } from './public-catalog.controller';
 import { PublicCatalogService } from './public-catalog.service';
 import { ProductController } from '../product/product.controller';
 import { ProductService } from '../product/product.service';
+import { ProductImageService } from '../product-image/product-image.service';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { SessionGuard } from '../../common/auth/session.guard';
 import { TokenService } from '../../common/auth/token.service';
@@ -18,6 +21,7 @@ import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { PERMISSOES } from '../admin/permissions.catalog';
 
@@ -592,5 +596,435 @@ describe('B2B-24 — Rotas públicas sem saldo (HTTP/Supertest) e regressão aut
       expect(res.body.data.produtos[0].disponivel).toBe(10);
       expect(res.body.data.produtos[0].unidades[0].disponivel).toBe(10);
     });
+  });
+});
+
+describe('B2B-36 — PublicCatalogService.search: cache curto, semSaldo e timeout', () => {
+  const MENSAGEM_TIMEOUT =
+    'O ERP demorou demais para responder. Tente novamente em instantes.';
+  const CINCO_MINUTOS = 5 * 60 * 1000;
+  const UMA_HORA = 60 * 60 * 1000;
+  const CHAVES_PROIBIDAS = new Set([
+    ...CHAVES_SALDO,
+    'preco',
+    'preco_original',
+    'codtab',
+  ]);
+
+  let warn: jest.SpyInstance;
+
+  function montar() {
+    const productService = {
+      search: jest.fn().mockResolvedValue({
+        codtab: 12,
+        proximo: 50,
+        produtos: [
+          criarProdutoBuscaFicticio({
+            unidades: [
+              {
+                codvol: 'UN',
+                descricao: 'UNIDADE',
+                fator: 1,
+                multiplicador: 1,
+                passo: 2,
+                padrao: true,
+                preco: 89.9,
+                preco_original: 109.9,
+                disponivel: 24,
+              },
+            ],
+          }),
+        ],
+      }),
+      findOne: jest.fn(),
+      findSimilares: jest.fn(),
+    };
+    const service = new PublicCatalogService(
+      productService as unknown as ProductService,
+    );
+    return { productService, service };
+  }
+
+  beforeEach(() => {
+    warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('1ª chamada consulta o ERP com semPreco e semSaldo; 2ª igual volta do cache sem preço/saldo', async () => {
+    const { productService, service } = montar();
+
+    const primeira = await service.search({ codemp: 1, limit: 40 });
+    const segunda = await service.search({ codemp: 1, limit: 40 });
+
+    expect(productService.search).toHaveBeenCalledTimes(1);
+    expect(productService.search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        codemp: 1,
+        limit: 40,
+        semPreco: true,
+        semSaldo: true,
+      }),
+    );
+    expect(segunda).toEqual(primeira);
+    expect(coletarChavesProibidas(segunda, CHAVES_PROIBIDAS)).toEqual([]);
+  });
+
+  it('normaliza equivalências na chave e isola parâmetros distintos sem colisão', async () => {
+    const { productService, service } = montar();
+    productService.search.mockImplementation(async (p: any) => ({
+      codtab: 0,
+      proximo: null,
+      produtos: [
+        criarProdutoBuscaFicticio({
+          codprod: 100,
+          descrprod: `${p.codemp}|${p.termo ?? ''}|${p.codgrupoprod ?? ''}|${Boolean(p.promocao)}|${p.depoisDe ?? ''}|${p.limit ?? 40}`,
+        }),
+      ],
+    }));
+
+    // Equivalentes caem na mesma chave.
+    const a = await service.search({ termo: 'filtro' });
+    const aNorm = await service.search({
+      termo: '  FILTRO  ',
+      codemp: 1,
+      promocao: false,
+      limit: 40,
+    });
+    expect(aNorm).toEqual(a);
+    expect(productService.search).toHaveBeenCalledTimes(1);
+
+    // Parâmetros distintos e termos com delimitador '|' não colidem.
+    const b = await service.search({ termo: 'a|1' });
+    const c = await service.search({ termo: 'a', codgrupoprod: 1 });
+    const d = await service.search({ promocao: true });
+    const e = await service.search({ depoisDe: 50, limit: 20 });
+
+    expect(productService.search).toHaveBeenCalledTimes(5);
+    expect(
+      new Set([a, b, c, d, e].map((r) => r.produtos[0].descrprod)).size,
+    ).toBe(5);
+  });
+
+  it('duas chamadas simultâneas a frio compartilham a mesma Promise (1 chamada ao ERP)', async () => {
+    const { productService, service } = montar();
+    let soltar!: (v: unknown) => void;
+    productService.search.mockReturnValueOnce(
+      new Promise((r) => {
+        soltar = r;
+      }),
+    );
+
+    const p1 = service.search({ codemp: 1, limit: 40 });
+    const p2 = service.search({ codemp: 1, limit: 40 });
+    expect(productService.search).toHaveBeenCalledTimes(1);
+
+    soltar({
+      codtab: 0,
+      proximo: 99,
+      produtos: [criarProdutoBuscaFicticio()],
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(r2);
+    expect(r1.proximo).toBe(99);
+    expect(coletarChavesProibidas(r1, CHAVES_PROIBIDAS)).toEqual([]);
+    expect(productService.search).toHaveBeenCalledTimes(1);
+    expect((service as any).pending.size).toBe(0);
+  });
+
+  it('expira após o TTL curto de 5 minutos e consulta novamente', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    await service.search({ codemp: 1 });
+    jest.advanceTimersByTime(CINCO_MINUTOS - 1);
+    await service.search({ codemp: 1 });
+    expect(productService.search).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(2);
+    await service.search({ codemp: 1 });
+    expect(productService.search).toHaveBeenCalledTimes(2);
+  });
+
+  it('timeout do ERP a frio NÃO entra no cache, limpa pending e a chamada seguinte tenta de novo', async () => {
+    const { productService, service } = montar();
+    let rejeitar!: (err: unknown) => void;
+    productService.search.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejeitar = reject;
+      }),
+    );
+
+    const p1 = service.search({ codemp: 1 });
+    const p2 = service.search({ codemp: 1 });
+    rejeitar(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
+
+    await expect(p1).rejects.toThrow(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+    await expect(p2).rejects.toThrow(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+    expect((service as any).cache.size).toBe(0);
+    expect((service as any).pending.size).toBe(0);
+
+    // Próxima chamada consegue consultar normalmente.
+    const recuperado = await service.search({ codemp: 1 });
+    expect(recuperado.produtos).toHaveLength(1);
+    expect(productService.search).toHaveBeenCalledTimes(2);
+  });
+
+  it('timeout com cache vencido dentro de 1h serve o vencido sem logar termo e sem renovar prazo', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    const inicial = await service.search({ termo: 'cpf-12345678900' });
+    jest.advanceTimersByTime(CINCO_MINUTOS + 1);
+
+    productService.search.mockRejectedValueOnce(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+
+    const vencido = await service.search({ termo: 'cpf-12345678900' });
+    expect(vencido).toEqual(inicial);
+    expect(coletarChavesProibidas(vencido, CHAVES_PROIBIDAS)).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('cache vencido');
+    expect(warn.mock.calls[0][0]).not.toContain('cpf-12345678900');
+
+    // Não renovou prazo: a próxima chamada tenta o ERP de novo.
+    await service.search({ termo: 'cpf-12345678900' });
+    expect(productService.search).toHaveBeenCalledTimes(3);
+  });
+
+  it('cache vencido há mais de 1h é descartado e o timeout sobe normalmente', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    await service.search({ codemp: 1 });
+    jest.advanceTimersByTime(UMA_HORA + 1);
+
+    productService.search.mockRejectedValueOnce(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+
+    await expect(service.search({ codemp: 1 })).rejects.toThrow(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+    expect((service as any).cache.size).toBe(0);
+  });
+
+  it('erro 4xx não serve cache vencido', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    await service.search({ codemp: 1 });
+    jest.advanceTimersByTime(CINCO_MINUTOS + 1);
+
+    productService.search.mockRejectedValueOnce(
+      new BadRequestException('Parâmetro numérico inválido'),
+    );
+
+    await expect(service.search({ codemp: 1 })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('respeita limite máximo de 200 chaves com LRU sem estender o TTL', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    for (let i = 1; i <= 200; i++) {
+      await service.search({ termo: `busca-${i}` });
+    }
+    expect((service as any).cache.size).toBe(200);
+    expect(productService.search).toHaveBeenCalledTimes(200);
+
+    // Aquece busca-1 após 4min (ainda dentro do TTL de 5min).
+    jest.advanceTimersByTime(4 * 60 * 1000);
+    await service.search({ termo: 'busca-1' });
+    expect(productService.search).toHaveBeenCalledTimes(200);
+
+    // 201ª chave descarta busca-2 (menos recente), mantendo busca-1.
+    await service.search({ termo: 'busca-201' });
+    expect((service as any).cache.size).toBe(200);
+    expect(productService.search).toHaveBeenCalledTimes(201);
+
+    await service.search({ termo: 'busca-1' });
+    expect(productService.search).toHaveBeenCalledTimes(201);
+
+    await service.search({ termo: 'busca-2' });
+    expect(productService.search).toHaveBeenCalledTimes(202);
+
+    // Após mais 1min + 1ms (5min+ do at original), busca-1 expira mesmo tendo sido lida aos 4min.
+    jest.advanceTimersByTime(60 * 1000 + 1);
+    await service.search({ termo: 'busca-1' });
+    expect(productService.search).toHaveBeenCalledTimes(203);
+  });
+
+  it('integração com ProductService + SankhyaRepository: catálogo público omite TGFEST/TGFLOC/SNK_PRECO do SQL e autenticado preserva', async () => {
+    const sqls: string[] = [];
+    const sankhya = {
+      query: jest.fn(async (sql: string) => {
+        sqls.push(sql);
+        if (sql.includes('from TGFVOA')) {
+          return [
+            {
+              codprod: 1,
+              codvol: 'UN',
+              descrvol: 'UNIDADE',
+              fator: 1,
+              multipvlr: 1,
+            },
+          ];
+        }
+        return [
+          {
+            codprod: 1,
+            descrprod: 'FILTRO PUBLICO',
+            referencia: 'FP-1',
+            marca: 'MARCA',
+            codvol: 'UN',
+            agrupmin: 1,
+            impoe_agrup: 'N',
+            disponivel: null,
+            preco: null,
+            preco_promo: null,
+          },
+        ];
+      }),
+      queryFirst: jest.fn(async () => ({ codtab: 0 })),
+    };
+    const imagens = {
+      capas: jest.fn(async () => new Map([[1, 'https://cdn.local/1.png']])),
+      galeria: jest.fn(async () => []),
+    };
+
+    const repo = new SankhyaRepository(sankhya as unknown as SankhyaService);
+    const productSvc = new ProductService(
+      repo,
+      imagens as unknown as ProductImageService,
+    );
+    const publicSvc = new PublicCatalogService(productSvc);
+
+    const resPublico = await publicSvc.search({ codemp: 1, limit: 40 });
+    const sqlBuscaPublica = sqls[0];
+
+    expect(sqlBuscaPublica).not.toMatch(/\bTGFEST\b/i);
+    expect(sqlBuscaPublica).not.toMatch(/\bTGFLOC\b/i);
+    expect(sqlBuscaPublica).not.toMatch(/\bTSIEMP\b/i);
+    expect(sqlBuscaPublica).not.toMatch(/\bSNK_PRECO\b/i);
+    expect(sqlBuscaPublica).not.toMatch(/\bFC_GET_VLR_PROMO\b/i);
+    expect(coletarChavesProibidas(resPublico, CHAVES_PROIBIDAS)).toEqual([]);
+    expect(resPublico.produtos[0].unidades).toEqual([
+      {
+        codvol: 'UN',
+        descricao: 'UNIDADE',
+        fator: 1,
+        multiplicador: 1,
+        passo: 1,
+        padrao: true,
+      },
+    ]);
+
+    // Regressão: busca autenticada continua consultando TGFEST/TGFLOC e SNK_PRECO.
+    sqls.length = 0;
+    await productSvc.search({ codemp: 1, limit: 40 });
+    const sqlBuscaAutenticada = sqls[0];
+    expect(sqlBuscaAutenticada).toMatch(/\bTGFEST\b/i);
+    expect(sqlBuscaAutenticada).toMatch(/\bTGFLOC\b/i);
+    expect(sqlBuscaAutenticada).toMatch(/\bSNK_PRECO\b/i);
+  });
+});
+
+describe('B2B-36 — GET /public/products (HTTP/Supertest): timeout do ERP retorna 504 amigável', () => {
+  const MENSAGEM_TIMEOUT =
+    'O ERP demorou demais para responder. Tente novamente em instantes.';
+  let app: INestApplication;
+  const productService = {
+    search: jest.fn(),
+    findOne: jest.fn(),
+    findSimilares: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    process.env.API_KEY = API_KEY;
+    const modulo = await Test.createTestingModule({
+      controllers: [PublicCatalogController],
+      providers: [
+        PublicCatalogService,
+        { provide: ProductService, useValue: productService },
+        { provide: APP_GUARD, useClass: ApiKeyGuard },
+      ],
+    }).compile();
+
+    app = modulo.createNestApplication({ logger: false });
+    app.useGlobalPipes(criarValidationPipe());
+    app.useGlobalInterceptors(new ResponseWrapInterceptor());
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.init();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (app.get(PublicCatalogService) as any).cache.clear();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('sem cache e ERP lento: retorna 504 amigável e não corrompe o cache para a requisição seguinte', async () => {
+    productService.search
+      .mockRejectedValueOnce(new GatewayTimeoutException(MENSAGEM_TIMEOUT))
+      .mockResolvedValueOnce({
+        codtab: 12,
+        proximo: 50,
+        produtos: [criarProdutoBuscaFicticio()],
+      });
+
+    const res504 = await request(app.getHttpServer())
+      .get('/public/products?limit=40')
+      .set('X-API-KEY', API_KEY);
+
+    expect(res504.status).toBe(504);
+    expect(res504.body).toEqual({
+      status: 'exception',
+      trace_id: expect.any(String),
+      show: false,
+      error: MENSAGEM_TIMEOUT,
+    });
+
+    // Após recuperação do ERP, a requisição seguinte responde 200 sem preço/saldo e popula o cache.
+    const res200 = await request(app.getHttpServer())
+      .get('/public/products?limit=40')
+      .set('X-API-KEY', API_KEY);
+
+    expect(res200.status).toBe(200);
+    expect(res200.body.data.produtos).toHaveLength(1);
+    expect(coletarChavesProibidas(res200.body.data, CHAVES_SALDO)).toEqual([]);
+    expect(res200.body.data.produtos[0]).not.toHaveProperty('preco');
+    expect(productService.search).toHaveBeenCalledTimes(2);
+
+    // 3ª chamada idêntica vem do cache (não bate no ERP).
+    const resCache = await request(app.getHttpServer())
+      .get('/public/products?limit=40')
+      .set('X-API-KEY', API_KEY);
+
+    expect(resCache.status).toBe(200);
+    expect(resCache.body.data).toEqual(res200.body.data);
+    expect(productService.search).toHaveBeenCalledTimes(2);
   });
 });

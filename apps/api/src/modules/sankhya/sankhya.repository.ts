@@ -1679,6 +1679,8 @@ export class SankhyaRepository {
     codemp: number;
     /** Nulo = catálogo público: a query nem chama o SNK_PRECO. */
     codtab: number | null;
+    /** Catálogo público: não consulta saldo de estoque na TGFEST/TGFLOC. */
+    semSaldo?: boolean;
     /** Cliente da promoção; sem ele valem só as promoções gerais. */
     codparc?: number;
     /** Faixa da subárvore da categoria; ver produtosPorFiltro. */
@@ -1930,6 +1932,7 @@ export class SankhyaRepository {
     params: {
       codemp: number;
       codtab: number | null;
+      semSaldo?: boolean;
       codparc?: number;
       grupoDe?: number;
       grupoAte?: number;
@@ -1996,16 +1999,22 @@ export class SankhyaRepository {
     // SNK_PRECO e precoPromoSql: como não entra no WHERE nem no ORDER BY,
     // deixá-lo dentro da subconsulta fazia o Oracle somar saldo de todos os
     // candidatos antes do FETCH FIRST, em vez de só nos `<= limit` cortados.
-    return this.sankhya.query<ProdutoBusca>(
-      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
-              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
-              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
-              nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+    // No catálogo público (`semSaldo`), omitimos a subconsulta inteira para
+    // evitar trabalho descartado no Oracle e reforçar que saldo não sai do ERP.
+    const disponivel = params.semSaldo
+      ? 'null'
+      : `nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
                      from TGFEST e
                      join TGFLOC l on l.CODLOCAL = e.CODLOCAL
                     where e.CODPROD = b.CODPROD
                       and ${empresasDoGrupo(params.codemp)}
-                      and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel,
+                      and ${LOCAL_VENDA_LIBERADO}), 0)`;
+
+    return this.sankhya.query<ProdutoBusca>(
+      `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
+              b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
+              b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
+              ${disponivel} as disponivel,
               ${preco} as preco,
               ${precoPromoSql(params)} as preco_promo
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
