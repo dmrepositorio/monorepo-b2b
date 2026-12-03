@@ -542,6 +542,8 @@ describe('AcessoService.empresa — regras diretas', () => {
     codvend: null,
     codparc: 500,
     codemp: 4,
+    origemPedido: 'empresa',
+    podeAjustarPreco: false,
     permissoes: [],
   };
 
