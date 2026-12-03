@@ -1827,7 +1827,25 @@ export class SankhyaRepository {
     codemp: number;
     codtab: number | null;
     codparc?: number;
+    /**
+     * Lista já conhecida de códigos similares (`TGFPAL`), usada quando o cache
+     * em memória já aqueceu para evitar reexecutar a subconsulta em `TGFPAL`.
+     */
+    codprods?: number[];
   }): Promise<ProdutoBusca[]> {
+    if (params.codprods !== undefined) {
+      if (params.codprods.length === 0) return [];
+      const unicos = [...new Set(params.codprods.map(sqlInt))];
+      // Oracle limita lista IN (...) a 1.000 itens (ORA-01795).
+      const blocos: string[] = [];
+      for (let i = 0; i < unicos.length; i += 1000) {
+        blocos.push(`p.CODPROD in (${unicos.slice(i, i + 1000).join(', ')})`);
+      }
+      const condicao =
+        blocos.length === 1 ? blocos[0] : `(${blocos.join(' or ')})`;
+      return this.produtosPorFiltro(condicao, params, 100, 'descricao');
+    }
+
     return this.produtosPorFiltro(
       `p.CODPROD in (select a.CODPRODALT from TGFPAL a
                       where a.CODPROD = ${sqlInt(params.codprod)})`,
@@ -1938,23 +1956,25 @@ export class SankhyaRepository {
         ? 'null'
         : `SNK_PRECO(${sqlInt(params.codtab)}, b.CODPROD)`;
 
+    // Estoque (TGFEST + TGFLOC + TSIEMP) fica na consulta EXTERNA junto com
+    // SNK_PRECO e precoPromoSql: como não entra no WHERE nem no ORDER BY,
+    // deixá-lo dentro da subconsulta fazia o Oracle somar saldo de todos os
+    // candidatos antes do FETCH FIRST, em vez de só nos `<= limit` cortados.
     return this.sankhya.query<ProdutoBusca>(
       `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
               b.REFERENCIA as referencia, b.MARCA as marca, b.CODVOL as codvol,
               b.AGRUPMIN as agrupmin, b.IMPOE_AGRUP as impoe_agrup,
-              b.DISPONIVEL as disponivel,
+              nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+                     from TGFEST e
+                     join TGFLOC l on l.CODLOCAL = e.CODLOCAL
+                    where e.CODPROD = b.CODPROD
+                      and ${empresasDoGrupo(params.codemp)}
+                      and ${LOCAL_VENDA_LIBERADO}), 0) as disponivel,
               ${preco} as preco,
               ${precoPromoSql(params)} as preco_promo
          from (select p.CODPROD, p.DESCRPROD, p.REFERENCIA, p.MARCA, p.CODVOL,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
-                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
-                      nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
-                             from TGFEST e
-                             join TGFLOC l on l.CODLOCAL = e.CODLOCAL
-                            where e.CODPROD = p.CODPROD
-                              and ${empresasDoGrupo(params.codemp)}
-                              and ${LOCAL_VENDA_LIBERADO}), 0)
-                        as DISPONIVEL${nivelP ? `,
+                      nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP${nivelP ? `,
                       ${nivelP} as NIVEL` : ''}
                  from TGFPRO p
                 where p.ATIVO = 'S' and p.USOPROD = 'R'
