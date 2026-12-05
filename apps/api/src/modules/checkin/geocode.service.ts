@@ -72,11 +72,18 @@ export class GeocodeService {
     });
   }
 
-  async doCliente(codparc: number): Promise<Coordenada | null> {
-    const parceiro = await this.repo.findEnderecoByCodparc(codparc);
+  async doCliente(
+    codparc: number,
+    parceiroJaLido?: ParceiroEndereco,
+  ): Promise<Coordenada | null> {
+    const [parceiro, dasVisitas] = await Promise.all([
+      parceiroJaLido !== undefined
+        ? Promise.resolve(parceiroJaLido)
+        : this.repo.findEnderecoByCodparc(codparc),
+      this.dasVisitas(codparc),
+    ]);
     if (!parceiro) return null;
 
-    const dasVisitas = await this.dasVisitas(codparc);
     if (dasVisitas) {
       return { ...dasVisitas, origem: 'visitas' };
     }

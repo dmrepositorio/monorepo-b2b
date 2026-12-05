@@ -71,8 +71,11 @@ export class CheckinController {
   ) {
     // Check-in é de quem está logado, num cliente da carteira dele.
     body.codvend = this.acesso.vendedor(usuario, body.codvend);
-    await this.acesso.exigirCliente(usuario, body.codparc);
-    return this.checkinService.registrar(body, foto);
+    const parceiro = await this.acesso.exigirClienteComEndereco(
+      usuario,
+      body.codparc,
+    );
+    return this.checkinService.registrar(body, foto, parceiro);
   }
 
   @Get('seller/:codvend/fotos')

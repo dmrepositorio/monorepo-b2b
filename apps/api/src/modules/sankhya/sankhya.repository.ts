@@ -1335,17 +1335,7 @@ export class SankhyaRepository {
     codparc: number,
   ): Promise<ParceiroEndereco | null> {
     return this.sankhya.queryFirst<ParceiroEndereco>(
-      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
-              p.LATITUDE as latitude, p.LONGITUDE as longitude,
-              e.TIPO as tipo, e.NOMEEND as logradouro, p.NUMEND as numend,
-              b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
-              p.CEP as cep
-         from TGFPAR p
-         left join TSIEND e on e.CODEND = p.CODEND
-         left join TSIBAI b on b.CODBAI = p.CODBAI
-         left join TSICID c on c.CODCID = p.CODCID
-         left join TSIUFS u on u.CODUF = c.UF
-        where p.CODPARC = ${sqlInt(codparc)}`,
+      sqlEnderecoParceiro(codparc),
     );
   }
 
@@ -3357,4 +3347,27 @@ export function daCarteira(alias: string, codvend: number): string {
 export function carteiraPropria(alias: string, codvend: number): string {
   const v = sqlInt(codvend);
   return `(${alias}.CODVEND = ${v} or ${alias}.CODASSESSOR = ${v} or ${alias}.AD_PROMOTOR = ${v})`;
+}
+
+/**
+ * SQL de leitura do endereço atual do parceiro (`TGFPAR` + endereço/cidade/UF).
+ * Aceita filtro extra (ex.: `daCarteira('p', codvend)`) para validar posse e
+ * trazer o endereço na mesma ida ao ERP, sem cache.
+ */
+export function sqlEnderecoParceiro(
+  codparc: number,
+  filtroExtra?: string,
+): string {
+  const extra = filtroExtra ? ` and ${filtroExtra}` : '';
+  return `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
+                 p.LATITUDE as latitude, p.LONGITUDE as longitude,
+                 e.TIPO as tipo, e.NOMEEND as logradouro, p.NUMEND as numend,
+                 b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
+                 p.CEP as cep
+            from TGFPAR p
+            left join TSIEND e on e.CODEND = p.CODEND
+            left join TSIBAI b on b.CODBAI = p.CODBAI
+            left join TSICID c on c.CODCID = p.CODCID
+            left join TSIUFS u on u.CODUF = c.UF
+           where p.CODPARC = ${sqlInt(codparc)}${extra}`;
 }
