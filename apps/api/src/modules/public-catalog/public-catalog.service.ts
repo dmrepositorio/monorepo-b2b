@@ -28,6 +28,11 @@ type PublicSearchResult = Omit<ProductSearchResult, 'codtab' | 'produtos'> & {
   produtos: PublicSearchProduct[];
 };
 
+type ProductDetailResult = Awaited<ReturnType<ProductService['findOne']>>;
+type PublicProductDetail = ProdutoSemSaldo<
+  ProdutoSemPreco<Omit<ProductDetailResult, 'codtab'>>
+>;
+
 /**
  * Catálogo aberto — o que o visitante vê antes de entrar (sem preço e sem saldo).
  *
@@ -35,28 +40,26 @@ type PublicSearchResult = Omit<ProductSearchResult, 'codtab' | 'produtos'> & {
  * garantido em dois pontos, de propósito:
  *
  *   1. a consulta nem chama o `SNK_PRECO` (`semPreco`) nem consulta `TGFEST`
- *      (`semSaldo` na busca), porque com CODTAB 0 ela devolveria o preço base
- *      e a subconsulta de estoque seria calculada no Oracle só para ser
- *      descartada aqui;
+ *      ou `findEstoquePorLocal` (`semSaldo` na busca e no detalhe), porque com
+ *      CODTAB 0 ela devolveria o preço base e as consultas de estoque seriam
+ *      calculadas no Oracle só para serem descartadas aqui;
  *   2. `preco`, `preco_original`, `codtab` e os campos de saldo (`disponivel`,
  *      `unidades[].disponivel`, `estoque_por_local`) são **removidos** do objeto,
  *      em vez de irem nulos ou zerados, para não existir o campo no JSON nem no
  *      HTML renderizado no servidor (e zero leria como "sem estoque").
  *
- * Em `search()`, a rota é pública (vitrine da home, categorias, ofertas e
- * sugestões de busca), então cada visitante disparava consultas no ERP sem
- * cache (B2B-36). Como a resposta pública é agnóstica a usuário/tenant e já
- * sanitizada sem preço/saldo, mantemos cache curto em memória no padrão do
- * `ProductGroupService` (B2B-7):
+ * Em `search()` (B2B-36) e `findOne()` (B2B-40), a rota é pública e a resposta
+ * é agnóstica a usuário/tenant e já sanitizada sem preço/saldo, então mantemos
+ * caches em memória separados no padrão do `ProductGroupService` (B2B-7):
  *
- * - TTL curto de 5 minutos (catálogo/ofertas refletem rápido);
+ * - `search()`: TTL de 5 minutos, até 200 chaves (LRU), stale fallback de até 1h;
+ * - `findOne()`: TTL de 15 minutos por `(codprod, codemp)`, até 1.000 chaves
+ *   (LRU), stale fallback de até 1h;
  * - Promise compartilhada em voo por chave (deduplica acessos simultâneos);
- * - erro/timeout nunca entra em cache;
- * - se o ERP falhar com 5xx/timeout e houver valor vencido de até 1h para a
- *   mesma chave, serve o vencido com `warn` (sem renovar o prazo); sem valor
- *   aproveitável, o erro sobe como antes (504 amigável);
- * - máximo de 200 chaves com descarte LRU (evita crescimento ilimitado de
- *   memória por querystrings arbitrárias).
+ * - erro/timeout/404 nunca entra em cache;
+ * - se o ERP falhar com 5xx/timeout/indisponibilidade e houver valor vencido
+ *   de até 1h para a mesma chave, serve o vencido com `warn` (sem renovar o
+ *   prazo); sem valor aproveitável, o erro sobe como antes (504 amigável).
  *
  * Busca por placa também fica de fora: ela custa por consulta e é benefício de
  * cliente, não isca de vitrine.
@@ -72,6 +75,18 @@ export class PublicCatalogService {
   private readonly TTL = 5 * 60 * 1000;
   private readonly STALE_TTL = 60 * 60 * 1000;
   private readonly MAX_CHAVES = 200;
+
+  private readonly detalheCache = new Map<
+    string,
+    { at: number; valor: PublicProductDetail }
+  >();
+  private readonly detalhePending = new Map<
+    string,
+    Promise<PublicProductDetail>
+  >();
+  private readonly DETALHE_TTL = 15 * 60 * 1000;
+  private readonly DETALHE_STALE_TTL = 60 * 60 * 1000;
+  private readonly DETALHE_MAX_CHAVES = 1_000;
 
   /** Filial padrão usada na consulta interna quando o visitante não informa uma. */
   private readonly codempPadrao: number;
@@ -199,14 +214,82 @@ export class PublicCatalogService {
     }
   }
 
-  async findOne(params: { codprod: number; codemp?: number }) {
-    const { codtab: _codtab, ...produto } = await this.productService.findOne({
-      codprod: params.codprod,
-      codemp: params.codemp ?? this.codempPadrao,
-      semPreco: true,
-    });
+  async findOne(params: {
+    codprod: number;
+    codemp?: number;
+  }): Promise<PublicProductDetail> {
+    const codemp = params.codemp ?? this.codempPadrao;
+    const chave = this.chaveDetalhe(params.codprod, codemp);
 
-    return this.semSaldo(this.semPreco(produto));
+    const guardado = this.detalheCache.get(chave);
+    if (guardado && Date.now() - guardado.at < this.DETALHE_TTL) {
+      // Mantém a chave aquecida (LRU) sem estender o prazo original (`at`).
+      this.detalheCache.delete(chave);
+      this.detalheCache.set(chave, guardado);
+      return guardado.valor;
+    }
+
+    const emCurso = this.detalhePending.get(chave);
+    if (emCurso) return emCurso;
+
+    const carga = this.carregarDetalhe(chave, {
+      codprod: params.codprod,
+      codemp,
+    });
+    this.detalhePending.set(chave, carga);
+    try {
+      return await carga;
+    } finally {
+      this.detalhePending.delete(chave);
+    }
+  }
+
+  private chaveDetalhe(codprod: number, codemp: number): string {
+    return `${codemp}:${codprod}`;
+  }
+
+  private async carregarDetalhe(
+    chave: string,
+    filtro: { codprod: number; codemp: number },
+  ): Promise<PublicProductDetail> {
+    try {
+      const { codtab: _codtab, ...produto } = await this.productService.findOne({
+        codprod: filtro.codprod,
+        codemp: filtro.codemp,
+        semPreco: true,
+        semSaldo: true,
+      });
+
+      const valor = this.semSaldo(this.semPreco(produto));
+      this.guardarDetalhe(chave, valor);
+      return valor;
+    } catch (err) {
+      if (this.ehErroTransitorio(err)) {
+        const vencido = this.detalheCache.get(chave);
+        if (vencido) {
+          if (Date.now() - vencido.at < this.DETALHE_STALE_TTL) {
+            this.logger.warn(
+              `catalogo publico detalhe (codemp=${filtro.codemp}, codprod=${filtro.codprod}): ERP falhou (${(err as Error)?.message ?? err}); servindo cache vencido de ${new Date(vencido.at).toISOString()}`,
+            );
+            return vencido.valor;
+          }
+          this.detalheCache.delete(chave);
+        }
+      } else if (err instanceof HttpException && err.getStatus() === 404) {
+        this.detalheCache.delete(chave);
+      }
+      throw err;
+    }
+  }
+
+  /** Reinsere no fim (ordem de inserção do Map) e corta a menos recente. */
+  private guardarDetalhe(chave: string, valor: PublicProductDetail) {
+    this.detalheCache.delete(chave);
+    this.detalheCache.set(chave, { at: Date.now(), valor });
+    while (this.detalheCache.size > this.DETALHE_MAX_CHAVES) {
+      const maisAntiga = this.detalheCache.keys().next().value as string;
+      this.detalheCache.delete(maisAntiga);
+    }
   }
 
   async findSimilares(params: { codprod: number; codemp?: number }) {

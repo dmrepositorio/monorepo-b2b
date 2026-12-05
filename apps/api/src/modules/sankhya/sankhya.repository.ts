@@ -2122,10 +2122,20 @@ export class SankhyaRepository {
     codemp: number,
     codtab: number | null,
     codparc?: number,
+    semSaldo?: boolean,
   ): Promise<ProdutoDetalhe | null> {
     // Ver produtosPorFiltro: nulo tira o SNK_PRECO da query, não da resposta.
     const preco =
       codtab === null ? 'null' : `SNK_PRECO(${sqlInt(codtab)}, b.CODPROD)`;
+    // Catálogo público (`semSaldo`): omite a subconsulta de estoque (TGFEST/TGFLOC/TSIEMP).
+    const disponivel = semSaldo
+      ? 'null'
+      : `nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+               from TGFEST e
+               join TGFLOC l on l.CODLOCAL = e.CODLOCAL
+              where e.CODPROD = p.CODPROD
+                and ${empresasDoGrupo(codemp)}
+                and ${LOCAL_VENDA_LIBERADO}), 0)`;
 
     return this.sankhya.queryFirst<ProdutoDetalhe>(
       `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
@@ -2146,12 +2156,7 @@ export class SankhyaRepository {
                       g.DESCRGRUPOPROD,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
-                      nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
-                             from TGFEST e
-                             join TGFLOC l on l.CODLOCAL = e.CODLOCAL
-                            where e.CODPROD = p.CODPROD
-                              and ${empresasDoGrupo(codemp)}
-                              and ${LOCAL_VENDA_LIBERADO}), 0) as DISPONIVEL
+                      ${disponivel} as DISPONIVEL
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
                 where p.CODPROD = ${sqlInt(codprod)}) b`,
