@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { SankhyaService } from '../sankhya/sankhya.service';
-import { Checkin, SankhyaRepository, TABELA_CHECKIN } from '../sankhya/sankhya.repository';
+import {
+  Checkin,
+  ParceiroEndereco,
+  SankhyaRepository,
+  TABELA_CHECKIN,
+} from '../sankhya/sankhya.repository';
 import { GeocodeService } from './geocode.service';
 import { CheckinFotoService } from './checkin-foto.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
@@ -48,10 +53,14 @@ export class CheckinService {
    * Se o passo 4 falhar, a foto é apagada do MinIO. É o que garante que não
    * exista visita sem prova nem prova sem visita.
    */
-  async registrar(dto: CreateCheckinDto, foto?: Express.Multer.File) {
+  async registrar(
+    dto: CreateCheckinDto,
+    foto?: Express.Multer.File,
+    parceiro?: ParceiroEndereco,
+  ) {
     const analise = await this.fotos.analisar(foto);
 
-    const alvo = await this.geocode.doCliente(dto.codparc);
+    const alvo = await this.geocode.doCliente(dto.codparc, parceiro);
     const distancia = alvo
       ? this.metrosEntre(
           dto.latitude,
@@ -76,12 +85,39 @@ export class CheckinService {
       );
     }
 
-    const objectKey = await this.fotos.enviar(dto.codparc, analise);
+    const uploadPromessa = this.fotos.enviar(dto.codparc, analise);
+    const preparoPromessa = this.prepararGravacao(dto.justificativa);
+
+    // Evita unhandledRejection se um lado falhar enquanto o outro ainda roda.
+    uploadPromessa.catch(() => undefined);
+    preparoPromessa.catch(() => undefined);
+
+    let objectKey: string;
+    let preparo: { codchkInicial: number; justif: string | null };
+
+    try {
+      [objectKey, preparo] = await Promise.all([
+        uploadPromessa,
+        preparoPromessa,
+      ]);
+    } catch (erro) {
+      const chaveEnviada = await uploadPromessa.catch(() => null);
+      if (chaveEnviada) {
+        await this.fotos.descartar(chaveEnviada);
+      }
+      throw erro;
+    }
 
     let codchk: number;
 
     try {
-      codchk = await this.gravar(dto, alvo, distancia);
+      codchk = await this.gravar(
+        dto,
+        alvo,
+        distancia,
+        preparo.codchkInicial,
+        preparo.justif,
+      );
     } catch (erro) {
       await this.fotos.descartar(objectKey);
       throw erro;
@@ -137,24 +173,53 @@ export class CheckinService {
   }
 
   /**
+   * Prepara os dados de leitura necessários antes de gravar no ERP:
+   *  - busca o próximo CODCHK;
+   *  - só consulta o tamanho da coluna JUSTIF no dicionário do ERP quando a
+   *    justificativa ultrapassa o tamanho original (100 bytes), rodando em
+   *    paralelo com `proximoCodchk`.
+   */
+  private async prepararGravacao(
+    justificativa?: string,
+  ): Promise<{ codchkInicial: number; justif: string | null }> {
+    const limpa = justificativa?.trim();
+    const precisaConsultarTamanho =
+      !!limpa && Buffer.byteLength(limpa, 'utf8') > JUSTIF_BYTES_PADRAO;
+
+    const [codchkInicial, maxBytes] = await Promise.all([
+      this.repo.proximoCodchk(),
+      precisaConsultarTamanho
+        ? this.tamanhoJustif()
+        : Promise.resolve(JUSTIF_BYTES_PADRAO),
+    ]);
+
+    return {
+      codchkInicial,
+      justif: limpa ? this.cortarJustificativa(limpa, maxBytes) : null,
+    };
+  }
+
+  /**
    * Grava na AD_CHECKINB2B.
    *
    * A tabela não tem sequence nem trigger para o CODCHK (conferido em
    * ALL_SEQUENCES e ALL_TRIGGERS), então o número sai de max+1 — e duas
-   * gravações no mesmo instante pegariam o mesmo. A repetição cobre isso.
+   * gravações no mesmo instante pegariam o mesmo. A repetição cobre apenas
+   * colisão de chave (ORA-00001); timeout ou outra falha sobe sem repetir
+   * a escrita para não duplicar o check-in.
    */
   private async gravar(
     dto: CreateCheckinDto,
     alvo: { latitude: number; longitude: number } | null,
     distancia: number | null,
+    codchkInicial: number,
+    justif: string | null,
   ): Promise<number> {
-    const justif = this.cortarJustificativa(
-      dto.justificativa,
-      await this.tamanhoJustif(),
-    );
-
     for (let tentativa = 0; tentativa < 3; tentativa++) {
-      const codchk = (await this.repo.proximoCodchk()) + tentativa;
+      const codchk =
+        tentativa === 0
+          ? codchkInicial
+          : (await this.repo.proximoCodchk()) + tentativa;
 
       try {
         await this.sankhya.saveRecord(TABELA_CHECKIN, {

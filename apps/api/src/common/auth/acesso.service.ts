@@ -1,7 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaService, sqlInt } from '../../modules/sankhya/sankhya.service';
-import { daCarteira } from '../../modules/sankhya/sankhya.repository';
+import {
+  daCarteira,
+  ParceiroEndereco,
+  sqlEnderecoParceiro,
+} from '../../modules/sankhya/sankhya.repository';
 import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { OrigemPedido, Sessao } from './session.decorator';
 
@@ -195,6 +199,43 @@ export class AcessoService {
     if (!parceiro) {
       throw new ForbiddenException('Este cliente não está na sua carteira.');
     }
+  }
+
+  /**
+   * Mesmo gate de `exigirCliente`, mas quando consulta o ERP para vendedor já
+   * traz o endereço atual do parceiro (`ParceiroEndereco`), evitando uma
+   * segunda ida à `TGFPAR` na mesma requisição (ex.: `POST /api/checkins`).
+   *
+   * Para back office (admin/gestor) ou empresa, não consulta o ERP e devolve
+   * `undefined`, deixando o chamador ler o endereço quando precisar.
+   */
+  async exigirClienteComEndereco(
+    usuario: Sessao,
+    codparc: number,
+  ): Promise<ParceiroEndereco | undefined> {
+    if (this.backOffice(usuario)) return undefined;
+
+    if (usuario.perfil === 'empresa') {
+      if (usuario.codparc && usuario.codparc === Number(codparc)) return undefined;
+      throw new ForbiddenException('Este cliente não é a sua conta.');
+    }
+
+    if (usuario.perfil !== 'vendedor') {
+      throw new ForbiddenException('Seu acesso não permite consultar este cliente.');
+    }
+
+    // Cliente inexistente responde igual a cliente de outro vendedor: não
+    // dizer o que existe na base de quem não tem acesso.
+    const meu = usuario.codvendSessao;
+    const parceiro = meu
+      ? await this.sankhya.queryFirst<ParceiroEndereco>(
+          sqlEnderecoParceiro(codparc, daCarteira('p', meu)),
+        )
+      : null;
+    if (!parceiro) {
+      throw new ForbiddenException('Este cliente não está na sua carteira.');
+    }
+    return parceiro;
   }
 
   /**

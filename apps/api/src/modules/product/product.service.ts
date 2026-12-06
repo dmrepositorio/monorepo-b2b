@@ -158,6 +158,8 @@ export class ProductService {
     codparc?: number;
     /** Catálogo público: não resolve tabela de preço nem chama o SNK_PRECO. */
     semPreco?: boolean;
+    /** Catálogo público: não consulta saldo na TGFEST/TGFLOC nem estoque por local. */
+    semSaldo?: boolean;
     /** Conta de empresa: esconde os produtos de 1 centavo (ver centavo). */
     esconderCentavo?: boolean;
   }) {
@@ -170,6 +172,7 @@ export class ProductService {
       params.codemp,
       codtab,
       params.codparc,
+      params.semSaldo,
     );
 
     if (!produto) throw new NotFoundException('Produto não encontrado');
@@ -179,7 +182,9 @@ export class ProductService {
     }
 
     const [locais, galeria, [formatado]] = await Promise.all([
-      this.repo.findEstoquePorLocal(params.codprod, params.codemp),
+      params.semSaldo
+        ? Promise.resolve<EstoqueLocal[]>([])
+        : this.repo.findEstoquePorLocal(params.codprod, params.codemp),
       this.imagens.galeria(params.codprod),
       this.comUnidades([base]),
     ]);

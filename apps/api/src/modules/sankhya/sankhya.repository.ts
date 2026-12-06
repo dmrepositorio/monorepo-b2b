@@ -1335,17 +1335,7 @@ export class SankhyaRepository {
     codparc: number,
   ): Promise<ParceiroEndereco | null> {
     return this.sankhya.queryFirst<ParceiroEndereco>(
-      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
-              p.LATITUDE as latitude, p.LONGITUDE as longitude,
-              e.TIPO as tipo, e.NOMEEND as logradouro, p.NUMEND as numend,
-              b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
-              p.CEP as cep
-         from TGFPAR p
-         left join TSIEND e on e.CODEND = p.CODEND
-         left join TSIBAI b on b.CODBAI = p.CODBAI
-         left join TSICID c on c.CODCID = p.CODCID
-         left join TSIUFS u on u.CODUF = c.UF
-        where p.CODPARC = ${sqlInt(codparc)}`,
+      sqlEnderecoParceiro(codparc),
     );
   }
 
@@ -2122,10 +2112,20 @@ export class SankhyaRepository {
     codemp: number,
     codtab: number | null,
     codparc?: number,
+    semSaldo?: boolean,
   ): Promise<ProdutoDetalhe | null> {
     // Ver produtosPorFiltro: nulo tira o SNK_PRECO da query, não da resposta.
     const preco =
       codtab === null ? 'null' : `SNK_PRECO(${sqlInt(codtab)}, b.CODPROD)`;
+    // Catálogo público (`semSaldo`): omite a subconsulta de estoque (TGFEST/TGFLOC/TSIEMP).
+    const disponivel = semSaldo
+      ? 'null'
+      : `nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
+               from TGFEST e
+               join TGFLOC l on l.CODLOCAL = e.CODLOCAL
+              where e.CODPROD = p.CODPROD
+                and ${empresasDoGrupo(codemp)}
+                and ${LOCAL_VENDA_LIBERADO}), 0)`;
 
     return this.sankhya.queryFirst<ProdutoDetalhe>(
       `select b.CODPROD as codprod, b.DESCRPROD as descrprod,
@@ -2146,12 +2146,7 @@ export class SankhyaRepository {
                       g.DESCRGRUPOPROD,
                       nvl(p.AGRUPMIN, 1) as AGRUPMIN,
                       nvl(p.USAIMPAGRUPMIN, 'N') as IMPOE_AGRUP,
-                      nvl((select sum(e.ESTOQUE - nvl(e.RESERVADO, 0))
-                             from TGFEST e
-                             join TGFLOC l on l.CODLOCAL = e.CODLOCAL
-                            where e.CODPROD = p.CODPROD
-                              and ${empresasDoGrupo(codemp)}
-                              and ${LOCAL_VENDA_LIBERADO}), 0) as DISPONIVEL
+                      ${disponivel} as DISPONIVEL
                  from TGFPRO p
                  left join TGFGRU g on g.CODGRUPOPROD = p.CODGRUPOPROD
                 where p.CODPROD = ${sqlInt(codprod)}) b`,
@@ -3352,4 +3347,27 @@ export function daCarteira(alias: string, codvend: number): string {
 export function carteiraPropria(alias: string, codvend: number): string {
   const v = sqlInt(codvend);
   return `(${alias}.CODVEND = ${v} or ${alias}.CODASSESSOR = ${v} or ${alias}.AD_PROMOTOR = ${v})`;
+}
+
+/**
+ * SQL de leitura do endereço atual do parceiro (`TGFPAR` + endereço/cidade/UF).
+ * Aceita filtro extra (ex.: `daCarteira('p', codvend)`) para validar posse e
+ * trazer o endereço na mesma ida ao ERP, sem cache.
+ */
+export function sqlEnderecoParceiro(
+  codparc: number,
+  filtroExtra?: string,
+): string {
+  const extra = filtroExtra ? ` and ${filtroExtra}` : '';
+  return `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
+                 p.LATITUDE as latitude, p.LONGITUDE as longitude,
+                 e.TIPO as tipo, e.NOMEEND as logradouro, p.NUMEND as numend,
+                 b.NOMEBAI as bairro, c.NOMECID as cidade, u.UF as uf,
+                 p.CEP as cep
+            from TGFPAR p
+            left join TSIEND e on e.CODEND = p.CODEND
+            left join TSIBAI b on b.CODBAI = p.CODBAI
+            left join TSICID c on c.CODCID = p.CODCID
+            left join TSIUFS u on u.CODUF = c.UF
+           where p.CODPARC = ${sqlInt(codparc)}${extra}`;
 }

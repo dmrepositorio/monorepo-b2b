@@ -4,6 +4,8 @@ import {
   GatewayTimeoutException,
   INestApplication,
   Logger,
+  NotFoundException,
+  ServiceUnavailableException,
   ValidationPipe,
 } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
@@ -1026,5 +1028,520 @@ describe('B2B-36 — GET /public/products (HTTP/Supertest): timeout do ERP retor
     expect(resCache.status).toBe(200);
     expect(resCache.body.data).toEqual(res200.body.data);
     expect(productService.search).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('B2B-40 — PublicCatalogService.findOne: semSaldo, cache por (codprod, codemp) e fallback stale', () => {
+  const MENSAGEM_TIMEOUT =
+    'O ERP demorou demais para responder. Tente novamente em instantes.';
+  const MENSAGEM_INDISPONIVEL =
+    'O ERP está temporariamente indisponível. Tente novamente em instantes.';
+  const QUINZE_MINUTOS = 15 * 60 * 1000;
+  const UMA_HORA = 60 * 60 * 1000;
+  const CHAVES_PROIBIDAS = new Set([
+    ...CHAVES_SALDO,
+    'preco',
+    'preco_original',
+    'codtab',
+  ]);
+
+  let warn: jest.SpyInstance;
+
+  function montar() {
+    const productService = {
+      search: jest.fn().mockResolvedValue({
+        codtab: 12,
+        proximo: 50,
+        produtos: [criarProdutoBuscaFicticio()],
+      }),
+      findOne: jest.fn().mockImplementation(async (p: { codprod: number; codemp: number }) => ({
+        ...criarProdutoDetalheFicticio(),
+        codprod: p.codprod,
+        descrprod: `PRODUTO ${p.codprod} EMP ${p.codemp}`,
+        unidades: [
+          {
+            codvol: 'UN',
+            descricao: 'UNIDADE',
+            fator: 1,
+            multiplicador: 1,
+            passo: 2,
+            padrao: true,
+            preco: 89.9,
+            preco_original: 109.9,
+            disponivel: 24,
+          },
+        ],
+      })),
+      findSimilares: jest.fn(),
+    };
+    const service = new PublicCatalogService(
+      productService as unknown as ProductService,
+    );
+    return { productService, service };
+  }
+
+  beforeEach(() => {
+    warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('1ª chamada consulta o ERP com semPreco e semSaldo; 2ª igual volta do cache sem preço/saldo', async () => {
+    const { productService, service } = montar();
+
+    const primeira = await service.findOne({ codprod: 1, codemp: 1 });
+    const segunda = await service.findOne({ codprod: 1, codemp: 1 });
+
+    expect(productService.findOne).toHaveBeenCalledTimes(1);
+    expect(productService.findOne).toHaveBeenCalledWith({
+      codprod: 1,
+      codemp: 1,
+      semPreco: true,
+      semSaldo: true,
+    });
+    expect(segunda).toEqual(primeira);
+    expect(coletarChavesProibidas(segunda, CHAVES_PROIBIDAS)).toEqual([]);
+  });
+
+  it('isola chaves por (codprod, codemp), normaliza codemp padrão e não interfere no cache de search()', async () => {
+    const { productService, service } = montar();
+
+    const padrao = await service.findOne({ codprod: 10 });
+    const explicito = await service.findOne({ codprod: 10, codemp: 1 });
+    expect(explicito).toEqual(padrao);
+    expect(productService.findOne).toHaveBeenCalledTimes(1);
+
+    const outraFilial = await service.findOne({ codprod: 10, codemp: 4 });
+    const outroProduto = await service.findOne({ codprod: 20, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(3);
+    expect(
+      new Set([padrao, outraFilial, outroProduto].map((p) => p.descrprod)).size,
+    ).toBe(3);
+
+    // Cache de search() permanece completamente separado do cache de findOne().
+    await service.search({ codemp: 1 });
+    expect((service as any).cache.size).toBe(1);
+    expect((service as any).detalheCache.size).toBe(3);
+
+    await service.search({ codemp: 1 });
+    await service.findOne({ codprod: 10, codemp: 1 });
+    expect(productService.search).toHaveBeenCalledTimes(1);
+    expect(productService.findOne).toHaveBeenCalledTimes(3);
+  });
+
+  it('chamadas concorrentes ao mesmo (codprod, codemp) compartilham uma única Promise (1 ida ao ERP)', async () => {
+    const { productService, service } = montar();
+    let soltar!: (v: unknown) => void;
+    productService.findOne.mockReturnValueOnce(
+      new Promise((r) => {
+        soltar = r;
+      }),
+    );
+
+    const p1 = service.findOne({ codprod: 42, codemp: 1 });
+    const p2 = service.findOne({ codprod: 42, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(1);
+
+    soltar({
+      ...criarProdutoDetalheFicticio(),
+      codprod: 42,
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(r2);
+    expect(r1.codprod).toBe(42);
+    expect(coletarChavesProibidas(r1, CHAVES_PROIBIDAS)).toEqual([]);
+    expect(productService.findOne).toHaveBeenCalledTimes(1);
+    expect((service as any).detalhePending.size).toBe(0);
+  });
+
+  it('expira após o TTL de 15 minutos e consulta o ERP novamente', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    await service.findOne({ codprod: 1, codemp: 1 });
+    jest.advanceTimersByTime(QUINZE_MINUTOS - 1);
+    await service.findOne({ codprod: 1, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(2);
+    await service.findOne({ codprod: 1, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(2);
+  });
+
+  it('timeout, indisponibilidade (503) e 404 a frio NÃO entram em cache e limpam pending', async () => {
+    const { productService, service } = montar();
+
+    // Timeout concorrente a frio.
+    let rejeitar!: (err: unknown) => void;
+    productService.findOne.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejeitar = reject;
+      }),
+    );
+    const p1 = service.findOne({ codprod: 7, codemp: 1 });
+    const p2 = service.findOne({ codprod: 7, codemp: 1 });
+    rejeitar(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
+
+    await expect(p1).rejects.toThrow(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
+    await expect(p2).rejects.toThrow(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
+    expect((service as any).detalheCache.size).toBe(0);
+    expect((service as any).detalhePending.size).toBe(0);
+
+    // 503 a frio.
+    productService.findOne.mockRejectedValueOnce(
+      new ServiceUnavailableException(MENSAGEM_INDISPONIVEL),
+    );
+    await expect(service.findOne({ codprod: 7, codemp: 1 })).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect((service as any).detalheCache.size).toBe(0);
+
+    // 404 a frio.
+    productService.findOne.mockRejectedValueOnce(
+      new NotFoundException('Produto não encontrado'),
+    );
+    await expect(service.findOne({ codprod: 7, codemp: 1 })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect((service as any).detalheCache.size).toBe(0);
+    expect((service as any).detalhePending.size).toBe(0);
+
+    // Chamada seguinte recupera normalmente.
+    const recuperado = await service.findOne({ codprod: 7, codemp: 1 });
+    expect(recuperado.codprod).toBe(7);
+    expect(productService.findOne).toHaveBeenCalledTimes(4);
+  });
+
+  it('com cache vencido dentro de 1h, timeout (504) e indisponibilidade (503) devolvem valor stale sem renovar prazo', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    const inicial = await service.findOne({ codprod: 15, codemp: 1 });
+    jest.advanceTimersByTime(QUINZE_MINUTOS + 1);
+
+    productService.findOne.mockRejectedValueOnce(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+    const staleTimeout = await service.findOne({ codprod: 15, codemp: 1 });
+    expect(staleTimeout).toEqual(inicial);
+    expect(coletarChavesProibidas(staleTimeout, CHAVES_PROIBIDAS)).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('cache vencido');
+
+    // Não renovou prazo: próxima chamada tenta o ERP de novo e também aceita stale em 503.
+    productService.findOne.mockRejectedValueOnce(
+      new ServiceUnavailableException(MENSAGEM_INDISPONIVEL),
+    );
+    const stale503 = await service.findOne({ codprod: 15, codemp: 1 });
+    expect(stale503).toEqual(inicial);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(productService.findOne).toHaveBeenCalledTimes(3);
+
+    // Quando o ERP volta, reaquece normalmente.
+    await service.findOne({ codprod: 15, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(4);
+  });
+
+  it('cache vencido há mais de 1h é descartado e o timeout sobe normalmente', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    await service.findOne({ codprod: 15, codemp: 1 });
+    jest.advanceTimersByTime(UMA_HORA + 1);
+
+    productService.findOne.mockRejectedValueOnce(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+
+    await expect(service.findOne({ codprod: 15, codemp: 1 })).rejects.toThrow(
+      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+    );
+    expect((service as any).detalheCache.size).toBe(0);
+  });
+
+  it('erro 404 com cache vencido NÃO serve stale, remove entrada vencida e propaga 404', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    await service.findOne({ codprod: 15, codemp: 1 });
+    jest.advanceTimersByTime(QUINZE_MINUTOS + 1);
+
+    productService.findOne.mockRejectedValueOnce(
+      new NotFoundException('Produto não encontrado'),
+    );
+
+    await expect(service.findOne({ codprod: 15, codemp: 1 })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(warn).not.toHaveBeenCalled();
+    expect((service as any).detalheCache.size).toBe(0);
+  });
+
+  it('respeita limite máximo de 1.000 chaves no cache de findOne descartando a mais antiga (LRU) sem estender o TTL', async () => {
+    jest.useFakeTimers();
+    const { productService, service } = montar();
+
+    for (let codprod = 1; codprod <= 1_000; codprod++) {
+      await service.findOne({ codprod, codemp: 1 });
+    }
+    expect((service as any).detalheCache.size).toBe(1_000);
+    expect(productService.findOne).toHaveBeenCalledTimes(1_000);
+
+    // Aquece codprod=1 após 10 min (ainda dentro do TTL de 15 min).
+    jest.advanceTimersByTime(10 * 60 * 1000);
+    await service.findOne({ codprod: 1, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(1_000);
+
+    // 1.001ª chave descarta codprod=2 (menos recente), mantendo codprod=1.
+    await service.findOne({ codprod: 1_001, codemp: 1 });
+    expect((service as any).detalheCache.size).toBe(1_000);
+    expect(productService.findOne).toHaveBeenCalledTimes(1_001);
+
+    await service.findOne({ codprod: 1, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(1_001);
+
+    await service.findOne({ codprod: 2, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(1_002);
+
+    // Após mais 5min + 1ms (> 15min do `at` original), codprod=1 expira mesmo tendo sido lido aos 10min.
+    jest.advanceTimersByTime(5 * 60 * 1000 + 1);
+    await service.findOne({ codprod: 1, codemp: 1 });
+    expect(productService.findOne).toHaveBeenCalledTimes(1_003);
+  });
+
+  it('integração com ProductService + SankhyaRepository: catálogo público não chama findEstoquePorLocal e omite estoque/preço no SQL; autenticado preserva tudo', async () => {
+    const sqlsDetalhe: string[] = [];
+    const sankhya = {
+      queryFirst: jest.fn(async (sql: string) => {
+        if (sql.includes('from TGFPAR')) {
+          return { codtab: 3 };
+        }
+        sqlsDetalhe.push(sql);
+        return {
+          codprod: 1,
+          descrprod: 'FILTRO DETALHE',
+          referencia: 'FD-1',
+          marca: 'MARCA',
+          codvol: 'UN',
+          agrupmin: 1,
+          impoe_agrup: 'N',
+          disponivel: sql.includes('TGFEST') ? 24 : null,
+          preco: sql.includes('SNK_PRECO') ? 89.9 : null,
+          preco_promo: null,
+          altura: 95,
+          largura: 76,
+          espessura: 76,
+          pesobruto: 0.42,
+          pesoliq: 0.38,
+          compldesc: 'APLICACAO',
+          ncm: '84212300',
+          caracteristicas: 'ELEMENTO',
+          codgrupoprod: 10,
+          descrgrupoprod: 'FILTROS',
+        };
+      }),
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('from TGFVOA')) {
+          return [
+            {
+              codprod: 1,
+              codvol: 'UN',
+              descrvol: 'UNIDADE',
+              fator: 1,
+              multipvlr: 1,
+            },
+          ];
+        }
+        if (sql.includes('from TGFEST')) {
+          return [
+            {
+              codemp: 1,
+              nomeempresa: 'MATRIZ DEMO',
+              codlocal: 100,
+              descrlocal: 'EXPEDICAO',
+              estoque: 30,
+              reservado: 6,
+              disponivel: 24,
+              dh_alteracao: '10/01/2026 10:00:00',
+            },
+          ];
+        }
+        return [];
+      }),
+    };
+    const imagens = {
+      capas: jest.fn(async () => new Map()),
+      galeria: jest.fn(async () => ['https://cdn.local/1.png']),
+    };
+
+    const repo = new SankhyaRepository(sankhya as unknown as SankhyaService);
+    const spyEstoquePorLocal = jest.spyOn(repo, 'findEstoquePorLocal');
+    const productSvc = new ProductService(
+      repo,
+      imagens as unknown as ProductImageService,
+    );
+    const publicSvc = new PublicCatalogService(productSvc);
+
+    // Público: NÃO chama findEstoquePorLocal e omite TGFEST/TGFLOC/TSIEMP/SNK_PRECO do SQL.
+    const resPublico = await publicSvc.findOne({ codprod: 1, codemp: 1 });
+    expect(spyEstoquePorLocal).not.toHaveBeenCalled();
+    expect(sqlsDetalhe).toHaveLength(1);
+    expect(sqlsDetalhe[0]).not.toMatch(/\bTGFEST\b/i);
+    expect(sqlsDetalhe[0]).not.toMatch(/\bTGFLOC\b/i);
+    expect(sqlsDetalhe[0]).not.toMatch(/\bTSIEMP\b/i);
+    expect(sqlsDetalhe[0]).not.toMatch(/\bSNK_PRECO\b/i);
+    expect(sqlsDetalhe[0]).not.toMatch(/\bFC_GET_VLR_PROMO\b/i);
+    expect(coletarChavesProibidas(resPublico, CHAVES_PROIBIDAS)).toEqual([]);
+    expect(resPublico).toMatchObject({
+      codprod: 1,
+      descrprod: 'FILTRO DETALHE',
+      imagem: 'https://cdn.local/1.png',
+      ncm: '84212300',
+    });
+
+    // Regressão autenticada: CONTINUA chamando findEstoquePorLocal e devolvendo saldo + estoque_por_local.
+    sqlsDetalhe.length = 0;
+    const resAutenticado = await productSvc.findOne({
+      codprod: 1,
+      codemp: 1,
+      codparc: 5001,
+    });
+    expect(spyEstoquePorLocal).toHaveBeenCalledTimes(1);
+    expect(spyEstoquePorLocal).toHaveBeenCalledWith(1, 1);
+    expect(sqlsDetalhe).toHaveLength(1);
+    expect(sqlsDetalhe[0]).toMatch(/\bTGFEST\b/i);
+    expect(sqlsDetalhe[0]).toMatch(/\bTGFLOC\b/i);
+    expect(sqlsDetalhe[0]).toMatch(/\bSNK_PRECO\b/i);
+    expect(resAutenticado.disponivel).toBe(24);
+    expect(resAutenticado.preco).toBe(89.9);
+    expect(resAutenticado.unidades[0].disponivel).toBe(24);
+    expect(resAutenticado.estoque_por_local).toEqual([
+      {
+        codemp: 1,
+        empresa: 'MATRIZ DEMO',
+        codlocal: 100,
+        local: 'EXPEDICAO',
+        estoque: 30,
+        reservado: 6,
+        disponivel: 24,
+        atualizado_em: '10/01/2026 10:00:00',
+      },
+    ]);
+  });
+});
+
+describe('B2B-40 — GET /public/products/:codprod (HTTP/Supertest): cache, 504 amigável e 404', () => {
+  const MENSAGEM_TIMEOUT =
+    'O ERP demorou demais para responder. Tente novamente em instantes.';
+  let app: INestApplication;
+  const productService = {
+    search: jest.fn(),
+    findOne: jest.fn(),
+    findSimilares: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    process.env.API_KEY = API_KEY;
+    const modulo = await Test.createTestingModule({
+      controllers: [PublicCatalogController],
+      providers: [
+        PublicCatalogService,
+        { provide: ProductService, useValue: productService },
+        { provide: APP_GUARD, useClass: ApiKeyGuard },
+      ],
+    }).compile();
+
+    app = modulo.createNestApplication({ logger: false });
+    app.useGlobalPipes(criarValidationPipe());
+    app.useGlobalInterceptors(new ResponseWrapInterceptor());
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.init();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    const svc = app.get(PublicCatalogService) as any;
+    svc.cache.clear();
+    svc.detalheCache.clear();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('sem cache e ERP lento: retorna 504 amigável, não cacheia erro e popula cache na recuperação', async () => {
+    productService.findOne
+      .mockRejectedValueOnce(new GatewayTimeoutException(MENSAGEM_TIMEOUT))
+      .mockResolvedValueOnce(criarProdutoDetalheFicticio());
+
+    const res504 = await request(app.getHttpServer())
+      .get('/public/products/1')
+      .set('X-API-KEY', API_KEY);
+
+    expect(res504.status).toBe(504);
+    expect(res504.body).toEqual({
+      status: 'exception',
+      trace_id: expect.any(String),
+      show: false,
+      error: MENSAGEM_TIMEOUT,
+    });
+
+    const res200 = await request(app.getHttpServer())
+      .get('/public/products/1')
+      .set('X-API-KEY', API_KEY);
+
+    expect(res200.status).toBe(200);
+    expect(res200.body.data.codprod).toBe(1);
+    expect(coletarChavesProibidas(res200.body.data, CHAVES_SALDO)).toEqual([]);
+    expect(res200.body.data).not.toHaveProperty('preco');
+    expect(res200.body.data).not.toHaveProperty('codtab');
+    expect(productService.findOne).toHaveBeenCalledTimes(2);
+    expect(productService.findOne).toHaveBeenLastCalledWith({
+      codprod: 1,
+      codemp: 1,
+      semPreco: true,
+      semSaldo: true,
+    });
+
+    // 3ª chamada idêntica vem do cache (não bate no ERP).
+    const resCache = await request(app.getHttpServer())
+      .get('/public/products/1')
+      .set('X-API-KEY', API_KEY);
+
+    expect(resCache.status).toBe(200);
+    expect(resCache.body.data).toEqual(res200.body.data);
+    expect(productService.findOne).toHaveBeenCalledTimes(2);
+  });
+
+  it('produto inexistente retorna 404 e não entra em cache', async () => {
+    productService.findOne
+      .mockRejectedValueOnce(new NotFoundException('Produto não encontrado'))
+      .mockResolvedValueOnce({ ...criarProdutoDetalheFicticio(), codprod: 999 });
+
+    const res404 = await request(app.getHttpServer())
+      .get('/public/products/999')
+      .set('X-API-KEY', API_KEY);
+
+    expect(res404.status).toBe(404);
+    expect(productService.findOne).toHaveBeenCalledTimes(1);
+
+    const res200 = await request(app.getHttpServer())
+      .get('/public/products/999')
+      .set('X-API-KEY', API_KEY);
+
+    expect(res200.status).toBe(200);
+    expect(res200.body.data.codprod).toBe(999);
+    expect(productService.findOne).toHaveBeenCalledTimes(2);
   });
 });
