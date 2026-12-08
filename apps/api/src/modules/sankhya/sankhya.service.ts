@@ -84,6 +84,11 @@ export class SankhyaService {
   }
   private pendingLogin: Promise<string> | null = null;
   /**
+   * O ERP recusou o usuário técnico. Repetir a mesma senha bloqueia o usuário
+   * no Sankhya, então só a reinicialização da API libera nova tentativa.
+   */
+  private loginTecnicoRecusado = false;
+  /**
    * Consultas SQL idênticas em voo compartilham a mesma execução HTTP
    * (single-flight), reduzindo colisões de concorrência na sessão única do ERP
    * sem criar cache nem enfileirar consultas diferentes.
@@ -199,7 +204,14 @@ export class SankhyaService {
   /** Sessão de serviço (usuário técnico do .env), resolvida sob demanda. */
   private async session_(force = false): Promise<string> {
     if (this.session && !force) return this.session;
-    if (this.pendingLogin && !force) return this.pendingLogin;
+    // Vale também com `force`: várias chamadas com a sessão expirada fariam
+    // logins simultâneos, e com senha errada isso já bloqueia o usuário.
+    if (this.pendingLogin) return this.pendingLogin;
+    if (this.loginTecnicoRecusado) {
+      throw new InternalServerErrorException(
+        'Não foi possível autenticar no Sankhya',
+      );
+    }
 
     const tentativa = (async () => {
       let resultado = await this.login(this.username, this.password);
@@ -215,6 +227,18 @@ export class SankhyaService {
       if (!resultado.session) {
         if (resultado.indisponivel) {
           throw new ServiceUnavailableException(MENSAGEM_ERP_INDISPONIVEL);
+        }
+        // Falta de licença também vem como recusa, mas passa sozinha.
+        if (
+          resultado.invalidCredentials &&
+          !/licen[cç]a/i.test(resultado.motivo ?? '')
+        ) {
+          this.loginTecnicoRecusado = true;
+          this.session = null;
+          this.logger.error(
+            `Login técnico de ${this.username} suspenso para não bloquear o ` +
+              'usuário no Sankhya. Corrija o acesso e reinicie a API.',
+          );
         }
         throw new InternalServerErrorException(
           'Não foi possível autenticar no Sankhya',

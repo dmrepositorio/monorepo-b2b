@@ -196,6 +196,52 @@ describe('SankhyaService — login() e sessão técnica (B2B-9)', () => {
       expect((service as any).pendingLogin).toBeNull();
     });
 
+    it('após recusa não tenta de novo, nem com force, até a API reiniciar', async () => {
+      const { request, session } = criarService();
+      request.mockResolvedValue({
+        data: { status: '0', statusMessage: 'Usuário/Senha inválido.' },
+      });
+
+      for (const force of [false, false, true]) {
+        await expect(session(force)).rejects.toThrow(MENSAGEM_AUTENTICACAO);
+      }
+
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('recusa por falta de licença permite nova tentativa', async () => {
+      const { request, session } = criarService();
+      request
+        .mockResolvedValueOnce({
+          data: { status: '0', statusMessage: 'Número de licenças excedido.' },
+        })
+        .mockResolvedValueOnce({
+          data: { status: '1', responseBody: { jsessionid: { $: 'sess-ok' } } },
+        });
+
+      await expect(session()).rejects.toThrow(MENSAGEM_AUTENTICACAO);
+      await expect(session()).resolves.toBe('sess-ok');
+    });
+
+    it('sessão expirada em chamadas simultâneas gera um único login recusado', async () => {
+      const { service, request, session } = criarService();
+      (service as any).session = 'expirada';
+      request.mockResolvedValue({
+        data: { status: '0', statusMessage: 'Usuário/Senha inválido.' },
+      });
+
+      const resultados = await Promise.allSettled([
+        session(true),
+        session(true),
+        session(true),
+      ]);
+
+      expect(resultados.every((r) => r.status === 'rejected')).toBe(true);
+      expect(request).toHaveBeenCalledTimes(1);
+      await expect(session()).rejects.toThrow(MENSAGEM_AUTENTICACAO);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
     it('resposta sem jsessionid (sem indisponivel) NÃO repete e mantém 500', async () => {
       const { service, session } = criarService();
       const loginSpy = jest.spyOn(service, 'login').mockResolvedValueOnce({
