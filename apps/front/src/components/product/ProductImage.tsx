@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import { cn } from '@/lib/cn';
 
 export type ProductImageProps = {
@@ -18,7 +21,7 @@ const BOX: Record<NonNullable<ProductImageProps['size']>, string> = {
 
 /**
  * Slot de imagem. Nulo é o caso comum (~66% dos produtos) — mostra o
- * placeholder quente, não um estado de erro.
+ * placeholder quente, não um estado de erro. Foto que não abre também cai nele.
  */
 export function ProductImage({
   src,
@@ -26,6 +29,8 @@ export function ProductImage({
   size = 'card',
   className,
 }: ProductImageProps) {
+  const [falhou, setFalhou] = useState<string | null>(null);
+
   return (
     <div
       className={cn(
@@ -34,12 +39,20 @@ export function ProductImage({
         className,
       )}
     >
-      {src ? (
+      {src && src !== falhou ? (
         // img comum: ~66% das capas são nulas; next/image no placeholder
         // não ajuda, e o host do S3 às vezes muda de bucket.
         <img
+          // O erro pode acontecer antes da hidratação, sem disparar o onError.
+          ref={(img) => {
+            if (img?.complete && img.naturalWidth === 0 && img.currentSrc) {
+              setFalhou(src);
+            }
+          }}
           src={src}
           alt={alt}
+          loading="lazy"
+          onError={() => setFalhou(src)}
           className="max-h-full max-w-full object-contain"
         />
       ) : (

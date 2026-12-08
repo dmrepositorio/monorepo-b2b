@@ -1,4 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import axios from 'axios';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -26,10 +31,15 @@ type Foto = {
  * não há como saber quantas fotos o produto tem.
  */
 @Injectable()
-export class ProductImageService {
+export class ProductImageService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ProductImageService.name);
 
   private readonly base: string;
+  /** Endereço usado para listar o bucket; pode ser interno. */
+  private readonly baseLista: string;
+  /** Produto fora do índice recebe o endereço da foto 1 mesmo assim. */
+  private readonly reserva: boolean;
+  private timer?: NodeJS.Timeout;
   private readonly bucket: string;
   private readonly prefixo: string;
 
@@ -38,8 +48,37 @@ export class ProductImageService {
       process.env.PRODUTO_IMG_BASE_URL ??
       'https://storage-s3.socialdistribuidora.com.br'
     ).replace(/\/+$/, '');
+    this.baseLista = (process.env.PRODUTO_IMG_LIST_URL?.trim() || this.base).replace(
+      /\/+$/,
+      '',
+    );
+    this.reserva = process.env.PRODUTO_IMG_RESERVA === 'true';
     this.bucket = process.env.PRODUTO_IMG_BUCKET ?? 'social-distribuidora';
     this.prefixo = process.env.PRODUTO_IMG_PREFIX ?? 'Img_Produtos/';
+  }
+
+  /** Com PRODUTO_IMG_SYNC_MIN, refaz o índice na partida e a cada N minutos. */
+  onModuleInit(): void {
+    const minutos = Number(process.env.PRODUTO_IMG_SYNC_MIN);
+    if (!(minutos > 0)) return;
+
+    const rodar = () =>
+      this.sync().catch((e: Error) =>
+        this.logger.warn(`Sync de fotos falhou: ${e.message}`),
+      );
+    void rodar();
+    this.timer = setInterval(() => void rodar(), minutos * 60_000);
+    this.timer.unref();
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.timer);
+  }
+
+  private urlReserva(codprod: number): string | null {
+    return this.reserva && codprod > 0
+      ? this.url(`${this.prefixo}${codprod}_1.png`)
+      : null;
   }
 
   /** URL pública de uma chave. O bucket serve leitura anônima. */
@@ -68,6 +107,11 @@ export class ProductImageService {
       if (!capas.has(l.codprod)) capas.set(l.codprod, this.url(l.object_key));
     }
 
+    for (const codprod of codprods) {
+      const reserva = this.urlReserva(codprod);
+      if (reserva && !capas.has(codprod)) capas.set(codprod, reserva);
+    }
+
     return capas;
   }
 
@@ -78,6 +122,9 @@ export class ProductImageService {
       select: { object_key: true },
       orderBy: { indice: 'asc' },
     });
+
+    const reserva = linhas.length ? null : this.urlReserva(codprod);
+    if (reserva) return [reserva];
 
     return linhas.map((l) => this.url(l.object_key));
   }
@@ -96,7 +143,10 @@ export class ProductImageService {
     produtos: number;
     removidas: number;
   }> {
+    // A coluna é TIMESTAMP(0): com milissegundos, o arredondamento para baixo
+    // faria a limpeza apagar as linhas recém-gravadas.
     const inicio = new Date();
+    inicio.setMilliseconds(0);
 
     const { fotos, objetos, ignoradas } = await this.listarBucket();
 
@@ -170,7 +220,7 @@ export class ProductImageService {
       if (token) params['continuation-token'] = token;
 
       const resposta = await axios.get<string>(
-        `${this.base}/${this.bucket}`,
+        `${this.baseLista}/${this.bucket}`,
         { params, responseType: 'text', timeout: 30_000 },
       );
 
