@@ -592,10 +592,10 @@ describe('SettingsPage — fotos de produto do ERP', () => {
   });
 
   it('desligada: o botão Copiar agora fica bloqueado e ligar chama a API', async () => {
-    vi.spyOn(api, 'getFotosErp').mockResolvedValue({ ativo: false, total_copiadas: 0, ultima: PARADA });
+    vi.spyOn(api, 'getFotosErp').mockResolvedValue({ ativo: false, erp: 'http://erp.exemplo.com:8380/mge', total_copiadas: 0, ultima: PARADA });
     const salvar = vi
       .spyOn(api, 'saveFotosErp')
-      .mockResolvedValue({ ativo: true, total_copiadas: 0, ultima: PARADA });
+      .mockResolvedValue({ ativo: true, erp: 'http://erp.exemplo.com:8380/mge', total_copiadas: 0, ultima: PARADA });
     renderSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
 
@@ -609,6 +609,7 @@ describe('SettingsPage — fotos de produto do ERP', () => {
   it('ligada: mostra o total, o resultado da última cópia e copia agora', async () => {
     vi.spyOn(api, 'getFotosErp').mockResolvedValue({
       ativo: true,
+      erp: 'http://zapi.exemplo.com:8180/mge',
       total_copiadas: 151764,
       ultima: {
         ...PARADA,
@@ -620,11 +621,12 @@ describe('SettingsPage — fotos de produto do ERP', () => {
     });
     const copiar = vi
       .spyOn(api, 'copiarFotosErp')
-      .mockResolvedValue({ ativo: true, total_copiadas: 151764, ultima: { ...PARADA, rodando: true } });
+      .mockResolvedValue({ ativo: true, erp: 'http://zapi.exemplo.com:8180/mge', total_copiadas: 151764, ultima: { ...PARADA, rodando: true } });
     renderSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
 
     expect(await screen.findByText('151.764')).toBeTruthy();
+    expect(screen.getByText('http://zapi.exemplo.com:8180/mge')).toBeTruthy();
     expect(screen.getByText(/5\.000 enviadas, 120 ficaram para a próxima/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Copiar agora' }));
     await waitFor(() => expect(copiar).toHaveBeenCalled());

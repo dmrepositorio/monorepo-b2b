@@ -699,6 +699,8 @@ export type StatusCopiaFotos = {
 
 export type FotosErp = {
   ativo: boolean;
+  /** Endereço do ERP em vigor; as fotos copiadas contam só as dele. */
+  erp: string | null;
   total_copiadas: number;
   ultima: StatusCopiaFotos;
 };

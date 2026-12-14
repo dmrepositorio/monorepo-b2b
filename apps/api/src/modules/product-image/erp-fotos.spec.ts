@@ -3,8 +3,17 @@ import {
   FOTOS_ERP,
   colunasPedacos,
   montarLotes,
+  origemErp,
   tipoImagem,
 } from './erp-fotos.service';
+
+const URL_ORIGINAL = process.env.API_SANKHYA_URL;
+beforeEach(() => {
+  process.env.API_SANKHYA_URL = 'http://erp-a.exemplo.com:8380/mge/service.sbr';
+});
+afterAll(() => {
+  process.env.API_SANKHYA_URL = URL_ORIGINAL;
+});
 
 const PNG = (n: number) =>
   Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(n - 8, 7)]);
@@ -76,8 +85,13 @@ function prismaFalso() {
       }),
     },
     erp_fotos: {
-      findMany: jest.fn(async () => [...erpFotos.values()]),
-      count: jest.fn(async () => [...erpFotos.values()].filter((f) => f.object_key).length),
+      findMany: jest.fn(async ({ where }: any) =>
+        [...erpFotos.values()].filter((f) => f.erp === where.erp),
+      ),
+      count: jest.fn(
+        async ({ where }: any) =>
+          [...erpFotos.values()].filter((f) => f.erp === where.erp && f.object_key).length,
+      ),
       upsert: jest.fn(async ({ where, create }: any) => {
         erpFotos.set(where.codprod, create);
       }),
@@ -118,6 +132,13 @@ describe('funções da cópia de fotos do ERP', () => {
     expect(tipoImagem(Buffer.from('BM....'))).toBe('image/bmp');
     expect(tipoImagem(Buffer.from('não é imagem'))).toBeNull();
     expect(tipoImagem(Buffer.alloc(0))).toBeNull();
+  });
+
+  it('identifica o ERP pelo endereço, sem /service.sbr', () => {
+    process.env.API_SANKHYA_URL = 'http://ERP-A.exemplo.com:8380/mge/service.sbr';
+    expect(origemErp()).toBe('http://erp-a.exemplo.com:8380/mge');
+    process.env.API_SANKHYA_URL = '';
+    expect(origemErp()).toBeNull();
   });
 
   it('pede os pedaços de 2000 bytes a partir do deslocamento certo', () => {
@@ -235,6 +256,33 @@ describe('ErpFotosService.sincronizar', () => {
     await expect(servico.sincronizar()).rejects.toThrow(/suspenso/);
     expect(erp.query).not.toHaveBeenCalled();
     expect((await servico.ver()).ultima.erro).toMatch(/suspenso/);
+  });
+
+  it('trocar de ERP recomeça: copia de novo mesmo com código e tamanho iguais', async () => {
+    const { servico, cliente, erp, prisma } = montar({
+      240: { arquivo: PNG(3_000), alterado: '20261201101010' },
+    });
+    await servico.sincronizar();
+    expect(prisma.erpFotos_.get(240).erp).toBe('http://erp-a.exemplo.com:8380/mge');
+
+    process.env.API_SANKHYA_URL = 'http://erp-b.exemplo.com:8180/mge';
+    cliente.putObject.mockClear();
+    erp.consultas.length = 0;
+    const s = await servico.sincronizar();
+
+    expect(s.copiadas).toBe(1);
+    expect(cliente.putObject).toHaveBeenCalledTimes(1);
+    // Marco do ERP anterior não vale: varredura completa.
+    expect(erp.consultas.find((q) => /GETLENGTH/.test(q))).not.toMatch(/DTALTER >=/);
+    expect(prisma.erpFotos_.get(240).erp).toBe('http://erp-b.exemplo.com:8180/mge');
+    expect((await servico.ver()).total_copiadas).toBe(1);
+  });
+
+  it('sem ERP configurado não faz nada', async () => {
+    const { servico, erp } = montar({ 1: { arquivo: PNG(100), alterado: '1' } });
+    process.env.API_SANKHYA_URL = '';
+    await expect(servico.sincronizar()).rejects.toThrow(/ERP não configurado/);
+    expect(erp.query).not.toHaveBeenCalled();
   });
 
   it('o botão recusa se a cópia estiver desligada', async () => {

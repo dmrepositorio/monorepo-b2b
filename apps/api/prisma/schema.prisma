@@ -320,6 +320,8 @@ model product_images {
 /// armazenamento S3. Serve para a rotina enviar só o que mudou.
 model erp_fotos {
   codprod    Int      @id
+  /// Endereço do ERP de onde a foto veio. Outro ERP recomeça a cópia.
+  erp        String   @db.VarChar(255)
   bytes      Int
   /// DTALTER do produto no ERP, como YYYYMMDDHH24MISS.
   alterado   String?  @db.VarChar(14)

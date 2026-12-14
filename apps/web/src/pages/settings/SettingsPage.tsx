@@ -1958,7 +1958,7 @@ function CartaoFotosErp() {
       <p className="muted">
         Copia a foto do cadastro de cada produto ativo do ERP para o armazenamento
         acima, como CODIGO_1.png. Depois da primeira carga, só envia o que mudou
-        no ERP.
+        no ERP. Trocar de ERP recomeça a cópia do zero.
       </p>
 
       <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -1973,7 +1973,14 @@ function CartaoFotosErp() {
 
       {d ? (
         <p style={{ marginTop: 12 }}>
-          Fotos copiadas até agora: <strong>{d.total_copiadas.toLocaleString('pt-BR')}</strong>
+          {d.erp ? (
+            <>
+              Fotos copiadas do ERP <strong>{d.erp}</strong>:{' '}
+              <strong>{d.total_copiadas.toLocaleString('pt-BR')}</strong>
+            </>
+          ) : (
+            'Nenhum ERP configurado.'
+          )}
         </p>
       ) : null}
 

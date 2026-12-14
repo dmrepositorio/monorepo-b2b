@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { ArmazenamentoConfigService } from '../armazenamento/armazenamento-config.service';
+import { conexaoErp } from '../erp/erp-config.store';
 
 export const FOTOS_ERP = {
   /** 'true' liga a cópia. */
@@ -20,6 +21,8 @@ export const FOTOS_ERP = {
   marco: 'fotos_erp_marco',
   /** Quando terminou a última varredura completa (ISO). */
   completa: 'fotos_erp_completa',
+  /** Endereço do ERP a que o marco se refere. */
+  origem: 'fotos_erp_origem',
 } as const;
 
 /** O Oracle devolve no máximo 2000 bytes por DBMS_LOB.SUBSTR em SQL. */
@@ -48,6 +51,19 @@ export type StatusCopia = {
   invalidas: number;
   erro: string | null;
 };
+
+/**
+ * Identifica o ERP em vigor pelo endereço, sem `/service.sbr` e sem barra no
+ * fim. Null sem ERP configurado.
+ */
+export function origemErp(): string | null {
+  const url = conexaoErp().url.trim();
+  if (!url) return null;
+  return url
+    .replace(/\/service\.sbr\/*$/i, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
 
 /** Tipo do arquivo pelos primeiros bytes; null se não for imagem conhecida. */
 export function tipoImagem(b: Buffer): string | null {
@@ -115,6 +131,8 @@ export function montarLotes(lista: Candidata[]): Candidata[][] {
  * segue o padrão `.png` que a loja e o índice já usam.
  *
  * Só envia o que mudou (tamanho ou DTALTER diferente da tabela `erp_fotos`).
+ * Cada foto guarda o endereço do ERP de origem: trocar de ERP no painel
+ * recomeça a cópia, porque o mesmo CODPROD em outro ERP é outro produto.
  * Produto que perdeu a foto no ERP não é apagado do bucket.
  */
 @Injectable()
@@ -169,11 +187,14 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
   }
 
   async ver() {
+    const erp = origemErp();
     const [ativo, total] = await Promise.all([
       this.ativo(),
-      this.prisma.erp_fotos.count({ where: { object_key: { not: null } } }),
+      erp
+        ? this.prisma.erp_fotos.count({ where: { erp, object_key: { not: null } } })
+        : Promise.resolve(0),
     ]);
-    return { ativo, total_copiadas: total, ultima: this.status };
+    return { ativo, erp, total_copiadas: total, ultima: this.status };
   }
 
   async definirAtivo(ativo: boolean) {
@@ -227,20 +248,23 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
       if (this.sankhya.loginSuspenso) {
         throw new Error('Login técnico no ERP suspenso; corrija a integração.');
       }
+      const erp = origemErp();
+      if (!erp) throw new Error('ERP não configurado.');
       const cliente = await this.armazenamento.cliente();
       if (!cliente) throw new Error('Armazenamento sem chave de acesso.');
       const { produtos } = await this.armazenamento.config();
 
       const agora = await this.horaErp();
-      const marco = await this.marcoValido();
+      const marco = await this.marcoValido(erp);
       const candidatas = await this.listar(marco);
       s.analisadas = candidatas.length;
 
-      // A tabela inteira: um `in` com 150 mil códigos passa do limite de
-      // parâmetros do Postgres.
+      // Tudo deste ERP, sem `in`: 150 mil códigos passam do limite de
+      // parâmetros do Postgres. Foto vinda de outro ERP conta como nova.
       const conhecidas = new Map(
         (
           await this.prisma.erp_fotos.findMany({
+            where: { erp },
             select: { codprod: true, bytes: true, alterado: true },
           })
         ).map((l) => [l.codprod, l]),
@@ -253,6 +277,8 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
       s.pendentes = mudaram.length;
 
       for (const lote of montarLotes(agoraVez)) {
+        // O ERP pode ter sido trocado no painel no meio da rodada.
+        if (origemErp() !== erp) throw new Error('O ERP mudou durante a cópia.');
         const arquivos = await this.baixar(lote);
         for (const c of lote) {
           const arquivo = arquivos.get(c.codprod);
@@ -262,10 +288,10 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
             await cliente.putObject(produtos.bucket, chave, arquivo, arquivo.length, {
               'Content-Type': mime,
             });
-            await this.gravar(c, mime, chave, arquivo.length);
+            await this.gravar(erp, c, mime, chave, arquivo.length);
             s.copiadas++;
           } else {
-            await this.gravar(c, null, null, 0);
+            await this.gravar(erp, c, null, null, 0);
             s.invalidas++;
           }
           s.pendentes--;
@@ -276,7 +302,10 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
       // também renova a validade dele.
       if (s.pendentes === 0) {
         await this.salvarChave(FOTOS_ERP.marco, agora);
-        if (!marco) await this.salvarChave(FOTOS_ERP.completa, new Date().toISOString());
+        if (!marco) {
+          await this.salvarChave(FOTOS_ERP.completa, new Date().toISOString());
+          await this.salvarChave(FOTOS_ERP.origem, erp);
+        }
       }
       s.completa = s.pendentes === 0;
       this.logger.log(
@@ -314,11 +343,15 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
    * O marco, se a última varredura completa tiver menos de um dia; senão,
    * null e a rodada faz varredura completa.
    */
-  private async marcoValido(): Promise<string | null> {
+  private async marcoValido(erp: string): Promise<string | null> {
     const linhas = await this.prisma.settings.findMany({
-      where: { chave: { in: [FOTOS_ERP.marco, FOTOS_ERP.completa] } },
+      where: {
+        chave: { in: [FOTOS_ERP.marco, FOTOS_ERP.completa, FOTOS_ERP.origem] },
+      },
     });
     const v = (k: string) => linhas.find((l) => l.chave === k)?.valor ?? null;
+    // Marco de outro ERP não vale: a primeira rodada no ERP novo é completa.
+    if (v(FOTOS_ERP.origem) !== erp) return null;
     const marco = v(FOTOS_ERP.marco);
     const completa = Date.parse(v(FOTOS_ERP.completa) ?? '');
     if (!marco || !/^\d{14}$/.test(marco) || !completa) return null;
@@ -391,6 +424,7 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async gravar(
+    erp: string,
     c: Candidata,
     mime: string | null,
     chave: string | null,
@@ -399,8 +433,8 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     const agora = new Date();
     await this.prisma.erp_fotos.upsert({
       where: { codprod: c.codprod },
-      create: { codprod: c.codprod, bytes: c.bytes, alterado: c.alterado, mime, object_key: chave },
-      update: { bytes: c.bytes, alterado: c.alterado, mime, object_key: chave, copiado_em: agora },
+      create: { codprod: c.codprod, erp, bytes: c.bytes, alterado: c.alterado, mime, object_key: chave },
+      update: { erp, bytes: c.bytes, alterado: c.alterado, mime, object_key: chave, copiado_em: agora },
     });
     if (!chave) return;
     // Entra no índice na hora; o sync do bucket confirma depois.
