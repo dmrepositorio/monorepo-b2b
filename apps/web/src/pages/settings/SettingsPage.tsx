@@ -27,6 +27,9 @@ import {
   getUsoGeocoding,
   getMercadoPagoConfig,
   getArmazenamentoConfig,
+  getFotosErp,
+  saveFotosErp,
+  copiarFotosErp,
   getErpConfig,
   saveErpConfig,
   testErp,
@@ -165,6 +168,7 @@ export default function SettingsPage() {
         <>
           <CartaoErp />
           <CartaoArmazenamento />
+          <CartaoFotosErp />
         </>
       ) : null}
       {aba === 'vitrine' ? (
@@ -1915,6 +1919,89 @@ function CartaoArmazenamento() {
         </div>
       ) : null}
     </form>
+  );
+}
+
+/**
+ * Fotos de produto que vêm do cadastro do ERP (TGFPRO.IMAGEM).
+ *
+ * A API copia para o armazenamento acima e só envia o que mudou. O estado da
+ * rodada é atualizado a cada 3 s enquanto ela roda.
+ */
+function CartaoFotosErp() {
+  const qc = useQueryClient();
+  const [erro, setErro] = useState<string | null>(null);
+  const fotos = useQuery({
+    queryKey: ['fotos-erp'],
+    queryFn: getFotosErp,
+    refetchInterval: (q) => (q.state.data?.ultima.rodando ? 3000 : false),
+  });
+
+  const aoSalvar = {
+    onSuccess: (d: Awaited<ReturnType<typeof getFotosErp>>) => {
+      setErro(null);
+      qc.setQueryData(['fotos-erp'], d);
+      void qc.invalidateQueries({ queryKey: ['fotos-erp'] });
+    },
+    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível concluir')),
+  };
+  const ligar = useMutation({ mutationFn: saveFotosErp, ...aoSalvar });
+  const copiar = useMutation({ mutationFn: copiarFotosErp, ...aoSalvar });
+
+  const d = fotos.data;
+  const u = d?.ultima;
+  const hora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR') : '');
+
+  return (
+    <section className="card" style={{ marginTop: 16 }}>
+      <h2 style={{ marginTop: 0 }}>Fotos de produto do ERP</h2>
+      <p className="muted">
+        Copia a foto do cadastro de cada produto ativo do ERP para o armazenamento
+        acima, como CODIGO_1.png. Depois da primeira carga, só envia o que mudou
+        no ERP.
+      </p>
+
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input
+          type="checkbox"
+          checked={d?.ativo ?? false}
+          disabled={!d || ligar.isPending}
+          onChange={(e) => ligar.mutate(e.target.checked)}
+        />
+        Copiar as fotos do ERP automaticamente
+      </label>
+
+      {d ? (
+        <p style={{ marginTop: 12 }}>
+          Fotos copiadas até agora: <strong>{d.total_copiadas.toLocaleString('pt-BR')}</strong>
+        </p>
+      ) : null}
+
+      {u?.iniciado_em ? (
+        <p className="muted" style={{ color: u.erro ? '#E0343C' : undefined }}>
+          {u.rodando
+            ? `Copiando desde ${hora(u.iniciado_em)}: ${u.copiadas.toLocaleString('pt-BR')} enviadas, ${u.pendentes.toLocaleString('pt-BR')} na fila.`
+            : u.erro
+              ? `A última cópia parou (${hora(u.terminado_em)}): ${u.erro}`
+              : `Última cópia em ${hora(u.terminado_em)}: ${u.copiadas.toLocaleString('pt-BR')} enviadas` +
+                (u.invalidas ? `, ${u.invalidas} arquivos que não são imagem` : '') +
+                (u.pendentes ? `, ${u.pendentes.toLocaleString('pt-BR')} ficaram para a próxima.` : '. Nada pendente.')}
+        </p>
+      ) : null}
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16 }}>
+        <button
+          type="button"
+          className="btn"
+          disabled={!d?.ativo || u?.rodando || copiar.isPending}
+          onClick={() => copiar.mutate()}
+        >
+          {u?.rodando ? 'Copiando…' : 'Copiar agora'}
+        </button>
+      </div>
+    </section>
   );
 }
 

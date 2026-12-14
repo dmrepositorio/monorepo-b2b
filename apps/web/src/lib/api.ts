@@ -685,6 +685,39 @@ export async function testArmazenamento() {
   return unwrap(res);
 }
 
+export type StatusCopiaFotos = {
+  rodando: boolean;
+  iniciado_em: string | null;
+  terminado_em: string | null;
+  completa: boolean;
+  analisadas: number;
+  pendentes: number;
+  copiadas: number;
+  invalidas: number;
+  erro: string | null;
+};
+
+export type FotosErp = {
+  ativo: boolean;
+  total_copiadas: number;
+  ultima: StatusCopiaFotos;
+};
+
+export async function getFotosErp() {
+  const res = await http.get<ApiSuccess<FotosErp>>('/product-images/erp');
+  return unwrap(res);
+}
+
+export async function saveFotosErp(ativo: boolean) {
+  const res = await http.patch<ApiSuccess<FotosErp>>('/product-images/erp', { ativo });
+  return unwrap(res);
+}
+
+export async function copiarFotosErp() {
+  const res = await http.post<ApiSuccess<FotosErp>>('/product-images/erp/sync');
+  return unwrap(res);
+}
+
 /** Atualização obrigatória do app de vendas. */
 export type AppVersaoConfig = {
   versao_minima: string | null;
