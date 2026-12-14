@@ -9,6 +9,7 @@ import { TokenService } from '../../common/auth/token.service';
 import { PERMISSOES_DO_PERFIL, type Perfil } from '../admin/permissions.catalog';
 import type { Sessao } from '../../common/auth/session.decorator';
 import { LoginLockoutService } from './login-lockout.service';
+import { empresaPadraoErp } from '../erp/erp-config.store';
 
 type LoginResult =
   | { autorizado: false; motivo: string }
@@ -389,5 +390,5 @@ export class AuthService {
 
 /** Empresa usada quando o vínculo não define uma. Mesma do catálogo público. */
 function empresaPadrao(): number {
-  return Number(process.env.EMPRESA_PADRAO_CODEMP ?? 1);
+  return empresaPadraoErp();
 }

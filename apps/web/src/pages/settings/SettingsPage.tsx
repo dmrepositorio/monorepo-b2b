@@ -26,6 +26,14 @@ import {
   saveGoogleGeocodingConfig,
   getUsoGeocoding,
   getMercadoPagoConfig,
+  getArmazenamentoConfig,
+  getErpConfig,
+  saveErpConfig,
+  testErp,
+  type TesteErp,
+  saveArmazenamentoConfig,
+  testArmazenamento,
+  type TesteArmazenamento,
   saveMercadoPagoConfig,
   mercadoPagoWebhookUrl,
   type SalvarMercadoPago,
@@ -53,7 +61,7 @@ export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
   const [aba, setAba] = useState<
-    'vitrine' | 'agente' | 'email' | 'app' | 'google' | 'mercadopago'
+    'vitrine' | 'agente' | 'email' | 'app' | 'google' | 'mercadopago' | 'integracoes'
   >('vitrine');
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
@@ -131,6 +139,13 @@ export default function SettingsPage() {
         >
           Mercado Pago
         </button>
+        <button
+          type="button"
+          className={aba === 'integracoes' ? 'tab active' : 'tab'}
+          onClick={() => setAba('integracoes')}
+        >
+          Integrações
+        </button>
       </nav>
 
       <div className="admin-content">
@@ -146,6 +161,12 @@ export default function SettingsPage() {
       {aba === 'app' ? <CartaoAppVersao /> : null}
       {aba === 'google' ? <CartaoGoogleGeocoding /> : null}
       {aba === 'mercadopago' ? <CartaoMercadoPago /> : null}
+      {aba === 'integracoes' ? (
+        <>
+          <CartaoErp />
+          <CartaoArmazenamento />
+        </>
+      ) : null}
       {aba === 'vitrine' ? (
         <>
 
@@ -1471,6 +1492,428 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
           {testar.isPending ? 'Enviando…' : 'Enviar teste'}
         </button>
       </div>
+    </form>
+  );
+}
+
+/**
+ * Integração com o ERP (Sankhya) e empresa padrão.
+ *
+ * Cada empresa que usa o B2B aponta para o próprio Sankhya. Conexão nova é
+ * testada com um único login antes de gravar: senha errada repetida bloqueia o
+ * usuário no ERP. A senha nunca volta do servidor.
+ */
+function CartaoErp() {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({
+    url: '',
+    usuario: '',
+    senha: '',
+    ambiente: '' as '' | 'homologacao' | 'producao',
+    confirmar: '',
+    codemp: '1',
+  });
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [resultado, setResultado] = useState<TesteErp | null>(null);
+
+  const config = useQuery({ queryKey: ['erp'], queryFn: getErpConfig });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d) return;
+    setForm({
+      url: d.url ? d.url.replace(/\/service\.sbr$/, '') : '',
+      usuario: d.usuario ?? '',
+      senha: '',
+      ambiente: d.ambiente ?? '',
+      confirmar: '',
+      codemp: String(d.codemp),
+    });
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () =>
+      saveErpConfig({
+        url: form.url.trim(),
+        usuario: form.usuario.trim(),
+        senha: form.senha.trim() || undefined,
+        ambiente: form.ambiente || undefined,
+        confirmar: form.confirmar.trim() || undefined,
+        codemp: form.codemp.trim() ? Number(form.codemp) : null,
+      }),
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo. Use "Testar" para conferir a empresa.');
+      setResultado(null);
+      qc.invalidateQueries({ queryKey: ['erp'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  const testar = useMutation({
+    mutationFn: testErp,
+    onSuccess: (r) => {
+      setErro(null);
+      setAviso(null);
+      setResultado(r);
+    },
+    onError: (e: unknown) => {
+      setResultado(null);
+      setErro(apiErrorMessage(e, 'Não foi possível testar'));
+    },
+  });
+
+  const d = config.data;
+  const mudar = (campo: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm((f) => ({ ...f, [campo]: e.target.value }));
+    setAviso(null);
+  };
+  const producao = form.ambiente === 'producao';
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>ERP (Sankhya)</h2>
+      <p className="muted">
+        De onde vêm produtos, preços, estoque e clientes, e para onde vão os
+        pedidos.{' '}
+        {d?.origem === 'painel'
+          ? 'Valendo a configuração abaixo.'
+          : d?.origem === 'env'
+            ? 'Hoje vale a configuração do servidor (.env). Salve abaixo para usar outra.'
+            : 'Nenhum ERP configurado: a loja fica sem catálogo.'}
+      </p>
+      {d?.login_suspenso ? (
+        <p style={{ color: '#E0343C' }}>
+          O Sankhya recusou o usuário técnico e a API parou de tentar, para não
+          bloqueá-lo. Corrija a senha e salve de novo.
+        </p>
+      ) : null}
+
+      <div className="form-grid">
+        <label>
+          Endereço
+          <input
+            value={form.url}
+            placeholder="http://servidor:porta/mge"
+            onChange={mudar('url')}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Vazio volta a usar o .env.
+          </small>
+        </label>
+        <label>
+          Ambiente
+          <select value={form.ambiente} onChange={mudar('ambiente')}>
+            <option value="">Escolha…</option>
+            <option value="homologacao">Homologação</option>
+            <option value="producao">Produção</option>
+          </select>
+        </label>
+        <label>
+          Usuário técnico
+          <input autoComplete="off" value={form.usuario} onChange={mudar('usuario')} />
+        </label>
+        <label>
+          Senha
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={form.senha}
+            placeholder={
+              d?.origem === 'painel' && d.senha_configurada
+                ? 'Configurada. Digite para trocar.'
+                : ''
+            }
+            onChange={mudar('senha')}
+          />
+        </label>
+        <label>
+          Empresa padrão (CODEMP)
+          <input
+            type="number"
+            min={1}
+            value={form.codemp}
+            onChange={mudar('codemp')}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Usada no catálogo e quando o vendedor não tem empresa definida.
+          </small>
+        </label>
+        {producao ? (
+          <label>
+            Confirmação
+            <input
+              value={form.confirmar}
+              placeholder="Digite PRODUCAO"
+              onChange={mudar('confirmar')}
+            />
+            <small style={{ display: 'block', marginTop: 4, color: '#E0343C' }}>
+              Produção: pedidos, Pix, check-ins e cadastros feitos aqui serão REAIS.
+            </small>
+          </label>
+        ) : null}
+      </div>
+
+      <p className="muted" style={{ marginTop: 8 }}>
+        Ao trocar endereço, usuário ou senha, a API faz um único login de teste
+        antes de gravar. Confira a senha: poucas tentativas erradas bloqueiam o
+        usuário no Sankhya.
+      </p>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Testando e salvando…' : 'Salvar'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={testar.isPending}
+          onClick={() => testar.mutate()}
+        >
+          {testar.isPending ? 'Testando…' : 'Testar'}
+        </button>
+      </div>
+
+      {resultado ? (
+        <p style={{ marginTop: 8, color: resultado.ok ? '#1E8E3E' : '#E0343C' }}>
+          {resultado.ok
+            ? `Conectado. Empresa ${resultado.empresa?.codemp}: ${resultado.empresa?.nome ?? '(sem nome)'}.`
+            : resultado.erro}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+/**
+ * Integração de armazenamento (S3): onde ficam as fotos de produto, do
+ * check-in e os arquivos da vitrine. Cada empresa aponta para o seu — Silo,
+ * MinIO, AWS, R2 — sem mexer no servidor.
+ *
+ * A chave secreta nunca volta do servidor; campo vazio ao salvar mantém a
+ * gravada. Endereço vazio apaga a conexão do painel e volta a valer o `.env`.
+ */
+function CartaoArmazenamento() {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({
+    endpoint: '',
+    regiao: 'us-east-1',
+    path_style: true,
+    access_key: '',
+    secret_key: '',
+    bucket_produtos: 'produtos',
+    prefixo_produtos: 'Img_Produtos/',
+    url_publica_produtos: '',
+  });
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [resultado, setResultado] = useState<TesteArmazenamento | null>(null);
+
+  const config = useQuery({ queryKey: ['armazenamento'], queryFn: getArmazenamentoConfig });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d) return;
+    setForm({
+      endpoint: d.endpoint ?? '',
+      regiao: d.regiao,
+      path_style: d.path_style,
+      access_key: d.access_key ?? '',
+      secret_key: '',
+      bucket_produtos: d.bucket_produtos,
+      prefixo_produtos: d.prefixo_produtos,
+      url_publica_produtos: d.url_publica_produtos ?? '',
+    });
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () =>
+      saveArmazenamentoConfig({
+        endpoint: form.endpoint.trim(),
+        regiao: form.regiao.trim(),
+        path_style: form.path_style,
+        access_key: form.access_key.trim(),
+        secret_key: form.secret_key.trim() || undefined,
+        bucket_produtos: form.bucket_produtos.trim(),
+        prefixo_produtos: form.prefixo_produtos.trim(),
+        url_publica_produtos: form.url_publica_produtos.trim(),
+      }),
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo. Use "Testar" para conferir.');
+      setResultado(null);
+      qc.invalidateQueries({ queryKey: ['armazenamento'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  const testar = useMutation({
+    mutationFn: testArmazenamento,
+    onSuccess: (r) => {
+      setErro(null);
+      setAviso(null);
+      setResultado(r);
+    },
+    onError: (e: unknown) => {
+      setResultado(null);
+      setErro(apiErrorMessage(e, 'Não foi possível testar'));
+    },
+  });
+
+  const d = config.data;
+  const mudar = (campo: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm((f) => ({ ...f, [campo]: e.target.value }));
+    setAviso(null);
+  };
+
+  return (
+    <form
+      className="card"
+      style={{ marginTop: 16 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>Armazenamento de arquivos (S3)</h2>
+      <p className="muted">
+        Onde ficam as fotos de produto, as do check-in e os arquivos da vitrine.
+        Serve qualquer serviço compatível com S3 (Silo, MinIO, AWS, R2).{' '}
+        {d?.origem === 'painel'
+          ? 'Valendo a configuração abaixo.'
+          : d?.origem === 'env'
+            ? 'Hoje vale a configuração do servidor (.env). Salve abaixo para usar outra.'
+            : 'Nenhum armazenamento configurado: fotos novas não sobem.'}
+      </p>
+
+      <h3>Conexão</h3>
+      <div className="form-grid">
+        <label>
+          Endereço (endpoint)
+          <input
+            value={form.endpoint}
+            placeholder="https://s3.exemplo.com"
+            onChange={mudar('endpoint')}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Só o servidor, sem bucket. Vazio volta a usar o .env.
+          </small>
+        </label>
+        <label>
+          Região
+          <input value={form.regiao} placeholder="us-east-1" onChange={mudar('regiao')} />
+        </label>
+        <label>
+          Chave de acesso (usuário)
+          <input autoComplete="off" value={form.access_key} onChange={mudar('access_key')} />
+        </label>
+        <label>
+          Chave secreta
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={form.secret_key}
+            placeholder={
+              d?.origem === 'painel' && d.secret_configurada
+                ? 'Configurada. Digite para trocar.'
+                : ''
+            }
+            onChange={mudar('secret_key')}
+          />
+        </label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input
+            type="checkbox"
+            checked={form.path_style}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, path_style: e.target.checked }));
+              setAviso(null);
+            }}
+          />
+          Path-style (endereço/bucket/arquivo). Ligado para Silo e MinIO.
+        </label>
+      </div>
+
+      <h3>Fotos de produto</h3>
+      <p className="muted">
+        Nome de cada foto: CODIGO_NUMERO.png (ex.: 240_1.png).
+      </p>
+      <div className="form-grid">
+        <label>
+          Bucket
+          <input value={form.bucket_produtos} onChange={mudar('bucket_produtos')} />
+        </label>
+        <label>
+          Pasta
+          <input value={form.prefixo_produtos} onChange={mudar('prefixo_produtos')} />
+        </label>
+        <label>
+          Link público até a pasta
+          <input
+            value={form.url_publica_produtos}
+            placeholder="Vazio: endereço/bucket/pasta/"
+            onChange={mudar('url_publica_produtos')}
+          />
+          {d?.exemplo_foto ? (
+            <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+              Exemplo em vigor: {d.exemplo_foto}
+            </small>
+          ) : null}
+        </label>
+      </div>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
+        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={testar.isPending}
+          onClick={() => testar.mutate()}
+        >
+          {testar.isPending ? 'Testando…' : 'Testar'}
+        </button>
+      </div>
+      <p className="muted" style={{ marginTop: 8 }}>
+        O teste usa a configuração gravada: envia 999999999_1.png, abre o link
+        sem login e apaga a foto.
+      </p>
+
+      {resultado ? (
+        <div style={{ marginTop: 8 }}>
+          <p style={{ color: resultado.ok ? '#1E8E3E' : '#E0343C', fontWeight: 600 }}>
+            {resultado.ok ? 'Tudo certo.' : 'O teste falhou.'}
+          </p>
+          <ul>
+            {resultado.etapas.map((e) => (
+              <li key={e.etapa} style={{ color: e.ok ? undefined : '#E0343C' }}>
+                {e.ok ? '✓' : '✗'} {e.etapa}
+                {e.detalhe ? ` — ${e.detalhe}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </form>
   );
 }

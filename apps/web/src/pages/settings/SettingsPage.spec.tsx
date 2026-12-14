@@ -372,3 +372,171 @@ describe('SettingsPage — seção Mercado Pago (modo teste)', () => {
     expect(enviado.teste_public_key).toBe('TEST-public-key-mock');
   });
 });
+
+describe('SettingsPage — aba Integrações (armazenamento S3)', () => {
+  const CONFIG: api.ArmazenamentoConfig = {
+    origem: 'env',
+    endpoint: 'https://s3.vendarapida.cloud',
+    regiao: 'us-east-1',
+    path_style: true,
+    access_key: 'b2b-fotos',
+    secret_configurada: true,
+    bucket_produtos: 'produtos',
+    prefixo_produtos: 'Img_Produtos/',
+    url_publica_produtos: 'https://s3.vendarapida.cloud/produtos/Img_Produtos/',
+    exemplo_foto: 'https://s3.vendarapida.cloud/produtos/Img_Produtos/240_1.png',
+  };
+
+  beforeEach(() => {
+    vi.spyOn(api, 'getSettings').mockResolvedValue({
+      logo: null,
+      logo_rodape: null,
+      logo_rodape_efetivo: null,
+      cabecalho_orcamento: null,
+      favicon: null,
+    } as any);
+    vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue(CONFIG);
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({
+      origem: null, url: null, usuario: null, senha_configurada: false, ambiente: null,
+      codemp: 1, codemp_origem: 'padrao', login_suspenso: false,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('mostra a origem, o link de exemplo e nunca preenche a chave secreta', async () => {
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+
+    expect(await screen.findByDisplayValue('https://s3.vendarapida.cloud')).toBeTruthy();
+    expect(screen.getByText(/Hoje vale a configuração do servidor/)).toBeTruthy();
+    expect(screen.getByText(/Exemplo em vigor: .*\/Img_Produtos\/240_1\.png/)).toBeTruthy();
+    expect((screen.getByLabelText('Chave secreta') as HTMLInputElement).value).toBe('');
+  });
+
+  it('salvar sem digitar a chave secreta não a envia', async () => {
+    const salvar = vi.spyOn(api, 'saveArmazenamentoConfig').mockResolvedValue(CONFIG);
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+    await screen.findByDisplayValue('https://s3.vendarapida.cloud');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar' })[1]);
+
+    await waitFor(() => expect(salvar).toHaveBeenCalled());
+    expect(salvar.mock.calls[0][0]).toEqual({
+      endpoint: 'https://s3.vendarapida.cloud',
+      regiao: 'us-east-1',
+      path_style: true,
+      access_key: 'b2b-fotos',
+      secret_key: undefined,
+      bucket_produtos: 'produtos',
+      prefixo_produtos: 'Img_Produtos/',
+      url_publica_produtos: 'https://s3.vendarapida.cloud/produtos/Img_Produtos/',
+    });
+  });
+
+  it('mostra cada etapa do teste', async () => {
+    vi.spyOn(api, 'testArmazenamento').mockResolvedValue({
+      ok: false,
+      url: 'https://s3.vendarapida.cloud/produtos/Img_Produtos/999999999_1.png',
+      etapas: [
+        { etapa: 'Envio de Img_Produtos/999999999_1.png', ok: true },
+        { etapa: 'Link público, sem login', ok: false, detalhe: 'Respondeu 403.' },
+      ],
+    });
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+    await screen.findByDisplayValue('https://s3.vendarapida.cloud');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Testar' })[1]);
+
+    expect(await screen.findByText('O teste falhou.')).toBeTruthy();
+    expect(screen.getByText(/Respondeu 403/)).toBeTruthy();
+  });
+});
+
+describe('SettingsPage — aba Integrações (ERP)', () => {
+  const ERP: api.ErpConfig = {
+    origem: 'env',
+    url: 'http://erp.exemplo.com:8380/mge/service.sbr',
+    usuario: 'TECNICO',
+    senha_configurada: true,
+    ambiente: null,
+    codemp: 1,
+    codemp_origem: 'env',
+    login_suspenso: false,
+  };
+
+  beforeEach(() => {
+    vi.spyOn(api, 'getSettings').mockResolvedValue({
+      logo: null,
+      logo_rodape: null,
+      logo_rodape_efetivo: null,
+      cabecalho_orcamento: null,
+      favicon: null,
+    } as any);
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue(ERP);
+    vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue({
+      origem: null,
+      endpoint: null,
+      regiao: 'us-east-1',
+      path_style: true,
+      access_key: null,
+      secret_configurada: false,
+      bucket_produtos: 'produtos',
+      prefixo_produtos: 'Img_Produtos/',
+      url_publica_produtos: null,
+      exemplo_foto: null,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  async function abrir() {
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+    await screen.findByDisplayValue('http://erp.exemplo.com:8380/mge');
+  }
+
+  it('mostra o endereço sem /service.sbr, a origem e não preenche a senha', async () => {
+    await abrir();
+    expect(screen.getByText(/De onde vêm produtos/).textContent).toMatch(/\.env/);
+    expect((screen.getByLabelText('Senha') as HTMLInputElement).value).toBe('');
+  });
+
+  it('produção pede confirmação e envia o que foi digitado', async () => {
+    const salvar = vi.spyOn(api, 'saveErpConfig').mockResolvedValue(ERP);
+    await abrir();
+    fireEvent.change(screen.getByLabelText('Ambiente'), { target: { value: 'producao' } });
+    fireEvent.change(screen.getByLabelText(/Confirmação/), { target: { value: 'PRODUCAO' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'nova' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar' })[0]);
+
+    await waitFor(() => expect(salvar).toHaveBeenCalled());
+    expect(salvar.mock.calls[0][0]).toEqual({
+      url: 'http://erp.exemplo.com:8380/mge',
+      usuario: 'TECNICO',
+      senha: 'nova',
+      ambiente: 'producao',
+      confirmar: 'PRODUCAO',
+      codemp: 1,
+    });
+  });
+
+  it('teste mostra a empresa encontrada', async () => {
+    vi.spyOn(api, 'testErp').mockResolvedValue({
+      ok: true,
+      empresa: { codemp: 1, nome: 'MATRIZ' },
+      erro: null,
+    });
+    await abrir();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Testar' })[0]);
+    expect(await screen.findByText(/Conectado\. Empresa 1: MATRIZ/)).toBeTruthy();
+  });
+});

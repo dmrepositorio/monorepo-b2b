@@ -5,7 +5,12 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import axios from 'axios';
+import { Client } from 'minio';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  ArmazenamentoConfigService,
+  FotosProduto,
+} from '../armazenamento/armazenamento-config.service';
 
 /** Uma chave do bucket já interpretada como foto de um produto. */
 type Foto = {
@@ -18,7 +23,8 @@ type Foto = {
 };
 
 /**
- * Espelho local das fotos de produto que vivem no bucket do MinIO.
+ * Espelho local das fotos de produto que vivem no bucket S3 da integração de
+ * armazenamento (Configurações → Integrações).
  *
  * Por que existe: `AD_IMGPRODUTOS`, no Oracle, é **fila de exportação** e não
  * catálogo — a linha some depois que a imagem sobe. Medido em 24/08/2026: 2
@@ -34,27 +40,15 @@ type Foto = {
 export class ProductImageService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ProductImageService.name);
 
-  private readonly base: string;
-  /** Endereço usado para listar o bucket; pode ser interno. */
-  private readonly baseLista: string;
   /** Produto fora do índice recebe o endereço da foto 1 mesmo assim. */
   private readonly reserva: boolean;
   private timer?: NodeJS.Timeout;
-  private readonly bucket: string;
-  private readonly prefixo: string;
 
-  constructor(private readonly prisma: PrismaService) {
-    this.base = (
-      process.env.PRODUTO_IMG_BASE_URL ??
-      'https://storage-s3.socialdistribuidora.com.br'
-    ).replace(/\/+$/, '');
-    this.baseLista = (process.env.PRODUTO_IMG_LIST_URL?.trim() || this.base).replace(
-      /\/+$/,
-      '',
-    );
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly armazenamento: ArmazenamentoConfigService,
+  ) {
     this.reserva = process.env.PRODUTO_IMG_RESERVA === 'true';
-    this.bucket = process.env.PRODUTO_IMG_BUCKET ?? 'social-distribuidora';
-    this.prefixo = process.env.PRODUTO_IMG_PREFIX ?? 'Img_Produtos/';
   }
 
   /** Com PRODUTO_IMG_SYNC_MIN, refaz o índice na partida e a cada N minutos. */
@@ -75,15 +69,10 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.timer);
   }
 
-  private urlReserva(codprod: number): string | null {
+  private urlReserva(p: FotosProduto, codprod: number): string | null {
     return this.reserva && codprod > 0
-      ? this.url(`${this.prefixo}${codprod}_1.png`)
+      ? this.armazenamento.urlFoto(p, `${p.prefixo}${codprod}_1.png`)
       : null;
-  }
-
-  /** URL pública de uma chave. O bucket serve leitura anônima. */
-  url(objectKey: string): string {
-    return `${this.base}/${this.bucket}/${objectKey}`;
   }
 
   /**
@@ -95,6 +84,7 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
   async capas(codprods: number[]): Promise<Map<number, string>> {
     const capas = new Map<number, string>();
     if (!codprods.length) return capas;
+    const { produtos } = await this.armazenamento.config();
 
     const linhas = await this.prisma.product_images.findMany({
       where: { codprod: { in: codprods } },
@@ -104,11 +94,13 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
 
     for (const l of linhas) {
       // orderBy garante que a primeira vista é a de menor índice.
-      if (!capas.has(l.codprod)) capas.set(l.codprod, this.url(l.object_key));
+      if (capas.has(l.codprod)) continue;
+      const url = this.armazenamento.urlFoto(produtos, l.object_key);
+      if (url) capas.set(l.codprod, url);
     }
 
     for (const codprod of codprods) {
-      const reserva = this.urlReserva(codprod);
+      const reserva = this.urlReserva(produtos, codprod);
       if (reserva && !capas.has(codprod)) capas.set(codprod, reserva);
     }
 
@@ -117,16 +109,19 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
 
   /** Galeria completa de um produto, na ordem do índice. */
   async galeria(codprod: number): Promise<string[]> {
+    const { produtos } = await this.armazenamento.config();
     const linhas = await this.prisma.product_images.findMany({
       where: { codprod },
       select: { object_key: true },
       orderBy: { indice: 'asc' },
     });
 
-    const reserva = linhas.length ? null : this.urlReserva(codprod);
+    const reserva = linhas.length ? null : this.urlReserva(produtos, codprod);
     if (reserva) return [reserva];
 
-    return linhas.map((l) => this.url(l.object_key));
+    return linhas
+      .map((l) => this.armazenamento.urlFoto(produtos, l.object_key))
+      .filter((u): u is string => u !== null);
   }
 
   /**
@@ -196,16 +191,76 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Percorre o ListObjectsV2 do bucket, página a página.
+   * Lista as fotos do bucket.
    *
-   * O XML é lido por regex em vez de parser: são quatro campos de um formato
-   * fixo do S3, e o projeto não tem dependência de XML.
+   * Com conexão configurada, lista com a chave da integração — serve para
+   * bucket privado também. Sem ela, tenta a listagem anônima pelo link
+   * público (`PRODUTO_IMG_LIST_URL`), como antes.
    */
   private async listarBucket(): Promise<{
     fotos: Foto[];
     objetos: number;
     ignoradas: number;
   }> {
+    const { produtos } = await this.armazenamento.config();
+    const cliente = await this.armazenamento.cliente();
+    return cliente
+      ? this.listarComChave(cliente, produtos)
+      : this.listarAnonimo(produtos);
+  }
+
+  private async listarComChave(
+    cliente: Client,
+    p: FotosProduto,
+  ): Promise<{ fotos: Foto[]; objetos: number; ignoradas: number }> {
+    const fotos: Foto[] = [];
+    let objetos = 0;
+    let ignoradas = 0;
+
+    const fluxo = cliente.listObjectsV2(p.bucket, p.prefixo, true);
+    for await (const item of fluxo as AsyncIterable<{
+      name?: string;
+      size?: number;
+      etag?: string;
+      lastModified?: Date;
+    }>) {
+      if (!item.name) continue;
+      objetos++;
+      const foto = this.interpretar(p.prefixo, {
+        chave: item.name,
+        bytes: item.size ?? null,
+        etag: item.etag ?? null,
+        modificadoEm: item.lastModified ?? null,
+      });
+      if (foto) fotos.push(foto);
+      else ignoradas++;
+    }
+
+    return { fotos, objetos, ignoradas };
+  }
+
+  /**
+   * Percorre o ListObjectsV2 anônimo, página a página.
+   *
+   * O XML é lido por regex em vez de parser: são quatro campos de um formato
+   * fixo do S3, e o projeto não tem dependência de XML.
+   */
+  private async listarAnonimo(p: FotosProduto): Promise<{
+    fotos: Foto[];
+    objetos: number;
+    ignoradas: number;
+  }> {
+    const base = (
+      process.env.PRODUTO_IMG_LIST_URL?.trim() ||
+      process.env.PRODUTO_IMG_BASE_URL?.trim() ||
+      ''
+    ).replace(/\/+$/, '');
+    if (!base) {
+      throw new Error(
+        'Armazenamento não configurado (Configurações → Integrações).',
+      );
+    }
+
     const fotos: Foto[] = [];
     let objetos = 0;
     let ignoradas = 0;
@@ -214,21 +269,35 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
     do {
       const params: Record<string, string | number> = {
         'list-type': 2,
-        prefix: this.prefixo,
+        prefix: p.prefixo,
         'max-keys': 1000,
       };
       if (token) params['continuation-token'] = token;
 
-      const resposta = await axios.get<string>(
-        `${this.baseLista}/${this.bucket}`,
-        { params, responseType: 'text', timeout: 30_000 },
-      );
+      const resposta = await axios.get<string>(`${base}/${p.bucket}`, {
+        params,
+        responseType: 'text',
+        timeout: 30_000,
+      });
 
       const xml: string = String(resposta.data);
 
       for (const bloco of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
         objetos++;
-        const foto = this.interpretar(bloco[1]);
+        const chave = bloco[1].match(/<Key>([^<]+)<\/Key>/)?.[1];
+        const bytes = bloco[1].match(/<Size>(\d+)<\/Size>/)?.[1];
+        const etag = bloco[1].match(/<ETag>([^<]+)<\/ETag>/)?.[1];
+        const modificado = bloco[1].match(
+          /<LastModified>([^<]+)<\/LastModified>/,
+        )?.[1];
+        const foto = chave
+          ? this.interpretar(p.prefixo, {
+              chave: this.desescapar(chave),
+              bytes: bytes ? Number(bytes) : null,
+              etag: etag ? this.desescapar(etag) : null,
+              modificadoEm: modificado ? new Date(modificado) : null,
+            })
+          : null;
         if (foto) fotos.push(foto);
         else ignoradas++;
       }
@@ -243,13 +312,18 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
     return { fotos, objetos, ignoradas };
   }
 
-  /** Um bloco <Contents> vira Foto, ou null se a chave foge do padrão. */
-  private interpretar(bloco: string): Foto | null {
-    const chave = bloco.match(/<Key>([^<]+)<\/Key>/)?.[1];
-    if (!chave) return null;
-
-    const nome = this.desescapar(chave).slice(this.prefixo.length);
-    const partes = nome.match(/^(\d+)_(\d+)\.png$/i);
+  /** Um objeto do bucket vira Foto, ou null se a chave foge do padrão. */
+  private interpretar(
+    prefixo: string,
+    o: {
+      chave: string;
+      bytes: number | null;
+      etag: string | null;
+      modificadoEm: Date | null;
+    },
+  ): Foto | null {
+    if (!o.chave.startsWith(prefixo)) return null;
+    const partes = o.chave.slice(prefixo.length).match(/^(\d+)_(\d+)\.png$/i);
     if (!partes) return null;
 
     const codprod = Number(partes[1]);
@@ -257,20 +331,14 @@ export class ProductImageService implements OnModuleInit, OnModuleDestroy {
     // SMALLINT no Postgres. Índice fora disso seria chave malformada.
     if (!codprod || !indice || indice > 32767) return null;
 
-    const bytes = bloco.match(/<Size>(\d+)<\/Size>/)?.[1];
-    const etag = bloco.match(/<ETag>([^<]+)<\/ETag>/)?.[1];
-    const modificado = bloco.match(
-      /<LastModified>([^<]+)<\/LastModified>/,
-    )?.[1];
-
     return {
       codprod,
       indice,
-      objectKey: this.desescapar(chave),
-      bytes: bytes ? Number(bytes) : null,
-      // O S3 devolve a ETag entre aspas, escapadas como &#34; no XML.
-      etag: etag ? this.desescapar(etag).replace(/"/g, '').slice(0, 64) : null,
-      modificadoEm: modificado ? new Date(modificado) : null,
+      objectKey: o.chave,
+      bytes: o.bytes,
+      // O S3 devolve a ETag entre aspas.
+      etag: o.etag ? o.etag.replace(/"/g, '').slice(0, 64) || null : null,
+      modificadoEm: o.modificadoEm,
     };
   }
 

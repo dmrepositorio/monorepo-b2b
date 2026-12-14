@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
+import { aoMudarConexaoErp, conexaoErp } from '../erp/erp-config.store';
 
 /** Erros antes de o pedido chegar ao ERP (DNS/conexão recusada): seguro repetir. */
 const ERROS_PRE_CONEXAO = new Set([
@@ -72,9 +73,17 @@ export type CepResult = {
 export class SankhyaService {
   private readonly logger = new Logger(SankhyaService.name);
   private readonly http: AxiosInstance;
-  private readonly url: string;
-  private readonly username: string;
-  private readonly password: string;
+
+  /** Conexão em vigor: painel (Configurações → Integrações) ou `.env`. */
+  private get url(): string {
+    return conexaoErp().url;
+  }
+  private get username(): string {
+    return conexaoErp().usuario;
+  }
+  private get password(): string {
+    return conexaoErp().senha;
+  }
 
   private session: string | null = null;
 
@@ -99,10 +108,19 @@ export class SankhyaService {
   >();
 
   constructor() {
-    this.url = process.env.API_SANKHYA_URL ?? '';
-    this.username = process.env.SANKHYA_USERNAME ?? '';
-    this.password = process.env.SANKHYA_PASSWORD ?? '';
     this.http = axios.create({ timeout: 60_000 });
+    // Conexão trocada pelo painel: a sessão antiga é de outro servidor ou
+    // usuário, e a suspensão do login vale para a credencial anterior.
+    aoMudarConexaoErp(() => {
+      this.session = null;
+      this.loginTecnicoRecusado = false;
+      this.logger.log('Conexão com o ERP trocada pelo painel; sessão descartada.');
+    });
+  }
+
+  /** O login técnico foi suspenso após recusa do ERP (ver `session_`). */
+  get loginSuspenso(): boolean {
+    return this.loginTecnicoRecusado;
   }
 
   /**
@@ -116,6 +134,8 @@ export class SankhyaService {
   async login(
     username: string,
     password: string,
+    /** Outro servidor, só para testar uma conexão antes de gravá-la. */
+    url: string = this.url,
   ): Promise<{
     session: string | null;
     invalidCredentials: boolean;
@@ -137,7 +157,7 @@ export class SankhyaService {
       const data = await this.enviarHttp<SankhyaEnvelope>(
         {
           method: 'POST',
-          url: this.url,
+          url,
           params: { serviceName: 'MobileLoginSP.login', outputType: 'json' },
           headers: { 'Content-Type': 'application/json; charset=UTF-8' },
           data: payload,
@@ -201,7 +221,7 @@ export class SankhyaService {
     })();
   }
 
-  /** Sessão de serviço (usuário técnico do .env), resolvida sob demanda. */
+  /** Sessão de serviço (usuário técnico do painel ou do .env), sob demanda. */
   private async session_(force = false): Promise<string> {
     if (this.session && !force) return this.session;
     // Vale também com `force`: várias chamadas com a sessão expirada fariam

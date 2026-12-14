@@ -1,5 +1,6 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { ProductService } from '../product/product.service';
+import { empresaPadraoErp } from '../erp/erp-config.store';
 
 type UnidadeSemPreco<U> = Omit<U, 'preco' | 'preco_original'>;
 type ProdutoSemPreco<T> = Omit<T, 'preco' | 'preco_original' | 'unidades'> &
@@ -89,11 +90,11 @@ export class PublicCatalogService {
   private readonly DETALHE_MAX_CHAVES = 1_000;
 
   /** Filial padrão usada na consulta interna quando o visitante não informa uma. */
-  private readonly codempPadrao: number;
-
-  constructor(private readonly productService: ProductService) {
-    this.codempPadrao = Number(process.env.EMPRESA_PADRAO_CODEMP ?? 1);
+  private get codempPadrao(): number {
+    return empresaPadraoErp();
   }
+
+  constructor(private readonly productService: ProductService) {}
 
   async search(params: {
     termo?: string;

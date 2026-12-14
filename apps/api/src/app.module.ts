@@ -10,6 +10,8 @@ import { SessionModule } from './common/auth/session.module';
 import { HealthModule } from './modules/health/health.module';
 import { DemoModule } from './modules/demo/demo.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ArmazenamentoModule } from './modules/armazenamento/armazenamento.module';
+import { ErpModule } from './modules/erp/erp.module';
 import { SankhyaModule } from './modules/sankhya/sankhya.module';
 import { MailModule } from './modules/mail/mail.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -51,6 +53,8 @@ import { MercadoPagoModule } from './modules/mercadopago/mercadopago.module';
     // As rotas sensíveis apertam isso com @Throttle.
     ThrottlerModule.forRoot([{ name: 'default', limit: 12_000, ttl: 60_000 }]),
     PrismaModule,
+    ArmazenamentoModule,
+    ErpModule,
     SessionModule,
     SankhyaModule,
     MailModule,

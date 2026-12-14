@@ -3,6 +3,7 @@ import { SettingsModule } from '../settings/settings.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SankhyaModule } from '../sankhya/sankhya.module';
 import { StorageService } from '../checkin/storage.service';
+import { ArmazenamentoConfigService } from '../armazenamento/armazenamento-config.service';
 import { opcoesStorageCadastroVisita } from '../visit-registration/visit-registration.module';
 import {
   AdminAuthController,
@@ -24,15 +25,17 @@ import {
     AdminPanelService,
     // As duas instâncias são montadas na mão porque o painel precisa dos dois
     // buckets ao mesmo tempo — e o token STORAGE_OPTIONS só configura uma por
-    // módulo. `new` direto porque o StorageService não tem dependência
-    // injetada: ele só lê a configuração que recebe.
+    // módulo. A conexão vem da integração de armazenamento, a mesma das duas.
     {
       provide: STORAGE_CHECKIN,
-      useFactory: () => new StorageService(),
+      inject: [ArmazenamentoConfigService],
+      useFactory: (a: ArmazenamentoConfigService) => new StorageService(a),
     },
     {
       provide: STORAGE_FICHA,
-      useFactory: () => new StorageService(opcoesStorageCadastroVisita()),
+      inject: [ArmazenamentoConfigService],
+      useFactory: (a: ArmazenamentoConfigService) =>
+        new StorageService(a, opcoesStorageCadastroVisita()),
     },
   ],
 })

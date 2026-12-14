@@ -591,6 +591,100 @@ export async function testSmtp(email: string, servidor: ServidorSmtp = 'principa
   return unwrap(res);
 }
 
+/** Integração com o ERP (Sankhya) e empresa padrão. */
+export type ErpConfig = {
+  origem: 'painel' | 'env' | null;
+  url: string | null;
+  usuario: string | null;
+  senha_configurada: boolean;
+  /** Null quando vem do .env, que não diz qual é. */
+  ambiente: 'homologacao' | 'producao' | null;
+  codemp: number;
+  codemp_origem: 'painel' | 'env' | 'padrao';
+  /** O ERP recusou o usuário técnico e a API parou de tentar. */
+  login_suspenso: boolean;
+};
+
+export type SalvarErp = {
+  url?: string;
+  usuario?: string;
+  senha?: string;
+  ambiente?: 'homologacao' | 'producao';
+  confirmar?: string;
+  codemp?: number | null;
+};
+
+export type TesteErp = {
+  ok: boolean;
+  empresa: { codemp: number; nome: string | null } | null;
+  erro: string | null;
+};
+
+export async function getErpConfig() {
+  const res = await http.get<ApiSuccess<ErpConfig>>('/settings/erp');
+  return unwrap(res);
+}
+
+/** Conexão nova: a API faz um login de teste antes de gravar. */
+export async function saveErpConfig(dados: SalvarErp) {
+  const res = await http.patch<ApiSuccess<ErpConfig>>('/settings/erp', dados);
+  return unwrap(res);
+}
+
+export async function testErp() {
+  const res = await http.post<ApiSuccess<TesteErp>>('/settings/erp/teste');
+  return unwrap(res);
+}
+
+/** Integração de armazenamento S3 (Silo, MinIO, AWS, R2…). */
+export type ArmazenamentoConfig = {
+  /** `painel` = gravado aqui; `env` = valendo o .env do servidor. */
+  origem: 'painel' | 'env' | null;
+  endpoint: string | null;
+  regiao: string;
+  path_style: boolean;
+  access_key: string | null;
+  secret_configurada: boolean;
+  bucket_produtos: string;
+  prefixo_produtos: string;
+  url_publica_produtos: string | null;
+  exemplo_foto: string | null;
+};
+
+export type SalvarArmazenamento = {
+  endpoint: string;
+  regiao: string;
+  path_style: boolean;
+  access_key: string;
+  /** Vazio mantém a gravada. */
+  secret_key?: string;
+  bucket_produtos: string;
+  prefixo_produtos: string;
+  url_publica_produtos: string;
+};
+
+export type TesteArmazenamento = {
+  ok: boolean;
+  url: string | null;
+  etapas: { etapa: string; ok: boolean; detalhe?: string }[];
+};
+
+export async function getArmazenamentoConfig() {
+  const res = await http.get<ApiSuccess<ArmazenamentoConfig>>('/settings/armazenamento');
+  return unwrap(res);
+}
+
+export async function saveArmazenamentoConfig(dados: SalvarArmazenamento) {
+  const res = await http.patch<ApiSuccess<ArmazenamentoConfig>>('/settings/armazenamento', dados);
+  return unwrap(res);
+}
+
+/** Envia uma foto de teste, abre o link sem login e apaga. */
+export async function testArmazenamento() {
+  const res = await http.post<ApiSuccess<TesteArmazenamento>>('/settings/armazenamento/teste');
+  return unwrap(res);
+}
+
 /** Atualização obrigatória do app de vendas. */
 export type AppVersaoConfig = {
   versao_minima: string | null;
