@@ -1,6 +1,21 @@
-import { Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+} from '@nestjs/common';
+import { IsBoolean } from 'class-validator';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ProductImageService } from './product-image.service';
+import { ErpFotosService } from './erp-fotos.service';
+
+export class FotosErpDto {
+  @IsBoolean()
+  ativo!: boolean;
+}
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 
@@ -9,7 +24,10 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 @RequirePermission(PERMISSOES.ADMIN_CATALOGO_GERENCIAR)
 @Controller('product-images')
 export class ProductImageController {
-  constructor(private readonly productImageService: ProductImageService) {}
+  constructor(
+    private readonly productImageService: ProductImageService,
+    private readonly erpFotos: ErpFotosService,
+  ) {}
 
   @Get('status')
   @ApiOperation({ summary: 'Quantas fotos e produtos o índice tem hoje.' })
@@ -24,5 +42,24 @@ export class ProductImageController {
   })
   async sync() {
     return this.productImageService.sync();
+  }
+
+  @Get('erp')
+  @ApiOperation({ summary: 'Cópia das fotos do cadastro do ERP: estado.' })
+  async verErp() {
+    return this.erpFotos.ver();
+  }
+
+  @Patch('erp')
+  @ApiOperation({ summary: 'Liga ou desliga a cópia das fotos do ERP.' })
+  async salvarErp(@Body() dto: FotosErpDto) {
+    return this.erpFotos.definirAtivo(dto.ativo);
+  }
+
+  @Post('erp/sync')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: 'Copia agora, em segundo plano, as fotos do ERP.' })
+  async copiarErp() {
+    return this.erpFotos.iniciar();
   }
 }

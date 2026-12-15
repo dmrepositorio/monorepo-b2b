@@ -316,6 +316,21 @@ model product_images {
   @@index([sincronizado_em], map: "product_images_sincronizado_em_index")
 }
 
+/// Fotos já copiadas do cadastro de produtos do ERP (TGFPRO.IMAGEM) para o
+/// armazenamento S3. Serve para a rotina enviar só o que mudou.
+model erp_fotos {
+  codprod    Int      @id
+  /// Endereço do ERP de onde a foto veio. Outro ERP recomeça a cópia.
+  erp        String   @db.VarChar(255)
+  bytes      Int
+  /// DTALTER do produto no ERP, como YYYYMMDDHH24MISS.
+  alterado   String?  @db.VarChar(14)
+  mime       String?  @db.VarChar(40)
+  /// Nulo quando o arquivo não é imagem conhecida.
+  object_key String?  @db.VarChar(255)
+  copiado_em DateTime @default(now()) @db.Timestamp(0)
+}
+
 /// Favorito de produto do usuário logado — o coração na Pesquisa e na PDP.
 ///
 /// Fica local porque o Sankhya não tem onde guardar isso. É preferência da

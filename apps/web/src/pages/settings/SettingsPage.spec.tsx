@@ -540,3 +540,95 @@ describe('SettingsPage — aba Integrações (ERP)', () => {
     expect(await screen.findByText(/Conectado\. Empresa 1: MATRIZ/)).toBeTruthy();
   });
 });
+
+describe('SettingsPage — fotos de produto do ERP', () => {
+  const PARADA: api.StatusCopiaFotos = {
+    rodando: false,
+    iniciado_em: null,
+    terminado_em: null,
+    completa: false,
+    analisadas: 0,
+    pendentes: 0,
+    copiadas: 0,
+    invalidas: 0,
+    erro: null,
+  };
+
+  beforeEach(() => {
+    vi.spyOn(api, 'getSettings').mockResolvedValue({
+      logo: null,
+      logo_rodape: null,
+      logo_rodape_efetivo: null,
+      cabecalho_orcamento: null,
+      favicon: null,
+    } as any);
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({
+      origem: 'env',
+      url: 'http://erp.exemplo.com:8380/mge',
+      usuario: 'TECNICO',
+      senha_configurada: true,
+      ambiente: null,
+      codemp: 1,
+      codemp_origem: 'env',
+      login_suspenso: false,
+    });
+    vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue({
+      origem: 'env',
+      endpoint: 'https://s3.exemplo.com',
+      regiao: 'us-east-1',
+      path_style: true,
+      access_key: 'b2b',
+      secret_configurada: true,
+      bucket_produtos: 'produtos',
+      prefixo_produtos: 'Img_Produtos/',
+      url_publica_produtos: null,
+      exemplo_foto: null,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('desligada: o botão Copiar agora fica bloqueado e ligar chama a API', async () => {
+    vi.spyOn(api, 'getFotosErp').mockResolvedValue({ ativo: false, erp: 'http://erp.exemplo.com:8380/mge', total_copiadas: 0, ultima: PARADA });
+    const salvar = vi
+      .spyOn(api, 'saveFotosErp')
+      .mockResolvedValue({ ativo: true, erp: 'http://erp.exemplo.com:8380/mge', total_copiadas: 0, ultima: PARADA });
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+
+    const caixa = await screen.findByLabelText('Copiar as fotos do ERP automaticamente');
+    expect((screen.getByRole('button', { name: 'Copiar agora' }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect((caixa as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(caixa);
+    await waitFor(() => expect(salvar).toHaveBeenCalledWith(true, expect.anything()));
+  });
+
+  it('ligada: mostra o total, o resultado da última cópia e copia agora', async () => {
+    vi.spyOn(api, 'getFotosErp').mockResolvedValue({
+      ativo: true,
+      erp: 'http://zapi.exemplo.com:8180/mge',
+      total_copiadas: 151764,
+      ultima: {
+        ...PARADA,
+        iniciado_em: '2026-12-14T12:00:00Z',
+        terminado_em: '2026-12-14T12:30:00Z',
+        copiadas: 5000,
+        pendentes: 120,
+      },
+    });
+    const copiar = vi
+      .spyOn(api, 'copiarFotosErp')
+      .mockResolvedValue({ ativo: true, erp: 'http://zapi.exemplo.com:8180/mge', total_copiadas: 151764, ultima: { ...PARADA, rodando: true } });
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+
+    expect(await screen.findByText('151.764')).toBeTruthy();
+    expect(screen.getByText('http://zapi.exemplo.com:8180/mge')).toBeTruthy();
+    expect(screen.getByText(/5\.000 enviadas, 120 ficaram para a próxima/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar agora' }));
+    await waitFor(() => expect(copiar).toHaveBeenCalled());
+  });
+});
