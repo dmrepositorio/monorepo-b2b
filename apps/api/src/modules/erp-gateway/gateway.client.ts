@@ -119,7 +119,12 @@ export class GatewayClient implements OnModuleDestroy {
       throw e;
     }
     const lista = r?.[chave];
-    const itens = Array.isArray(lista) ? (lista as T[]) : [];
+    // Com um único registro o Gateway devolve um objeto em vez de lista.
+    const itens = Array.isArray(lista)
+      ? (lista as T[])
+      : lista && typeof lista === 'object'
+        ? [lista as T]
+        : [];
     const pag = r?.pagination as { hasMore?: unknown } | undefined;
     const temMais = pag?.hasMore === true || pag?.hasMore === 'true';
     return { itens, temMais };

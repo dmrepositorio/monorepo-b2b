@@ -124,6 +124,20 @@ describe('GatewayClient', () => {
     });
   });
 
+  it('lista com um único registro (objeto, não array) vira lista de um', async () => {
+    const { c } = montarCliente([
+      () =>
+        json(200, {
+          vendedores: { codigoVendedor: 381, nome: 'GABRIEL' },
+          pagination: { page: '0', total: '1', hasMore: 'false' },
+        }),
+    ]);
+    await expect(c.listar('/v1/vendedores', 'vendedores')).resolves.toEqual({
+      itens: [{ codigoVendedor: 381, nome: 'GABRIEL' }],
+      temMais: false,
+    });
+  });
+
   it('pagina a partir de 0 até hasMore "false"', async () => {
     const { c, chamadas } = montarCliente([
       () => json(200, { produtos: [{ id: 1 }], pagination: { hasMore: 'true' } }),
