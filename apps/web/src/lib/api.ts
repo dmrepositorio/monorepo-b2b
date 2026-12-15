@@ -636,6 +636,42 @@ export async function testErp() {
   return unwrap(res);
 }
 
+/** Credenciais da API Gateway (REST) do Sankhya e nota modelo do pedido. */
+export type GatewayConfig = {
+  configurado: boolean;
+  ambiente: 'sandbox' | 'producao' | null;
+  client_id: string | null;
+  client_secret_configurado: boolean;
+  x_token_configurado: boolean;
+  /** Nro. único do Modelo de Notas e Pedidos usado ao incluir pedido. */
+  nota_modelo: number | null;
+};
+
+export type SalvarGateway = {
+  clientId?: string;
+  clientSecret?: string;
+  xToken?: string;
+  ambiente?: 'sandbox' | 'producao';
+  confirmar?: string;
+  notaModelo?: number | null;
+};
+
+export async function getGatewayConfig() {
+  const res = await http.get<ApiSuccess<GatewayConfig>>('/settings/erp/gateway');
+  return unwrap(res);
+}
+
+/** Credencial nova: a API faz um login de teste no Gateway antes de gravar. */
+export async function saveGatewayConfig(dados: SalvarGateway) {
+  const res = await http.patch<ApiSuccess<GatewayConfig>>('/settings/erp/gateway', dados);
+  return unwrap(res);
+}
+
+export async function testGateway() {
+  const res = await http.post<ApiSuccess<TesteErp>>('/settings/erp/gateway/teste');
+  return unwrap(res);
+}
+
 /** Integração de armazenamento S3 (Silo, MinIO, AWS, R2…). */
 export type ArmazenamentoConfig = {
   /** `painel` = gravado aqui; `env` = valendo o .env do servidor. */

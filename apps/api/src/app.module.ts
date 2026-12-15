@@ -12,6 +12,7 @@ import { DemoModule } from './modules/demo/demo.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ArmazenamentoModule } from './modules/armazenamento/armazenamento.module';
 import { ErpModule } from './modules/erp/erp.module';
+import { ErpGatewayModule } from './modules/erp-gateway/erp-gateway.module';
 import { SankhyaModule } from './modules/sankhya/sankhya.module';
 import { MailModule } from './modules/mail/mail.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -55,6 +56,7 @@ import { MercadoPagoModule } from './modules/mercadopago/mercadopago.module';
     PrismaModule,
     ArmazenamentoModule,
     ErpModule,
+    ErpGatewayModule,
     SessionModule,
     SankhyaModule,
     MailModule,

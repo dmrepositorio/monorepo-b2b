@@ -24,11 +24,13 @@ import {
 import { SettingsService } from './settings.service';
 import { ArmazenamentoPainelService } from '../armazenamento/armazenamento-painel.service';
 import { ErpPainelService } from '../erp/erp-painel.service';
+import { GatewayPainelService } from '../erp-gateway/gateway-painel.service';
 import { chaveDoSlug, SLUGS } from './settings.catalog';
 import {
   SalvarAgenteDto,
   SalvarArmazenamentoDto,
   SalvarErpDto,
+  SalvarGatewayDto,
   SalvarAppVersaoDto,
   SalvarMercadoPagoDto,
   SalvarSmtpDto,
@@ -60,6 +62,7 @@ export class SettingsController {
     private readonly settingsService: SettingsService,
     private readonly armazenamento: ArmazenamentoPainelService,
     private readonly erp: ErpPainelService,
+    private readonly gateway: GatewayPainelService,
   ) {}
 
   @Get()
@@ -139,6 +142,30 @@ export class SettingsController {
   @ApiOperation({ summary: 'Consulta a empresa padrão no ERP com a conexão gravada.' })
   async testarErp() {
     return this.erp.testar();
+  }
+
+  @Get('erp/gateway')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Credenciais da API Gateway do Sankhya (sem os segredos) e nota modelo.' })
+  async gatewayConfig() {
+    return this.gateway.ver();
+  }
+
+  @Patch('erp/gateway')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Testa um login e grava as credenciais da API Gateway e a nota modelo.' })
+  async salvarGateway(@Body() body: SalvarGatewayDto) {
+    return this.gateway.salvar(body);
+  }
+
+  @Post('erp/gateway/teste')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Login na API Gateway e consulta da empresa padrão.' })
+  async testarGateway() {
+    return this.gateway.testar();
   }
 
   @Get('armazenamento')
