@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPage from './SettingsPage';
 import * as api from '../../lib/api';
@@ -423,7 +423,11 @@ describe('SettingsPage — aba Integrações (armazenamento S3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
     await screen.findByDisplayValue('https://s3.vendarapida.cloud');
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar' })[1]);
+    fireEvent.click(
+      within(
+        screen.getByText('Armazenamento de arquivos (S3)').closest('form')!,
+      ).getByRole('button', { name: 'Salvar' }),
+    );
 
     await waitFor(() => expect(salvar).toHaveBeenCalled());
     expect(salvar.mock.calls[0][0]).toEqual({
@@ -458,6 +462,15 @@ describe('SettingsPage — aba Integrações (armazenamento S3)', () => {
   });
 });
 
+const GATEWAY_VAZIO: api.GatewayConfig = {
+  configurado: false,
+  ambiente: null,
+  client_id: null,
+  client_secret_configurado: false,
+  x_token_configurado: false,
+  nota_modelo: null,
+};
+
 describe('SettingsPage — aba Integrações (ERP)', () => {
   const ERP: api.ErpConfig = {
     origem: 'env',
@@ -479,6 +492,7 @@ describe('SettingsPage — aba Integrações (ERP)', () => {
       favicon: null,
     } as any);
     vi.spyOn(api, 'getErpConfig').mockResolvedValue(ERP);
+    vi.spyOn(api, 'getGatewayConfig').mockResolvedValue(GATEWAY_VAZIO);
     vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue({
       origem: null,
       endpoint: null,
@@ -538,6 +552,87 @@ describe('SettingsPage — aba Integrações (ERP)', () => {
     await abrir();
     fireEvent.click(screen.getAllByRole('button', { name: 'Testar' })[0]);
     expect(await screen.findByText(/Conectado\. Empresa 1: MATRIZ/)).toBeTruthy();
+  });
+});
+
+describe('SettingsPage — API Gateway do Sankhya', () => {
+  const GRAVADO: api.GatewayConfig = {
+    configurado: true,
+    ambiente: 'sandbox',
+    client_id: 'cliente-123',
+    client_secret_configurado: true,
+    x_token_configurado: true,
+    nota_modelo: 45941,
+  };
+
+  beforeEach(() => {
+    vi.spyOn(api, 'getSettings').mockResolvedValue({
+      logo: null,
+      logo_rodape: null,
+      logo_rodape_efetivo: null,
+      cabecalho_orcamento: null,
+      favicon: null,
+    } as any);
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({
+      origem: null,
+      url: null,
+      usuario: null,
+      senha_configurada: false,
+      ambiente: null,
+      codemp: 1,
+      codemp_origem: 'padrao',
+      login_suspenso: false,
+    });
+    vi.spyOn(api, 'getGatewayConfig').mockResolvedValue(GRAVADO);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  async function abrir() {
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+    await screen.findByDisplayValue('cliente-123');
+  }
+
+  it('mostra Client ID e nota modelo, sem preencher os segredos', async () => {
+    await abrir();
+    expect((screen.getByLabelText('Client Secret') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('X-Token') as HTMLInputElement).value).toBe('');
+    expect(
+      (screen.getByLabelText(/Nota modelo do pedido/) as HTMLInputElement).value,
+    ).toBe('45941');
+  });
+
+  it('salvar só a nota modelo não envia segredos', async () => {
+    const salvar = vi.spyOn(api, 'saveGatewayConfig').mockResolvedValue(GRAVADO);
+    await abrir();
+    fireEvent.change(screen.getByLabelText(/Nota modelo do pedido/), {
+      target: { value: '50001' },
+    });
+    fireEvent.submit(screen.getByText('API Gateway do Sankhya').closest('form')!);
+    await waitFor(() => expect(salvar).toHaveBeenCalled());
+    expect(salvar.mock.calls[0][0]).toEqual({
+      clientId: 'cliente-123',
+      clientSecret: undefined,
+      xToken: undefined,
+      ambiente: 'sandbox',
+      confirmar: undefined,
+      notaModelo: 50001,
+    });
+  });
+
+  it('teste mostra a empresa encontrada no Gateway', async () => {
+    vi.spyOn(api, 'testGateway').mockResolvedValue({
+      ok: true,
+      empresa: { codemp: 1, nome: 'MATRIZ' },
+      erro: null,
+    });
+    await abrir();
+    fireEvent.click(screen.getByRole('button', { name: 'Testar Gateway' }));
+    expect(await screen.findByText(/Gateway conectado\. Empresa 1: MATRIZ/)).toBeTruthy();
   });
 });
 

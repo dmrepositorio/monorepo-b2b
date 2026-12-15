@@ -34,6 +34,9 @@ import {
   saveErpConfig,
   testErp,
   type TesteErp,
+  getGatewayConfig,
+  saveGatewayConfig,
+  testGateway,
   saveArmazenamentoConfig,
   testArmazenamento,
   type TesteArmazenamento,
@@ -167,6 +170,7 @@ export default function SettingsPage() {
       {aba === 'integracoes' ? (
         <>
           <CartaoErp />
+          <CartaoGateway />
           <CartaoArmazenamento />
           <CartaoFotosErp />
         </>
@@ -1695,6 +1699,210 @@ function CartaoErp() {
         <p style={{ marginTop: 8, color: resultado.ok ? '#1E8E3E' : '#E0343C' }}>
           {resultado.ok
             ? `Conectado. Empresa ${resultado.empresa?.codemp}: ${resultado.empresa?.nome ?? '(sem nome)'}.`
+            : resultado.erro}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+/**
+ * API Gateway (REST) do Sankhya: o caminho novo de integração, que substitui
+ * o acesso direto ao servidor do ERP (épico #18). O Client Secret e o X-Token
+ * nunca voltam do servidor; vazio ao salvar mantém o gravado. A nota modelo é
+ * o Modelo de Notas e Pedidos que o Gateway exige ao incluir pedido.
+ */
+function CartaoGateway() {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({
+    clientId: '',
+    clientSecret: '',
+    xToken: '',
+    ambiente: '' as '' | 'sandbox' | 'producao',
+    confirmar: '',
+    notaModelo: '',
+  });
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [resultado, setResultado] = useState<TesteErp | null>(null);
+
+  const config = useQuery({ queryKey: ['erp-gateway'], queryFn: getGatewayConfig });
+
+  useEffect(() => {
+    const d = config.data;
+    if (!d) return;
+    setForm({
+      clientId: d.client_id ?? '',
+      clientSecret: '',
+      xToken: '',
+      ambiente: d.ambiente ?? '',
+      confirmar: '',
+      notaModelo: d.nota_modelo ? String(d.nota_modelo) : '',
+    });
+  }, [config.data]);
+
+  const salvar = useMutation({
+    mutationFn: () => {
+      const clientId = form.clientId.trim();
+      return saveGatewayConfig({
+        clientId,
+        ...(clientId
+          ? {
+              clientSecret: form.clientSecret.trim() || undefined,
+              xToken: form.xToken.trim() || undefined,
+              ambiente: form.ambiente || undefined,
+              confirmar: form.confirmar.trim() || undefined,
+            }
+          : {}),
+        notaModelo: form.notaModelo.trim() ? Number(form.notaModelo) : null,
+      });
+    },
+    onSuccess: () => {
+      setErro(null);
+      setAviso('Salvo. Use "Testar" para conferir a empresa.');
+      setResultado(null);
+      qc.invalidateQueries({ queryKey: ['erp-gateway'] });
+    },
+    onError: (e: unknown) => {
+      setAviso(null);
+      setErro(apiErrorMessage(e, 'Não foi possível salvar'));
+    },
+  });
+
+  const testar = useMutation({
+    mutationFn: testGateway,
+    onSuccess: (r) => {
+      setErro(null);
+      setAviso(null);
+      setResultado(r);
+    },
+    onError: (e: unknown) => {
+      setResultado(null);
+      setErro(apiErrorMessage(e, 'Não foi possível testar'));
+    },
+  });
+
+  const d = config.data;
+  const mudar = (campo: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm((f) => ({ ...f, [campo]: e.target.value }));
+    setAviso(null);
+  };
+  const mesmoCliente = !!d?.client_id && d.client_id === form.clientId.trim();
+
+  return (
+    <form
+      className="card"
+      onSubmit={(e) => {
+        e.preventDefault();
+        salvar.mutate();
+      }}
+    >
+      <h2 style={{ marginTop: 0 }}>API Gateway do Sankhya</h2>
+      <p className="muted">
+        Integração oficial por API REST, com credenciais da Área do
+        Desenvolvedor e o X-Token da tela Configurações Gateway do Sankhya Om.{' '}
+        {d?.configurado ? 'Credenciais gravadas.' : 'Ainda não configurada.'}
+      </p>
+
+      <div className="form-grid">
+        <label>
+          Ambiente do Gateway
+          <select value={form.ambiente} onChange={mudar('ambiente')}>
+            <option value="">Escolha…</option>
+            <option value="sandbox">Sandbox</option>
+            <option value="producao">Produção</option>
+          </select>
+        </label>
+        <label>
+          Client ID
+          <input autoComplete="off" value={form.clientId} onChange={mudar('clientId')} />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Vazio apaga as credenciais.
+          </small>
+        </label>
+        <label>
+          Client Secret
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={form.clientSecret}
+            placeholder={
+              mesmoCliente && d?.client_secret_configurado ? 'Configurado. Digite para trocar.' : ''
+            }
+            onChange={mudar('clientSecret')}
+          />
+        </label>
+        <label>
+          X-Token
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={form.xToken}
+            placeholder={
+              mesmoCliente && d?.x_token_configurado ? 'Configurado. Digite para trocar.' : ''
+            }
+            onChange={mudar('xToken')}
+          />
+        </label>
+        <label>
+          Nota modelo do pedido
+          <input
+            type="number"
+            min={1}
+            value={form.notaModelo}
+            placeholder="Nro. único"
+            onChange={mudar('notaModelo')}
+          />
+          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+            Nro. único do cadastro em Comercial › Modelo de Notas e Pedidos. O
+            Gateway exige um modelo para incluir pedido.
+          </small>
+        </label>
+        {form.ambiente === 'producao' ? (
+          <label>
+            Confirmação do Gateway
+            <input
+              value={form.confirmar}
+              placeholder="Digite PRODUCAO"
+              onChange={mudar('confirmar')}
+            />
+            <small style={{ display: 'block', marginTop: 4, color: '#E0343C' }}>
+              Produção: pedidos e cadastros enviados pelo Gateway serão REAIS.
+            </small>
+          </label>
+        ) : null}
+      </div>
+
+      <p className="muted" style={{ marginTop: 8 }}>
+        Ao trocar as credenciais, a API faz um login de teste no Gateway antes
+        de gravar.
+      </p>
+
+      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+
+      <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={salvar.isPending || !config.data}
+        >
+          {salvar.isPending ? 'Testando e salvando…' : 'Salvar'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={testar.isPending || !d?.configurado}
+          onClick={() => testar.mutate()}
+        >
+          {testar.isPending ? 'Testando…' : 'Testar Gateway'}
+        </button>
+      </div>
+
+      {resultado ? (
+        <p style={{ marginTop: 8, color: resultado.ok ? '#1E8E3E' : '#E0343C' }}>
+          {resultado.ok
+            ? `Gateway conectado. Empresa ${resultado.empresa?.codemp}: ${resultado.empresa?.nome ?? '(sem nome)'}.`
             : resultado.erro}
         </p>
       ) : null}

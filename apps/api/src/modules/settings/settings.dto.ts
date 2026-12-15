@@ -286,6 +286,43 @@ export class SalvarArmazenamentoDto {
 }
 
 /** Integração com o ERP (Sankhya). Campo ausente não muda o que está gravado. */
+/** Credenciais da API Gateway do Sankhya e nota modelo do pedido. */
+export class SalvarGatewayDto {
+  /** Vazio apaga as credenciais do Gateway. */
+  @IsOptional()
+  @IsString({ message: 'Client ID inválido' })
+  @MaxLength(200, { message: 'Client ID muito longo' })
+  clientId?: string;
+
+  /** Vazio mantém o gravado (mesmo Client ID). */
+  @IsOptional()
+  @IsString({ message: 'Client Secret inválido' })
+  @MaxLength(500, { message: 'Client Secret muito longo' })
+  clientSecret?: string;
+
+  /** Vazio mantém o gravado (mesmo Client ID). */
+  @IsOptional()
+  @IsString({ message: 'X-Token inválido' })
+  @MaxLength(2000, { message: 'X-Token muito longo' })
+  xToken?: string;
+
+  @IsOptional()
+  @IsIn(['sandbox', 'producao'], { message: 'Ambiente inválido' })
+  ambiente?: 'sandbox' | 'producao';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  confirmar?: string;
+
+  /** Null apaga. */
+  @IsOptional()
+  @ValidateIf((o) => o.notaModelo !== null)
+  @IsInt({ message: 'Número da nota modelo inválido' })
+  @Min(1, { message: 'Número da nota modelo inválido' })
+  notaModelo?: number | null;
+}
+
 export class SalvarErpDto {
   /** Vazio apaga a conexão do painel e volta a valer o `.env`. */
   @IsOptional()
