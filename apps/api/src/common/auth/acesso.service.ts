@@ -8,6 +8,7 @@ import {
 } from '../../modules/sankhya/sankhya.repository';
 import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { OrigemPedido, Sessao } from './session.decorator';
+import { empresaPadraoErp } from '../../modules/erp/erp-config.store';
 
 /**
  * Autorização por objeto: este pedido, este cliente, este vendedor são de
@@ -333,6 +334,5 @@ export class AcessoService {
 
 /** Empresa padrão quando a sessão não tem vínculo explícito (mesma do login). */
 function empresaPadrao(): number {
-  const n = Number(process.env.EMPRESA_PADRAO_CODEMP ?? 1);
-  return Number.isInteger(n) && n > 0 ? n : 1;
+  return empresaPadraoErp();
 }

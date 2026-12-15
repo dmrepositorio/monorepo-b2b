@@ -4,6 +4,8 @@ import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { SettingsController } from './settings.controller';
+import { ArmazenamentoPainelService } from '../armazenamento/armazenamento-painel.service';
+import { ErpPainelService } from '../erp/erp-painel.service';
 import { SettingsService } from './settings.service';
 import { CHAVES_DE_ARQUIVO } from './settings.catalog';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -131,6 +133,8 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
         SettingsService,
         { provide: PrismaService, useValue: prisma },
         { provide: StorageService, useValue: storage },
+        { provide: ArmazenamentoPainelService, useValue: {} },
+        { provide: ErpPainelService, useValue: {} },
         {
           provide: NegotiationService,
           useValue: { findAtivasPorCodigo: jest.fn(async () => new Map()) },

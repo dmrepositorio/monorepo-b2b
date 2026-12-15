@@ -6,6 +6,7 @@ import {
   Body,
   Param,
   Patch,
+  Post,
   Put,
   Query,
   Res,
@@ -21,9 +22,13 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { SettingsService } from './settings.service';
+import { ArmazenamentoPainelService } from '../armazenamento/armazenamento-painel.service';
+import { ErpPainelService } from '../erp/erp-painel.service';
 import { chaveDoSlug, SLUGS } from './settings.catalog';
 import {
   SalvarAgenteDto,
+  SalvarArmazenamentoDto,
+  SalvarErpDto,
   SalvarAppVersaoDto,
   SalvarMercadoPagoDto,
   SalvarSmtpDto,
@@ -51,7 +56,11 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 @ApiTags('settings')
 @Controller('settings')
 export class SettingsController {
-  constructor(private readonly settingsService: SettingsService) {}
+  constructor(
+    private readonly settingsService: SettingsService,
+    private readonly armazenamento: ArmazenamentoPainelService,
+    private readonly erp: ErpPainelService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Configurações que a vitrine usa.' })
@@ -106,6 +115,56 @@ export class SettingsController {
   @ApiOperation({ summary: 'Valida no Google e grava a chave do Geocoding.' })
   async salvarGoogleGeocoding(@Body() body: SalvarGoogleGeocodingDto) {
     return this.settingsService.salvarGoogleGeocoding(body.chave);
+  }
+
+  @Get('erp')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Conexão com o ERP e empresa padrão (sem a senha).' })
+  async erpConfig() {
+    return this.erp.ver();
+  }
+
+  @Patch('erp')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Testa um login e grava a conexão com o ERP.' })
+  async salvarErp(@Body() body: SalvarErpDto) {
+    return this.erp.salvar(body);
+  }
+
+  @Post('erp/teste')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Consulta a empresa padrão no ERP com a conexão gravada.' })
+  async testarErp() {
+    return this.erp.testar();
+  }
+
+  @Get('armazenamento')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Integração de armazenamento S3 (sem a chave secreta).' })
+  async armazenamentoConfig() {
+    return this.armazenamento.ver();
+  }
+
+  @Patch('armazenamento')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({ summary: 'Grava a integração de armazenamento S3.' })
+  async salvarArmazenamento(@Body() body: SalvarArmazenamentoDto) {
+    return this.armazenamento.salvar(body);
+  }
+
+  @Post('armazenamento/teste')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @ApiOperation({
+    summary: 'Envia uma foto de teste, abre o link público e apaga a foto.',
+  })
+  async testarArmazenamento() {
+    return this.armazenamento.testar();
   }
 
   @Get('smtp')

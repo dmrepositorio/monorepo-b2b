@@ -240,3 +240,84 @@ export class SalvarMercadoPagoDto {
   @Min(1, { message: 'CODTIPVENDA do boleto inválido' })
   codtipvenda_boleto?: number | null;
 }
+
+/** Integração de armazenamento (S3). Campo vazio apaga o ajuste do painel. */
+export class SalvarArmazenamentoDto {
+  /** Vazio apaga a conexão do painel e volta a valer o `.env`. */
+  @IsOptional()
+  @IsString({ message: 'Endereço inválido' })
+  @MaxLength(300, { message: 'Endereço muito longo' })
+  endpoint?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Região inválida' })
+  @MaxLength(60, { message: 'Região muito longa' })
+  regiao?: string;
+
+  @IsOptional()
+  @IsBoolean({ message: 'Path-style inválido' })
+  path_style?: boolean;
+
+  @IsOptional()
+  @IsString({ message: 'Chave de acesso inválida' })
+  @MaxLength(200, { message: 'Chave de acesso muito longa' })
+  access_key?: string;
+
+  /** Vazio ou ausente mantém a chave secreta gravada. */
+  @IsOptional()
+  @IsString({ message: 'Chave secreta inválida' })
+  @MaxLength(500, { message: 'Chave secreta muito longa' })
+  secret_key?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Bucket inválido' })
+  @MaxLength(63, { message: 'Bucket muito longo' })
+  bucket_produtos?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Pasta inválida' })
+  @MaxLength(200, { message: 'Pasta muito longa' })
+  prefixo_produtos?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Link público inválido' })
+  @MaxLength(500, { message: 'Link público muito longo' })
+  url_publica_produtos?: string;
+}
+
+/** Integração com o ERP (Sankhya). Campo ausente não muda o que está gravado. */
+export class SalvarErpDto {
+  /** Vazio apaga a conexão do painel e volta a valer o `.env`. */
+  @IsOptional()
+  @IsString({ message: 'Endereço inválido' })
+  @MaxLength(300, { message: 'Endereço muito longo' })
+  url?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Usuário inválido' })
+  @MaxLength(100, { message: 'Usuário muito longo' })
+  usuario?: string;
+
+  /** Vazio mantém a senha gravada (mesmo usuário). */
+  @IsOptional()
+  @IsString({ message: 'Senha inválida' })
+  @MaxLength(200, { message: 'Senha muito longa' })
+  senha?: string;
+
+  @IsOptional()
+  @IsIn(['homologacao', 'producao'], { message: 'Ambiente inválido' })
+  ambiente?: 'homologacao' | 'producao';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  confirmar?: string;
+
+  /** Null apaga a do painel e volta ao `.env`. */
+  @IsOptional()
+  @ValidateIf((o) => o.codemp !== null)
+  @IsInt({ message: 'Código da empresa inválido' })
+  @Min(1, { message: 'Código da empresa inválido' })
+  @Max(99999, { message: 'Código da empresa inválido' })
+  codemp?: number | null;
+}
