@@ -966,3 +966,67 @@ export async function atualizarPagina(id: number, dados: SalvarPagina) {
 export async function removerPagina(id: number) {
   await http.delete(`/paginas/${id}`);
 }
+
+/** Vendedor do ERP espelhado pela API Gateway do Sankhya. */
+export type VendedorErp = {
+  codvend: number;
+  nome: string;
+  ativo: boolean;
+  tipo: number | null;
+  email: string | null;
+  codemp: number | null;
+  nome_empresa: string | null;
+  codparc: number | null;
+  nome_parceiro: string | null;
+  nome_gerente: string | null;
+  nome_cencus: string | null;
+  nome_regiao: string | null;
+  codusu: number | null;
+  nome_usuario: string | null;
+  email_usuario: string | null;
+  /** O Gateway não devolveu este vendedor; dados vieram do usuário do Sankhya. */
+  erro_leitura: string | null;
+  removido_no_erp: boolean;
+  sincronizado_em: string;
+};
+
+export type SituacaoVendedor = 'ativos' | 'inativos' | 'aviso' | 'removidos' | 'todos';
+
+export type SincronizacaoVendedores = {
+  configurado: boolean;
+  total: number;
+  ativos: number;
+  avisos: number;
+  removidos: number;
+  ultima_completa: string | null;
+  ultima: {
+    rodando: boolean;
+    tipo: 'completa' | 'alteracoes' | null;
+    caminho: 'lista' | 'usuarios' | null;
+    iniciado_em: string | null;
+    terminado_em: string | null;
+    lidos: number;
+    ilegiveis: number;
+    removidos: number;
+    erro: string | null;
+  };
+};
+
+export async function listVendedoresErp(params: { busca?: string; situacao?: SituacaoVendedor }) {
+  const res = await http.get<ApiSuccess<VendedorErp[]>>('/erp/vendedores', { params });
+  return unwrap(res);
+}
+
+export async function getSincronizacaoVendedores() {
+  const res = await http.get<ApiSuccess<SincronizacaoVendedores>>('/erp/vendedores/sincronizacao');
+  return unwrap(res);
+}
+
+/** Começa em segundo plano; `completa` força a carga completa. */
+export async function sincronizarVendedores(completa = false) {
+  const res = await http.post<ApiSuccess<SincronizacaoVendedores>>(
+    '/erp/vendedores/sincronizacao',
+    { completa },
+  );
+  return unwrap(res);
+}
