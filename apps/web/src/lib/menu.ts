@@ -16,6 +16,7 @@ type ItemMenu = {
 export const MENU_PAINEL: ItemMenu[] = [
   { to: '/painel', label: 'Início', icone: '⌂', end: true },
   { to: '/usuarios', label: 'Usuários', icone: '◎', permissao: 'admin.usuarios.ver' },
+  { to: '/vendedores', label: 'Vendedores', icone: '◈', permissao: 'admin.usuarios.ver' },
   { to: '/checkins', label: 'Check-ins', icone: '⌖', permissao: 'admin.checkins.ver' },
   { to: '/checkouts', label: 'Checkout', icone: '⇥', permissao: 'admin.checkins.ver' },
   { to: '/fichas', label: 'Fichas de visita', icone: '▤', permissao: 'admin.fichas.ver' },

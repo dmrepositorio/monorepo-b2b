@@ -331,6 +331,37 @@ model erp_fotos {
   copiado_em DateTime @default(now()) @db.Timestamp(0)
 }
 
+/// Espelho dos vendedores lidos pela API Gateway do Sankhya (migration 034).
+model erp_vendedores {
+  codvend         Int      @id
+  /// Gateway de origem (ambiente + Client ID). Outro Gateway recomeça o espelho.
+  origem          String   @db.VarChar(300)
+  nome            String   @db.VarChar(120)
+  ativo           Boolean  @default(true)
+  /// 1 Comprador, 2 Executante, 3 Gerente, 4 Vendedor, 5 Supervisor, 6 Técnico, 7 Representante.
+  tipo            Int?     @db.SmallInt
+  email           String?  @db.VarChar(200)
+  codemp          Int?
+  nome_empresa    String?  @db.VarChar(200)
+  codparc         Int?
+  nome_parceiro   String?  @db.VarChar(200)
+  codger          Int?
+  nome_gerente    String?  @db.VarChar(120)
+  codcencus       Int?
+  nome_cencus     String?  @db.VarChar(200)
+  codreg          Int?
+  nome_regiao     String?  @db.VarChar(200)
+  codusu          Int?
+  nome_usuario    String?  @db.VarChar(120)
+  email_usuario   String?  @db.VarChar(200)
+  /// Por que o Gateway não devolveu este vendedor (dados vieram de /v1/usuarios).
+  erro_leitura    String?  @db.VarChar(300)
+  removido_no_erp Boolean  @default(false)
+  sincronizado_em DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([origem])
+}
+
 /// Favorito de produto do usuário logado — o coração na Pesquisa e na PDP.
 ///
 /// Fica local porque o Sankhya não tem onde guardar isso. É preferência da

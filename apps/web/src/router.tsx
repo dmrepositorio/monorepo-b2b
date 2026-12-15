@@ -8,6 +8,7 @@ import DashboardPage from './pages/dashboard/DashboardPage';
 import UsersPage from './pages/users/UsersPage';
 import UserNewPage from './pages/users/UserNewPage';
 import UserDetailPage from './pages/users/UserDetailPage';
+import VendedoresPage from './pages/vendedores/VendedoresPage';
 import CheckinsPage from './pages/checkins/CheckinsPage';
 import CheckoutsPage from './pages/checkouts/CheckoutsPage';
 import FichasPage from './pages/fichas/FichasPage';
@@ -55,6 +56,14 @@ export const router = createBrowserRouter([
             element: (
               <ExigePermissao permissao="admin.usuarios.ver">
                 <UserDetailPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'vendedores',
+            element: (
+              <ExigePermissao permissao="admin.usuarios.ver">
+                <VendedoresPage />
               </ExigePermissao>
             ),
           },
