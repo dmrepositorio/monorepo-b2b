@@ -59,7 +59,7 @@ const CAMPOS = [
 
 const COM_ACENTO = 'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ';
 const SEM_ACENTO = 'AAAAAEEEEIIIIOOOOOUUUUC';
-const semAcentoSql = (expr: string) =>
+export const semAcentoSql = (expr: string) =>
   `TRANSLATE(UPPER(${expr}), '${COM_ACENTO}', '${SEM_ACENTO}')`;
 
 /** Maiúsculas e sem acento, como o filtro faz no ERP. */

@@ -499,7 +499,7 @@ export class CustomerService {
     return criado ? this.format(criado) : { codparc };
   }
 
-  /** {@link create} pela API REST (`POST /v1/parceiros/clientes`). */
+  /** {@link create}: POST da API REST, depois vendedor e referência pelo DatasetSP.save. */
   private async createGateway(
     gw: ClientesErpService,
     gravacao: ClientesGravacaoService,
@@ -536,7 +536,7 @@ export class CustomerService {
     return criado ? this.format(criado) : { codparc };
   }
 
-  /** {@link update} pela API REST (`PUT /v1/parceiros/clientes/{codigo}`). */
+  /** {@link update} pelo DatasetSP.save (o PUT da API REST não funciona). */
   private async updateGateway(
     gw: ClientesErpService,
     gravacao: ClientesGravacaoService,

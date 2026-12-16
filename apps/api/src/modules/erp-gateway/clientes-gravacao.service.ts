@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ClientesErpService } from './clientes-erp.service';
+import { normalizar, semAcentoSql } from './clientes-erp.service';
 import { GatewayClient, GatewayError } from './gateway.client';
 import { LoadRecordsService } from './load-records.service';
 
@@ -45,6 +45,15 @@ export type DadosCliente = {
 };
 
 const VIACEP = 'https://viacep.com.br/ws';
+const DATASET_SAVE = '/gateway/v1/mge/service.sbr?serviceName=DatasetSP.save&outputType=json';
+const TIPOS_DE_RUA = /^(RUA|R\.?|AVENIDA|AV\.?|ALAMEDA|AL\.?|TRAVESSA|TV\.?|RODOVIA|ROD\.?|PRACA|ESTRADA|VIELA|QUADRA)\s+/;
+
+/** "Rua 1" → ["Rua 1", "1"]: o ERP guarda o tipo separado do nome da rua. */
+export function nomesDeRua(logradouro: string): string[] {
+  const n = normalizar(logradouro);
+  const sem = n.replace(TIPOS_DE_RUA, '');
+  return sem && sem !== n ? [n, sem] : [n];
+}
 const TIMEOUT_CEP_MS = 8000;
 
 /** "62999998888" → DDD 62 e o número; sem DDD, tudo no número. */
@@ -56,12 +65,11 @@ export function separarTelefone(digitos: string): { telefoneDdd?: string; telefo
 }
 
 /**
- * Inclusão e alteração de clientes pela API REST (`POST` e
- * `PUT /v1/parceiros/clientes`). O endereço vai por nome + código IBGE e o
- * ERP resolve as chaves (CODEND, CODBAI, CODCID).
- *
- * Campos nativos sem atributo documentado (vendedor, classificação de ICMS,
- * observações) vão com o nome do dicionário, como a documentação permite.
+ * Gravação de clientes. Inclusão pelo `POST /v1/parceiros/clientes` (o
+ * endereço vai por nome + IBGE e o ERP resolve as chaves); vendedor,
+ * observações e toda alteração pelo DatasetSP.save, porque o POST ignora
+ * esses campos e o PUT da API REST não funciona (testado no sandbox em
+ * 16/12/2026). Exceção à regra "gravação só REST", aprovada pelo usuário.
  */
 @Injectable()
 export class ClientesGravacaoService {
@@ -73,7 +81,6 @@ export class ClientesGravacaoService {
   constructor(
     private readonly gateway: GatewayClient,
     private readonly lr: LoadRecordsService,
-    private readonly clientes: ClientesErpService,
   ) {}
 
   /**
@@ -125,7 +132,11 @@ export class ClientesGravacaoService {
     };
   }
 
-  /** Inclui o cliente e devolve o código. */
+  /**
+   * Inclui o cliente pelo POST da API REST e devolve o código. O POST ignora
+   * vendedor e observações (nem no topo nem em `camposAdicionais`): eles vão
+   * logo depois, pelo DatasetSP.save.
+   */
   async incluir(c: DadosCliente): Promise<number> {
     if (!c.nome || !c.documento || !c.tipo || !c.cep) {
       throw new BadRequestException('Nome, documento, tipo e CEP são obrigatórios');
@@ -140,47 +151,133 @@ export class ClientesGravacaoService {
       ...(c.email ? { email: c.email } : {}),
       ...(c.telefone ? separarTelefone(c.telefone) : {}),
       endereco: this.corpoEndereco(end, c),
-      ...this.camposNativos(c),
+      ...(c.classificms !== undefined ? { CLASSIFICMS: c.classificms } : {}),
     };
     const r = await this.gravar(() =>
       this.gateway.post<{ codigoCliente?: number | string }>('/v1/parceiros/clientes', body),
     );
     const codigo = Number(r?.codigoCliente ?? 0);
     if (!codigo) throw new BadRequestException('O ERP não devolveu o código do cliente criado');
+
+    const extras = this.camposNativos(c);
+    if (Object.keys(extras).length) {
+      try {
+        await this.salvar(codigo, extras);
+      } catch (e) {
+        this.logger.error(`Cliente ${codigo} criado sem vendedor/observações: ${(e as Error).message}`);
+        throw new ServiceUnavailableException(
+          `Cliente criado no ERP (código ${codigo}), mas o vendedor e a referência não foram gravados. Edite o cliente para tentar de novo.`,
+        );
+      }
+    }
     return codigo;
   }
 
   /**
-   * Altera o cliente. O endereço da API exige todos os campos: mudando CEP,
-   * número, complemento ou coordenadas, ele vai inteiro, com o atual completando.
+   * Altera o cliente pelo DatasetSP.save: o PUT da API REST recusa qualquer
+   * alteração ("Código Mun. Domicílio Fiscal obrigatório"), e o save grava só
+   * os campos enviados.
    */
   async alterar(codparc: number, c: DadosCliente): Promise<void> {
-    const body: Record<string, unknown> = {};
-    if (c.nome !== undefined) body.nome = c.nome;
-    if (c.razao !== undefined) body.razao = c.razao;
-    if (c.email !== undefined) body.email = c.email ?? '';
-    if (c.telefone !== undefined) Object.assign(body, separarTelefone(c.telefone ?? ''));
-    Object.assign(body, this.camposNativos(c));
+    const campos: Record<string, string | number> = {};
+    if (c.nome !== undefined) campos.NOMEPARC = c.nome;
+    if (c.razao !== undefined) campos.RAZAOSOCIAL = c.razao;
+    if (c.email !== undefined) campos.EMAIL = c.email ?? '';
+    if (c.telefone !== undefined) campos.TELEFONE = (c.telefone ?? '').replace(/\D/g, '');
+    if (c.inscricao !== undefined) campos.IDENTINSCESTAD = c.inscricao;
+    Object.assign(campos, this.camposNativos(c));
 
-    const mexeEndereco =
-      c.cep !== undefined ||
-      c.numero !== undefined ||
-      c.complemento !== undefined ||
-      c.latitude !== undefined;
-    if (mexeEndereco) {
-      const atual = await this.clientes.porCodigo(codparc);
-      if (!atual) throw new NotFoundException('Cliente não encontrado');
-      const end = await this.endereco(c.cep ?? atual.cep ?? '');
-      body.endereco = this.corpoEndereco(end, {
-        numero: c.numero !== undefined ? c.numero : (atual.numend as unknown as string | null),
-        complemento: c.complemento !== undefined ? c.complemento : atual.complemento,
-        latitude: c.latitude,
-        longitude: c.longitude,
-      });
+    if (c.cep !== undefined) {
+      const chaves = await this.chaves(await this.endereco(c.cep));
+      Object.assign(campos, chaves);
     }
-    if (Object.keys(body).length === 0) throw new BadRequestException('Nenhum campo para alterar');
+    if (c.numero !== undefined) campos.NUMEND = c.numero?.trim() || 'S/N';
+    if (c.complemento !== undefined) campos.COMPLEMENTO = c.complemento ?? '';
+    const coordenadas =
+      c.latitude !== undefined && c.longitude !== undefined
+        ? { LATITUDE: String(c.latitude), LONGITUDE: String(c.longitude) }
+        : null;
+    if (Object.keys(campos).length === 0 && !coordenadas) {
+      throw new BadRequestException('Nenhum campo para alterar');
+    }
 
-    await this.gravar(() => this.gateway.put(`/v1/parceiros/clientes/${codparc}`, body));
+    if (Object.keys(campos).length) await this.salvar(codparc, campos);
+    // Numa gravação junto com o endereço o ERP limpa as coordenadas: vão depois.
+    if (coordenadas) await this.salvar(codparc, coordenadas);
+  }
+
+  /**
+   * Chaves do ERP para o endereço de um CEP. Vindo de um cliente do ERP, já
+   * estão no CEP; vindo do ViaCEP, procura cidade pelo IBGE e bairro e rua
+   * pelo nome. O save não cria rua nem bairro.
+   */
+  async chaves(end: EnderecoCep): Promise<{ CEP: string; CODCID: number; CODBAI: number; CODEND: number }> {
+    if (!end.codigo_ibge) throw new BadRequestException('CEP sem cidade conhecida: confira o CEP');
+    const codcid =
+      end.codcid ??
+      (await this.codigoPor('Cidade', 'CODCID', 'this.CODMUNFIS = ?', [
+        { valor: end.codigo_ibge, tipo: 'I' },
+      ]));
+    const codbai =
+      end.codbai ?? (end.bairro ? await this.codigoPorNome('Bairro', 'CODBAI', 'NOMEBAI', [end.bairro]) : null);
+    const codend =
+      end.codend ??
+      (end.logradouro
+        ? await this.codigoPorNome('Endereco', 'CODEND', 'NOMEEND', nomesDeRua(end.logradouro))
+        : null);
+    const faltando = [
+      !codcid && `cidade ${end.cidade ?? end.codigo_ibge}`,
+      !codbai && `bairro ${end.bairro ?? '(o CEP não tem bairro)'}`,
+      !codend && `rua ${end.logradouro ?? '(o CEP não tem rua)'}`,
+    ].filter(Boolean);
+    if (faltando.length) {
+      throw new BadRequestException(
+        `Endereço do CEP ${end.cep} sem cadastro no ERP: ${faltando.join(', ')}. Cadastre no Sankhya e tente de novo.`,
+      );
+    }
+    return { CEP: end.cep, CODCID: codcid!, CODBAI: codbai!, CODEND: codend! };
+  }
+
+  private async codigoPor(
+    entidade: string,
+    chave: string,
+    expressao: string,
+    parametros: { valor: string; tipo: 'S' | 'I' }[],
+  ): Promise<number | null> {
+    const l = await this.lr.primeiro({ entidade, campos: chave, expressao, parametros, ordem: `this.${chave}` });
+    const n = Number(l?.[chave] ?? 0);
+    return n > 0 ? n : null;
+  }
+
+  private async codigoPorNome(entidade: string, chave: string, campo: string, nomes: string[]) {
+    for (const nome of nomes) {
+      const n = await this.codigoPor(entidade, chave, `${semAcentoSql(`this.${campo}`)} = ?`, [
+        { valor: normalizar(nome), tipo: 'S' },
+      ]);
+      if (n) return n;
+    }
+    return null;
+  }
+
+  /** DatasetSP.save de campos do Parceiro: grava só os campos enviados. */
+  async salvar(codparc: number, campos: Record<string, string | number>): Promise<void> {
+    const nomes = Object.keys(campos);
+    const values = Object.fromEntries(nomes.map((n, i) => [String(i + 1), String(campos[n])]));
+    const r = await this.gravar(() =>
+      this.gateway.post<{ status?: string; statusMessage?: string }>(DATASET_SAVE, {
+        serviceName: 'DatasetSP.save',
+        requestBody: {
+          entityName: 'Parceiro',
+          standAlone: false,
+          fields: ['CODPARC', ...nomes],
+          records: [{ pk: { CODPARC: String(codparc) }, values }],
+        },
+      }),
+    );
+    if (r?.status !== '1') {
+      this.logger.warn(`DatasetSP.save recusado para ${codparc}: ${r?.statusMessage}`);
+      throw new BadRequestException(r?.statusMessage || 'O ERP recusou a alteração');
+    }
   }
 
   private corpoEndereco(
@@ -206,8 +303,8 @@ export class ClientesGravacaoService {
     };
   }
 
-  private camposNativos(c: DadosCliente): Record<string, unknown> {
-    const r: Record<string, unknown> = {};
+  private camposNativos(c: DadosCliente): Record<string, string | number> {
+    const r: Record<string, string | number> = {};
     if (c.codvend !== undefined && c.codvend !== null) r.CODVEND = c.codvend;
     if (c.classificms !== undefined) r.CLASSIFICMS = c.classificms;
     if (c.observacoes !== undefined) r.OBSERVACOES = c.observacoes;
