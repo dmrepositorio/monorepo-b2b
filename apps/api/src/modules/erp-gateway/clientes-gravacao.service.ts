@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { normalizar, semAcentoSql } from './clientes-erp.service';
+import { DatasetSaveError, DatasetSaveService } from './dataset-save.service';
 import { GatewayClient, GatewayError } from './gateway.client';
 import { LoadRecordsService } from './load-records.service';
 
@@ -45,7 +46,6 @@ export type DadosCliente = {
 };
 
 const VIACEP = 'https://viacep.com.br/ws';
-const DATASET_SAVE = '/gateway/v1/mge/service.sbr?serviceName=DatasetSP.save&outputType=json';
 const TIPOS_DE_RUA = /^(RUA|R\.?|AVENIDA|AV\.?|ALAMEDA|AL\.?|TRAVESSA|TV\.?|RODOVIA|ROD\.?|PRACA|ESTRADA|VIELA|QUADRA)\s+/;
 
 /** "Rua 1" → ["Rua 1", "1"]: o ERP guarda o tipo separado do nome da rua. */
@@ -69,7 +69,7 @@ export function separarTelefone(digitos: string): { telefoneDdd?: string; telefo
  * endereço vai por nome + IBGE e o ERP resolve as chaves); vendedor,
  * observações e toda alteração pelo DatasetSP.save, porque o POST ignora
  * esses campos e o PUT da API REST não funciona (testado no sandbox em
- * 16/12/2026). Exceção à regra "gravação só REST", aprovada pelo usuário.
+ * 16/12/2026). Ver {@link DatasetSaveService}.
  */
 @Injectable()
 export class ClientesGravacaoService {
@@ -81,6 +81,7 @@ export class ClientesGravacaoService {
   constructor(
     private readonly gateway: GatewayClient,
     private readonly lr: LoadRecordsService,
+    private readonly ds: DatasetSaveService,
   ) {}
 
   /**
@@ -259,24 +260,16 @@ export class ClientesGravacaoService {
     return null;
   }
 
-  /** DatasetSP.save de campos do Parceiro: grava só os campos enviados. */
-  async salvar(codparc: number, campos: Record<string, string | number>): Promise<void> {
-    const nomes = Object.keys(campos);
-    const values = Object.fromEntries(nomes.map((n, i) => [String(i + 1), String(campos[n])]));
-    const r = await this.gravar(() =>
-      this.gateway.post<{ status?: string; statusMessage?: string }>(DATASET_SAVE, {
-        serviceName: 'DatasetSP.save',
-        requestBody: {
-          entityName: 'Parceiro',
-          standAlone: false,
-          fields: ['CODPARC', ...nomes],
-          records: [{ pk: { CODPARC: String(codparc) }, values }],
-        },
-      }),
-    );
-    if (r?.status !== '1') {
-      this.logger.warn(`DatasetSP.save recusado para ${codparc}: ${r?.statusMessage}`);
-      throw new BadRequestException(r?.statusMessage || 'O ERP recusou a alteração');
+  /** Grava campos do Parceiro pelo {@link DatasetSaveService}. */
+  private async salvar(codparc: number, campos: Record<string, string | number>): Promise<void> {
+    try {
+      await this.gravar(() => this.ds.alterar('Parceiro', { CODPARC: codparc }, campos));
+    } catch (e) {
+      if (e instanceof DatasetSaveError) {
+        this.logger.warn(`DatasetSP.save recusado para ${codparc}: ${e.detalhe}`);
+        throw new BadRequestException(e.message);
+      }
+      throw e;
     }
   }
 

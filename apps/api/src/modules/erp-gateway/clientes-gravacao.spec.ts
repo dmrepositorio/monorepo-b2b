@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ClientesGravacaoService, nomesDeRua, separarTelefone } from './clientes-gravacao.service';
+import { DatasetSaveService } from './dataset-save.service';
 import { GatewayError } from './gateway.client';
 
 const DO_ERP = {
@@ -33,7 +34,7 @@ function montar(
       return v ? { [c.campos]: v } : null;
     }),
   };
-  const svc = new ClientesGravacaoService(gateway as any, lr as any);
+  const svc = new ClientesGravacaoService(gateway as any, lr as any, new DatasetSaveService(gateway as any));
   svc.fetch = jest.fn(async () => ({
     ok: true,
     status: 200,
