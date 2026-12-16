@@ -3,11 +3,7 @@ import { SankhyaService } from '../sankhya/sankhya.service';
 import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from '../auth/user-payload.builder';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
-import {
-  ClienteEspelho,
-  ClientesEspelhoService,
-} from '../erp-gateway/clientes-espelho.service';
-import { ClientesGatewayService } from '../erp-gateway/clientes-gateway.service';
+import { ClienteErp, ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import {
   CreateCustomerDto,
   CreateEnderecoEntregaDto,
@@ -22,22 +18,15 @@ export class CustomerService {
     private readonly sankhya: SankhyaService,
     private readonly repo: SankhyaRepository,
     private readonly payload: UserPayloadBuilder,
-    @Optional() private readonly espelho?: ClientesEspelhoService,
-    @Optional() private readonly espelhoSync?: ClientesGatewayService,
+    @Optional() private readonly clientesErp?: ClientesErpService,
   ) {}
 
   /**
-   * Origem do espelho de clientes (API Gateway), se já está em uso. Sem ele
-   * (Gateway não configurado ou primeira carga não terminada), as leituras
-   * seguem pelo caminho antigo.
+   * Com a API Gateway configurada, as leituras de clientes vão por ela
+   * (loadRecords); sem ela, pelo caminho antigo.
    */
-  private async origemEspelho(): Promise<string | null> {
-    return this.espelho ? this.espelho.emUso() : null;
-  }
-
-  /** Depois de gravar no ERP: a busca do espelho precisa achar o cliente. */
-  private async atualizarEspelho() {
-    await this.espelhoSync?.atualizarAgora();
+  private gateway(): ClientesErpService | null {
+    return this.clientesErp?.emUso() ? this.clientesErp : null;
   }
 
   /** Busca por código, CNPJ/CPF, razão social, nome fantasia ou cidade. */
@@ -48,9 +37,9 @@ export class CustomerService {
     limit = 50,
     pagina = 1,
   ) {
-    const origem = await this.origemEspelho();
-    const parceiros = origem
-      ? (await this.espelho!.listar(origem, { term, codvend, ativo, pagina, limit })).items
+    const gw = this.gateway();
+    const parceiros = gw
+      ? (await gw.listar({ term, codvend, ativo, pagina, limit })).items
       : await this.repo.searchParceiros(term, limit, codvend, ativo, pagina);
 
     if (parceiros.length === 0) {
@@ -68,10 +57,10 @@ export class CustomerService {
     pagina = 1,
     propria = false,
   ) {
-    const origem = await this.origemEspelho();
-    const parceiros = origem
+    const gw = this.gateway();
+    const parceiros = gw
       ? (
-          await this.espelho!.listar(origem, {
+          await gw.listar({
             codvend,
             limit: limit ?? 50,
             ativo: ativo ?? 'S',
@@ -87,13 +76,17 @@ export class CustomerService {
   async list(query: ListCustomersDto, codvend?: number | null) {
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
     const pagina = Math.max(query.pagina ?? 1, 1);
-    const origem = await this.origemEspelho();
-    const busca = origem
-      ? (filtros: Parameters<SankhyaRepository['listarParceirosPaginado']>[0]) =>
-          this.espelho!.listar(origem, filtros)
-      : (filtros: Parameters<SankhyaRepository['listarParceirosPaginado']>[0]) =>
-          this.repo.listarParceirosPaginado(filtros);
-    const { items, total } = await busca({
+    const gw = this.gateway();
+    type Filtros = Parameters<SankhyaRepository['listarParceirosPaginado']>[0];
+    const busca = gw
+      ? (filtros: Filtros) => gw.listar(filtros)
+      : async (filtros: Filtros) => ({
+          ...(await this.repo.listarParceirosPaginado(filtros)),
+          total_exato: true,
+        });
+    // Pela API Gateway o total só é exato na última página (o ERP não conta):
+    // antes dela vem um a mais que o lido, o que abre a próxima página.
+    const { items, total, total_exato } = await busca({
       codvend,
       term: query.search,
       ativo: query.ativo ?? 'todos',
@@ -107,6 +100,7 @@ export class CustomerService {
     return {
       items: items.map((p) => this.format(p)),
       total,
+      total_exato,
       pagina,
       limit,
       total_paginas: Math.max(Math.ceil(total / limit), 1),
@@ -115,11 +109,11 @@ export class CustomerService {
 
   /** Um cliente pelo código. */
   async findByCode(codparc: number) {
-    const origem = await this.origemEspelho();
-    if (origem) {
-      const doEspelho = await this.espelho!.porCodigo(origem, codparc);
-      if (!doEspelho) throw new NotFoundException('Cliente não encontrado');
-      return this.comEnderecoDoEspelho(doEspelho);
+    const gw = this.gateway();
+    if (gw) {
+      const doErp = await gw.porCodigo(codparc);
+      if (!doErp) throw new NotFoundException('Cliente não encontrado');
+      return this.comEnderecoDoErp(doErp);
     }
 
     const parceiro = await this.repo.findParceiroByCodparc(codparc);
@@ -262,8 +256,8 @@ export class CustomerService {
     return { ...novo, codcontato };
   }
 
-  /** Como {@link withAddressNames}, com os nomes que o espelho já guarda. */
-  private comEnderecoDoEspelho(c: ClienteEspelho) {
+  /** Como {@link withAddressNames}, com os nomes lidos junto do cliente. */
+  private comEnderecoDoErp(c: ClienteErp) {
     const base = this.format(c);
     return {
       ...base,
@@ -357,7 +351,6 @@ export class CustomerService {
     }
 
     await this.sankhya.saveRecord('Parceiro', fields, { CODPARC: codparc });
-    await this.atualizarEspelho();
 
     const atualizado = await this.repo.findParceiroByCodparc(codparc);
     return this.withAddressNames(atualizado ?? parceiro);
@@ -490,7 +483,6 @@ export class CustomerService {
       );
     }
 
-    await this.atualizarEspelho();
     const criado = await this.repo.findParceiroByCodparc(codparc);
     return criado ? this.format(criado) : { codparc };
   }

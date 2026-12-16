@@ -1031,44 +1031,14 @@ export async function sincronizarVendedores(completa = false) {
   return unwrap(res);
 }
 
-/** Espelho dos clientes do ERP (API Gateway): de onde saem a busca e a carteira. */
-export type SincronizacaoClientes = {
-  configurado: boolean;
-  /** true depois da primeira carga completa: a busca de clientes já usa o espelho. */
-  em_uso: boolean;
-  total: number;
-  ativos: number;
-  removidos: number;
-  ultima_completa: string | null;
-  ultima: {
-    rodando: boolean;
-    tipo: 'completa' | 'alteracoes' | null;
-    iniciado_em: string | null;
-    terminado_em: string | null;
-    lidos: number;
-    removidos: number;
-    erro: string | null;
-  };
-};
-
-export async function getSincronizacaoClientes() {
-  const res = await http.get<ApiSuccess<SincronizacaoClientes>>('/erp/clientes/sincronizacao');
-  return unwrap(res);
-}
-
-/** Começa em segundo plano; `completa` força a carga completa. */
-export async function sincronizarClientes(completa = false) {
-  const res = await http.post<ApiSuccess<SincronizacaoClientes>>('/erp/clientes/sincronizacao', {
-    completa,
-  });
-  return unwrap(res);
-}
-
-/** Carteira por vendedor: clientes ativos (vendedor ou assessor no ERP) e quem vê todos. */
+/**
+ * Carteira dos vendedores: quem tem "vê todos" marcado no painel. A carteira
+ * em si é a do ERP (vendedor ou assessor do cliente; promotor vê todos).
+ */
 export type CarteiraVendedores = {
+  /** true com a API Gateway configurada: clientes lidos por ela. */
   em_uso: boolean;
   todos_clientes: number[];
-  clientes: Record<string, number>;
 };
 
 export async function getCarteiraVendedores() {

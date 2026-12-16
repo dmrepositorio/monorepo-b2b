@@ -29,6 +29,8 @@ type Token = { valor: string; vence: number };
 type Opcoes = {
   query?: Record<string, string | number | boolean | undefined | null>;
   body?: unknown;
+  /** POST que só lê (loadRecords): pode repetir como um GET. */
+  idempotente?: boolean;
 };
 
 export type Pagina<T> = { itens: T[]; temMais: boolean };
@@ -98,6 +100,11 @@ export class GatewayClient implements OnModuleDestroy {
     return this.chamar<T>('POST', caminho, { body });
   }
 
+  /** POST de consulta (não grava nada): repete em 5xx e falha de rede como um GET. */
+  async consultar<T>(caminho: string, body: unknown): Promise<T> {
+    return this.chamar<T>('POST', caminho, { body, idempotente: true });
+  }
+
   async put<T>(caminho: string, body: unknown): Promise<T> {
     return this.chamar<T>('PUT', caminho, { body });
   }
@@ -147,7 +154,7 @@ export class GatewayClient implements OnModuleDestroy {
   private async chamar<T>(
     metodo: string,
     caminho: string,
-    { query, body }: Opcoes,
+    { query, body, idempotente: consulta }: Opcoes,
   ): Promise<T> {
     const cfg = configGateway();
     if (!cfg) {
@@ -161,7 +168,7 @@ export class GatewayClient implements OnModuleDestroy {
 
     // POST e PUT podem ter sido processados mesmo sem resposta: repetir
     // duplicaria o pedido. Neles só 429 (recusado antes de processar) repete.
-    const idempotente = metodo === 'GET';
+    const idempotente = metodo === 'GET' || consulta === true;
     let renovou = false;
     for (let tentativa = 0; ; tentativa++) {
       const token = await this.tokenValido(cfg);

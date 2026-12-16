@@ -6,15 +6,12 @@ import {
   definirCarteiraVendedor,
   desativarVendedor,
   getCarteiraVendedores,
-  getSincronizacaoClientes,
   getSincronizacaoVendedores,
   listAcessosVendedores,
   listVendedoresErp,
   reativarVendedor,
-  sincronizarClientes,
   sincronizarVendedores,
   type AcessoVendedor,
-  type SincronizacaoClientes,
   type SincronizacaoVendedores,
   type SituacaoVendedor,
   type VendedorErp,
@@ -57,23 +54,6 @@ function resumoSincronizacao(s: SincronizacaoVendedores) {
   );
 }
 
-function resumoClientes(s: SincronizacaoClientes) {
-  const u = s.ultima;
-  if (u.rodando) {
-    return u.tipo === 'completa'
-      ? `Carga completa em andamento: ${u.lidos} clientes lidos até agora.`
-      : 'Sincronizando…';
-  }
-  if (!u.iniciado_em) return 'Ainda não sincronizado.';
-  if (u.erro) return `Última sincronização falhou em ${dataHora(u.terminado_em)}: ${u.erro}`;
-  const tipo = u.tipo === 'completa' ? 'carga completa' : 'alterações';
-  return (
-    `Última sincronização (${tipo}) em ${dataHora(u.terminado_em)}: ${u.lidos} lidos` +
-    (u.removidos ? `, ${u.removidos} removidos` : '') +
-    '.'
-  );
-}
-
 export default function VendedoresPage() {
   const user = useAuthStore((s) => s.user);
   const podeSincronizar = podeVer(user, 'admin.usuarios.gerenciar');
@@ -97,26 +77,14 @@ export default function VendedoresPage() {
 
   const acessos = useQuery({ queryKey: ['vendedores-acessos'], queryFn: listAcessosVendedores });
 
-  const sincCli = useQuery({
-    queryKey: ['clientes-erp-sinc'],
-    queryFn: getSincronizacaoClientes,
-    refetchInterval: (q) => (q.state.data?.ultima.rodando ? 5000 : false),
-  });
-  const rodandoCli = !!sincCli.data?.ultima.rodando;
   const carteira = useQuery({
-    queryKey: ['carteira-vendedores', sincCli.data?.ultima.terminado_em],
+    queryKey: ['carteira-vendedores'],
     queryFn: getCarteiraVendedores,
   });
   const todosClientes = useMemo(
     () => new Set(carteira.data?.todos_clientes ?? []),
     [carteira.data],
   );
-  const sincronizarCli = useMutation({
-    mutationFn: (completa: boolean) => sincronizarClientes(completa),
-    onMutate: () => setErro(null),
-    onSuccess: (d) => qc.setQueryData(['clientes-erp-sinc'], d),
-    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível sincronizar os clientes')),
-  });
   const definirTodos = useMutation({
     mutationFn: ({ codvend, todos }: { codvend: number; todos: boolean }) =>
       definirCarteiraVendedor(codvend, todos),
@@ -206,47 +174,6 @@ export default function VendedoresPage() {
           )}
         </div>
       ) : null}
-      {sincCli.data?.configurado ? (
-        <div className="card">
-          <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <div>
-              <p>
-                <strong>Clientes do ERP:</strong> {sincCli.data.ativos} ativos de{' '}
-                {sincCli.data.total}
-                {sincCli.data.removidos ? ` · ${sincCli.data.removidos} removidos do ERP` : ''}
-                {' · '}
-                {sincCli.data.em_uso ? (
-                  <span className="status-ok">busca e carteira pela cópia do B2B</span>
-                ) : (
-                  <span className="muted">busca ainda direto no ERP (aguardando a 1ª carga)</span>
-                )}
-              </p>
-              <p className="muted">{resumoClientes(sincCli.data)}</p>
-            </div>
-            {podeSincronizar ? (
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={rodandoCli || sincronizarCli.isPending}
-                  onClick={() => sincronizarCli.mutate(true)}
-                  title="Relê todos os clientes do ERP (pode levar alguns minutos)"
-                >
-                  Carga completa
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={rodandoCli || sincronizarCli.isPending}
-                  onClick={() => sincronizarCli.mutate(false)}
-                >
-                  {rodandoCli ? 'Sincronizando…' : 'Sincronizar clientes'}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
       {erro ? <p className="error">{erro}</p> : null}
       {aviso ? <p className="status-ok">{aviso}</p> : null}
 
@@ -288,7 +215,7 @@ export default function VendedoresPage() {
               <th>E-mail</th>
               <th>Usuário Sankhya</th>
               <th>Situação</th>
-              <th title="Clientes ativos em que é vendedor ou assessor no ERP">Carteira</th>
+              <th title="Clientes em que é vendedor ou assessor no ERP; promotor (ERP) ou &quot;vê todos&quot; enxergam a base inteira">Carteira</th>
               <th>Acesso ao B2B</th>
             </tr>
           </thead>
@@ -322,7 +249,6 @@ export default function VendedoresPage() {
                 </td>
                 <td>
                   <CelulaCarteira
-                    clientes={carteira.data?.clientes[String(v.codvend)] ?? 0}
                     todos={todosClientes.has(v.codvend)}
                     emUso={!!carteira.data?.em_uso}
                     podeGerenciar={podeSincronizar}
@@ -378,14 +304,12 @@ export default function VendedoresPage() {
 }
 
 function CelulaCarteira({
-  clientes,
   todos,
   emUso,
   podeGerenciar,
   ocupado,
   aoAlternar,
 }: {
-  clientes: number;
   todos: boolean;
   emUso: boolean;
   podeGerenciar: boolean;
@@ -395,7 +319,7 @@ function CelulaCarteira({
   return (
     <div>
       <span className={todos ? 'status-ok' : undefined}>
-        {todos ? 'Todos os clientes' : emUso ? `${clientes} clientes` : '—'}
+        {todos ? 'Todos os clientes' : emUso ? 'Própria' : '—'}
       </span>
       {podeGerenciar ? (
         <label
