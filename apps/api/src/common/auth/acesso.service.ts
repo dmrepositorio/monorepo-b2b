@@ -9,6 +9,7 @@ import {
 import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { OrigemPedido, Sessao } from './session.decorator';
 import { empresaPadraoErp } from '../../modules/erp/erp-config.store';
+import { ClientesEspelhoService } from '../../modules/erp-gateway/clientes-espelho.service';
 
 /**
  * Autorização por objeto: este pedido, este cliente, este vendedor são de
@@ -32,6 +33,7 @@ export class AcessoService {
   constructor(
     private readonly sankhya: SankhyaService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly espelho?: ClientesEspelhoService,
   ) {}
 
   /** Admin e gestor trabalham pelo painel e enxergam todos. */
@@ -191,6 +193,12 @@ export class AcessoService {
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
+    // Com o espelho de clientes da API Gateway em uso, a carteira é a do B2B.
+    const origem = meu && this.espelho ? await this.espelho.emUso() : null;
+    if (origem) {
+      if (await this.espelho!.daCarteira(origem, Number(codparc), meu!)) return;
+      throw new ForbiddenException('Este cliente não está na sua carteira.');
+    }
     const parceiro = meu
       ? await this.sankhya.queryFirst<{ codparc: number }>(
           `select p.codparc from tgfpar p
@@ -228,9 +236,15 @@ export class AcessoService {
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
+    // Com o espelho em uso, a posse é pela carteira do B2B; o endereço segue
+    // do ERP (traz o tipo do logradouro, que a geocodificação usa).
+    const origem = meu && this.espelho ? await this.espelho.emUso() : null;
+    if (origem && !(await this.espelho!.daCarteira(origem, Number(codparc), meu!))) {
+      throw new ForbiddenException('Este cliente não está na sua carteira.');
+    }
     const parceiro = meu
       ? await this.sankhya.queryFirst<ParceiroEndereco>(
-          sqlEnderecoParceiro(codparc, daCarteira('p', meu)),
+          sqlEnderecoParceiro(codparc, origem ? undefined : daCarteira('p', meu)),
         )
       : null;
     if (!parceiro) {

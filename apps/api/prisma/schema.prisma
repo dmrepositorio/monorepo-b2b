@@ -1,5 +1,5 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
   /// O build da imagem gera o client num Alpine sem OpenSSL ("linux-musl"),
   /// mas a imagem final tem OpenSSL 3. O entrypoint da API regenera ao subir;
   /// as migrations do deploy rodam sem ele e precisam do motor já no build.
@@ -20,15 +20,15 @@ datasource db {
 /// As 4 últimas colunas substituem o que vivia em AD_USUARIOEXTERNO
 /// (CODIGO_VERIFICACAO / EXP_VCODE / REDEFINIR_SENHA / LIBERADO).
 model users {
-  id                BigInt              @id @default(autoincrement())
-  name              String              @db.VarChar(255)
-  email             String              @unique(map: "users_email_unique") @db.VarChar(255)
-  documento         String?             @unique(map: "users_documento_unique") @db.VarChar(20)
-  password          String?             @db.VarChar(255)
-  remember_token    String?             @db.VarChar(100)
-  email_verified_at DateTime?           @db.Timestamp(0)
-  created_at        DateTime?           @db.Timestamp(0)
-  updated_at        DateTime?           @db.Timestamp(0)
+  id                BigInt    @id @default(autoincrement())
+  name              String    @db.VarChar(255)
+  email             String    @unique(map: "users_email_unique") @db.VarChar(255)
+  documento         String?   @unique(map: "users_documento_unique") @db.VarChar(20)
+  password          String?   @db.VarChar(255)
+  remember_token    String?   @db.VarChar(100)
+  email_verified_at DateTime? @db.Timestamp(0)
+  created_at        DateTime? @db.Timestamp(0)
+  updated_at        DateTime? @db.Timestamp(0)
 
   verification_code       String?   @db.VarChar(255)
   verification_expires_at DateTime? @db.Timestamp(0)
@@ -122,9 +122,9 @@ model visits {
 /// reservada antes de chamar o ERP, senão duas tentativas simultâneas passariam
 /// as duas pela consulta.
 model order_submissions {
-  id     BigInt @id @default(autoincrement())
-  uuid   String @unique(map: "order_submissions_uuid_unique") @db.VarChar(64)
-  nunota Int?
+  id         BigInt   @id @default(autoincrement())
+  uuid       String   @unique(map: "order_submissions_uuid_unique") @db.VarChar(64)
+  nunota     Int?
   /// Incrementada pelo app a cada edição do rascunho. Revisão <= a gravada é
   /// reenvio de rede (devolve o que existe); maior é edição (refaz no ERP).
   revisao    Int      @default(0)
@@ -138,9 +138,9 @@ model order_submissions {
 /// aparelho antes de o vendedor chegar no cliente. E porque geocodificar custa
 /// — o endereço quase não muda, então vale uma vez e reusa.
 model customer_geo {
-  codparc   Int      @id
-  latitude  Decimal? @db.Decimal(10, 7)
-  longitude Decimal? @db.Decimal(10, 7)
+  codparc    Int      @id
+  latitude   Decimal? @db.Decimal(10, 7)
+  longitude  Decimal? @db.Decimal(10, 7)
   /// cadastro = TGFPAR.LATITUDE/LONGITUDE | google = geocodificado | falhou
   origem     String   @db.VarChar(20)
   /// Texto que foi geocodificado. Mudou o endereço no ERP, refaz a linha.
@@ -159,7 +159,7 @@ model customer_geo {
 /// tudo que dá para conferir depois é guardado: o hash do arquivo, o EXIF cru
 /// e o horário que o servidor recebeu.
 model checkin_foto {
-  codchk  Int    @id
+  codchk  Int @id
   codparc Int
   codvend Int
 
@@ -172,9 +172,9 @@ model checkin_foto {
 
   /// EXIF DateTimeOriginal: quando a câmera bateu a foto. Nulo se o aparelho
   /// não gravou EXIF — nesse caso só resta o horário do servidor.
-  capturado_em DateTime? @db.Timestamp(0)
+  capturado_em    DateTime? @db.Timestamp(0)
   /// Quando a API recebeu. Esse não dá para forjar do aparelho.
-  recebido_em  DateTime  @default(now()) @db.Timestamp(0)
+  recebido_em     DateTime  @default(now()) @db.Timestamp(0)
   /// Diferença em segundos entre os dois. Grande = foto velha, de galeria.
   atraso_segundos Int?
 
@@ -182,8 +182,8 @@ model checkin_foto {
   camera_modelo String? @db.VarChar(80)
 
   /// GPS que o app mandou junto do check-in.
-  gps_latitude  Decimal? @db.Decimal(10, 7)
-  gps_longitude Decimal? @db.Decimal(10, 7)
+  gps_latitude   Decimal? @db.Decimal(10, 7)
+  gps_longitude  Decimal? @db.Decimal(10, 7)
   /// GPS gravado dentro da própria foto, quando existe. Serve de segunda
   /// testemunha: bate com o do app ou não bate.
   exif_latitude  Decimal? @db.Decimal(10, 7)
@@ -342,15 +342,15 @@ model user_integrations {
 /// `object_key` é guardado em vez de derivado de codprod+indice porque 93 das
 /// 64.740 chaves fogem do padrão `{codprod}_{indice}.png`.
 model product_images {
-  codprod    Int
-  indice     Int    @db.SmallInt
-  object_key String @db.VarChar(255)
-  bytes      Int?
-  etag       String? @db.VarChar(64)
-  modificado_em DateTime? @db.Timestamp(0)
+  codprod         Int
+  indice          Int       @db.SmallInt
+  object_key      String    @db.VarChar(255)
+  bytes           Int?
+  etag            String?   @db.VarChar(64)
+  modificado_em   DateTime? @db.Timestamp(0)
   /// Carimbo da última varredura que viu a chave. Quem fica para trás numa
   /// rodada completa foi removido do bucket e é apagado.
-  sincronizado_em DateTime @default(now()) @db.Timestamp(0)
+  sincronizado_em DateTime  @default(now()) @db.Timestamp(0)
 
   @@id([codprod, indice])
   @@index([sincronizado_em], map: "product_images_sincronizado_em_index")
@@ -402,6 +402,65 @@ model erp_vendedores {
   @@index([origem])
 }
 
+/// Espelho dos clientes do ERP pela API Gateway (GET /v1/parceiros/clientes).
+model erp_clientes {
+  codparc         Int       @id
+  /// Gateway de origem (ambiente + Client ID). Outro Gateway recomeça o espelho.
+  origem          String    @db.VarChar(300)
+  nomeparc        String?   @db.VarChar(200)
+  razaosocial     String?   @db.VarChar(200)
+  cgc_cpf         String?   @db.VarChar(20)
+  tippessoa       String?   @db.Char(1)
+  ativo           Boolean   @default(true)
+  cliente         Boolean   @default(true)
+  fornecedor      Boolean   @default(false)
+  bloqueado       Boolean   @default(false)
+  email           String?   @db.VarChar(200)
+  emailnfe        String?   @db.VarChar(300)
+  telefone        String?   @db.VarChar(30)
+  identinscestad  String?   @db.VarChar(30)
+  codvend         Int?
+  codassessor     Int?
+  codtab          Int?
+  codreg          Int?
+  codemppref      Int?
+  limite_credito  Decimal?  @db.Decimal(15, 2)
+  cep             String?   @db.VarChar(10)
+  codend          Int?
+  codbai          Int?
+  codcid          Int?
+  numend          String?   @db.VarChar(20)
+  complemento     String?   @db.VarChar(100)
+  logradouro      String?   @db.VarChar(150)
+  bairro          String?   @db.VarChar(100)
+  cidade          String?   @db.VarChar(100)
+  uf              String?   @db.Char(2)
+  codigo_ibge     String?   @db.VarChar(10)
+  latitude        String?   @db.VarChar(30)
+  longitude       String?   @db.VarChar(30)
+  observacoes     String?
+  alterado_no_erp DateTime? @db.Timestamp(0)
+  /// Nome, razão, cidade e documento em maiúsculas, sem acento (índice trigram).
+  busca           String    @default("")
+  nome_ordem      String    @default("") @db.VarChar(200)
+  removido_no_erp Boolean   @default(false)
+  sincronizado_em DateTime  @default(now()) @db.Timestamp(0)
+
+  @@index([origem])
+  @@index([codvend])
+  @@index([codassessor])
+  @@index([cgc_cpf])
+  @@index([nome_ordem, codparc])
+}
+
+/// Carteira no B2B: `todos_clientes` libera a base inteira ao vendedor.
+model carteira_vendedores {
+  codvend        Int      @id
+  todos_clientes Boolean  @default(false)
+  alterado_por   BigInt?
+  updated_at     DateTime @default(now()) @db.Timestamp(0)
+}
+
 /// Favorito de produto do usuário logado — o coração na Pesquisa e na PDP.
 ///
 /// Fica local porque o Sankhya não tem onde guardar isso. É preferência da
@@ -430,27 +489,27 @@ model product_favorites {
 /// deploy: campanha entra e sai em dias. E o mesmo espaço recebe várias artes
 /// que se alternam, então precisa de ordem e de liga/desliga por peça.
 model banners {
-  id BigInt @id @default(autoincrement())
+  id         BigInt    @id @default(autoincrement())
   /// Onde aparece. Os valores válidos vivem no código (BANNER_SLOTS): o
   /// conjunto de espaços é do layout, não do banco.
-  slot       String   @db.VarChar(40)
+  slot       String    @db.VarChar(40)
   /// Chave no MinIO — a imagem não vem para o Postgres.
-  object_key String   @db.VarChar(255)
-  mime       String   @db.VarChar(60)
+  object_key String    @db.VarChar(255)
+  mime       String    @db.VarChar(60)
   bytes      Int
   /// Texto alternativo da imagem.
-  titulo     String?  @db.VarChar(120)
+  titulo     String?   @db.VarChar(120)
   /// Opcional: banner institucional não leva a lugar nenhum.
-  link       String?  @db.VarChar(500)
+  link       String?   @db.VarChar(500)
   /// Sequência da rotação dentro do slot.
-  ordem      Int      @default(0) @db.SmallInt
+  ordem      Int       @default(0) @db.SmallInt
   /// Desliga a peça sem apagá-la — campanha que volta é reaproveitada.
-  ativo      Boolean  @default(true)
+  ativo      Boolean   @default(true)
   /// Agenda: nulo = sem limite daquele lado. Fora dela a peça não aparece.
   inicia_em  DateTime? @db.Timestamptz(0)
   termina_em DateTime? @db.Timestamptz(0)
-  created_at DateTime @default(now()) @db.Timestamp(0)
-  updated_at DateTime @default(now()) @db.Timestamp(0)
+  created_at DateTime  @default(now()) @db.Timestamp(0)
+  updated_at DateTime  @default(now()) @db.Timestamp(0)
 
   @@index([slot, ordem], map: "banners_slot_ordem_index")
 }
@@ -461,7 +520,7 @@ model banners {
 /// ajuste novo não pode virar uma migration. As chaves válidas vivem no código
 /// (SETTINGS) — chave inventada pelo painel não seria lida por ninguém.
 model settings {
-  chave String @id @db.VarChar(60)
+  chave      String   @id @db.VarChar(60)
   /// Ajuste de texto. Nulo quando a configuração é um arquivo.
   valor      String?
   /// Chave no MinIO, para as configurações que são arquivo (o logo).
@@ -476,13 +535,13 @@ model settings {
 /// O formulário do rodapé da home já convidava o visitante a deixar o e-mail,
 /// mas o dado não ia para lugar nenhum.
 model newsletter {
-  id    BigInt  @id @default(autoincrement())
-  nome  String? @db.VarChar(120)
+  id               BigInt    @id @default(autoincrement())
+  nome             String?   @db.VarChar(120)
   /// Guardado em minúsculas e único: cadastro repetido não pode virar duas
   /// linhas, senão o disparo manda o mesmo e-mail duas vezes.
-  email  String @unique @db.VarChar(180)
+  email            String    @unique @db.VarChar(180)
   /// De onde veio. Hoje só o rodapé da home; campanha e landing entram depois.
-  origem String @default("home") @db.VarChar(40)
+  origem           String    @default("home") @db.VarChar(40)
   /// Em vez de apagar: a lei exige poder provar que a pessoa pediu para sair.
   descadastrado_em DateTime? @db.Timestamp(0)
   created_at       DateTime  @default(now()) @db.Timestamp(0)
@@ -533,12 +592,12 @@ model plate_lookups {
 ///
 /// O trabalho roda em memória; quando fica pronto, o resultado vem para cá.
 model orcamentos_agente {
-  id      String @id @db.Uuid
-  user_id BigInt
+  id         String   @id @db.Uuid
+  user_id    BigInt
   /// Nome do arquivo enviado, ou "Pedido colado" com a data.
-  nome    String @db.VarChar(255)
+  nome       String   @db.VarChar(255)
   /// Cliente cujo preço foi usado; nulo é a tabela base.
-  codparc Int?
+  codparc    Int?
   /// Resultado da busca como saiu: produto, preço e opções das dúvidas.
   itens      Json     @default("[]")
   /// processando · pronto · erro
