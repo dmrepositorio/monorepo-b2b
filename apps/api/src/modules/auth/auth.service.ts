@@ -1,15 +1,18 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from './user-payload.builder';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { TokenService } from '../../common/auth/token.service';
-import { PERMISSOES_DO_PERFIL, type Perfil } from '../admin/permissions.catalog';
+import type { Perfil } from '../admin/permissions.catalog';
 import type { Sessao } from '../../common/auth/session.decorator';
 import { LoginLockoutService } from './login-lockout.service';
 import { empresaPadraoErp } from '../erp/erp-config.store';
+import { BCRYPT_ROUNDS } from './vendedor-acesso.service';
+
+/** Hash de uma senha que ninguém tem: o bcrypt roda igual quando não há conta. */
+const SENHA_FALSA = '$2b$10$KADRiq50kqkD4nBsf8J7I.uw11lh8mkDR0b5H4HGEffaEF9nmLTey';
 
 type LoginResult =
   | { autorizado: false; motivo: string }
@@ -19,7 +22,6 @@ type LoginResult =
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly sankhya: SankhyaService,
     private readonly sankhyaRepo: SankhyaRepository,
     private readonly payload: UserPayloadBuilder,
     private readonly tokens: TokenService,
@@ -56,11 +58,11 @@ export class AuthService {
   }
 
   /**
-   * Login do vendedor.
+   * Login do vendedor, com a conta do próprio B2B.
    *
-   * A senha é validada no Sankhya (MobileLoginSP.login) — o ERP é a fonte de
-   * verdade. O vínculo CODVEND/CODEMP vem de user_integrations, porque o
-   * TSIUSU da Social traz CODVEND = 0 e CODEMP nulo.
+   * Entra com o e-mail (ou o usuário do ERP do vínculo antigo) e a senha
+   * criada pelo convite, guardada com bcrypt. O Sankhya não é consultado
+   * para a senha: a API REST não valida senha de usuário.
    */
   async loginVendor(
     username: string,
@@ -70,51 +72,42 @@ export class AuthService {
     const lockoutKey = LoginLockoutService.vendorKey(username, clientIp);
     this.lockout.assertNotBlocked(lockoutKey);
 
-    const { session, invalidCredentials, motivo } = await this.sankhya.login(
-      username,
-      password,
-    );
+    const identificador = username.trim();
+    const integration = await this.prisma.user_integrations.findFirst({
+      where: {
+        type: 'vendor',
+        OR: [
+          { users: { email: { equals: identificador.toLowerCase(), mode: 'insensitive' } } },
+          { erp_username: { equals: identificador, mode: 'insensitive' } },
+        ],
+      },
+      include: { users: true },
+    });
 
-    if (invalidCredentials) {
+    const hash = integration?.users?.password;
+    // Sem conta, sem senha criada ou senha errada: a mesma resposta, para
+    // não revelar quem tem acesso. O bcrypt roda mesmo sem conta, para o
+    // tempo de resposta não denunciar.
+    const confere = await bcrypt.compare(password, hash ?? SENHA_FALSA);
+    if (!integration?.users || !hash || !confere) {
       this.lockout.recordFailure(lockoutKey);
-      // Senha errada continua genérica; outra recusa (licença, bloqueio,
-      // senha expirada) mostra o texto do Sankhya, que é o que resolve.
-      const deSenha = !motivo || /senha|inv[áa]lid|incorret|n[ãa]o encontrad/i.test(motivo);
-      throw new BadRequestException(
-        deSenha ? 'Usuário ou senha inválidos' : `O ERP recusou o login: ${motivo}`,
-      );
+      throw new BadRequestException('Usuário ou senha inválidos');
     }
 
-    // Sem sessão e sem recusa explícita: o ERP não respondeu como esperado.
-    // A API antiga devolvia autorizado:false aqui, não exceção.
-    if (!session) {
-      return { autorizado: false, motivo: 'Login não autorizado' };
-    }
-
-    // A senha está validada; daqui em diante tudo vai pelo usuário técnico.
-    // A sessão do vendedor no ERP só seguraria licença.
-    this.sankhya.liberarLicenca(session, username);
-
-    const integration =
-      (await this.prisma.user_integrations.findFirst({
-        where: {
-          type: 'vendor',
-          erp_username: { equals: username, mode: 'insensitive' },
-        },
-        include: { users: true },
-      })) ?? (await this.vincularVendedor(username));
-
-    if (!integration) {
-      throw new BadRequestException(
-        'Usuário autenticado, mas sem vínculo de vendedor cadastrado',
-      );
+    if (!integration.users.released) {
+      throw new BadRequestException('Acesso desativado. Fale com o administrador do B2B.');
     }
 
     const meta = (integration.meta ?? {}) as Record<string, any>;
     const codemp = Number(meta.codemp ?? 0);
-    const erpUsername = (integration.erp_username ?? username).toUpperCase();
+    const codvend = integration.seller_code ?? 0;
+    const erpUsername = integration.erp_username?.toUpperCase() ?? null;
 
-    const erp = await this.sankhyaRepo.findVendorErpData(erpUsername, codemp);
+    // Vínculo antigo (por usuário do ERP) continua lendo pelo usuário; o do
+    // convite lê pelo vendedor.
+    const erp = erpUsername
+      ? await this.sankhyaRepo.findVendorErpData(erpUsername, codemp)
+      : await this.sankhyaRepo.findErpDataBySeller(codvend);
 
     const usuario = this.payload.build({
       perfil: 'vendor',
@@ -122,13 +115,23 @@ export class AuthService {
       codemp,
       codtabcalc: Number(meta.codtabcalc ?? 0),
       codusuFallback: Number(integration.erp_sync_id ?? 0),
-      codvend: integration.seller_code ?? 0,
+      codvend,
       // Fallback do nomeusu é o NOMEUSU do ERP em caixa alta, não o nome
       // da pessoa — o nome da pessoa só alimenta o nomeusucplt.
-      nomeusuFallback: erpUsername,
-      nomeFallback: integration.users?.name ?? null,
-      emailFallback: integration.users?.email ?? null,
+      nomeusuFallback: erpUsername ?? integration.users.name,
+      nomeFallback: integration.users.name ?? null,
+      emailFallback: integration.users.email ?? null,
     });
+    // O e-mail de login é o da conta do B2B, não o do ERP.
+    usuario.email = integration.users.email;
+
+    // O app lê empresa.cgc/nomefantasia como String não-nulável: sem empresa
+    // o login derrubaria o app com TypeError.
+    if (!usuario.empresa.cgc) {
+      throw new BadRequestException(
+        'Empresa do vendedor não encontrada no ERP. Fale com o administrador do B2B.',
+      );
+    }
 
     const sessao = await this.abrirSessao(
       integration.user_id,
@@ -141,137 +144,56 @@ export class AuthService {
     return { autorizado: true, token: sessao.token, usuario: sessao.usuario };
   }
 
-  /**
-   * Troca a senha do vendedor no Sankhya — é lá que ela mora, o B2B não
-   * guarda senha de vendedor.
-   *
-   * A senha atual é conferida com um login de verdade no ERP. A nova vai pelo
-   * CRUD do `Usuario` (TSIUSU.INTERNO): o Sankhya criptografa e aplica a
-   * política de senha dele (mínimo, números, sequência, repetição), e a
-   * recusa volta com o texto do próprio Sankhya. Testado na homologação:
-   * depois da troca a senha nova entra e a antiga é recusada.
-   */
+  /** Vendedor troca a própria senha do B2B, confirmando a atual. */
   async alterarSenhaVendedor(sessao: Sessao, atual: string, nova: string) {
-    const { nomeusu, codusu } = await this.vendedorDaSessao(sessao);
+    const conta = await this.contaDoVendedor(sessao);
 
     if (atual === nova) {
       throw new BadRequestException('A nova senha precisa ser diferente da atual');
     }
-
-    const { session, invalidCredentials } = await this.sankhya.login(nomeusu, atual);
-    if (session) this.sankhya.liberarLicenca(session, nomeusu);
-    if (invalidCredentials || !session) {
+    if (!conta.password || !(await bcrypt.compare(atual, conta.password))) {
       throw new BadRequestException('Senha atual incorreta');
     }
 
-    await this.sankhya.saveRecord('Usuario', { INTERNO: nova }, { CODUSU: codusu });
+    await this.prisma.users.update({
+      where: { id: conta.id },
+      data: { password: await bcrypt.hash(nova, BCRYPT_ROUNDS), updated_at: new Date() },
+    });
 
     return { alterada: true };
   }
 
   /**
-   * Troca o e-mail do vendedor no Sankhya (TSIUSU.EMAIL, de onde o login
-   * lê) e no B2B. A sessão aberta passa a mostrar o e-mail novo na hora.
-   *
-   * `users.email` é único: se outra conta já usa o e-mail, só o ERP muda —
-   * o e-mail do B2B é só o identificador local da conta do vendedor.
+   * Troca o e-mail do vendedor, que é também o login dele. O ERP não muda.
    */
   async alterarEmailVendedor(sessao: Sessao, email: string) {
-    const { codusu } = await this.vendedorDaSessao(sessao);
+    const conta = await this.contaDoVendedor(sessao);
     const novo = email.trim().toLowerCase();
 
-    await this.sankhya.saveRecord('Usuario', { EMAIL: novo }, { CODUSU: codusu });
-
     const emUso = await this.prisma.users.findUnique({ where: { email: novo } });
-    if (!emUso) {
-      await this.prisma.users.update({
-        where: { id: BigInt(sessao.id) },
-        data: { email: novo, updated_at: new Date() },
-      });
+    if (emUso && emUso.id !== conta.id) {
+      throw new BadRequestException('Este e-mail já é usado por outra conta do B2B');
     }
+
+    await this.prisma.users.update({
+      where: { id: conta.id },
+      data: { email: novo, updated_at: new Date() },
+    });
 
     await this.tokens.gravarDados(sessao.sid, 'email', novo);
 
     return { email: novo };
   }
 
-  /** NOMEUSU e CODUSU do vendedor logado; outra sessão não troca nada no ERP. */
-  private async vendedorDaSessao(sessao: Sessao) {
-    const dados = await this.tokens.dados(sessao.sid);
-    const nomeusu = String(dados?.nomeusu ?? '').trim();
-    const codusu = Number(dados?.codusu ?? 0);
-
-    if (dados?.perfil?.perfil_valor !== 'V' || !nomeusu || !codusu) {
-      throw new BadRequestException(
-        'Só o vendedor troca senha e e-mail por aqui; a senha dele é a do ERP',
-      );
-    }
-
-    return { nomeusu, codusu };
-  }
-
-  /**
-   * Cria o vínculo do vendedor no primeiro login.
-   *
-   * Antes só entrava quem tinha linha semeada à mão em user_integrations; agora
-   * basta o usuário do ERP ter CODVEND de um vendedor ativo. Se o admin já criou
-   * a conta com esse CODVEND (sem erp_username), reaproveita ela.
-   */
-  private async vincularVendedor(username: string) {
-    const vendedor = await this.sankhyaRepo.findVendedorDoUsuario(username);
-    if (!vendedor) return null;
-
-    const erpUsername = username.toUpperCase();
-    const meta = { codemp: Number(vendedor.codemp ?? 1), codtabcalc: 0, source: 'login' };
-    const agora = new Date();
-
-    const doAdmin = await this.prisma.user_integrations.findFirst({
-      where: { type: 'vendor', seller_code: vendedor.codvend, erp_username: null },
+  /** Conta do vendedor logado; outra sessão não troca senha nem e-mail aqui. */
+  private async contaDoVendedor(sessao: Sessao) {
+    const conta = await this.prisma.users.findFirst({
+      where: { id: BigInt(sessao.id), user_integrations: { some: { type: 'vendor' } } },
     });
-
-    if (doAdmin) {
-      return this.prisma.user_integrations.update({
-        where: { id: doAdmin.id },
-        data: { erp_username: erpUsername, meta, updated_at: agora },
-        include: { users: true },
-      });
+    if (!conta) {
+      throw new BadRequestException('Só o vendedor troca senha e e-mail por aqui');
     }
-
-    // users.email é obrigatório e único; o e-mail do TSIUSU muitas vezes é
-    // repetido ou de mentira ("email@email.com").
-    const emailErp = vendedor.email?.trim().toLowerCase();
-    const emailLivre =
-      emailErp &&
-      !(await this.prisma.users.findUnique({ where: { email: emailErp } }));
-    const email = emailLivre ? emailErp : `${username.toLowerCase()}@vendedor.erp`;
-
-    const conta = await this.prisma.users.create({
-      data: {
-        name: vendedor.nome?.trim() || erpUsername,
-        email,
-        role: 'vendedor',
-        email_verified_at: agora,
-        released: true,
-        created_at: agora,
-        updated_at: agora,
-        permissions: {
-          create: PERMISSOES_DO_PERFIL.vendedor.map((permission) => ({ permission })),
-        },
-        user_integrations: {
-          create: {
-            type: 'vendor',
-            seller_code: vendedor.codvend,
-            erp_username: erpUsername,
-            meta,
-            created_at: agora,
-            updated_at: agora,
-          },
-        },
-      },
-      include: { user_integrations: { include: { users: true } } },
-    });
-
-    return conta.user_integrations[0];
+    return conta;
   }
 
   /**

@@ -51,23 +51,9 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
   const nextIp = () => `198.51.100.${ipSeq++}`;
 
-  const sankhya = {
-    login: jest.fn(async (username: string, password: string) => {
-      const normalized = username.trim().toUpperCase();
-      if (
-        (normalized === VALID_SELLER || normalized === SECOND_SELLER) &&
-        password === VALID_PASSWORD
-      ) {
-        return { session: 'sessao-sankhya', invalidCredentials: false };
-      }
-      return {
-        session: null,
-        invalidCredentials: true,
-        motivo: 'Usuário ou senha inválidos',
-      };
-    }),
-    liberarLicenca: jest.fn(),
-  };
+  // O login do vendedor não fala mais com o Sankhya; o serviço fica só para
+  // o que ainda o injeta.
+  const sankhya = { login: jest.fn(), liberarLicenca: jest.fn() };
 
   const sankhyaRepo = {
     findParceiroByDocumento: jest.fn(async () => null),
@@ -81,7 +67,6 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
     findFallbackSeller: jest.fn(async () => ({ codvend: 7 })),
     findErpDataBySeller: jest.fn(async () => ({ cgc: '11111111000111' })),
     findVendorErpData: jest.fn(async () => ({ cgc: '11111111000111' })),
-    findVendedorDoUsuario: jest.fn(async () => null),
   };
 
   const prisma = {
@@ -107,13 +92,11 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
             },
           };
         }
-        if (
-          where?.type === 'vendor' &&
-          (where?.erp_username?.equals?.toUpperCase() === VALID_SELLER ||
-            where?.erp_username?.equals?.toUpperCase() === SECOND_SELLER)
-        ) {
-          const isSecond =
-            where.erp_username.equals.toUpperCase() === SECOND_SELLER;
+        if (where?.type === 'vendor' && Array.isArray(where?.OR)) {
+          // Login do vendedor: e-mail ou usuário do ERP, sem caixa.
+          const id = String(where.OR[1]?.erp_username?.equals ?? '').toUpperCase();
+          if (id !== VALID_SELLER && id !== SECOND_SELLER) return null;
+          const isSecond = id === SECOND_SELLER;
           return {
             user_id: isSecond ? 21n : 20n,
             erp_username: isSecond ? SECOND_SELLER : VALID_SELLER,
@@ -124,6 +107,8 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
               id: isSecond ? 21n : 20n,
               name: isSecond ? 'Vendedor Dois' : 'Vendedor Teste',
               email: isSecond ? 'vendedor2@teste.com' : 'vendedor@teste.com',
+              password: validPasswordHash,
+              released: true,
             },
           };
         }
@@ -162,6 +147,8 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
       codemp: args.codemp,
       codvend: args.codvend,
       nomeusu: args.nomeusuFallback ?? 'USUARIO',
+      email: null as string | null,
+      empresa: { codemp: args.codemp, cgc: '11111111000111' },
     })),
     titleCase: jest.fn((s: string | null | undefined) => s ?? null),
     formatCustomer: jest.fn(() => ({ id: 100 })),
@@ -505,9 +492,9 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
           .expect(400);
       }
 
-      sankhya.login.mockClear();
+      prisma.user_integrations.findFirst.mockClear();
 
-      // (a) 6ª tentativa de A no seller X dá 429 sem chamar o Sankhya
+      // (a) 6ª tentativa de A no seller X dá 429 sem nem procurar a conta
       const blockedA = await http()
         .post('/api/gateway/login?type=seller')
         .set('X-API-KEY', API_KEY)
@@ -517,7 +504,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
       expect(blockedA.body.show).toBe(true);
       expect(blockedA.body.error).toContain('Muitas tentativas de login inválidas');
-      expect(sankhya.login).not.toHaveBeenCalled();
+      expect(prisma.user_integrations.findFirst).not.toHaveBeenCalled();
 
       // (b) No mesmo instante, IP B entra normalmente no mesmo seller X
       const okB = await http()
@@ -530,7 +517,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
       expect(okB.body.autorizado).toBe(true);
 
       // (d) Login certo de B não limpa o bloqueio de A no seller X
-      sankhya.login.mockClear();
+      prisma.user_integrations.findFirst.mockClear();
       const stillBlockedA = await http()
         .post('/api/gateway/login?type=seller')
         .set('X-API-KEY', API_KEY)
@@ -540,7 +527,7 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
       expect(stillBlockedA.body.show).toBe(true);
       expect(stillBlockedA.body.error).toContain('Muitas tentativas de login inválidas');
-      expect(sankhya.login).not.toHaveBeenCalled();
+      expect(prisma.user_integrations.findFirst).not.toHaveBeenCalled();
     });
 
     it('(c, e) falhas do IP A no seller X não afetam o IP A no seller Y', async () => {

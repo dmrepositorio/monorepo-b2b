@@ -958,26 +958,6 @@ export class SankhyaRepository {
   }
 
   /**
-   * Vendedor ativo ligado ao usuário do ERP (TSIUSU.CODVEND). Nem todo
-   * usuário tem — na Social a maioria vem com CODVEND = 0.
-   */
-  async findVendedorDoUsuario(nomeusu: string): Promise<{
-    codvend: number;
-    codemp: number | null;
-    nome: string | null;
-    email: string | null;
-  } | null> {
-    return this.sankhya.queryFirst(
-      `select u.CODVEND as codvend, u.CODEMP as codemp,
-              coalesce(u.NOMEUSUCPLT, v.APELIDO) as nome, u.EMAIL as email
-         from TSIUSU u
-         join TGFVEN v on v.CODVEND = u.CODVEND and v.ATIVO = 'S'
-        where upper(u.NOMEUSU) = ${sqlString(nomeusu.toUpperCase())}
-          and u.CODVEND > 0`,
-    );
-  }
-
-  /**
    * Pedidos do vendedor. TIPMOV='P' é o que o Sankhya chama de pedido;
    * 'V' já é venda faturada.
    */

@@ -50,7 +50,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Login de vendedor (type=seller) ou empresa (type=b2b).',
     description:
-      'Vendedor autentica no Sankhya; empresa autentica com senha local. ' +
+      'Vendedor entra com e-mail e senha do B2B; empresa com CNPJ e senha. ' +
       'Responde { autorizado, usuario } ou { autorizado: false, motivo }.',
   })
   async login(
@@ -109,22 +109,21 @@ export class AuthController {
     return (await this.tokens.dados(usuario.sid)) ?? {};
   }
 
-  /** Vendedor troca a própria senha — a do ERP (web e app). */
+  /** Vendedor troca a própria senha do B2B (web e app). */
   @Patch('perfil/senha')
   @Autenticado()
   @ApiBearerAuth()
-  // Cada tentativa é um login no Sankhya com a senha atual.
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  @ApiOperation({ summary: 'Troca a senha do vendedor no Sankhya.' })
+  @ApiOperation({ summary: 'Troca a senha do vendedor.' })
   async alterarSenha(@UsuarioLogado() usuario: Sessao, @Body() dto: AlterarSenhaDto) {
     return this.authService.alterarSenhaVendedor(usuario, dto.senha_atual, dto.nova_senha);
   }
 
-  /** Vendedor troca o próprio e-mail — no ERP e no B2B (web e app). */
+  /** Vendedor troca o próprio e-mail, que é o login dele (web e app). */
   @Patch('perfil/email')
   @Autenticado()
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Troca o e-mail do vendedor no Sankhya e no B2B.' })
+  @ApiOperation({ summary: 'Troca o e-mail (login) do vendedor.' })
   async alterarEmail(@UsuarioLogado() usuario: Sessao, @Body() dto: AlterarEmailDto) {
     return this.authService.alterarEmailVendedor(usuario, dto.email);
   }

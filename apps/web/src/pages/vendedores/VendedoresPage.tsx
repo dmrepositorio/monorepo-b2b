@@ -1,12 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiErrorMessage,
+  convidarVendedor,
+  desativarVendedor,
   getSincronizacaoVendedores,
+  listAcessosVendedores,
   listVendedoresErp,
+  reativarVendedor,
   sincronizarVendedores,
+  type AcessoVendedor,
   type SincronizacaoVendedores,
   type SituacaoVendedor,
+  type VendedorErp,
 } from '../../lib/api';
 import { podeVer } from '../../lib/menu';
 import { useAuthStore } from '../../store/auth.store';
@@ -67,6 +73,25 @@ export default function VendedoresPage() {
       listVendedoresErp({ situacao, ...(busca.trim() ? { busca: busca.trim() } : {}) }),
   });
 
+  const acessos = useQuery({ queryKey: ['vendedores-acessos'], queryFn: listAcessosVendedores });
+  const acessoPor = useMemo(
+    () => new Map((acessos.data ?? []).map((a) => [a.codvend, a])),
+    [acessos.data],
+  );
+  const [convidando, setConvidando] = useState<VendedorErp | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const alternar = useMutation({
+    mutationFn: ({ codvend, ativar }: { codvend: number; ativar: boolean }) =>
+      ativar ? reativarVendedor(codvend) : desativarVendedor(codvend),
+    onMutate: () => {
+      setErro(null);
+      setAviso(null);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['vendedores-acessos'] }),
+    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível alterar o acesso')),
+  });
+
   const sincronizar = useMutation({
     mutationFn: (completa: boolean) => sincronizarVendedores(completa),
     onMutate: () => setErro(null),
@@ -79,7 +104,10 @@ export default function VendedoresPage() {
       <header className="page-header row">
         <div>
           <h1>Vendedores</h1>
-          <p className="muted">Vendedores do ERP, lidos pela API Gateway do Sankhya</p>
+          <p className="muted">
+            Vendedores do ERP, lidos pela API Gateway do Sankhya. O acesso ao app e à loja é por
+            convite.
+          </p>
         </div>
         {podeSincronizar ? (
           <div className="row">
@@ -129,6 +157,7 @@ export default function VendedoresPage() {
         </div>
       ) : null}
       {erro ? <p className="error">{erro}</p> : null}
+      {aviso ? <p className="status-ok">{aviso}</p> : null}
 
       <div className="toolbar card">
         <label>
@@ -168,6 +197,7 @@ export default function VendedoresPage() {
               <th>E-mail</th>
               <th>Usuário Sankhya</th>
               <th>Situação</th>
+              <th>Acesso ao B2B</th>
             </tr>
           </thead>
           <tbody>
@@ -198,11 +228,29 @@ export default function VendedoresPage() {
                     </>
                   ) : null}
                 </td>
+                <td>
+                  <CelulaAcesso
+                    vendedor={v}
+                    acesso={acessoPor.get(v.codvend)}
+                    podeGerenciar={podeSincronizar}
+                    ocupado={alternar.isPending}
+                    aoConvidar={() => {
+                      setAviso(null);
+                      setConvidando(v);
+                    }}
+                    aoAlternar={(ativar) => {
+                      const acao = ativar ? 'Reativar' : 'Desativar';
+                      if (window.confirm(`${acao} o acesso de ${v.nome}?`)) {
+                        alternar.mutate({ codvend: v.codvend, ativar });
+                      }
+                    }}
+                  />
+                </td>
               </tr>
             ))}
             {lista.data && lista.data.length === 0 ? (
               <tr>
-                <td colSpan={7} className="muted">
+                <td colSpan={8} className="muted">
                   Nenhum vendedor nesta situação.
                 </td>
               </tr>
@@ -210,6 +258,148 @@ export default function VendedoresPage() {
           </tbody>
         </table>
       </div>
+
+      {convidando ? (
+        <ConviteModal
+          vendedor={convidando}
+          acesso={acessoPor.get(convidando.codvend)}
+          aoFechar={() => setConvidando(null)}
+          aoEnviar={(a) => {
+            qc.invalidateQueries({ queryKey: ['vendedores-acessos'] });
+            setConvidando(null);
+            setAviso(`Convite enviado para ${a.email}. O link vale por 7 dias.`);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const ROTULO_ACESSO: Record<AcessoVendedor['situacao'], string> = {
+  sem_acesso: 'Sem acesso',
+  convidado: 'Convidado',
+  ativo: 'Ativo',
+  desativado: 'Desativado',
+};
+
+function CelulaAcesso({
+  vendedor,
+  acesso,
+  podeGerenciar,
+  ocupado,
+  aoConvidar,
+  aoAlternar,
+}: {
+  vendedor: VendedorErp;
+  acesso: AcessoVendedor | undefined;
+  podeGerenciar: boolean;
+  ocupado: boolean;
+  aoConvidar: () => void;
+  aoAlternar: (ativar: boolean) => void;
+}) {
+  const situacao = acesso?.situacao ?? 'sem_acesso';
+  const vencido =
+    situacao === 'convidado' &&
+    !!acesso?.convite_expira_em &&
+    new Date(acesso.convite_expira_em).getTime() < Date.now();
+  const podeConvidar = vendedor.ativo && !vendedor.removido_no_erp && situacao !== 'desativado';
+
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <span
+        className={situacao === 'ativo' ? 'status-ok' : situacao === 'desativado' ? 'status-blocked' : 'muted'}
+        title={acesso?.email ?? undefined}
+      >
+        {vencido ? 'Convite vencido' : ROTULO_ACESSO[situacao]}
+      </span>
+      {podeGerenciar && podeConvidar ? (
+        <button type="button" className="btn" onClick={aoConvidar} disabled={ocupado}>
+          {situacao === 'sem_acesso' ? 'Convidar' : situacao === 'ativo' ? 'Novo convite' : 'Reenviar'}
+        </button>
+      ) : null}
+      {podeGerenciar && acesso && situacao !== 'sem_acesso' ? (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => aoAlternar(situacao === 'desativado')}
+          disabled={ocupado}
+        >
+          {situacao === 'desativado' ? 'Reativar' : 'Desativar'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ConviteModal({
+  vendedor,
+  acesso,
+  aoFechar,
+  aoEnviar,
+}: {
+  vendedor: VendedorErp;
+  acesso: AcessoVendedor | undefined;
+  aoFechar: () => void;
+  aoEnviar: (a: AcessoVendedor) => void;
+}) {
+  const [email, setEmail] = useState(
+    acesso?.email ?? vendedor.email ?? vendedor.email_usuario ?? '',
+  );
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && aoFechar();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [aoFechar]);
+
+  const enviar = useMutation({
+    mutationFn: () => convidarVendedor(vendedor.codvend, email.trim()),
+    onMutate: () => setErro(null),
+    onSuccess: aoEnviar,
+    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível enviar o convite')),
+  });
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    enviar.mutate();
+  }
+
+  return (
+    <div className="modal-fundo" onClick={aoFechar}>
+      <form
+        className="modal-caixa"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="convite-titulo"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={onSubmit}
+      >
+        <h2 id="convite-titulo">Convidar {vendedor.nome}</h2>
+        <p className="modal-texto">
+          O vendedor recebe um link por e-mail para criar a senha. Depois, entra no app e na loja
+          com este e-mail. O link vale por 7 dias e um convite novo invalida o anterior.
+        </p>
+        <label>
+          E-mail
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            autoFocus
+          />
+        </label>
+        {erro ? <p className="error">{erro}</p> : null}
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" className="btn" onClick={aoFechar}>
+            Cancelar
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={enviar.isPending || !email.trim()}>
+            {enviar.isPending ? 'Enviando…' : 'Enviar convite'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

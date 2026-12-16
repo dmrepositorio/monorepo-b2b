@@ -83,7 +83,7 @@ export function DadosPerfilVendedor({
   );
 }
 
-/** E-mail do vendedor: grava no ERP (TSIUSU) e no B2B. */
+/** E-mail do vendedor, que também é o login dele. O ERP não muda. */
 export function AlterarEmail({
   atual,
   carregando = false,
@@ -125,7 +125,7 @@ export function AlterarEmail({
       setEditado(false);
       onSalvo?.(r.email);
       invalidarSessaoDetalhe();
-      setOk('E-mail alterado no ERP e no B2B.');
+      setOk('E-mail alterado. Use o novo e-mail no próximo login.');
       router.refresh();
     } catch (err) {
       setErro(deApi(err).message || 'Não foi possível alterar o e-mail');
@@ -186,10 +186,7 @@ export function AlterarEmail({
   );
 }
 
-/**
- * Senha do vendedor = senha do ERP. Troca lá; a política (números, sequência,
- * repetição) é do Sankhya, e a recusa aparece com o texto dele.
- */
+/** Senha do vendedor no B2B: a mesma da loja e do app. O ERP não muda. */
 export function AlterarSenha() {
   const [atual, setAtual] = useState('');
   const [nova, setNova] = useState('');
@@ -217,7 +214,7 @@ export function AlterarSenha() {
       setAtual('');
       setNova('');
       setConfirma('');
-      setOk('Senha alterada. Use a nova senha no próximo login, aqui, no app e no ERP.');
+      setOk('Senha alterada. Use a nova senha no próximo login, aqui e no app.');
     } catch (err) {
       setErro(deApi(err).message || 'Não foi possível alterar a senha');
     } finally {
@@ -229,8 +226,7 @@ export function AlterarSenha() {
     <Cartao titulo="Alterar senha">
       <form onSubmit={salvar} className="grid gap-3">
         <p className="text-[13px] text-muted">
-          É a mesma senha do ERP: muda aqui, no app e no Sankhya. Mínimo de 6 caracteres, com pelo
-          menos 2 números e sem sequências como 1234.
+          É a senha de entrada na loja e no app. Mínimo de 8 caracteres.
         </p>
         <div>
           <Rotulo htmlFor="perfil-senha-atual">Senha atual</Rotulo>
@@ -251,7 +247,7 @@ export function AlterarSenha() {
             className={campo}
             type="password"
             autoComplete="new-password"
-            minLength={6}
+            minLength={8}
             maxLength={100}
             required
             value={nova}

@@ -14,7 +14,7 @@ export class LoginQueryDto {
 }
 
 export class LoginBodyDto {
-  @ApiPropertyOptional({ description: 'NOMEUSU do Sankhya. Obrigatório quando type=seller.' })
+  @ApiPropertyOptional({ description: 'E-mail do vendedor (ou o usuário do ERP do vínculo antigo). Obrigatório quando type=seller.' })
   @IsOptional()
   @IsString()
   username?: string;
