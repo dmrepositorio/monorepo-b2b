@@ -1030,3 +1030,32 @@ export async function sincronizarVendedores(completa = false) {
   );
   return unwrap(res);
 }
+
+/** Acesso do vendedor ao B2B (conta própria, por convite). */
+export type AcessoVendedor = {
+  codvend: number;
+  situacao: 'sem_acesso' | 'convidado' | 'ativo' | 'desativado';
+  email: string | null;
+  convite_expira_em: string | null;
+};
+
+export async function listAcessosVendedores() {
+  const res = await http.get<ApiSuccess<AcessoVendedor[]>>('/vendedores/acessos');
+  return unwrap(res);
+}
+
+/** Envia ou reenvia o convite; um link novo invalida o anterior. */
+export async function convidarVendedor(codvend: number, email: string) {
+  const res = await http.post<ApiSuccess<AcessoVendedor>>(`/vendedores/${codvend}/convite`, { email });
+  return unwrap(res);
+}
+
+export async function desativarVendedor(codvend: number) {
+  const res = await http.post<ApiSuccess<AcessoVendedor>>(`/vendedores/${codvend}/desativar`);
+  return unwrap(res);
+}
+
+export async function reativarVendedor(codvend: number) {
+  const res = await http.post<ApiSuccess<AcessoVendedor>>(`/vendedores/${codvend}/reativar`);
+  return unwrap(res);
+}

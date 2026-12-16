@@ -5,10 +5,10 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Buildings,
+  EnvelopeSimple,
   Eye,
   EyeSlash,
   LockKey,
-  User,
 } from '@phosphor-icons/react';
 import { login } from '@/features/auth/actions';
 import { apiClient } from '@/lib/api/client';
@@ -39,8 +39,8 @@ export function FormEntrar() {
 
     try {
       if (vendedor) {
-        // login() da fundação só fala type=b2b. Vendedor autentica no ERP
-        // com username; o proxy do Next ainda grava o cookie e tira o JWT.
+        // login() da fundação só fala type=b2b. Vendedor entra com o e-mail
+        // da conta do B2B; o proxy do Next ainda grava o cookie e tira o JWT.
         const r = await apiClient<LoginResult>('/gateway/login?type=seller', {
           method: 'POST',
           body: { username: identidade.trim(), password: senha },
@@ -86,15 +86,15 @@ export function FormEntrar() {
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <Campo
-        label={vendedor ? 'Usuário' : 'CNPJ'}
+        label={vendedor ? 'E-mail' : 'CNPJ'}
         name={vendedor ? 'username' : 'cgc_cpf'}
-        autoComplete={vendedor ? 'username' : 'username'}
-        inputMode={vendedor ? 'text' : 'numeric'}
+        autoComplete={vendedor ? 'email' : 'username'}
+        inputMode={vendedor ? 'email' : 'numeric'}
         value={identidade}
         onChange={(ev) =>
           setIdentidade(vendedor ? ev.target.value : mascaraCnpj(ev.target.value))
         }
-        icon={vendedor ? <User size={18} /> : <Buildings size={18} />}
+        icon={vendedor ? <EnvelopeSimple size={18} /> : <Buildings size={18} />}
         mono={!vendedor}
         error={campoErro(fields, 'cgc_cpf', 'username')}
         required
@@ -131,17 +131,12 @@ export function FormEntrar() {
           }}
           label="Sou vendedor(a)"
         />
-        {!vendedor ? (
-          <Link
-            href="/entrar/senha"
-            className="text-[13px] font-semibold text-accent hover:text-accent-ink"
-          >
-            Esqueci a senha
-          </Link>
-        ) : (
-          // Redefinição da API é por CNPJ da empresa, não pelo NOMEUSU do ERP.
-          <span />
-        )}
+        <Link
+          href={vendedor ? '/entrar/senha-vendedor' : '/entrar/senha'}
+          className="text-[13px] font-semibold text-accent hover:text-accent-ink"
+        >
+          Esqueci a senha
+        </Link>
       </div>
 
       {geral ? (

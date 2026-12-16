@@ -152,6 +152,34 @@ export class MailService {
     this.ultimoCodigo.set(this.chaveCooldown(to, 'codigo'), Date.now());
   }
 
+  /**
+   * Link de acesso do vendedor: convite (primeira senha) ou redefinição.
+   * Propaga a falha de envio: quem chama desfaz o link e avisa o admin.
+   */
+  async enviarLinkAcesso(
+    to: string,
+    p: { nome: string; link: string; finalidade: 'convite' | 'senha'; validade: string },
+  ): Promise<void> {
+    const nome = escaparHtml(p.nome);
+    const link = escaparHtml(p.link);
+    const convite = p.finalidade === 'convite';
+    const assunto = convite ? 'Convite para o B2B' : 'Redefinição de senha do B2B';
+    const abertura = convite
+      ? 'Você recebeu acesso ao B2B como vendedor. Crie a sua senha pelo link abaixo.'
+      : 'Recebemos um pedido para redefinir a sua senha do B2B.';
+    await this.entregar(to, assunto, {
+      html: `<p>Olá, ${nome}.</p>
+       <p>${abertura}</p>
+       <p><a href="${link}">${convite ? 'Criar minha senha' : 'Redefinir minha senha'}</a></p>
+       <p>O link vale por ${escaparHtml(p.validade)} e só pode ser usado uma vez.</p>
+       <p>Depois, entre no app ou na loja com este e-mail e a senha que você criou.</p>
+       ${convite ? '' : '<p>Se não foi você, ignore este e-mail: a senha atual continua valendo.</p>'}`,
+      text:
+        `Olá, ${p.nome}.\n\n${abertura}\n\n${p.link}\n\n` +
+        `O link vale por ${p.validade} e só pode ser usado uma vez.`,
+    });
+  }
+
   async sendVerificationCode(
     to: string,
     code: string,
@@ -396,4 +424,10 @@ export class MailService {
       ...(conteudo.text !== undefined ? { text: conteudo.text } : {}),
     });
   }
+}
+
+function escaparHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
+  );
 }
