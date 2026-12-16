@@ -22,6 +22,7 @@ import { SessionGuard } from '../../common/auth/session.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { CheckinStore } from '../checkin/checkin.store';
 
 const API_KEY = 'chave-de-teste';
 const TOKEN_VENDEDOR = 'token-vendedor-414';
@@ -91,11 +92,10 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
   const sqls: string[] = [];
 
   let respostaMeta: MetaVendedor | null = META_MES_CORRENTE;
-  let respostaCheckups: {
-    codparc: number;
-    nomeparc: string | null;
-    ultimo_checkin: string | null;
-  }[] = [{ codparc: 100, nomeparc: 'AUTO PECAS CENTRO', ultimo_checkin: null }];
+  let respostaCheckups: { codparc: number; nomeparc: string | null }[] = [
+    { codparc: 100, nomeparc: 'AUTO PECAS CENTRO' },
+  ];
+  let ultimosCheckins: { codparc: number; _max: { registrado_em: Date | null } }[] = [];
 
   const sankhya = {
     queryFirst: jest.fn(async (sql: string) => {
@@ -109,6 +109,9 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
   };
 
   const prisma = {
+    checkins: {
+      groupBy: jest.fn(async () => ultimosCheckins),
+    },
     users: {
       findUnique: jest.fn(async ({ where }: { where: { id: bigint } }) => {
         if (where.id === 1n) {
@@ -211,6 +214,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       controllers: [DashboardController],
       providers: [
         DashboardService,
+        CheckinStore,
         SankhyaRepository,
         AcessoService,
         { provide: SankhyaService, useValue: sankhya },
@@ -256,9 +260,9 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     fixarData('2026-12-02T15:00:00-03:00');
     sqls.length = 0;
     respostaMeta = META_MES_CORRENTE;
-    respostaCheckups = [
-      { codparc: 100, nomeparc: 'AUTO PECAS CENTRO', ultimo_checkin: null },
-    ];
+    respostaCheckups = [{ codparc: 100, nomeparc: 'AUTO PECAS CENTRO' }];
+    ultimosCheckins = [];
+    prisma.checkins.groupBy.mockClear();
     sankhya.queryFirst.mockClear();
     sankhya.query.mockClear();
     prisma.visits.count.mockClear().mockResolvedValue(4);
@@ -273,6 +277,37 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     const req = request(app.getHttpServer()).get(path).set('X-API-KEY', API_KEY);
     return token ? req.set('Authorization', `Bearer ${token}`) : req;
   };
+
+  describe('checkups pendentes (check-ins do B2B)', () => {
+    it('lista quem está sem check-in há mais de 30 dias ou nunca teve, o mais esquecido primeiro', async () => {
+      respostaCheckups = [
+        { codparc: 100, nomeparc: 'RECENTE' },
+        { codparc: 200, nomeparc: 'ANTIGO' },
+        { codparc: 300, nomeparc: 'NUNCA' },
+        { codparc: 400, nomeparc: 'MAIS ANTIGO' },
+      ];
+      ultimosCheckins = [
+        { codparc: 100, _max: { registrado_em: new Date('2026-11-25T12:00:00-03:00') } },
+        { codparc: 200, _max: { registrado_em: new Date('2026-10-01T12:00:00-03:00') } },
+        { codparc: 400, _max: { registrado_em: new Date('2026-08-01T12:00:00-03:00') } },
+      ];
+
+      const res = await get('/dashboard/seller?seller_id=414').expect(200);
+
+      expect(res.body.data.checkups_pendentes.map((c: any) => c.title)).toEqual([
+        'NUNCA',
+        'MAIS ANTIGO',
+        'ANTIGO',
+      ]);
+      expect(prisma.checkins.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({ by: ['codparc'], where: { codvend: 414 } }),
+      );
+      // A carteira ainda vem do ERP, mas sem tabela de check-in no SQL.
+      const sqlCarteira = sankhya.query.mock.calls[0][0] as string;
+      expect(sqlCarteira).toContain('from TGFPAR p');
+      expect(sqlCarteira).not.toMatch(/CHECKIN/i);
+    });
+  });
 
   describe('sem parâmetro mes (compatibilidade com o app instalado)', () => {
     it('retorna o mês corrente no formato idêntico ao de hoje', async () => {

@@ -15,11 +15,8 @@ import { CheckinService } from './checkin.service';
 import { CheckinFotoService, FotoAnalisada } from './checkin-foto.service';
 import { GeocodeService } from './geocode.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
-import {
-  ParceiroEndereco,
-  SankhyaRepository,
-  TABELA_CHECKIN,
-} from '../sankhya/sankhya.repository';
+import { ParceiroEndereco, SankhyaRepository } from '../sankhya/sankhya.repository';
+import { CheckinStore } from './checkin.store';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -94,14 +91,14 @@ function criarParceiro(overrides: Partial<ParceiroEndereco> = {}): ParceiroEnder
   };
 }
 
-describe('CheckinService (B2B-41)', () => {
+describe('CheckinService — check-in gravado no B2B (#16)', () => {
   const repo = {
-    proximoCodchk: jest.fn(),
-    findCheckins: jest.fn(),
+    findClienteResumoCheckout: jest.fn(),
+    findApelidoVendedor: jest.fn(),
   };
-  const sankhya = {
-    queryFirst: jest.fn(),
-    saveRecord: jest.fn(),
+  const store = {
+    criar: jest.fn(),
+    doVendedor: jest.fn(),
   };
   const geocode = {
     doCliente: jest.fn(),
@@ -129,12 +126,17 @@ describe('CheckinService (B2B-41)', () => {
       longitude: -49.2648,
       origem: 'cadastro',
     });
-    repo.proximoCodchk.mockResolvedValue(500);
-    sankhya.saveRecord.mockResolvedValue({});
+    repo.findClienteResumoCheckout.mockResolvedValue({
+      nomeparc: 'AUTO PECAS CARTEIRA',
+      cnpj: '01735711000177',
+      cidade: 'GOIANIA/GO',
+    });
+    repo.findApelidoVendedor.mockResolvedValue('OTAVIO');
+    store.criar.mockResolvedValue(1200);
 
     service = new CheckinService(
       repo as any,
-      sankhya as any,
+      store as any,
       geocode as any,
       fotos as any,
     );
@@ -144,171 +146,129 @@ describe('CheckinService (B2B-41)', () => {
     jest.restoreAllMocks();
   });
 
-  it('repassa parceiro pré-lido ao GeocodeService, paraleliza MinIO + proximoCodchk e dispensa ALL_TAB_COLUMNS sem justificativa', async () => {
+  it('grava na tabela checkins com nomes, coordenadas e distância em metros, e liga a foto ao codchk', async () => {
     const parceiro = criarParceiro();
-    const dUpload = deferred<string>();
-    const dCodchk = deferred<number>();
+    geocode.doCliente.mockResolvedValueOnce({
+      latitude: -16.6869,
+      longitude: -49.2658,
+      origem: 'cadastro',
+    });
 
-    fotos.enviar.mockReturnValueOnce(dUpload.promise);
-    repo.proximoCodchk.mockReturnValueOnce(dCodchk.promise);
-
-    const promessa = service.registrar(criarDto(), {} as any, parceiro);
-
-    // Aguarda microtasks de analisar + geocode.
-    await new Promise((r) => setImmediate(r));
+    const r = await service.registrar(criarDto(), {} as any, parceiro);
 
     expect(geocode.doCliente).toHaveBeenCalledWith(2001, parceiro);
-    // Upload da foto e leitura do próximo CODCHK devem estar ambos em voo.
-    expect(fotos.enviar).toHaveBeenCalledTimes(1);
-    expect(repo.proximoCodchk).toHaveBeenCalledTimes(1);
-    expect(sankhya.queryFirst).not.toHaveBeenCalled();
-
-    dUpload.resolve('2001/2026-12/foto-paralela.jpg');
-    dCodchk.resolve(777);
-
-    const res = await promessa;
-
-    expect(res).toMatchObject({
-      codchk: 777,
-      validado: true,
-      distancia_metros: 0,
-      justificado: false,
+    expect(store.criar).toHaveBeenCalledWith({
+      codparc: 2001,
+      nomeparc: 'AUTO PECAS CARTEIRA',
+      cliente_cnpj: '01735711000177',
+      codvend: 301,
+      nomevend: 'OTAVIO',
+      registrado_em: new Date('2026-12-05T19:00:00.000Z'),
+      latitude: -16.6869,
+      longitude: -49.2648,
+      latitude_cliente: -16.6869,
+      longitude_cliente: -49.2658,
+      distancia_metros: 107,
+      justificativa: null,
     });
-    expect(sankhya.queryFirst).not.toHaveBeenCalled();
-    expect(sankhya.saveRecord).toHaveBeenCalledTimes(1);
-    expect(sankhya.saveRecord).toHaveBeenCalledWith(
-      TABELA_CHECKIN,
-      expect.objectContaining({
-        CODCHK: 777,
-        CODPARC: 2001,
-        CODVEND: 301,
-        JUSTIF: null,
-        FOTO: 'S',
-      }),
-    );
-    expect(fotos.descartar).not.toHaveBeenCalled();
     expect(fotos.gravar).toHaveBeenCalledWith(
-      777,
+      1200,
       2001,
       301,
-      '2001/2026-12/foto-paralela.jpg',
+      '2001/2026-12/foto-1.jpg',
       expect.anything(),
       { latitude: -16.6869, longitude: -49.2648 },
     );
+    expect(r).toMatchObject({ codchk: 1200, validado: true, distancia_metros: 107, justificado: false });
   });
 
-  it('não consulta ALL_TAB_COLUMNS quando justificativa cabe nos 100 bytes originais', async () => {
-    const res = await service.registrar(
-      criarDto({
-        latitude: -16.72,
-        longitude: -49.3,
-        justificativa: 'Cliente mudou de porta no mesmo quarteirão.',
-      }),
-      {} as any,
-    );
+  it('sem coordenada do cliente e com justificativa: grava distância nula e corta o texto em 500 caracteres', async () => {
+    geocode.doCliente.mockResolvedValueOnce(null);
+    const longa = 'x'.repeat(600);
 
-    expect(res.justificado).toBe(true);
-    expect(sankhya.queryFirst).not.toHaveBeenCalled();
-    expect(sankhya.saveRecord).toHaveBeenCalledWith(
-      TABELA_CHECKIN,
-      expect.objectContaining({
-        JUSTIF: 'Cliente mudou de porta no mesmo quarteirão.',
-      }),
-    );
+    const r = await service.registrar(criarDto({ justificativa: longa }), {} as any, criarParceiro());
+
+    const dados = store.criar.mock.calls[0][0];
+    expect(dados.distancia_metros).toBeNull();
+    expect(dados.latitude_cliente).toBeNull();
+    expect(dados.longitude_cliente).toBeNull();
+    expect(dados.justificativa).toHaveLength(500);
+    expect(r).toMatchObject({ validado: false, justificado: true, distancia_metros: null });
   });
 
-  it('consulta ALL_TAB_COLUMNS em paralelo com proximoCodchk apenas quando justificativa passa de 100 bytes e corta por UTF-8', async () => {
-    const dCodchk = deferred<number>();
-    const dTamanho = deferred<{ tamanho: number }>();
+  it('fora do raio sem justificativa: recusa antes de subir a foto ou gravar', async () => {
+    geocode.doCliente.mockResolvedValueOnce({ latitude: -16.7, longitude: -49.3, origem: 'cadastro' });
 
-    repo.proximoCodchk.mockReturnValueOnce(dCodchk.promise);
-    sankhya.queryFirst.mockReturnValueOnce(dTamanho.promise);
-
-    const justificativaLonga = 'Justificativa com acentuação '.repeat(6); // > 100 bytes
-    const promessa = service.registrar(
-      criarDto({
-        latitude: -16.72,
-        longitude: -49.3,
-        justificativa: justificativaLonga,
-      }),
-      {} as any,
+    await expect(service.registrar(criarDto(), {} as any, criarParceiro())).rejects.toBeInstanceOf(
+      BadRequestException,
     );
-
-    await new Promise((r) => setImmediate(r));
-
-    expect(repo.proximoCodchk).toHaveBeenCalledTimes(1);
-    expect(sankhya.queryFirst).toHaveBeenCalledTimes(1);
-    expect(sankhya.queryFirst.mock.calls[0][0]).toContain('ALL_TAB_COLUMNS');
-
-    dCodchk.resolve(800);
-    dTamanho.resolve({ tamanho: 120 });
-
-    await promessa;
-
-    const payloadSalvo = sankhya.saveRecord.mock.calls[0][1];
-    expect(Buffer.byteLength(payloadSalvo.JUSTIF, 'utf8')).toBeLessThanOrEqual(120);
+    expect(fotos.enviar).not.toHaveBeenCalled();
+    expect(store.criar).not.toHaveBeenCalled();
   });
 
-  it('em GatewayTimeoutException no saveRecord: NÃO repete escrita, descarta foto no MinIO e propaga 504', async () => {
-    const timeout = new GatewayTimeoutException(MENSAGEM_TIMEOUT);
-    sankhya.saveRecord.mockRejectedValueOnce(timeout);
+  it('falha ao gravar o check-in: descarta a foto enviada e propaga o erro', async () => {
+    store.criar.mockRejectedValueOnce(new Error('banco fora'));
 
-    await expect(service.registrar(criarDto(), {} as any)).rejects.toBe(timeout);
-
-    // Sem retry cego de escrita após timeout!
-    expect(sankhya.saveRecord).toHaveBeenCalledTimes(1);
-    expect(repo.proximoCodchk).toHaveBeenCalledTimes(1);
-    expect(fotos.descartar).toHaveBeenCalledTimes(1);
+    await expect(service.registrar(criarDto(), {} as any, criarParceiro())).rejects.toThrow('banco fora');
     expect(fotos.descartar).toHaveBeenCalledWith('2001/2026-12/foto-1.jpg');
     expect(fotos.gravar).not.toHaveBeenCalled();
   });
 
-  it('em GatewayTimeoutException no proximoCodchk: descarta foto já enviada ao MinIO, não chama saveRecord e propaga 504', async () => {
-    const timeout = new GatewayTimeoutException(MENSAGEM_TIMEOUT);
-    const dUpload = deferred<string>();
-    fotos.enviar.mockReturnValueOnce(dUpload.promise);
-    repo.proximoCodchk.mockRejectedValueOnce(timeout);
+  it('falha no upload da foto: propaga sem gravar o check-in', async () => {
+    fotos.enviar.mockRejectedValueOnce(new Error('armazenamento fora'));
 
-    const promessa = service.registrar(criarDto(), {} as any);
-    // Mesmo quando o upload conclui após o erro do ERP, a foto deve ser descartada.
-    dUpload.resolve('2001/2026-12/foto-orfa.jpg');
-
-    await expect(promessa).rejects.toBe(timeout);
-
-    expect(sankhya.saveRecord).not.toHaveBeenCalled();
-    expect(fotos.descartar).toHaveBeenCalledTimes(1);
-    expect(fotos.descartar).toHaveBeenCalledWith('2001/2026-12/foto-orfa.jpg');
-    expect(fotos.gravar).not.toHaveBeenCalled();
-  });
-
-  it('em colisão ORA-00001 no saveRecord: repete com novo proximoCodchk e conclui sem descartar a foto', async () => {
-    repo.proximoCodchk.mockResolvedValueOnce(900).mockResolvedValueOnce(901);
-    sankhya.saveRecord
-      .mockRejectedValueOnce(new BadRequestException('ORA-00001: unique constraint violated'))
-      .mockResolvedValueOnce({});
-
-    const res = await service.registrar(criarDto(), {} as any);
-
-    expect(res.codchk).toBe(902);
-    expect(sankhya.saveRecord).toHaveBeenCalledTimes(2);
-    expect(repo.proximoCodchk).toHaveBeenCalledTimes(2);
+    await expect(service.registrar(criarDto(), {} as any, criarParceiro())).rejects.toThrow(
+      'armazenamento fora',
+    );
+    expect(store.criar).not.toHaveBeenCalled();
     expect(fotos.descartar).not.toHaveBeenCalled();
   });
 
-  it('em falha do upload no MinIO: propaga o erro sem chamar saveRecord nem descartar foto', async () => {
-    const erroMinio = new Error('MinIO indisponível');
-    const dCodchk = deferred<number>();
-    fotos.enviar.mockRejectedValueOnce(erroMinio);
-    repo.proximoCodchk.mockReturnValueOnce(dCodchk.promise);
+  it('ERP sem resposta para os nomes: grava mesmo assim, com o nome do cliente já lido', async () => {
+    repo.findClienteResumoCheckout.mockRejectedValueOnce(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
+    repo.findApelidoVendedor.mockRejectedValueOnce(new Error('ORA-00942'));
 
-    await expect(service.registrar(criarDto(), {} as any)).rejects.toBe(erroMinio);
+    await service.registrar(criarDto(), {} as any, criarParceiro());
 
-    // Rejeição tardia de proximoCodchk não deve gerar unhandledRejection.
-    dCodchk.reject(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
-    await new Promise((r) => setImmediate(r));
+    expect(store.criar).toHaveBeenCalledWith(
+      expect.objectContaining({ nomeparc: 'AUTO PECAS CARTEIRA', cliente_cnpj: null, nomevend: null }),
+    );
+  });
 
-    expect(sankhya.saveRecord).not.toHaveBeenCalled();
-    expect(fotos.descartar).not.toHaveBeenCalled();
+  it('histórico do vendedor sai no formato do app: hora local, metros e validado', async () => {
+    store.doVendedor.mockResolvedValueOnce([
+      {
+        codchk: 1200,
+        dhchk: '2026-12-05T16:00:00',
+        codparc: 2001,
+        codvend: 301,
+        numlat: '-16.6869',
+        numlong: '-49.2648',
+        numlatparc: '-16.6869',
+        numlongparc: '-49.2658',
+        distancia: 0.107,
+        justif: null,
+        nomeparc: 'AUTO PECAS CARTEIRA',
+      },
+    ]);
+
+    const lista = await service.doVendedor(301, 10);
+
+    expect(store.doVendedor).toHaveBeenCalledWith(301, 10);
+    expect(lista).toEqual([
+      {
+        codchk: 1200,
+        codparc: 2001,
+        nomeparc: 'AUTO PECAS CARTEIRA',
+        codvend: 301,
+        registrado_em: '2026-12-05T16:00:00',
+        latitude: '-16.6869',
+        longitude: '-49.2648',
+        distancia_metros: 107,
+        validado: true,
+        justificativa: null,
+      },
+    ]);
   });
 });
 
@@ -339,12 +299,8 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
         }
         return null;
       }
-      if (/max\(CODCHK\)/i.test(sql)) {
-        return { proximo: 1200 };
-      }
       return null;
     }),
-    saveRecord: jest.fn(async () => ({})),
   };
 
   const fotoService = {
@@ -379,6 +335,10 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
   };
 
   const prisma = {
+    checkins: {
+      create: jest.fn(async (_args: any) => ({ codchk: 1200 })),
+      findMany: jest.fn(async () => []),
+    },
     users: {
       findUnique: jest.fn(async ({ where }: { where: { id: number | bigint } }) => {
         return usuarios[String(where.id)] ?? null;
@@ -410,6 +370,7 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
       controllers: [CheckinController],
       providers: [
         CheckinService,
+        CheckinStore,
         GeocodeService,
         SankhyaRepository,
         AcessoService,
@@ -477,11 +438,17 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
       justificado: false,
     });
 
-    const consultasTgfpar = sqls.filter((s) => /from TGFPAR p/i.test(s));
-    expect(consultasTgfpar).toHaveLength(1);
-    expect(consultasTgfpar[0]).toContain('p.CODVEND = 301');
-    expect(sqls.filter((s) => /ALL_TAB_COLUMNS/i.test(s))).toHaveLength(0);
-    expect(sankhya.saveRecord).toHaveBeenCalledTimes(1);
+    // Autorização e endereço numa consulta só; a outra é o nome e o CNPJ
+    // guardados no check-in.
+    const daCarteira = sqls.filter((s) => /from TGFPAR p/i.test(s) && /p\.CODVEND/i.test(s));
+    expect(daCarteira).toHaveLength(1);
+    expect(daCarteira[0]).toContain('p.CODVEND = 301');
+    // Nada é gravado nem lido em tabela de check-in do ERP.
+    expect(sqls.filter((s) => /CHECKIN/i.test(s))).toHaveLength(0);
+    expect(prisma.checkins.create).toHaveBeenCalledTimes(1);
+    expect(prisma.checkins.create.mock.calls[0][0]).toMatchObject({
+      data: { codparc: 2001, codvend: 301, nomeparc: 'AUTO PECAS CARTEIRA' },
+    });
   });
 
   it('vendedor em cliente fora da carteira recebe HTTP 403 sem consultar visitas, subir foto ou gravar', async () => {
@@ -502,7 +469,7 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
     expect(fotoService.analisar).not.toHaveBeenCalled();
     expect(fotoService.enviar).not.toHaveBeenCalled();
     expect(sankhya.query).not.toHaveBeenCalled();
-    expect(sankhya.saveRecord).not.toHaveBeenCalled();
+    expect(prisma.checkins.create).not.toHaveBeenCalled();
   });
 
   it('admin (back office) lê endereço via GeocodeService e conclui check-in com HTTP 200', async () => {
@@ -520,12 +487,12 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
       .expect(200);
 
     expect(res.body.data.codchk).toBe(1200);
-    expect(sqls.filter((s) => /from TGFPAR p/i.test(s))).toHaveLength(1);
+    expect(prisma.checkins.create).toHaveBeenCalledTimes(1);
   });
 
-  it('GatewayTimeoutException no saveRecord retorna HTTP 504 amigável sem vazar detalhes internos e descarta a foto no MinIO', async () => {
-    sankhya.saveRecord.mockRejectedValueOnce(
-      new GatewayTimeoutException(MENSAGEM_TIMEOUT),
+  it('falha ao gravar o check-in retorna erro sem vazar detalhes internos e descarta a foto', async () => {
+    prisma.checkins.create.mockRejectedValueOnce(
+      new Error('connect ECONNREFUSED postgres:5432 PrismaClientKnownRequestError'),
     );
 
     const res = await request(app.getHttpServer())
@@ -539,18 +506,15 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
         filename: 'fachada.jpg',
         contentType: 'image/jpeg',
       })
-      .expect(504);
+      .expect(500);
 
-    expect(res.body).toEqual({
+    expect(res.body).toMatchObject({
       status: 'exception',
       trace_id: expect.stringMatching(UUID_V4),
       show: false,
-      error: MENSAGEM_TIMEOUT,
     });
-    expect(JSON.stringify(res.body)).not.toMatch(
-      /Sankhya|Oracle|ORA-|AD_CHECKINB2B|CRUDServiceProvider|stack/i,
-    );
-    expect(sankhya.saveRecord).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(res.body)).not.toMatch(/ECONNREFUSED|postgres|Prisma|stack/i);
+    expect(prisma.checkins.create).toHaveBeenCalledTimes(1);
     expect(fotoService.descartar).toHaveBeenCalledTimes(1);
     expect(fotoService.descartar).toHaveBeenCalledWith('2001/2026-12/foto-http.jpg');
     expect(fotoService.gravar).not.toHaveBeenCalled();
@@ -583,6 +547,6 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
     expect(JSON.stringify(res.body)).not.toMatch(/Sankhya|Oracle|ORA-|TGFPAR/i);
     expect(fotoService.enviar).not.toHaveBeenCalled();
     expect(fotoService.descartar).not.toHaveBeenCalled();
-    expect(sankhya.saveRecord).not.toHaveBeenCalled();
+    expect(prisma.checkins.create).not.toHaveBeenCalled();
   });
 });

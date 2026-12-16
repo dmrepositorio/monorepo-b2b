@@ -301,13 +301,9 @@ export type ParceiroEndereco = {
 };
 
 /**
- * Onde o app B2B grava o check-in. A `AD_CHECKINVIDYA` é do app antigo, que
- * segue gravando lá; separar as tabelas é o que deixa o painel mostrar só as
- * visitas que passaram pela nossa API (com foto).
+ * Um check-in no formato que o app e o painel conhecem. Hoje vem da tabela
+ * `checkins` do B2B (ver CheckinStore); o formato é o da antiga AD_CHECKINB2B.
  */
-export const TABELA_CHECKIN = 'AD_CHECKINB2B';
-
-/** Um check-in gravado na AD_CHECKINB2B. */
 export type Checkin = {
   codchk: number;
   dhchk: string | null;
@@ -1339,27 +1335,6 @@ export class SankhyaRepository {
     );
   }
 
-  /**
-   * GPS do vendedor nas últimas visitas ao cliente, dos dois apps
-   * (AD_CHECKINB2B e AD_CHECKINVIDYA). É o que mostra onde o cliente fica de
-   * fato quando a coordenada do cadastro está errada.
-   */
-  async findGpsDasVisitas(
-    codparc: number,
-  ): Promise<{ lat: string | null; lng: string | null; dia: string | null }[]> {
-    const cod = sqlInt(codparc);
-    return this.sankhya.query(
-      `select * from (
-         select to_char(NUMLAT) as lat, to_char(NUMLONG) as lng,
-                to_char(DHCHK, 'YYYY-MM-DD') as dia
-           from ${TABELA_CHECKIN} where CODPARC = ${cod}
-         union all
-         select to_char(NUMLAT), to_char(NUMLONG), to_char(DHCHK, 'YYYY-MM-DD')
-           from AD_CHECKINVIDYA where CODPARC = ${cod}
-       ) order by dia desc fetch first 30 rows only`,
-    );
-  }
-
   async findEnderecosBySeller(
     codvend: number,
     limit = 5000,
@@ -1378,27 +1353,6 @@ export class SankhyaRepository {
         where ${daCarteira('p', codvend)}
           and p.CLIENTE = 'S' and p.ATIVO = 'S'
         order by p.CODPARC fetch first ${sqlInt(limit)} rows only`,
-    );
-  }
-
-  /**
-   * Check-ins do vendedor, mais recente primeiro.
-   *
-   * Vem da `AD_CHECKINB2B`, que guarda GPS do vendedor, coordenada do
-   * cliente e a distância entre os dois. Ficar no ERP é o que faz o
-   * histórico sobreviver à reinstalação do app.
-   */
-  async findCheckins(codvend: number, limit = 200): Promise<Checkin[]> {
-    return this.sankhya.query<Checkin>(
-      `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
-              c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
-              c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
-              c.DISTANCIA as distancia, c.JUSTIF as justif,
-              p.NOMEPARC as nomeparc
-         from ${TABELA_CHECKIN} c
-         left join TGFPAR p on p.CODPARC = c.CODPARC
-        where c.CODVEND = ${sqlInt(codvend)}
-        order by c.DHCHK desc fetch first ${sqlInt(limit)} rows only`,
     );
   }
 
@@ -1447,194 +1401,6 @@ export class SankhyaRepository {
       `select APELIDO as apelido from TGFVEN where CODVEND = ${sqlInt(codvend)}`,
     );
     return row?.apelido?.trim() || null;
-  }
-
-  private filtrosCheckinAdmin(params: {
-    codvend?: number;
-    de?: string;
-    ate?: string;
-    cliente?: string;
-    vendedor?: string;
-  }): string[] {
-    const filtros: string[] = [];
-
-    if (params.codvend) {
-      filtros.push(`c.CODVEND = ${sqlInt(params.codvend)}`);
-    }
-
-    // DHCHK é DATE no Oracle; o painel manda AAAA-MM-DD. O `ate` vai com a
-    // hora cheia senão o próprio dia escolhido ficaria de fora.
-    if (params.de) {
-      filtros.push(
-        `c.DHCHK >= to_date(${sqlString(params.de)}, 'YYYY-MM-DD')`,
-      );
-    }
-
-    if (params.ate) {
-      filtros.push(
-        `c.DHCHK < to_date(${sqlString(params.ate)}, 'YYYY-MM-DD') + 1`,
-      );
-    }
-
-    const cliente = params.cliente?.trim();
-    if (cliente) {
-      const like = sqlString(`%${cliente.toUpperCase()}%`);
-      const conds = [
-        `upper(p.NOMEPARC) like ${like}`,
-        `upper(p.RAZAOSOCIAL) like ${like}`,
-      ];
-      if (/^\d{1,9}$/.test(cliente)) {
-        conds.push(`c.CODPARC = ${sqlInt(cliente)}`);
-      }
-      const digits = cliente.replace(/\D/g, '');
-      if (digits.length >= 4) {
-        conds.push(`p.CGC_CPF like ${sqlString(`%${digits}%`)}`);
-      }
-      filtros.push(`(${conds.join(' or ')})`);
-    }
-
-    const vendedor = params.vendedor?.trim();
-    if (vendedor) {
-      const like = sqlString(`%${vendedor.toUpperCase()}%`);
-      const conds = [`upper(v.APELIDO) like ${like}`];
-      if (/^\d{1,9}$/.test(vendedor)) {
-        conds.push(`c.CODVEND = ${sqlInt(vendedor)}`);
-      }
-      filtros.push(`(${conds.join(' or ')})`);
-    }
-
-    return filtros;
-  }
-
-  /**
-   * Check-ins para o painel de admin: de todos os vendedores, com filtro e paginação.
-   *
-   * Separada da `findCheckins` porque ali o CODVEND é obrigatório — é a tela
-   * do vendedor olhando o próprio histórico. Aqui ele é opcional, e sem ele a
-   * consulta varre a tabela inteira; por isso a paginação e os filtros existem.
-   *
-   * Traz o nome do vendedor junto: no painel a coluna é "quem visitou", e
-   * resolver códigos em outra consulta seria ida e volta à toa.
-   */
-  async findCheckinsAdmin(params: {
-    codvend?: number;
-    de?: string;
-    ate?: string;
-    cliente?: string;
-    vendedor?: string;
-    page?: number;
-    limit?: number;
-  }): Promise<{
-    items: (Checkin & { nomevend?: string | null })[];
-    total: number;
-  }> {
-    const limit = Math.min(Math.max(params.limit ?? 50, 1), 1000);
-    const page = Math.max(params.page ?? 1, 1);
-    const offset = (page - 1) * limit;
-    const filtros = this.filtrosCheckinAdmin(params);
-    const onde = filtros.length ? `where ${filtros.join(' and ')}` : '';
-
-    const [contagem, items] = await Promise.all([
-      this.sankhya.queryFirst<{ total: number | string }>(
-        `select count(1) as total
-           from ${TABELA_CHECKIN} c
-           left join TGFPAR p on p.CODPARC = c.CODPARC
-           left join TGFVEN v on v.CODVEND = c.CODVEND
-          ${onde}`,
-      ),
-      this.sankhya.query<Checkin & { nomevend?: string | null }>(
-        `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
-                c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
-                c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
-                c.DISTANCIA as distancia, c.JUSTIF as justif,
-                p.NOMEPARC as nomeparc, v.APELIDO as nomevend
-           from ${TABELA_CHECKIN} c
-           left join TGFPAR p on p.CODPARC = c.CODPARC
-           left join TGFVEN v on v.CODVEND = c.CODVEND
-          ${onde}
-          order by c.DHCHK desc, c.CODCHK desc
-          offset ${sqlInt(offset)} rows fetch next ${sqlInt(limit)} rows only`,
-      ),
-    ]);
-
-    return {
-      items,
-      total: Number(contagem?.total ?? 0),
-    };
-  }
-
-  /**
-   * Todos os check-ins para exportação no painel, paginando por CODCHK para
-   * vencer o teto de 5.000 linhas do DbExplorerSP.executeQuery.
-   */
-  async findAllCheckinsAdmin(params: {
-    codvend?: number;
-    de?: string;
-    ate?: string;
-    cliente?: string;
-    vendedor?: string;
-  }): Promise<(Checkin & { nomevend?: string | null })[]> {
-    const LOTE = 5000;
-    const filtrosBase = this.filtrosCheckinAdmin(params);
-
-    const todos: (Checkin & { nomevend?: string | null })[] = [];
-    let cursor: number | null = null;
-
-    while (true) {
-      const filtros: string[] =
-        cursor === null
-          ? filtrosBase
-          : [...filtrosBase, `c.CODCHK < ${sqlInt(cursor)}`];
-      const onde: string = filtros.length ? `where ${filtros.join(' and ')}` : '';
-
-      const lote: (Checkin & { nomevend?: string | null })[] =
-        await this.sankhya.query<Checkin & { nomevend?: string | null }>(
-          `select c.CODCHK as codchk, c.DHCHK as dhchk, c.CODPARC as codparc,
-                  c.CODVEND as codvend, c.NUMLAT as numlat, c.NUMLONG as numlong,
-                  c.NUMLATPARC as numlatparc, c.NUMLONGPARC as numlongparc,
-                  c.DISTANCIA as distancia, c.JUSTIF as justif,
-                  p.NOMEPARC as nomeparc, v.APELIDO as nomevend
-             from ${TABELA_CHECKIN} c
-             left join TGFPAR p on p.CODPARC = c.CODPARC
-             left join TGFVEN v on v.CODVEND = c.CODVEND
-            ${onde}
-            order by c.CODCHK desc fetch first ${sqlInt(LOTE)} rows only`,
-        );
-
-      todos.push(...lote);
-      if (lote.length < LOTE) break;
-
-      const proximo: number = Number(lote[lote.length - 1].codchk);
-      if (!Number.isFinite(proximo) || (cursor !== null && proximo >= cursor)) {
-        break;
-      }
-      cursor = proximo;
-    }
-
-    return todos;
-  }
-
-  /**
-   * Próximo CODCHK.
-   *
-   * A tabela não tem sequence nem trigger — conferido em ALL_SEQUENCES e
-   * ALL_TRIGGERS. Duas gravações no mesmo instante pegariam o mesmo número,
-   * e é o serviço que trata isso repetindo com o número seguinte.
-   *
-   * Conta também a `AD_CHECKINVIDYA`: as fotos no Postgres (`checkin_foto`)
-   * são chaveadas só pelo CODCHK, e as antigas usam números de lá. Começar
-   * do 1 na tabela nova faria visita nova herdar foto de visita velha.
-   */
-  async proximoCodchk(): Promise<number> {
-    const r = await this.sankhya.queryFirst<{ proximo: number }>(
-      `select greatest(
-                nvl((select max(CODCHK) from ${TABELA_CHECKIN}), 0),
-                nvl((select max(CODCHK) from AD_CHECKINVIDYA), 0)
-              ) + 1 as proximo
-         from dual`,
-    );
-
-    return Number(r?.proximo ?? 1);
   }
 
   /**
@@ -3126,33 +2892,17 @@ export class SankhyaRepository {
     );
   }
 
-  /**
-   * Clientes da carteira sem check-in recente — alimenta "Checkups pendentes".
-   */
-  async findCheckupsPendentes(
+  /** Clientes ativos da carteira do vendedor — base dos "Checkups pendentes". */
+  async findCarteiraAtiva(
     codvend: number,
-    dias = 30,
-    limit = 10,
-  ): Promise<
-    {
-      codparc: number;
-      nomeparc: string | null;
-      ultimo_checkin: string | null;
-    }[]
-  > {
+    limit = 5000,
+  ): Promise<{ codparc: number; nomeparc: string | null }[]> {
     return this.sankhya.query(
-      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc,
-              max(c.DHCHK) as ultimo_checkin
+      `select p.CODPARC as codparc, p.NOMEPARC as nomeparc
          from TGFPAR p
-         left join ${TABELA_CHECKIN} c
-           on c.CODPARC = p.CODPARC and c.CODVEND = ${sqlInt(codvend)}
         where ${daCarteira('p', codvend)}
           and p.CLIENTE = 'S' and p.ATIVO = 'S'
-        group by p.CODPARC, p.NOMEPARC
-       having max(c.DHCHK) is null
-           or max(c.DHCHK) < trunc(sysdate) - ${sqlInt(dias)}
-        order by max(c.DHCHK) nulls first
-        fetch first ${sqlInt(limit)} rows only`,
+        order by p.CODPARC fetch first ${sqlInt(limit)} rows only`,
     );
   }
 

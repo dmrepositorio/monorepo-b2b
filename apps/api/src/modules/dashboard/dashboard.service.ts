@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { CheckinStore } from '../checkin/checkin.store';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   MetaVendedor,
@@ -18,6 +19,7 @@ export class DashboardService {
   constructor(
     private readonly repo: SankhyaRepository,
     private readonly prisma: PrismaService,
+    private readonly checkins: CheckinStore,
   ) {}
 
   /** Painel da empresa (B2B): o que ela comprou e o que está em aberto. */
@@ -156,19 +158,33 @@ export class DashboardService {
     });
   }
 
+  /**
+   * Clientes da carteira sem check-in há mais de 30 dias (ou nunca), os mais
+   * esquecidos primeiro. A carteira vem do ERP; os check-ins, do B2B.
+   */
   private async checkupsPendentes(codvend: number): Promise<DashboardPendencia[]> {
-    const linhas = await this.repo.findCheckupsPendentes(codvend);
+    const [carteira, ultimos] = await Promise.all([
+      this.repo.findCarteiraAtiva(codvend),
+      this.checkins.ultimoPorCliente(codvend),
+    ]);
 
-    return linhas.map((linha) => {
-      const ultimo = this.parseDataErp(linha.ultimo_checkin);
-      const dias = this.diasDesde(ultimo);
-
-      return {
-        codparc: Number(linha.codparc),
-        title: (linha.nomeparc ?? `Cliente #${linha.codparc}`).trim(),
+    return carteira
+      .map((c) => {
+        const ultimo = ultimos.get(Number(c.codparc)) ?? null;
+        return { c, ultimo, dias: this.diasDesde(ultimo) };
+      })
+      .filter((x) => x.dias === null || x.dias > DIAS_SEM_CHECKIN)
+      .sort(
+        (a, b) =>
+          (a.ultimo?.getTime() ?? -Infinity) - (b.ultimo?.getTime() ?? -Infinity) ||
+          Number(a.c.codparc) - Number(b.c.codparc),
+      )
+      .slice(0, LIMITE_CHECKUPS)
+      .map(({ c, ultimo, dias }) => ({
+        codparc: Number(c.codparc),
+        title: (c.nomeparc ?? `Cliente #${c.codparc}`).trim(),
         subtitle: this.rotuloCheckin(ultimo, dias),
-      };
-    });
+      }));
   }
 
   private async followupsPendentes(codvend: number): Promise<DashboardPendencia[]> {
@@ -215,23 +231,6 @@ export class DashboardService {
     return `${quando.toLocaleDateString('pt-BR', { timeZone: FUSO })} · ${hora}`;
   }
 
-  private parseDataErp(bruto: string | null): Date | null {
-    if (!bruto) return null;
-
-    const m = /^(\d{2})(\d{2})(\d{4})[ T]?(\d{2}:\d{2}:\d{2})?/.exec(
-      bruto.trim(),
-    );
-
-    if (!m) {
-      const parsed = new Date(bruto);
-      return Number.isNaN(parsed.getTime()) ? null : parsed;
-    }
-
-    const [, dia, mes, ano, hora] = m;
-    const parsed = new Date(`${ano}-${mes}-${dia}T${hora ?? '00:00:00'}`);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-
   private inicioDoDia(data: Date) {
     return new Date(data.getFullYear(), data.getMonth(), data.getDate());
   }
@@ -276,6 +275,10 @@ export class DashboardService {
 
 /** Fuso da Social: as visitas são marcadas no horário de Brasília. */
 const FUSO = 'America/Sao_Paulo';
+
+/** Cliente sem check-in há mais que isso entra em "Checkups pendentes". */
+const DIAS_SEM_CHECKIN = 30;
+const LIMITE_CHECKUPS = 10;
 const MES_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Janela permitida: mês corrente + 11 anteriores = 12 meses. */
 const MESES_ANTERIORES_MAX = 11;

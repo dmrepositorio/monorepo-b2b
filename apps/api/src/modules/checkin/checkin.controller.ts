@@ -38,8 +38,8 @@ class ListCheckinsDto {
 /**
  * Check-in de visita: o vendedor chega no cliente e registra com o GPS.
  *
- * Grava na `AD_CHECKINB2B` do ERP — é o que faz o histórico sobreviver a
- * desinstalar o app.
+ * Grava na tabela `checkins` do B2B — o histórico fica no servidor e
+ * sobrevive a desinstalar o app.
  */
 @ApiTags('checkins')
 @Controller('checkins')

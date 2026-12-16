@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { CheckinStore } from './checkin.store';
 import axios, { AxiosInstance } from 'axios';
 import { PrismaService } from '../../prisma/prisma.service';
 import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
@@ -61,6 +62,7 @@ export class GeocodeService {
     private readonly repo: SankhyaRepository,
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly checkins: CheckinStore,
   ) {
     this.apiBrasil = axios.create({
       baseURL: process.env.APIBRASIL_URL ?? '',
@@ -117,13 +119,12 @@ export class GeocodeService {
   /**
    * Maior grupo de visitas a até 150 m de uma delas, contando dias distintos
    * (duas no mesmo dia podem ser a mesma ida). Precisa de 2+ dias. Devolve a
-   * mediana do grupo. Falha de consulta = segue sem ele (a homologação não
-   * tem a AD_CHECKINB2B).
+   * mediana do grupo. Falha de consulta = segue sem ele.
    */
   private async dasVisitas(codparc: number) {
     let linhas: { lat: string | null; lng: string | null; dia: string | null }[];
     try {
-      linhas = await this.repo.findGpsDasVisitas(codparc);
+      linhas = await this.checkins.gpsDasVisitas(codparc);
     } catch (error: any) {
       this.logger.warn(`GPS das visitas de ${codparc}: ${error?.message}`);
       return null;
