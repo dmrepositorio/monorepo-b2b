@@ -4,6 +4,7 @@ import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from '../auth/user-payload.builder';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
 import { ClienteErp, ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import {
   CreateCustomerDto,
   CreateEnderecoEntregaDto,
@@ -19,6 +20,7 @@ export class CustomerService {
     private readonly repo: SankhyaRepository,
     private readonly payload: UserPayloadBuilder,
     @Optional() private readonly clientesErp?: ClientesErpService,
+    @Optional() private readonly gravacao?: ClientesGravacaoService,
   ) {}
 
   /**
@@ -304,6 +306,8 @@ export class CustomerService {
    * CGC_CPF e TIPPESSOA não entram: são identidade fiscal do parceiro.
    */
   async update(codparc: number, dto: UpdateCustomerDto) {
+    const gw = this.gateway();
+    if (gw && this.gravacao) return this.updateGateway(gw, this.gravacao, codparc, dto);
     const parceiro = await this.repo.findParceiroByCodparc(codparc);
 
     if (!parceiro) {
@@ -374,6 +378,11 @@ export class CustomerService {
       throw new BadRequestException('CEP deve ter 8 dígitos');
     }
 
+    if (this.gateway() && this.gravacao) {
+      const { codigo_ibge: _ibge, ...endereco } = await this.gravacao.endereco(digits);
+      return endereco;
+    }
+
     const address = await this.repo.findAddressByCep(digits);
     if (address) return address;
 
@@ -433,6 +442,9 @@ export class CustomerService {
       });
     }
 
+    const gw = this.gateway();
+    if (gw && this.gravacao) return this.createGateway(gw, this.gravacao, dto, documento);
+
     const existente = await this.repo.findParceiroByDocumento(documento);
 
     if (existente) {
@@ -485,6 +497,80 @@ export class CustomerService {
 
     const criado = await this.repo.findParceiroByCodparc(codparc);
     return criado ? this.format(criado) : { codparc };
+  }
+
+  /** {@link create} pela API REST (`POST /v1/parceiros/clientes`). */
+  private async createGateway(
+    gw: ClientesErpService,
+    gravacao: ClientesGravacaoService,
+    dto: CreateCustomerDto,
+    documento: string,
+  ) {
+    const existente = await gw.porDocumento(documento);
+    if (existente) {
+      throw new BadRequestException(`Cliente já cadastrado (código ${existente.codparc})`);
+    }
+    if (dto.seller_id && !(await gw.vendedorAtivo(dto.seller_id))) {
+      throw new BadRequestException(
+        `O vendedor ${dto.seller_id} está inativo ou não existe no ERP, e o cliente entra na carteira dele. Peça para ativar o vendedor no ERP.`,
+      );
+    }
+    const { inscricao, classificms } = this.inscricaoEstadual(dto.state_registration);
+    const referencia = gravarReferencia(null, dto.reference);
+    const codparc = await gravacao.incluir({
+      nome: dto.name,
+      razao: dto.corporate_name ?? dto.name,
+      documento,
+      tipo: dto.person_type as 'F' | 'J',
+      inscricao,
+      classificms,
+      email: dto.email ?? null,
+      telefone: dto.phone ? onlyDigits(dto.phone) : null,
+      cep: dto.postal_code,
+      numero: dto.address_number ?? null,
+      complemento: dto.complement ?? null,
+      ...(referencia ? { observacoes: referencia } : {}),
+      codvend: dto.seller_id ?? null,
+    });
+    const criado = await gw.porCodigo(codparc);
+    return criado ? this.format(criado) : { codparc };
+  }
+
+  /** {@link update} pela API REST (`PUT /v1/parceiros/clientes/{codigo}`). */
+  private async updateGateway(
+    gw: ClientesErpService,
+    gravacao: ClientesGravacaoService,
+    codparc: number,
+    dto: UpdateCustomerDto,
+  ) {
+    const atual = await gw.porCodigo(codparc);
+    if (!atual) throw new NotFoundException('Cliente não encontrado');
+
+    if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
+      throw new BadRequestException('Informe latitude e longitude juntas');
+    }
+    if (dto.postal_code !== undefined && onlyDigits(dto.postal_code).length !== 8) {
+      throw new BadRequestException('CEP deve ter 8 dígitos');
+    }
+
+    await gravacao.alterar(codparc, {
+      nome: dto.name,
+      razao: dto.corporate_name,
+      email: dto.email,
+      telefone: dto.phone !== undefined ? onlyDigits(dto.phone) : undefined,
+      cep: dto.postal_code !== undefined ? onlyDigits(dto.postal_code) : undefined,
+      numero: dto.address_number,
+      complemento: dto.complement,
+      observacoes:
+        dto.reference !== undefined
+          ? gravarReferencia(atual.observacoes, dto.reference)
+          : undefined,
+      latitude: dto.latitude,
+      longitude: dto.longitude,
+    });
+
+    const atualizado = await gw.porCodigo(codparc);
+    return this.comEnderecoDoErp(atualizado ?? atual);
   }
 
   /**

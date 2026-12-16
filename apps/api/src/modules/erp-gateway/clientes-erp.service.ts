@@ -210,6 +210,19 @@ export class ClientesErpService {
     return l ? paraParceiro(l) : null;
   }
 
+  /** Vendedor existe e está ativo no ERP. */
+  async vendedorAtivo(codvend: number): Promise<boolean> {
+    if (!codigoValido(codvend)) return false;
+    const l = await this.lr.primeiro({
+      entidade: 'Vendedor',
+      campos: 'CODVEND',
+      expressao: `this.CODVEND = ? AND this.ATIVO = 'S'`,
+      parametros: [{ valor: codvend, tipo: 'I' }],
+      ordem: 'this.CODVEND',
+    });
+    return l !== null;
+  }
+
   /** Vê a base inteira: "vê todos" no painel ou promotor no ERP. */
   async veTodos(codvend: number): Promise<boolean> {
     const c = await this.prisma.carteira_vendedores.findUnique({ where: { codvend } });
