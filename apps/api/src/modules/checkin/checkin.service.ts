@@ -1,11 +1,10 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import {
   Checkin,
   ParceiroEndereco,
   SankhyaRepository,
-  TABELA_CHECKIN,
 } from '../sankhya/sankhya.repository';
+import { CheckinStore } from './checkin.store';
 import { GeocodeService } from './geocode.service';
 import { CheckinFotoService } from './checkin-foto.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
@@ -13,17 +12,17 @@ import { CreateCheckinDto } from './dto/checkin.dto';
 /** Distância máxima entre o GPS do vendedor e o endereço do cliente. */
 const RAIO_METROS = 200;
 
-/** Tamanho da coluna JUSTIF quando o ERP não responde: o original, 100 bytes. */
-const JUSTIF_BYTES_PADRAO = 100;
-/** A coluna pode ser aumentada no ERP; relê o tamanho a cada hora. */
-const JUSTIF_TAMANHO_TTL_MS = 60 * 60 * 1000;
+/** Tamanho da coluna `justificativa` da tabela `checkins`. */
+const JUSTIF_MAX = 500;
 
 /**
  * Check-in de visita.
  *
- * Grava na `AD_CHECKINB2B` do ERP: GPS do vendedor, coordenada do cliente e a
- * distância. Gravar lá é o que faz o histórico sobreviver a desinstalar o
- * app, que era o requisito.
+ * Grava na tabela `checkins` do próprio B2B: GPS do vendedor, coordenada do
+ * cliente, a distância e o nome do cliente e do vendedor naquele momento.
+ * Antes ia para a `AD_CHECKINB2B` do ERP, que só existe na Social; ficar no
+ * B2B é o que deixa o check-in funcionar em qualquer Sankhya. O histórico
+ * continua sobrevivendo a desinstalar o app, porque fica no servidor.
  *
  * Quem decide se a visita vale é o servidor, a cada check-in: ele resolve o
  * endereço do cliente na hora e compara com o GPS que veio do aparelho. Duas
@@ -33,11 +32,10 @@ const JUSTIF_TAMANHO_TTL_MS = 60 * 60 * 1000;
 @Injectable()
 export class CheckinService {
   private readonly logger = new Logger(CheckinService.name);
-  private justifBytes: { valor: number; lidoEm: number } | null = null;
 
   constructor(
     private readonly repo: SankhyaRepository,
-    private readonly sankhya: SankhyaService,
+    private readonly store: CheckinStore,
     private readonly geocode: GeocodeService,
     private readonly fotos: CheckinFotoService,
   ) {}
@@ -45,13 +43,13 @@ export class CheckinService {
   /**
    * A ordem aqui não é acidental:
    *
-   *   1. a foto é conferida primeiro — recusa não deixa rastro no ERP;
+   *   1. a foto é conferida primeiro — recusa não deixa rastro;
    *   2. depois a distância, que pode pedir justificativa;
-   *   3. a foto sobe para o MinIO;
-   *   4. só então o check-in entra na AD_CHECKINB2B.
+   *   3. a foto sobe para o armazenamento;
+   *   4. só então o check-in entra na tabela `checkins`.
    *
-   * Se o passo 4 falhar, a foto é apagada do MinIO. É o que garante que não
-   * exista visita sem prova nem prova sem visita.
+   * Se o passo 4 falhar, a foto é apagada do armazenamento. É o que garante
+   * que não exista visita sem prova nem prova sem visita.
    */
   async registrar(
     dto: CreateCheckinDto,
@@ -86,38 +84,30 @@ export class CheckinService {
     }
 
     const uploadPromessa = this.fotos.enviar(dto.codparc, analise);
-    const preparoPromessa = this.prepararGravacao(dto.justificativa);
+    const nomesPromessa = this.nomes(dto.codparc, dto.codvend, parceiro);
 
     // Evita unhandledRejection se um lado falhar enquanto o outro ainda roda.
     uploadPromessa.catch(() => undefined);
-    preparoPromessa.catch(() => undefined);
 
-    let objectKey: string;
-    let preparo: { codchkInicial: number; justif: string | null };
-
-    try {
-      [objectKey, preparo] = await Promise.all([
-        uploadPromessa,
-        preparoPromessa,
-      ]);
-    } catch (erro) {
-      const chaveEnviada = await uploadPromessa.catch(() => null);
-      if (chaveEnviada) {
-        await this.fotos.descartar(chaveEnviada);
-      }
-      throw erro;
-    }
+    const [objectKey, nomes] = await Promise.all([uploadPromessa, nomesPromessa]);
 
     let codchk: number;
 
     try {
-      codchk = await this.gravar(
-        dto,
-        alvo,
-        distancia,
-        preparo.codchkInicial,
-        preparo.justif,
-      );
+      codchk = await this.store.criar({
+        codparc: dto.codparc,
+        nomeparc: nomes.nomeparc,
+        cliente_cnpj: nomes.cnpj,
+        codvend: dto.codvend,
+        nomevend: nomes.nomevend,
+        registrado_em: this.dataDoCheckin(dto.registrado_em),
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        latitude_cliente: alvo?.latitude ?? null,
+        longitude_cliente: alvo?.longitude ?? null,
+        distancia_metros: distancia === null ? null : Math.round(distancia),
+        justificativa: this.cortarJustificativa(dto.justificativa),
+      });
     } catch (erro) {
       await this.fotos.descartar(objectKey);
       throw erro;
@@ -129,8 +119,8 @@ export class CheckinService {
         longitude: dto.longitude,
       });
     } catch (erro: any) {
-      // O check-in já está no ERP e não dá para desfazer sem risco. A foto
-      // fica no MinIO e o log guarda a chave para religar à mão.
+      // O check-in já está gravado. A foto fica no armazenamento e o log
+      // guarda a chave para religar à mão.
       this.logger.error(
         `Check-in ${codchk} gravado, mas a foto ${objectKey} não entrou no ` +
           `banco: ${erro?.message}`,
@@ -150,7 +140,7 @@ export class CheckinService {
   }
 
   async doVendedor(codvend: number, limit?: number) {
-    const checkins = await this.repo.findCheckins(codvend, limit);
+    const checkins = await this.store.doVendedor(codvend, limit);
     return checkins.map((c) => this.format(c));
   }
 
@@ -159,7 +149,7 @@ export class CheckinService {
    * da lista de clientes.
    */
   async ultimoPorCliente(codvend: number) {
-    const checkins = await this.repo.findCheckins(codvend, 1000);
+    const checkins = await this.store.doVendedor(codvend, 1000);
     const ultimo = new Map<number, Checkin>();
 
     // A consulta já vem do mais recente para o mais antigo, então o primeiro
@@ -173,125 +163,38 @@ export class CheckinService {
   }
 
   /**
-   * Prepara os dados de leitura necessários antes de gravar no ERP:
-   *  - busca o próximo CODCHK;
-   *  - só consulta o tamanho da coluna JUSTIF no dicionário do ERP quando a
-   *    justificativa ultrapassa o tamanho original (100 bytes), rodando em
-   *    paralelo com `proximoCodchk`.
+   * Nome e CNPJ do cliente e apelido do vendedor, guardados junto do
+   * check-in. Falha de leitura não impede a visita: grava sem o nome.
    */
-  private async prepararGravacao(
-    justificativa?: string,
-  ): Promise<{ codchkInicial: number; justif: string | null }> {
-    const limpa = justificativa?.trim();
-    const precisaConsultarTamanho =
-      !!limpa && Buffer.byteLength(limpa, 'utf8') > JUSTIF_BYTES_PADRAO;
-
-    const [codchkInicial, maxBytes] = await Promise.all([
-      this.repo.proximoCodchk(),
-      precisaConsultarTamanho
-        ? this.tamanhoJustif()
-        : Promise.resolve(JUSTIF_BYTES_PADRAO),
+  private async nomes(codparc: number, codvend: number, parceiro?: ParceiroEndereco) {
+    const [cliente, nomevend] = await Promise.all([
+      this.repo.findClienteResumoCheckout(codparc).catch((erro: any) => {
+        this.logger.warn(`Dados do cliente ${codparc} não lidos: ${erro?.message ?? erro}`);
+        return null;
+      }),
+      this.repo.findApelidoVendedor(codvend).catch((erro: any) => {
+        this.logger.warn(`Apelido do vendedor ${codvend} não lido: ${erro?.message ?? erro}`);
+        return null;
+      }),
     ]);
-
     return {
-      codchkInicial,
-      justif: limpa ? this.cortarJustificativa(limpa, maxBytes) : null,
+      nomeparc: cliente?.nomeparc ?? parceiro?.nomeparc?.trim() ?? null,
+      cnpj: cliente?.cnpj ?? null,
+      nomevend,
     };
   }
 
-  /**
-   * Grava na AD_CHECKINB2B.
-   *
-   * A tabela não tem sequence nem trigger para o CODCHK (conferido em
-   * ALL_SEQUENCES e ALL_TRIGGERS), então o número sai de max+1 — e duas
-   * gravações no mesmo instante pegariam o mesmo. A repetição cobre apenas
-   * colisão de chave (ORA-00001); timeout ou outra falha sobe sem repetir
-   * a escrita para não duplicar o check-in.
-   */
-  private async gravar(
-    dto: CreateCheckinDto,
-    alvo: { latitude: number; longitude: number } | null,
-    distancia: number | null,
-    codchkInicial: number,
-    justif: string | null,
-  ): Promise<number> {
-    for (let tentativa = 0; tentativa < 3; tentativa++) {
-      const codchk =
-        tentativa === 0
-          ? codchkInicial
-          : (await this.repo.proximoCodchk()) + tentativa;
-
-      try {
-        await this.sankhya.saveRecord(TABELA_CHECKIN, {
-          CODCHK: codchk,
-          CODPARC: dto.codparc,
-          CODVEND: dto.codvend,
-          // O ERP guarda como texto, com ponto decimal — mesmo formato da
-          // AD_CHECKINVIDYA.
-          NUMLAT: String(dto.latitude),
-          NUMLONG: String(dto.longitude),
-          NUMLATPARC: alvo ? String(alvo.latitude) : '0',
-          NUMLONGPARC: alvo ? String(alvo.longitude) : '0',
-          // DISTANCIA é em km na tabela existente.
-          DISTANCIA: distancia === null ? 0 : Number((distancia / 1000).toFixed(4)),
-          DHCHK: this.paraSankhya(dto.registrado_em),
-          JUSTIF: justif,
-          GERVENDA: 'N',
-          CHKOUTCOMPLETED: 'N',
-          // Só chega aqui com foto: `registrar` recusa sem ela.
-          FOTO: 'S',
-        });
-
-        return codchk;
-      } catch (erro: any) {
-        const duplicado = /unique|duplicate|ORA-00001/i.test(
-          erro?.message ?? '',
-        );
-
-        if (!duplicado || tentativa === 2) throw erro;
-
-        this.logger.warn(`CODCHK ${codchk} já usado, tentando o seguinte.`);
-      }
-    }
-
-    throw new BadRequestException('Não foi possível registrar o check-in.');
-  }
-
-  /**
-   * O app deixa digitar mais do que a coluna pode caber: corta em vez de
-   * recusar a visita. Por bytes porque acento ocupa dois.
-   */
-  private cortarJustificativa(texto: string | undefined, bytes: number): string | null {
-    let t = texto?.trim();
+  /** O app deixa digitar mais do que a coluna cabe: corta em vez de recusar. */
+  private cortarJustificativa(texto: string | undefined): string | null {
+    const t = texto?.trim();
     if (!t) return null;
-    while (Buffer.byteLength(t, 'utf8') > bytes) t = t.slice(0, -1);
-    return t.trimEnd();
+    return t.slice(0, JUSTIF_MAX).trimEnd();
   }
 
-  /**
-   * Tamanho real da JUSTIF no ERP. Lido do banco para que aumentar a coluna
-   * (ALTER TABLE) passe a valer sem nova versão da API, e para que a API
-   * nunca mande mais do que a coluna cabe.
-   */
-  private async tamanhoJustif(): Promise<number> {
-    const agora = Date.now();
-    if (this.justifBytes && agora - this.justifBytes.lidoEm < JUSTIF_TAMANHO_TTL_MS) {
-      return this.justifBytes.valor;
-    }
-    try {
-      const row = await this.sankhya.queryFirst<{ tamanho: number | string }>(
-        `select DATA_LENGTH as tamanho from ALL_TAB_COLUMNS
-          where TABLE_NAME = '${TABELA_CHECKIN}' and COLUMN_NAME = 'JUSTIF'`,
-      );
-      const valor = Number(row?.tamanho);
-      if (Number.isFinite(valor) && valor > 0) {
-        this.justifBytes = { valor, lidoEm: agora };
-        return valor;
-      }
-    } catch (erro: any) {
-      this.logger.warn(`Tamanho da JUSTIF não lido: ${erro?.message ?? erro}`);
-    }
-    return this.justifBytes?.valor ?? JUSTIF_BYTES_PADRAO;
+  /** O app manda ISO; sem data ou com data inválida vale a hora do servidor. */
+  private dataDoCheckin(iso?: string): Date {
+    const data = iso ? new Date(iso) : new Date();
+    return Number.isNaN(data.getTime()) ? new Date() : data;
   }
 
   /** Haversine. Em distância de bairro, a curvatura da Terra não muda nada,
@@ -321,25 +224,6 @@ export class CheckinService {
     return metros >= 1000
       ? `${(metros / 1000).toFixed(1)} km`
       : `${Math.round(metros)} m`;
-  }
-
-  /**
-   * O app manda ISO; o CRUD do Sankhya quer `dd/MM/yyyy HH:mm:ss`.
-   *
-   * Medido: mandando `2026-07-27 15:05:35` ele recusa com "Erro de conversão
-   * de valor para o campo 'DHCHK'".
-   */
-  private paraSankhya(iso?: string) {
-    const data = iso ? new Date(iso) : new Date();
-    const valida = Number.isNaN(data.getTime()) ? new Date() : data;
-
-    const dois = (n: number) => String(n).padStart(2, '0');
-
-    return (
-      `${dois(valida.getDate())}/${dois(valida.getMonth() + 1)}/` +
-      `${valida.getFullYear()} ${dois(valida.getHours())}:` +
-      `${dois(valida.getMinutes())}:${dois(valida.getSeconds())}`
-    );
   }
 
   /**

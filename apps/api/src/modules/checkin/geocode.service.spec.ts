@@ -31,9 +31,9 @@ function deferred<T>() {
 }
 
 describe('GeocodeService (B2B-41)', () => {
+  const checkins = { gpsDasVisitas: jest.fn() };
   const repo = {
     findEnderecoByCodparc: jest.fn(),
-    findGpsDasVisitas: jest.fn(),
   };
   const prisma = {};
   const settings = {
@@ -45,25 +45,25 @@ describe('GeocodeService (B2B-41)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    service = new GeocodeService(repo as any, prisma as any, settings as any);
+    service = new GeocodeService(repo as any, prisma as any, settings as any, checkins as any);
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
-  it('paraleliza findEnderecoByCodparc e findGpsDasVisitas quando o parceiro não foi pré-lido', async () => {
+  it('paraleliza findEnderecoByCodparc e gpsDasVisitas quando o parceiro não foi pré-lido', async () => {
     const dEndereco = deferred<ParceiroEndereco | null>();
     const dVisitas = deferred<{ lat: string | null; lng: string | null; dia: string | null }[]>();
 
     repo.findEnderecoByCodparc.mockReturnValueOnce(dEndereco.promise);
-    repo.findGpsDasVisitas.mockReturnValueOnce(dVisitas.promise);
+    checkins.gpsDasVisitas.mockReturnValueOnce(dVisitas.promise);
 
     const promessa = service.doCliente(1001);
 
     // Ambas as consultas ao ERP precisam ter sido disparadas antes de qualquer uma responder.
     expect(repo.findEnderecoByCodparc).toHaveBeenCalledWith(1001);
-    expect(repo.findGpsDasVisitas).toHaveBeenCalledWith(1001);
+    expect(checkins.gpsDasVisitas).toHaveBeenCalledWith(1001);
 
     dEndereco.resolve(criarParceiro());
     dVisitas.resolve([
@@ -80,13 +80,13 @@ describe('GeocodeService (B2B-41)', () => {
   });
 
   it('reaproveita parceiroJaLido sem consultar findEnderecoByCodparc novamente', async () => {
-    repo.findGpsDasVisitas.mockResolvedValueOnce([]);
+    checkins.gpsDasVisitas.mockResolvedValueOnce([]);
 
     const resultado = await service.doCliente(1001, criarParceiro());
 
     expect(repo.findEnderecoByCodparc).not.toHaveBeenCalled();
-    expect(repo.findGpsDasVisitas).toHaveBeenCalledTimes(1);
-    expect(repo.findGpsDasVisitas).toHaveBeenCalledWith(1001);
+    expect(checkins.gpsDasVisitas).toHaveBeenCalledTimes(1);
+    expect(checkins.gpsDasVisitas).toHaveBeenCalledWith(1001);
     expect(resultado).toEqual({
       latitude: -16.6868912,
       longitude: -49.2647943,
@@ -95,7 +95,7 @@ describe('GeocodeService (B2B-41)', () => {
   });
 
   it('NÃO cacheia endereço nem coordenada entre check-ins (respeita geocode.service.ts:46-47)', async () => {
-    repo.findGpsDasVisitas.mockResolvedValue([]);
+    checkins.gpsDasVisitas.mockResolvedValue([]);
     repo.findEnderecoByCodparc
       .mockResolvedValueOnce(criarParceiro({ latitude: '-16,6800', longitude: '-49,2600' }))
       .mockResolvedValueOnce(criarParceiro({ latitude: '-16,7100', longitude: '-49,2900' }));
@@ -104,14 +104,14 @@ describe('GeocodeService (B2B-41)', () => {
     const segunda = await service.doCliente(1001);
 
     expect(repo.findEnderecoByCodparc).toHaveBeenCalledTimes(2);
-    expect(repo.findGpsDasVisitas).toHaveBeenCalledTimes(2);
+    expect(checkins.gpsDasVisitas).toHaveBeenCalledTimes(2);
     expect(primeira).toEqual({ latitude: -16.68, longitude: -49.26, origem: 'cadastro' });
     expect(segunda).toEqual({ latitude: -16.71, longitude: -49.29, origem: 'cadastro' });
   });
 
-  it('retorna null se o parceiro não existe, mesmo quando findGpsDasVisitas retorna visitas', async () => {
+  it('retorna null se o parceiro não existe, mesmo quando gpsDasVisitas retorna visitas', async () => {
     repo.findEnderecoByCodparc.mockResolvedValueOnce(null);
-    repo.findGpsDasVisitas.mockResolvedValueOnce([
+    checkins.gpsDasVisitas.mockResolvedValueOnce([
       { lat: '-16.7000', lng: '-49.2500', dia: '2026-12-01' },
       { lat: '-16.7001', lng: '-49.2501', dia: '2026-12-02' },
     ]);
@@ -119,9 +119,9 @@ describe('GeocodeService (B2B-41)', () => {
     expect(await service.doCliente(9999)).toBeNull();
   });
 
-  it('faz fallback para o cadastro se findGpsDasVisitas estourar GatewayTimeoutException', async () => {
+  it('faz fallback para o cadastro se gpsDasVisitas estourar GatewayTimeoutException', async () => {
     repo.findEnderecoByCodparc.mockResolvedValueOnce(criarParceiro());
-    repo.findGpsDasVisitas.mockRejectedValueOnce(
+    checkins.gpsDasVisitas.mockRejectedValueOnce(
       new GatewayTimeoutException(
         'O ERP demorou demais para responder. Tente novamente em instantes.',
       ),
@@ -141,7 +141,7 @@ describe('GeocodeService (B2B-41)', () => {
       'O ERP demorou demais para responder. Tente novamente em instantes.',
     );
     repo.findEnderecoByCodparc.mockRejectedValueOnce(timeout);
-    repo.findGpsDasVisitas.mockResolvedValueOnce([]);
+    checkins.gpsDasVisitas.mockResolvedValueOnce([]);
 
     await expect(service.doCliente(1001)).rejects.toBe(timeout);
   });

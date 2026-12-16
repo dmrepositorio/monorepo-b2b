@@ -3,6 +3,7 @@ import { SettingsModule } from '../settings/settings.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SankhyaModule } from '../sankhya/sankhya.module';
 import { StorageService } from '../checkin/storage.service';
+import { CheckinStore } from '../checkin/checkin.store';
 import { ArmazenamentoConfigService } from '../armazenamento/armazenamento-config.service';
 import { opcoesStorageCadastroVisita } from '../visit-registration/visit-registration.module';
 import {
@@ -23,6 +24,7 @@ import {
   providers: [
     AdminUserService,
     AdminPanelService,
+    CheckinStore,
     // As duas instâncias são montadas na mão porque o painel precisa dos dois
     // buckets ao mesmo tempo — e o token STORAGE_OPTIONS só configura uma por
     // módulo. A conexão vem da integração de armazenamento, a mesma das duas.

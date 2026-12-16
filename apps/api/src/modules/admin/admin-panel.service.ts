@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { CheckinStore } from '../checkin/checkin.store';
 import type { Prisma } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -32,21 +33,22 @@ export class AdminPanelService {
     @Inject(STORAGE_CHECKIN) private readonly storageCheckin: StorageService,
     @Inject(STORAGE_FICHA) private readonly storageFicha: StorageService,
     private readonly settings: SettingsService,
+    private readonly checkinStore: CheckinStore,
   ) {}
 
   /**
    * Check-ins de todos os vendedores, cada um com a foto da fachada,
    * paginados (padrão 50 por página) e com busca por cliente e vendedor.
    *
-   * O registro do check-in mora no ERP e a foto no Postgres + MinIO; a junção
-   * é pelo CODCHK, aqui. Uma consulta só busca as fotos de todos os check-ins
+   * O registro do check-in mora na tabela `checkins` e a foto em `checkin_foto`
+   * + armazenamento; a junção é pelo CODCHK, aqui. Uma consulta só busca as fotos de todos os check-ins
    * da página, senão seriam N idas ao banco para montar uma tela.
    */
   async checkins(filtro: ListAdminCheckinsDto) {
     const limit = Math.min(Math.max(filtro.limit ?? 50, 1), 1000);
     const page = Math.max(filtro.page ?? 1, 1);
 
-    const { items: registros, total } = await this.sankhya.findCheckinsAdmin({
+    const { items: registros, total } = await this.checkinStore.pagina({
       codvend: filtro.codvend,
       de: filtro.de,
       ate: filtro.ate,
@@ -122,7 +124,7 @@ export class AdminPanelService {
     cliente?: string;
     vendedor?: string;
   }): Promise<{ buffer: Buffer; nome: string }> {
-    const registros = await this.sankhya.findAllCheckinsAdmin(filtro);
+    const registros = await this.checkinStore.todos(filtro);
 
     registros.sort((a, b) => {
       const isoA = this.paraIso(a.dhchk) ?? '';
