@@ -3,14 +3,26 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ArquivoGateway, GatewayClient, GatewayError } from './gateway.client';
+import { LoadRecordsService } from './load-records.service';
 
 const FUSO = 'America/Sao_Paulo';
 /** Teto de páginas de títulos (50 cada) de um cliente. */
 const MAX_PAGINAS_TITULOS = 20;
+/**
+ * Impressão de boleto do ERP pela API Gateway (serviço legado). Exceção ao
+ * "só REST" aprovada só para o PDF do boleto: `GET /v1/financeiros/{cod}/boletos`
+ * falha em servidores onde o modelo do relatório não compila (JREvaluator).
+ */
+const SERVICO_BOLETO =
+  '/gateway/v1/mge/service.sbr?serviceName=BoletoSP.buildPreVisualizacao&outputType=json';
+const ARQUIVO_ERP = '/gateway/v1/mge/visualizadorArquivos.mge';
+const MSG_BOLETO_FALHOU =
+  'O ERP não conseguiu gerar o PDF do boleto agora. Use a linha digitável para pagar.';
 
 /** Título a receber em aberto. Datas em AAAA-MM-DD. */
 export type TituloAberto = {
@@ -55,6 +67,12 @@ type ReceitaGw = {
   boleto?: { codigoBarras?: string | null; nossoNumero?: string | null; linhaDigitavel?: string | null };
 };
 
+type RespostaBoletoSP = {
+  status?: string;
+  statusMessage?: string;
+  responseBody?: { boleto?: { valor?: string } };
+};
+
 type NfeGw = {
   codigoNota: string | number;
   numeroNota?: string | number | null;
@@ -75,7 +93,12 @@ type NfeGw = {
  */
 @Injectable()
 export class FinanceiroClienteService {
-  constructor(private readonly gateway: GatewayClient) {}
+  private readonly log = new Logger(FinanceiroClienteService.name);
+
+  constructor(
+    private readonly gateway: GatewayClient,
+    private readonly lr: LoadRecordsService,
+  ) {}
 
   /** Títulos a receber em aberto, do vencimento mais antigo ao mais novo. */
   async titulos(codparc: number) {
@@ -118,14 +141,80 @@ export class FinanceiroClienteService {
     try {
       return await this.gateway.baixar(`/v1/financeiros/${codigo}/boletos`);
     } catch (e) {
+      if (!(e instanceof GatewayError)) throw e;
+      this.log.warn(`Boleto ${codigo} pelo REST falhou (${e.status}); usando BoletoSP.`);
+    }
+    try {
+      return await this.boletoLegado(codparc, codigo);
+    } catch (e) {
       if (e instanceof GatewayError) {
-        throw new HttpException(
-          'O ERP não conseguiu gerar o PDF do boleto agora. Use a linha digitável para pagar.',
-          HttpStatus.BAD_GATEWAY,
-        );
+        this.log.warn(`Boleto ${codigo} pelo BoletoSP falhou: ${e.message}`);
+        throw new HttpException(MSG_BOLETO_FALHOU, HttpStatus.BAD_GATEWAY);
       }
       throw e;
     }
+  }
+
+  /**
+   * Reimpressão do boleto já registrado (não gera nosso número novo):
+   * `BoletoSP.buildPreVisualizacao` devolve a chave do arquivo e
+   * `visualizadorArquivos.mge` entrega o PDF. Conta, banco, empresa e tipo de
+   * título vêm do próprio título.
+   */
+  private async boletoLegado(codparc: number, codigo: number): Promise<ArquivoGateway> {
+    const t = await this.lr.primeiro({
+      entidade: 'Financeiro',
+      campos: 'NUFIN,CODPARC,CODEMP,CODBCO,CODCTABCOINT,CODTIPTIT,NOSSONUM,RECDESP,DHBAIXA',
+      expressao: 'this.NUFIN = ?',
+      parametros: [{ valor: codigo, tipo: 'I' }],
+      ordem: 'this.NUFIN',
+    });
+    if (!t || Number(t.CODPARC) !== codparc || t.RECDESP !== '1' || t.DHBAIXA) {
+      throw new NotFoundException('Título em aberto não encontrado para este cliente.');
+    }
+    if (!t.NOSSONUM?.trim() || !t.CODCTABCOINT) {
+      throw new ConflictException('Este título não tem boleto registrado. Fale com o financeiro.');
+    }
+    const conta = Number(t.CODCTABCOINT);
+    const r = await this.gateway.consultar<RespostaBoletoSP>(SERVICO_BOLETO, {
+      serviceName: 'BoletoSP.buildPreVisualizacao',
+      requestBody: {
+        configBoleto: {
+          agrupamentoBoleto: '1',
+          ordenacaoParceiro: 1,
+          dupRenegociadas: false,
+          gerarNumeroBoleto: false,
+          reimprimir: true,
+          tipoReimpressao: 'S',
+          codigoConta: conta,
+          codCtaBcoInt: conta,
+          codBco: Number(t.CODBCO),
+          codEmp: Number(t.CODEMP),
+          alterarTipoTitulo: false,
+          tipoTitulo: String(t.CODTIPTIT ?? ''),
+          bcoIgualConta: false,
+          empIgualConta: false,
+          registraConta: false,
+          boletoRapido: false,
+          boletoVendaMais: false,
+          telaImpressaoBoleto: true,
+          boleto: { binicial: '', bfinal: '' },
+          titulo: [{ $: codigo }],
+        },
+      },
+    });
+    const chave = r?.responseBody?.boleto?.valor;
+    if (r?.status !== '1' || !chave || !/^boleto_[A-Za-z0-9]+$/.test(chave)) {
+      const msg = r?.statusMessage ?? null;
+      throw new GatewayError(200, 'BOLETO_SP', msg, `BoletoSP: ${msg ?? 'sem chave do arquivo'}`);
+    }
+    const arquivo = await this.gateway.baixar(
+      `${ARQUIVO_ERP}?chaveArquivo=${encodeURIComponent(chave)}&forcarDownload=S`,
+    );
+    if (arquivo.conteudo.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      throw new GatewayError(200, 'BOLETO_SP', null, 'BoletoSP: o arquivo devolvido não é PDF');
+    }
+    return { conteudo: arquivo.conteudo, tipo: 'application/pdf', nome: `boleto-${codigo}.pdf` };
   }
 
   /** NF-e do cliente, 50 por página (`pagina` começa em 0), mais recentes primeiro. */

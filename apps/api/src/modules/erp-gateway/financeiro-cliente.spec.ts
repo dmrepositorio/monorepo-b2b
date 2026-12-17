@@ -41,12 +41,29 @@ function montar(respostas: Record<string, unknown>[]) {
       return { itens, temMais: (r as any).temMais === true };
     }),
     baixar: jest.fn(async (caminho: string) => ({
-      conteudo: Buffer.from('%PDF'),
+      conteudo: Buffer.from('%PDF-1.4'),
       tipo: 'application/pdf',
       nome: caminho.includes('danfe') ? 'DANFE-3159371.pdf' : 'boleto.pdf',
     })),
+    consultar: jest.fn(async () => ({
+      status: '1',
+      responseBody: { boleto: { valor: 'boleto_67D004215B7F9359' } },
+    })),
   };
-  return { svc: new FinanceiroClienteService(gw as any), gw, pedidos };
+  const lr = {
+    primeiro: jest.fn(async () => ({
+      NUFIN: '10',
+      CODPARC: '172',
+      CODEMP: '1',
+      CODBCO: '1',
+      CODCTABCOINT: '87',
+      CODTIPTIT: '4',
+      NOSSONUM: '0000285772',
+      RECDESP: '1',
+      DHBAIXA: null,
+    })),
+  };
+  return { svc: new FinanceiroClienteService(gw as any, lr as any), gw, lr, pedidos };
 }
 
 describe('FinanceiroClienteService', () => {
@@ -106,9 +123,43 @@ describe('FinanceiroClienteService', () => {
     await expect(svc.boleto(172, 10)).rejects.toThrow(ConflictException);
   });
 
-  it('boleto: falha do ERP ao gerar o PDF vira 502 com orientação', async () => {
+  it('boleto: REST falhou → reimprime pelo BoletoSP com a conta do título', async () => {
+    const { svc, gw, lr } = montar([{ financeiros: [receita()] }]);
+    gw.baixar.mockRejectedValueOnce(new GatewayError(400, 'BAD_REQUEST', 'JREvaluator', 'x'));
+    const a = await svc.boleto(172, 10);
+    expect(a).toEqual({ conteudo: Buffer.from('%PDF-1.4'), tipo: 'application/pdf', nome: 'boleto-10.pdf' });
+    expect(lr.primeiro).toHaveBeenCalledWith(
+      expect.objectContaining({ entidade: 'Financeiro', parametros: [{ valor: 10, tipo: 'I' }] }),
+    );
+    const [caminho, body] = gw.consultar.mock.calls[0] as unknown as [string, any];
+    expect(caminho).toContain('serviceName=BoletoSP.buildPreVisualizacao');
+    expect(body.requestBody.configBoleto).toMatchObject({
+      reimprimir: true,
+      gerarNumeroBoleto: false,
+      codCtaBcoInt: 87,
+      codigoConta: 87,
+      codBco: 1,
+      codEmp: 1,
+      tipoTitulo: '4',
+      titulo: [{ $: 10 }],
+    });
+    expect(gw.baixar).toHaveBeenLastCalledWith(
+      '/gateway/v1/mge/visualizadorArquivos.mge?chaveArquivo=boleto_67D004215B7F9359&forcarDownload=S',
+    );
+  });
+
+  it('boleto: BoletoSP não imprime título de outro cliente', async () => {
+    const { svc, gw, lr } = montar([{ financeiros: [receita()] }]);
+    gw.baixar.mockRejectedValueOnce(new GatewayError(400, 'BAD_REQUEST', 'JREvaluator', 'x'));
+    lr.primeiro.mockResolvedValueOnce({ NUFIN: '10', CODPARC: '999', RECDESP: '1', NOSSONUM: '1', CODCTABCOINT: '87' } as any);
+    await expect(svc.boleto(172, 10)).rejects.toThrow(NotFoundException);
+    expect(gw.consultar).not.toHaveBeenCalled();
+  });
+
+  it('boleto: REST e BoletoSP falharam → 502 com orientação', async () => {
     const { svc, gw } = montar([{ financeiros: [receita()] }]);
     gw.baixar.mockRejectedValueOnce(new GatewayError(400, 'BAD_REQUEST', 'JREvaluator', 'x'));
+    gw.consultar.mockResolvedValueOnce({ status: '0', statusMessage: 'Conta inválida' } as any);
     const erro = await svc.boleto(172, 10).catch((e) => e);
     expect(erro).toBeInstanceOf(HttpException);
     expect(erro.getStatus()).toBe(502);
@@ -153,7 +204,7 @@ describe('FinanceiroClienteService', () => {
   });
 
   it('sem a API Gateway configurada responde 503', async () => {
-    const svc = new FinanceiroClienteService({ configurado: false } as any);
+    const svc = new FinanceiroClienteService({ configurado: false } as any, {} as any);
     await expect(svc.titulos(172)).rejects.toThrow('API Gateway');
     await expect(svc.notas(172)).rejects.toThrow('API Gateway');
   });
