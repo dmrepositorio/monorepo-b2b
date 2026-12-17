@@ -571,3 +571,41 @@ export type OrcamentoDetalhe = OrcamentoResumo & {
   valor_icms_st: number;
   itens: OrcamentoItem[];
 };
+
+/** Título a receber em aberto (`GET /customers/:codparc/titulos`). Datas AAAA-MM-DD. */
+export type TituloAberto = {
+  codigo: number;
+  numero_nota: number | null;
+  parcela: number | null;
+  empresa: string | null;
+  emissao: string | null;
+  vencimento: string | null;
+  valor: number;
+  vencido: boolean;
+  dias_atraso: number;
+  linha_digitavel: string | null;
+  codigo_barras: string | null;
+  boleto: boolean;
+};
+
+export type TitulosCliente = {
+  titulos: TituloAberto[];
+  quantidade: number;
+  total_aberto: number;
+  total_vencido: number;
+};
+
+/** NF-e do cliente (`GET /customers/:codparc/notas`). */
+export type NotaCliente = {
+  codigo: number;
+  numero: number | null;
+  serie: string | null;
+  emissao: string | null;
+  valor: number;
+  operacao: string | null;
+  vendedor: string | null;
+  chave: string | null;
+  danfe: boolean;
+};
+
+export type NotasCliente = { notas: NotaCliente[]; pagina: number; tem_mais: boolean };

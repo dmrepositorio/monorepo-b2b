@@ -15,6 +15,7 @@ const NAV = [
   { href: '/busca', label: 'Catálogo', privado: false },
   { href: '/campanhas', label: 'Ofertas', privado: false },
   { href: '/pedidos', label: 'Pedidos', privado: true },
+  { href: '/financeiro', label: 'Financeiro', privado: true },
   { href: '/garantia', label: 'Trocas', privado: false },
 ] as const;
 
@@ -30,6 +31,7 @@ const NAV_VENDEDOR = [
 
 const CONTA_EMPRESA = [
   { href: '/pedidos', label: 'Pedidos' },
+  { href: '/financeiro', label: 'Financeiro' },
   { href: '/carrinho', label: 'Carrinho' },
   { href: '/campanhas', label: 'Ofertas' },
   { href: '/garantia', label: 'Trocas' },

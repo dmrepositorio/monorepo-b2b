@@ -1,0 +1,220 @@
+import { ConflictException, HttpException, NotFoundException } from '@nestjs/common';
+import { _reiniciarGatewayParaTeste, definirGateway } from './gateway-config.store';
+import { GatewayClient, GatewayError } from './gateway.client';
+import { dataIso, FinanceiroClienteService, hojeBrasilia } from './financeiro-cliente.service';
+
+const receita = (o: Record<string, unknown> = {}) => ({
+  codigoFinanceiro: 10,
+  codigoParceiro: 172,
+  numeroNota: 794184,
+  numeroParcela: 1,
+  nomeEmpresa: 'SOCIAL ',
+  dataNegociacao: '2026-11-01 00:00:00',
+  dataVencimento: '2026-12-01 00:00:00',
+  valorParcela: 100.1,
+  boleto: { codigoBarras: '001', nossoNumero: '285739', linhaDigitavel: '00190.00009' },
+  ...o,
+});
+
+const nfe = (o: Record<string, unknown> = {}) => ({
+  codigoNota: '3159371',
+  codigoCliente: '172',
+  numeroNota: '794184',
+  serieNota: '1',
+  dataNegociacao: '30/06/2025',
+  valorNota: '113.52',
+  nomeTipoOperacao: 'VENDA NF-E',
+  nomeVendedor: 'FERNANDAM',
+  chaveNFe: '5225',
+  numeroProtocoloNFe: '1522',
+  ...o,
+});
+
+function montar(respostas: Record<string, unknown>[]) {
+  const pedidos: { caminho: string; query: any }[] = [];
+  const gw = {
+    configurado: true,
+    listar: jest.fn(async (caminho: string, chave: string, query: any) => {
+      pedidos.push({ caminho, query });
+      const r = respostas.shift() ?? {};
+      const itens = (r as any)[chave] ?? [];
+      return { itens, temMais: (r as any).temMais === true };
+    }),
+    baixar: jest.fn(async (caminho: string) => ({
+      conteudo: Buffer.from('%PDF'),
+      tipo: 'application/pdf',
+      nome: caminho.includes('danfe') ? 'DANFE-3159371.pdf' : 'boleto.pdf',
+    })),
+  };
+  return { svc: new FinanceiroClienteService(gw as any), gw, pedidos };
+}
+
+describe('FinanceiroClienteService', () => {
+  beforeAll(() => {
+    jest.useFakeTimers({ now: new Date('2026-12-17T15:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+  });
+  afterAll(() => jest.useRealTimers());
+
+  it('títulos: só abertos e reais, do cliente, com atraso e totais', async () => {
+    const { svc, pedidos } = montar([
+      {
+        financeiros: [
+          receita(),
+          receita({ codigoFinanceiro: 11, dataVencimento: '2026-12-20 00:00:00', valorParcela: 50, boleto: {} }),
+          receita({ codigoFinanceiro: 99, codigoParceiro: 1 }),
+        ],
+      },
+    ]);
+    const r = await svc.titulos(172);
+    expect(pedidos[0]).toEqual({
+      caminho: '/v1/financeiros/receitas',
+      query: expect.objectContaining({ codigoParceiro: 172, statusFinanceiro: 1, tipoFinanceiro: 1, page: 1 }),
+    });
+    expect(r.titulos.map((t) => t.codigo)).toEqual([10, 11]);
+    expect(r.titulos[0]).toMatchObject({
+      empresa: 'SOCIAL',
+      emissao: '2026-11-01',
+      vencimento: '2026-12-01',
+      vencido: true,
+      dias_atraso: 16,
+      boleto: true,
+      linha_digitavel: '00190.00009',
+    });
+    expect(r.titulos[1]).toMatchObject({ vencido: false, dias_atraso: 0, boleto: false, linha_digitavel: null });
+    expect(r).toMatchObject({ quantidade: 2, total_aberto: 150.1, total_vencido: 100.1 });
+  });
+
+  it('títulos: segue as páginas (a primeira é 1) até acabar', async () => {
+    const { svc, pedidos } = montar([
+      { financeiros: [receita()], temMais: true },
+      { financeiros: [receita({ codigoFinanceiro: 11 })] },
+    ]);
+    const r = await svc.titulos(172);
+    expect(pedidos.map((p) => p.query.page)).toEqual([1, 2]);
+    expect(r.quantidade).toBe(2);
+  });
+
+  it('boleto: só de título em aberto do cliente e com boleto registrado', async () => {
+    const { svc, gw } = montar([
+      { financeiros: [receita()] },
+      { financeiros: [receita()] },
+      { financeiros: [receita({ boleto: {} })] },
+    ]);
+    await expect(svc.boleto(172, 10)).resolves.toMatchObject({ tipo: 'application/pdf' });
+    expect(gw.baixar).toHaveBeenCalledWith('/v1/financeiros/10/boletos');
+    await expect(svc.boleto(172, 999)).rejects.toThrow(NotFoundException);
+    await expect(svc.boleto(172, 10)).rejects.toThrow(ConflictException);
+  });
+
+  it('boleto: falha do ERP ao gerar o PDF vira 502 com orientação', async () => {
+    const { svc, gw } = montar([{ financeiros: [receita()] }]);
+    gw.baixar.mockRejectedValueOnce(new GatewayError(400, 'BAD_REQUEST', 'JREvaluator', 'x'));
+    const erro = await svc.boleto(172, 10).catch((e) => e);
+    expect(erro).toBeInstanceOf(HttpException);
+    expect(erro.getStatus()).toBe(502);
+    expect(erro.message).toContain('linha digitável');
+  });
+
+  it('notas: página começa em 0; DANFE só com chave e protocolo', async () => {
+    const { svc, pedidos } = montar([
+      { nota: [nfe(), nfe({ codigoNota: '990280756', chaveNFe: '', numeroProtocoloNFe: '' })], temMais: true },
+    ]);
+    const r = await svc.notas(172, 0);
+    expect(pedidos[0].query).toEqual({ codigoCliente: 172, page: 0 });
+    expect(r.tem_mais).toBe(true);
+    expect(r.notas[0]).toEqual({
+      codigo: 3159371,
+      numero: 794184,
+      serie: '1',
+      emissao: '2025-06-30',
+      valor: 113.52,
+      operacao: 'VENDA NF-E',
+      vendedor: 'FERNANDAM',
+      chave: '5225',
+      danfe: true,
+    });
+    expect(r.notas[1].danfe).toBe(false);
+  });
+
+  it('danfe: confere que a nota é do cliente antes de baixar', async () => {
+    const { svc, gw, pedidos } = montar([
+      { nota: [nfe()] },
+      { nota: [] },
+      { nota: [nfe({ codigoCliente: '999' })] },
+      { nota: [nfe({ chaveNFe: '' })] },
+    ]);
+    await expect(svc.danfe(172, 3159371)).resolves.toMatchObject({ nome: 'DANFE-3159371.pdf' });
+    expect(pedidos[0].query).toEqual({ codigoCliente: 172, codigoNota: 3159371 });
+    expect(gw.baixar).toHaveBeenCalledWith('/v1/vendas/nfe/3159371/danfe');
+    await expect(svc.danfe(172, 3159371)).rejects.toThrow(NotFoundException);
+    await expect(svc.danfe(172, 3159371)).rejects.toThrow(NotFoundException);
+    await expect(svc.danfe(172, 3159371)).rejects.toThrow(ConflictException);
+    expect(gw.baixar).toHaveBeenCalledTimes(1);
+  });
+
+  it('sem a API Gateway configurada responde 503', async () => {
+    const svc = new FinanceiroClienteService({ configurado: false } as any);
+    await expect(svc.titulos(172)).rejects.toThrow('API Gateway');
+    await expect(svc.notas(172)).rejects.toThrow('API Gateway');
+  });
+
+  it('datas do Gateway e hoje em Brasília', () => {
+    expect(dataIso('2025-10-30 00:00:00')).toBe('2025-10-30');
+    expect(dataIso('30/06/2025')).toBe('2025-06-30');
+    expect(dataIso('')).toBeNull();
+    // 01:00 UTC ainda é o dia anterior em Brasília.
+    expect(hojeBrasilia(new Date('2026-12-18T01:00:00Z'))).toBe('2026-12-17');
+  });
+});
+
+describe('GatewayClient.baixar', () => {
+  beforeEach(() => {
+    _reiniciarGatewayParaTeste();
+    definirGateway({ ambiente: 'sandbox', clientId: 'a', clientSecret: 'b', xToken: 'c' });
+  });
+
+  function cliente(resposta: () => Response) {
+    const c = new GatewayClient();
+    c.fetch = jest.fn(async (url: any) =>
+      String(url).endsWith('/authenticate')
+        ? new Response(JSON.stringify({ access_token: 't', expires_in: 300 }), { status: 200 })
+        : resposta(),
+    ) as any;
+    c.dormir = jest.fn(async () => {});
+    return c;
+  }
+
+  it('devolve o PDF, o tipo e o nome do arquivo', async () => {
+    const c = cliente(
+      () =>
+        new Response(Buffer.from('%PDF-1.4'), {
+          status: 200,
+          headers: {
+            'content-type': 'application/pdf;charset=UTF-8',
+            'content-disposition': 'attachment; filename="DANFE-3159371.pdf"',
+          },
+        }),
+    );
+    const a = await c.baixar('/v1/vendas/nfe/3159371/danfe');
+    expect(a.conteudo.toString()).toBe('%PDF-1.4');
+    expect(a.tipo).toBe('application/pdf');
+    expect(a.nome).toBe('DANFE-3159371.pdf');
+  });
+
+  it('erro em JSON vira GatewayError com o detalhe', async () => {
+    const c = cliente(
+      () =>
+        new Response(
+          JSON.stringify({
+            statusCode: 409,
+            error: { code: 'CONFLICT', details: 'Documento informado nao e uma NF-e modelo 55 autorizada.' },
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        ),
+    );
+    const e = await c.baixar('/v1/vendas/nfe/1/danfe').catch((x) => x);
+    expect(e).toBeInstanceOf(GatewayError);
+    expect(e.status).toBe(409);
+    expect(e.detalhe).toContain('NF-e modelo 55');
+  });
+});
