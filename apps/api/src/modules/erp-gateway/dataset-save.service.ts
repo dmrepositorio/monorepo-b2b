@@ -41,6 +41,23 @@ export class DatasetSaveService {
   }
 
   /**
+   * Inclui um registro e devolve os valores gravados, pelo nome do campo. A
+   * chave gerada pelo ERP (ex.: CODCONTATO) não volta: quem precisar dela lê
+   * o registro de volta pelo loadRecords.
+   *
+   * @example ds.incluir('Contato', { CODPARC: 172, NOMECONTATO: 'ENTREGA' })
+   */
+  async incluir(
+    entidade: string,
+    campos: Record<string, ValorDS>,
+  ): Promise<Record<string, string | null>> {
+    const fields = Object.keys(campos);
+    if (!fields.length) throw new Error('DatasetSP.save: nenhum campo para gravar');
+    const values = Object.fromEntries(fields.map((n, i) => [String(i), String(campos[n])]));
+    return this.enviar(entidade, fields, { values });
+  }
+
+  /**
    * Altera um registro pela chave e devolve os valores gravados, pelo nome do
    * campo. Não é repetido em falha: quem chama decide.
    *
@@ -62,9 +79,17 @@ export class DatasetSaveService {
     );
     const pk = Object.fromEntries(nomesChave.map((n) => [n, String(chave[n])]));
 
+    return this.enviar(entidade, fields, { pk, values });
+  }
+
+  private async enviar(
+    entidade: string,
+    fields: string[],
+    registro: { pk?: Record<string, string>; values: Record<string, string> },
+  ): Promise<Record<string, string | null>> {
     const r = await this.gateway.post<RespostaDS>(SERVICO, {
       serviceName: 'DatasetSP.save',
-      requestBody: { entityName: entidade, standAlone: false, fields, records: [{ pk, values }] },
+      requestBody: { entityName: entidade, standAlone: false, fields, records: [registro] },
     });
     if (r?.status !== '1') throw new DatasetSaveError(entidade, r?.statusMessage ?? null);
 
