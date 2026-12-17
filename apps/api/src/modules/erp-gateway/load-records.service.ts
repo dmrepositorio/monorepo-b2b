@@ -8,7 +8,7 @@ import { GatewayClient, GatewayError } from './gateway.client';
  * tem (ex.: `GET /v1/parceiros/clientes` ignora código, CNPJ, nome e
  * vendedor). Só campos nativos das entidades — nada de AD_* nem funções da
  * Social —, sempre com parâmetros (`?`), nunca valor colado na expressão.
- * Gravação continua pelo REST.
+ * Gravação: REST e, quando ele não serve, `DatasetSaveService`.
  */
 const SERVICO =
   '/gateway/v1/mge/service.sbr?serviceName=CRUDServiceProvider.loadRecords&outputType=json';

@@ -59,7 +59,7 @@ const CAMPOS = [
 
 const COM_ACENTO = 'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ';
 const SEM_ACENTO = 'AAAAAEEEEIIIIOOOOOUUUUC';
-const semAcentoSql = (expr: string) =>
+export const semAcentoSql = (expr: string) =>
   `TRANSLATE(UPPER(${expr}), '${COM_ACENTO}', '${SEM_ACENTO}')`;
 
 /** Maiúsculas e sem acento, como o filtro faz no ERP. */
@@ -208,6 +208,19 @@ export class ClientesErpService {
       ordem: `CASE WHEN this.ATIVO = 'S' THEN 0 ELSE 1 END, this.CODPARC`,
     });
     return l ? paraParceiro(l) : null;
+  }
+
+  /** Vendedor existe e está ativo no ERP. */
+  async vendedorAtivo(codvend: number): Promise<boolean> {
+    if (!codigoValido(codvend)) return false;
+    const l = await this.lr.primeiro({
+      entidade: 'Vendedor',
+      campos: 'CODVEND',
+      expressao: `this.CODVEND = ? AND this.ATIVO = 'S'`,
+      parametros: [{ valor: codvend, tipo: 'I' }],
+      ordem: 'this.CODVEND',
+    });
+    return l !== null;
   }
 
   /** Vê a base inteira: "vê todos" no painel ou promotor no ERP. */

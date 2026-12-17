@@ -1,6 +1,8 @@
 import { Global, Module } from '@nestjs/common';
 import { CarteiraController } from './carteira.controller';
 import { ClientesErpService } from './clientes-erp.service';
+import { ClientesGravacaoService } from './clientes-gravacao.service';
+import { DatasetSaveService } from './dataset-save.service';
 import { GatewayClient } from './gateway.client';
 import { GatewayPainelService } from './gateway-painel.service';
 import { LoadRecordsService } from './load-records.service';
@@ -9,7 +11,8 @@ import { VendedoresGatewayService } from './vendedores-gateway.service';
 
 /**
  * API Gateway REST do Sankhya: cliente HTTP, credenciais pelo painel e
- * espelho dos vendedores e leitura de clientes (loadRecords).
+ * espelho dos vendedores, leituras com filtro (loadRecords) e gravações que o
+ * REST não faz (DatasetSP.save).
  * Global para os adaptadores e a tela de configurações usarem sem importar.
  */
 @Global()
@@ -20,14 +23,18 @@ import { VendedoresGatewayService } from './vendedores-gateway.service';
     GatewayPainelService,
     VendedoresGatewayService,
     LoadRecordsService,
+    DatasetSaveService,
     ClientesErpService,
+    ClientesGravacaoService,
   ],
   exports: [
     GatewayClient,
     GatewayPainelService,
     VendedoresGatewayService,
     LoadRecordsService,
+    DatasetSaveService,
     ClientesErpService,
+    ClientesGravacaoService,
   ],
 })
 export class ErpGatewayModule {}
