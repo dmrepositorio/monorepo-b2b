@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from '../checkin/checkin.store';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -20,6 +21,7 @@ export class DashboardService {
     private readonly repo: SankhyaRepository,
     private readonly prisma: PrismaService,
     private readonly checkins: CheckinStore,
+    @Optional() private readonly clientesErp?: ClientesErpService,
   ) {}
 
   /** Painel da empresa (B2B): o que ela comprou e o que está em aberto. */
@@ -163,10 +165,13 @@ export class DashboardService {
    * esquecidos primeiro. A carteira vem do ERP; os check-ins, do B2B.
    */
   private async checkupsPendentes(codvend: number): Promise<DashboardPendencia[]> {
-    const [carteira, ultimos] = await Promise.all([
-      this.repo.findCarteiraAtiva(codvend),
-      this.checkins.ultimoPorCliente(codvend),
-    ]);
+    const gw = this.clientesErp?.emUso() ? this.clientesErp : null;
+    const [carteira, ultimos] = gw
+      ? await this.carteiraGateway(gw, codvend)
+      : await Promise.all([
+          this.repo.findCarteiraAtiva(codvend),
+          this.checkins.ultimoPorCliente(codvend),
+        ]);
 
     return carteira
       .map((c) => {
@@ -185,6 +190,23 @@ export class DashboardService {
         title: (c.nomeparc ?? `Cliente #${c.codparc}`).trim(),
         subtitle: this.rotuloCheckin(ultimo, dias),
       }));
+  }
+
+  /**
+   * A carteira pela API Gateway, 50 por leitura. Os nunca visitados vêm
+   * primeiro e na ordem do código, que é a ordem da leitura: com
+   * LIMITE_CHECKUPS deles em mãos, o resto da carteira não muda a lista.
+   */
+  private async carteiraGateway(gw: ClientesErpService, codvend: number) {
+    const ultimos = await this.checkins.ultimoPorCliente(codvend);
+    const carteira: { codparc: number; nomeparc: string | null }[] = [];
+    let nuncaVisitados = 0;
+    for await (const pagina of gw.carteiraAtiva(codvend)) {
+      carteira.push(...pagina);
+      nuncaVisitados += pagina.filter((c) => !ultimos.has(c.codparc)).length;
+      if (nuncaVisitados >= LIMITE_CHECKUPS) break;
+    }
+    return [carteira, ultimos] as const;
   }
 
   private async followupsPendentes(codvend: number): Promise<DashboardPendencia[]> {

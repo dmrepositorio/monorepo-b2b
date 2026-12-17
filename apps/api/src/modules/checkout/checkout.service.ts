@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { CreateCheckoutDto } from './dto/checkout.dto';
@@ -17,6 +18,7 @@ export class CheckoutService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly repo: SankhyaRepository,
+    @Optional() private readonly clientesErp?: ClientesErpService,
   ) {}
 
   async registrar(
@@ -61,7 +63,9 @@ export class CheckoutService {
 
   private async buscarDadosCliente(codparc: number) {
     try {
-      return await this.repo.findClienteResumoCheckout(codparc);
+      return this.clientesErp?.emUso()
+        ? await this.clientesErp.resumo(codparc)
+        : await this.repo.findClienteResumoCheckout(codparc);
     } catch (erro: any) {
       this.logger.warn(
         `Não foi possível ler dados do cliente ${codparc} no ERP: ${erro?.message ?? erro}`,
@@ -72,7 +76,9 @@ export class CheckoutService {
 
   private async buscarNomeVendedor(codvend: number) {
     try {
-      return await this.repo.findApelidoVendedor(codvend);
+      return this.clientesErp?.emUso()
+        ? await this.clientesErp.apelidoVendedor(codvend)
+        : await this.repo.findApelidoVendedor(codvend);
     } catch (erro: any) {
       this.logger.warn(
         `Não foi possível ler apelido do vendedor ${codvend} no ERP: ${erro?.message ?? erro}`,

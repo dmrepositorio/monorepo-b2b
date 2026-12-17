@@ -236,17 +236,15 @@ export class AcessoService {
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
-    // Com a API Gateway, a posse é conferida por ela; o endereço segue do
-    // caminho antigo (traz o tipo do logradouro, que a geocodificação usa).
+    // Com a API Gateway, a posse e o endereço saem da mesma leitura.
     const gw = meu && this.clientesErp?.emUso() ? this.clientesErp : null;
-    if (gw && !(await gw.daCarteira(Number(codparc), meu!))) {
-      throw new ForbiddenException('Este cliente não está na sua carteira.');
-    }
-    const parceiro = meu
-      ? await this.sankhya.queryFirst<ParceiroEndereco>(
-          sqlEnderecoParceiro(codparc, gw ? undefined : daCarteira('p', meu)),
-        )
-      : null;
+    const parceiro = !meu
+      ? null
+      : gw
+        ? await gw.endereco(Number(codparc), meu)
+        : await this.sankhya.queryFirst<ParceiroEndereco>(
+            sqlEnderecoParceiro(codparc, daCarteira('p', meu)),
+          );
     if (!parceiro) {
       throw new ForbiddenException('Este cliente não está na sua carteira.');
     }
@@ -297,7 +295,10 @@ export class AcessoService {
 
     const escrita = opcoes?.escrita ?? false;
     const meu = usuario.codvendSessao;
-    const pedido = await this.sankhya.queryFirst<{
+    const gw = this.clientesErp?.emUso() ? this.clientesErp : null;
+    const pedido = gw
+      ? await this.pedidoGateway(gw, usuario, nunota, escrita)
+      : await this.sankhya.queryFirst<{
       codvend: number;
       codparc: number;
       da_carteira: number;
@@ -321,6 +322,30 @@ export class AcessoService {
     }
 
     if (!dono) throw new ForbiddenException('Acesso negado.');
+  }
+
+  /**
+   * O pedido lido pela API Gateway, no formato da consulta antiga. A carteira
+   * só é conferida para vendedor, e na leitura do pedido que ele mesmo
+   * vendeu ela nem é precisa.
+   */
+  private async pedidoGateway(
+    gw: ClientesErpService,
+    usuario: Sessao,
+    nunota: number,
+    escrita: boolean,
+  ): Promise<{ codvend: number; codparc: number; da_carteira: number } | null> {
+    const p = await gw.pedido(Number(nunota));
+    if (!p) return null;
+    const meu = usuario.codvendSessao;
+    const precisa =
+      usuario.perfil === 'vendedor' && !!meu && !!p.codparc && (escrita || p.codvend !== meu);
+    const daCarteiraGw = precisa ? await gw.daCarteira(p.codparc!, meu!) : false;
+    return {
+      codvend: Number(p.codvend),
+      codparc: Number(p.codparc),
+      da_carteira: daCarteiraGw ? 1 : 0,
+    };
   }
 
   /**
