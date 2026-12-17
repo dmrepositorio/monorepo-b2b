@@ -230,4 +230,109 @@ describe('ClientesErpService', () => {
     const p = paraParceiro({ CODPARC: '5', CODVEND: '9', CODCID: null, ATIVO: 'S' } as any);
     expect(p).toMatchObject({ codparc: 5, codvend: 9, codcid: null, ativo: 'S' });
   });
+  describe('leituras da carteira no pedido e no check-in', () => {
+    const vend = (tip: string) => resposta([{ CODVEND: '9', TIPVEND: tip, APELIDO: ' JOAO ' }]);
+
+    it('endereco: traz tipo do logradouro, bairro, cidade e UF', async () => {
+      const { svc, gw } = montar((ds) =>
+        ds.rootEntity === 'Vendedor'
+          ? vend('R')
+          : resposta([
+              {
+                CODPARC: '172',
+                NOMEPARC: 'CLIENTE',
+                LATITUDE: '-16,7',
+                LONGITUDE: '-49,2',
+                NUMEND: '60',
+                CEP: '74805100',
+                Endereco_TIPO: 'RUA',
+                Endereco_NOMEEND: 'FUED JOSE SEBBA',
+                Bairro_NOMEBAI: 'JARDIM GOIAS',
+                Cidade_NOMECID: 'Goiania',
+                Cidade_UnidadeFederativa_UF: 'GO',
+              },
+            ]),
+      );
+      const e = await svc.endereco(172, 9);
+      expect(e).toEqual({
+        codparc: 172,
+        nomeparc: 'CLIENTE',
+        latitude: '-16,7',
+        longitude: '-49,2',
+        tipo: 'RUA',
+        logradouro: 'FUED JOSE SEBBA',
+        numend: '60',
+        bairro: 'JARDIM GOIAS',
+        cidade: 'Goiania',
+        uf: 'GO',
+        cep: '74805100',
+      });
+      const parc = gw.pedidos.find((d) => d.rootEntity === 'Parceiro');
+      expect(parc.criteria.expression.$).toContain('this.CODVEND = ? OR this.CODASSESSOR = ?');
+    });
+
+    it('endereco sem vendedor não filtra carteira nem lê o Vendedor', async () => {
+      const { svc, gw } = montar(() => resposta([]));
+      expect(await svc.endereco(172)).toBeNull();
+      expect(gw.pedidos).toHaveLength(1);
+      expect(gw.pedidos[0].criteria.expression.$).toBe('this.CODPARC = ?');
+    });
+
+    it('endereco de promotor não restringe à carteira', async () => {
+      const { svc, gw } = montar((ds) => (ds.rootEntity === 'Vendedor' ? vend('P') : resposta([])));
+      await svc.endereco(172, 9);
+      const parc = gw.pedidos.find((d) => d.rootEntity === 'Parceiro');
+      expect(parc.criteria.expression.$).toBe('this.CODPARC = ?');
+    });
+
+    it('resumo: nome (ou razão social), documento e Cidade/UF', async () => {
+      const { svc } = montar(() =>
+        resposta([
+          {
+            CODPARC: '172',
+            NOMEPARC: '',
+            RAZAOSOCIAL: ' RAZAO ',
+            CGC_CPF: '123',
+            Cidade_NOMECID: 'Goiania',
+            Cidade_UnidadeFederativa_UF: 'GO',
+          },
+        ]),
+      );
+      expect(await svc.resumo(172)).toEqual({ nomeparc: 'RAZAO', cnpj: '123', cidade: 'Goiania/GO' });
+    });
+
+    it('apelidoVendedor sem espaços', async () => {
+      const { svc } = montar(() => vend('R'));
+      expect(await svc.apelidoVendedor(9)).toBe('JOAO');
+    });
+
+    it('pedido: só TIPMOV P, códigos em número', async () => {
+      const { svc, gw } = montar(() => resposta([{ NUNOTA: '5', CODVEND: '9', CODPARC: '172' }]));
+      expect(await svc.pedido(5)).toEqual({ codvend: 9, codparc: 172 });
+      expect(gw.pedidos[0].rootEntity).toBe('CabecalhoNota');
+      expect(gw.pedidos[0].criteria.expression.$).toContain(`this.TIPMOV = 'P'`);
+    });
+
+    it('carteiraAtiva lê página a página e para quando o consumidor para', async () => {
+      const todos = base(120);
+      const { svc, gw } = montar((ds) => {
+        if (ds.rootEntity === 'Vendedor') return vend('R');
+        const p = Number(ds.offsetPage);
+        const fatia = todos.slice(p * POR_PAGINA_LR, (p + 1) * POR_PAGINA_LR);
+        return resposta(fatia, (p + 1) * POR_PAGINA_LR < todos.length);
+      });
+      const lidas: number[] = [];
+      for await (const pg of svc.carteiraAtiva(9)) {
+        lidas.push(pg.length);
+        if (lidas.length === 2) break;
+      }
+      expect(lidas).toEqual([50, 50]);
+      expect(gw.pedidos.filter((d) => d.rootEntity === 'Parceiro')).toHaveLength(2);
+
+      const tudo: number[] = [];
+      for await (const pg of svc.carteiraAtiva(9)) tudo.push(...pg.map((c) => c.codparc));
+      expect(tudo).toHaveLength(120);
+      expect(tudo[119]).toBe(120);
+    });
+  });
 });

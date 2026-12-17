@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { Parceiro } from '../sankhya/sankhya.repository';
-import { ConsultaLR, LinhaLR, LoadRecordsService, ParametroLR } from './load-records.service';
+import type { Parceiro, ParceiroEndereco } from '../sankhya/sankhya.repository';
+import {
+  ConsultaLR,
+  LinhaLR,
+  LoadRecordsService,
+  ParametroLR,
+  POR_PAGINA_LR,
+} from './load-records.service';
 
 export type FiltroClientes = {
   term?: string | null;
@@ -180,20 +186,133 @@ export class ClientesErpService {
   /** O cliente é da carteira do vendedor? Inexistente responde false. */
   async daCarteira(codparc: number, codvend: number): Promise<boolean> {
     if (!codigoValido(codparc)) return false;
-    const parametros: ParametroLR[] = [{ valor: codparc, tipo: 'I' }];
-    let expressao = 'this.CODPARC = ?';
-    if (!(await this.veTodos(codvend))) {
-      expressao += ' AND (this.CODVEND = ? OR this.CODASSESSOR = ?)';
-      parametros.push({ valor: codvend, tipo: 'I' }, { valor: codvend, tipo: 'I' });
-    }
+    const carteira = await this.filtroCarteira(codvend);
     const l = await this.lr.primeiro({
       entidade: 'Parceiro',
       campos: 'CODPARC',
+      expressao: `this.CODPARC = ?${carteira.expressao}`,
+      parametros: [{ valor: codparc, tipo: 'I' }, ...carteira.parametros],
+      ordem: 'this.CODPARC',
+    });
+    return l !== null;
+  }
+
+  /**
+   * Endereço atual do cliente, com o tipo do logradouro (a geocodificação usa).
+   * Com `codvend`, só se o cliente for da carteira dele: a posse e o endereço
+   * saem na mesma leitura. Inexistente (ou fora da carteira) responde null.
+   */
+  async endereco(codparc: number, codvend?: number): Promise<ParceiroEndereco | null> {
+    if (!codigoValido(codparc)) return null;
+    const parametros: ParametroLR[] = [{ valor: codparc, tipo: 'I' }];
+    let expressao = 'this.CODPARC = ?';
+    if (codvend !== undefined) {
+      const carteira = await this.filtroCarteira(codvend);
+      expressao += carteira.expressao;
+      parametros.push(...carteira.parametros);
+    }
+    const l = await this.lr.primeiro({
+      entidade: 'Parceiro',
+      campos: 'CODPARC,NOMEPARC,LATITUDE,LONGITUDE,NUMEND,CEP',
+      ligadas: {
+        Endereco: 'TIPO,NOMEEND',
+        Bairro: 'NOMEBAI',
+        Cidade: 'NOMECID',
+        'Cidade.UnidadeFederativa': 'UF',
+      },
       expressao,
       parametros,
       ordem: 'this.CODPARC',
     });
-    return l !== null;
+    if (!l) return null;
+    return {
+      codparc: Number(l.CODPARC),
+      nomeparc: l.NOMEPARC,
+      latitude: l.LATITUDE,
+      longitude: l.LONGITUDE,
+      tipo: l.Endereco_TIPO ?? null,
+      logradouro: l.Endereco_NOMEEND ?? null,
+      numend: l.NUMEND,
+      bairro: l.Bairro_NOMEBAI ?? null,
+      cidade: l.Cidade_NOMECID ?? null,
+      uf: l.Cidade_UnidadeFederativa_UF ?? null,
+      cep: l.CEP,
+    };
+  }
+
+  /** Nome, documento e "Cidade/UF" do cliente, guardados junto do check-in e do check-out. */
+  async resumo(
+    codparc: number,
+  ): Promise<{ nomeparc: string | null; cnpj: string | null; cidade: string | null } | null> {
+    if (!codigoValido(codparc)) return null;
+    const l = await this.lr.primeiro({
+      entidade: 'Parceiro',
+      campos: 'CODPARC,NOMEPARC,RAZAOSOCIAL,CGC_CPF',
+      ligadas: { Cidade: 'NOMECID', 'Cidade.UnidadeFederativa': 'UF' },
+      expressao: 'this.CODPARC = ?',
+      parametros: [{ valor: codparc, tipo: 'I' }],
+      ordem: 'this.CODPARC',
+    });
+    if (!l) return null;
+    const cid = l.Cidade_NOMECID?.trim();
+    const uf = l.Cidade_UnidadeFederativa_UF?.trim();
+    return {
+      nomeparc: l.NOMEPARC?.trim() || l.RAZAOSOCIAL?.trim() || null,
+      cnpj: l.CGC_CPF?.trim() || null,
+      cidade: cid ? (uf ? `${cid}/${uf}` : cid) : null,
+    };
+  }
+
+  /** Apelido do vendedor no ERP. */
+  async apelidoVendedor(codvend: number): Promise<string | null> {
+    if (!codigoValido(codvend)) return null;
+    const l = await this.lr.primeiro({
+      entidade: 'Vendedor',
+      campos: 'CODVEND,APELIDO',
+      expressao: 'this.CODVEND = ?',
+      parametros: [{ valor: codvend, tipo: 'I' }],
+      ordem: 'this.CODVEND',
+    });
+    return l?.APELIDO?.trim() || null;
+  }
+
+  /**
+   * Clientes ativos da carteira, por código, uma página de 50 por vez. Quem
+   * consome para quando já tem o que precisa: para quem vê todos, a
+   * carteira é a base inteira.
+   */
+  async *carteiraAtiva(
+    codvend: number,
+    teto = MAX_LIMITE,
+  ): AsyncGenerator<{ codparc: number; nomeparc: string | null }[]> {
+    if (!codigoValido(codvend)) return;
+    const carteira = await this.filtroCarteira(codvend);
+    const consulta: ConsultaLR = {
+      entidade: 'Parceiro',
+      campos: 'CODPARC,NOMEPARC',
+      expressao: `this.CLIENTE = 'S' AND this.ATIVO = 'S'${carteira.expressao}`,
+      parametros: carteira.parametros,
+      ordem: 'this.CODPARC',
+    };
+    for (let pagina = 0; pagina * POR_PAGINA_LR < teto; pagina++) {
+      const { linhas, temMais } = await this.lr.pagina(consulta, pagina);
+      yield linhas.map((l) => ({ codparc: Number(l.CODPARC), nomeparc: l.NOMEPARC }));
+      if (!temMais) return;
+    }
+  }
+
+  /** Pedido (TIPMOV 'P'): vendedor e cliente, para conferir a posse. */
+  async pedido(nunota: number): Promise<{ codvend: number | null; codparc: number | null } | null> {
+    if (!codigoValido(nunota)) return null;
+    const l = await this.lr.primeiro({
+      entidade: 'CabecalhoNota',
+      campos: 'NUNOTA,CODVEND,CODPARC',
+      expressao: `this.NUNOTA = ? AND this.TIPMOV = 'P'`,
+      parametros: [{ valor: nunota, tipo: 'I' }],
+      ordem: 'this.NUNOTA',
+    });
+    if (!l) return null;
+    return { codvend: inteiro(l.CODVEND), codparc: inteiro(l.CODPARC) };
   }
 
   /** Cliente pelo CNPJ/CPF (só dígitos), ativo ou não; o ativo primeiro. */
@@ -247,6 +366,20 @@ export class ClientesErpService {
       update: { todos_clientes: todos, alterado_por, updated_at: new Date() },
     });
     return { codvend, todos_clientes: todos };
+  }
+
+  /** Trecho do filtro que restringe à carteira (vazio para quem vê todos). */
+  private async filtroCarteira(
+    codvend: number,
+  ): Promise<{ expressao: string; parametros: ParametroLR[] }> {
+    if (await this.veTodos(codvend)) return { expressao: '', parametros: [] };
+    return {
+      expressao: ' AND (this.CODVEND = ? OR this.CODASSESSOR = ?)',
+      parametros: [
+        { valor: codvend, tipo: 'I' },
+        { valor: codvend, tipo: 'I' },
+      ],
+    };
   }
 
   /** TGFVEN.TIPVEND = 'P', lido do ERP e guardado por alguns minutos. */

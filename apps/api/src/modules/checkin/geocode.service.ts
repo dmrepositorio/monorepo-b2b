@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from './checkin.store';
 import axios, { AxiosInstance } from 'axios';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -63,6 +64,7 @@ export class GeocodeService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly checkins: CheckinStore,
+    @Optional() private readonly clientesErp?: ClientesErpService,
   ) {
     this.apiBrasil = axios.create({
       baseURL: process.env.APIBRASIL_URL ?? '',
@@ -81,7 +83,9 @@ export class GeocodeService {
     const [parceiro, dasVisitas] = await Promise.all([
       parceiroJaLido !== undefined
         ? Promise.resolve(parceiroJaLido)
-        : this.repo.findEnderecoByCodparc(codparc),
+        : this.clientesErp?.emUso()
+          ? this.clientesErp.endereco(codparc)
+          : this.repo.findEnderecoByCodparc(codparc),
       this.dasVisitas(codparc),
     ]);
     if (!parceiro) return null;
