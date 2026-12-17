@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { CarteiraController } from './carteira.controller';
+import { ClientesEntregaService } from './clientes-entrega.service';
 import { ClientesErpService } from './clientes-erp.service';
 import { ClientesGravacaoService } from './clientes-gravacao.service';
 import { DatasetSaveService } from './dataset-save.service';
@@ -26,6 +27,7 @@ import { VendedoresGatewayService } from './vendedores-gateway.service';
     DatasetSaveService,
     ClientesErpService,
     ClientesGravacaoService,
+    ClientesEntregaService,
   ],
   exports: [
     GatewayClient,
@@ -35,6 +37,7 @@ import { VendedoresGatewayService } from './vendedores-gateway.service';
     DatasetSaveService,
     ClientesErpService,
     ClientesGravacaoService,
+    ClientesEntregaService,
   ],
 })
 export class ErpGatewayModule {}

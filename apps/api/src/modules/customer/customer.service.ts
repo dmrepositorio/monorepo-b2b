@@ -4,6 +4,7 @@ import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
 import { UserPayloadBuilder } from '../auth/user-payload.builder';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
 import { ClienteErp, ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
 import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import {
   CreateCustomerDto,
@@ -21,6 +22,7 @@ export class CustomerService {
     private readonly payload: UserPayloadBuilder,
     @Optional() private readonly clientesErp?: ClientesErpService,
     @Optional() private readonly gravacao?: ClientesGravacaoService,
+    @Optional() private readonly entrega?: ClientesEntregaService,
   ) {}
 
   /**
@@ -29,6 +31,11 @@ export class CustomerService {
    */
   private gateway(): ClientesErpService | null {
     return this.clientesErp?.emUso() ? this.clientesErp : null;
+  }
+
+  /** Situação e endereços de entrega pela API Gateway, quando em uso. */
+  private entregaGw(): ClientesEntregaService | null {
+    return this.gateway() && this.entrega ? this.entrega : null;
   }
 
   /** Busca por código, CNPJ/CPF, razão social, nome fantasia ou cidade. */
@@ -134,6 +141,19 @@ export class CustomerService {
    * não impede o pedido de ir ao ERP.
    */
   async situacao(codparc: number) {
+    const gw = this.entregaGw();
+    if (gw) {
+      // Gateway: situação dos campos nativos ATIVO e BLOQUEAR (sem AD_STATUSPARCEIRO).
+      const d = await gw.situacao(codparc);
+      return {
+        codparc,
+        situacao: d?.situacao ?? null,
+        bloqueado: d?.situacao !== 'NORMAL',
+        motivo: d?.motivo ?? null,
+        credito: d?.credito ?? 0,
+        cidade_uf: d?.cidade_uf ?? null,
+      };
+    }
     const dados = await this.repo.findSituacaoParceiro(codparc);
     const situacao = dados?.situacao?.trim() || null;
     return {
@@ -151,7 +171,8 @@ export class CustomerService {
    */
   async enderecosEntrega(codparc: number) {
     const parceiro = await this.findByCode(codparc);
-    const salvos = await this.repo.findEnderecosEntrega(codparc);
+    const gw = this.entregaGw();
+    const salvos = gw ? await gw.enderecos(codparc) : await this.repo.findEnderecosEntrega(codparc);
     const e = parceiro.endereco as Record<string, any> | undefined;
 
     return [
@@ -184,11 +205,12 @@ export class CustomerService {
 
   /** Cidades da UF do parceiro: entrega em outra UF não pode (fiscal). */
   async cidadesEntrega(codparc: number) {
-    const local = await this.repo.findUfDoParceiro(codparc);
+    const gw = this.entregaGw();
+    const local = gw ? await gw.ufDoParceiro(codparc) : await this.repo.findUfDoParceiro(codparc);
     if (!local) throw new NotFoundException('Cliente sem cidade no cadastro');
     return {
       uf: local.uf,
-      cidades: await this.repo.findCidadesDaUf(local.coduf),
+      cidades: gw ? await gw.cidadesDaUf(local.coduf) : await this.repo.findCidadesDaUf(local.coduf),
     };
   }
 
@@ -208,6 +230,9 @@ export class CustomerService {
    * número e o complemento são digitados. Outra UF é recusada.
    */
   async criarEnderecoEntrega(codparc: number, dto: CreateEnderecoEntregaDto) {
+    const gw = this.entregaGw();
+    if (gw && this.gravacao) return this.criarEnderecoEntregaGateway(gw, this.gravacao, codparc, dto);
+
     const local = await this.repo.findUfDoParceiro(codparc);
     if (!local) throw new NotFoundException('Cliente sem cidade no cadastro');
 
@@ -255,6 +280,62 @@ export class CustomerService {
 
     const codcontato = Number(salvo.codcontato);
     const [novo] = await this.repo.findEnderecosEntrega(codparc, codcontato);
+    return { ...novo, codcontato };
+  }
+
+  /**
+   * {@link criarEnderecoEntrega} pela API Gateway: chaves do endereço pelo
+   * CEP (cliente do ERP no CEP, ou ViaCEP + busca por IBGE e nome) e o
+   * contato gravado pelo DatasetSP.save.
+   */
+  private async criarEnderecoEntregaGateway(
+    gw: ClientesEntregaService,
+    gravacao: ClientesGravacaoService,
+    codparc: number,
+    dto: CreateEnderecoEntregaDto,
+  ) {
+    const local = await gw.ufDoParceiro(codparc);
+    if (!local) throw new NotFoundException('Cliente sem cidade no cadastro');
+
+    const complemento = complementoComQuadraLote(dto.quadra, dto.lote, dto.complemento);
+    if (complemento.length > 30) {
+      throw new BadRequestException(
+        `Quadra, lote e complemento juntos passam de 30 caracteres ("${complemento}"). Encurte o complemento.`,
+      );
+    }
+
+    const endereco = await gravacao.endereco(dto.cep);
+    if (!endereco.logradouro || !endereco.bairro) {
+      throw new BadRequestException('Este CEP não traz logradouro e bairro na base. Use o CEP da rua.');
+    }
+    if (endereco.uf !== local.uf) {
+      throw new BadRequestException(
+        `Endereço em ${endereco.uf ?? 'outra UF'}: a entrega precisa ser em ${local.uf}, a UF do cliente.`,
+      );
+    }
+    const chaves = await gravacao.chaves(endereco);
+    if (dto.codcid && chaves.CODCID !== dto.codcid) {
+      throw new BadRequestException(
+        `Este CEP é de ${endereco.cidade}, não da cidade de entrega escolhida.`,
+      );
+    }
+
+    const parceiro = await this.clientesErp!.porCodigo(codparc);
+    const doc = onlyDigits(parceiro?.cgc_cpf ?? '');
+    const documento: Record<string, string> = doc.length === 11 ? { CPF: doc } : { CNPJ: doc };
+    if (parceiro?.identinscestad?.trim()) documento.INSCESTAD = parceiro.identinscestad.trim();
+
+    const codcontato = await gw.incluirEndereco(codparc, {
+      nome: (dto.descricao?.trim() || `ENTREGA ${endereco.cidade ?? ''}`).toUpperCase().slice(0, 40),
+      cep: chaves.CEP,
+      codend: chaves.CODEND,
+      numero: dto.numero.trim(),
+      complemento: complemento || null,
+      codbai: chaves.CODBAI,
+      codcid: chaves.CODCID,
+      documento,
+    });
+    const [novo] = await gw.enderecos(codparc, codcontato);
     return { ...novo, codcontato };
   }
 

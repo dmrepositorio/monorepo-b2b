@@ -65,3 +65,22 @@ describe('DatasetSaveService.alterar', () => {
     expect(gateway.post).not.toHaveBeenCalled();
   });
 });
+
+describe('DatasetSaveService.incluir', () => {
+  it('sem pk, valores numerados a partir de 0', async () => {
+    const { ds, gateway } = montar({ status: '1', responseBody: { result: [['35612', 'ENTREGA']] } });
+    const r = await ds.incluir('Contato', { CODPARC: 35612, NOMECONTATO: 'ENTREGA' });
+    expect((gateway.post.mock.calls[0] as any[])[1].requestBody).toEqual({
+      entityName: 'Contato',
+      standAlone: false,
+      fields: ['CODPARC', 'NOMECONTATO'],
+      records: [{ values: { '0': '35612', '1': 'ENTREGA' } }],
+    });
+    expect(r).toEqual({ CODPARC: '35612', NOMECONTATO: 'ENTREGA' });
+  });
+
+  it('recusa do ERP: DatasetSaveError', async () => {
+    const { ds } = montar({ status: '0', statusMessage: 'CEP inválido' });
+    await expect(ds.incluir('Contato', { CODPARC: 1 })).rejects.toBeInstanceOf(DatasetSaveError);
+  });
+});
