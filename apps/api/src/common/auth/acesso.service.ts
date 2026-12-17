@@ -9,6 +9,7 @@ import {
 import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { OrigemPedido, Sessao } from './session.decorator';
 import { empresaPadraoErp } from '../../modules/erp/erp-config.store';
+import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.service';
 
 /**
  * Autorização por objeto: este pedido, este cliente, este vendedor são de
@@ -32,6 +33,7 @@ export class AcessoService {
   constructor(
     private readonly sankhya: SankhyaService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly clientesErp?: ClientesErpService,
   ) {}
 
   /** Admin e gestor trabalham pelo painel e enxergam todos. */
@@ -191,6 +193,12 @@ export class AcessoService {
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
+    // Com a API Gateway configurada, a carteira é lida por ela (loadRecords).
+    const gw = meu && this.clientesErp?.emUso() ? this.clientesErp : null;
+    if (gw) {
+      if (await gw.daCarteira(Number(codparc), meu!)) return;
+      throw new ForbiddenException('Este cliente não está na sua carteira.');
+    }
     const parceiro = meu
       ? await this.sankhya.queryFirst<{ codparc: number }>(
           `select p.codparc from tgfpar p
@@ -228,9 +236,15 @@ export class AcessoService {
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
+    // Com a API Gateway, a posse é conferida por ela; o endereço segue do
+    // caminho antigo (traz o tipo do logradouro, que a geocodificação usa).
+    const gw = meu && this.clientesErp?.emUso() ? this.clientesErp : null;
+    if (gw && !(await gw.daCarteira(Number(codparc), meu!))) {
+      throw new ForbiddenException('Este cliente não está na sua carteira.');
+    }
     const parceiro = meu
       ? await this.sankhya.queryFirst<ParceiroEndereco>(
-          sqlEnderecoParceiro(codparc, daCarteira('p', meu)),
+          sqlEnderecoParceiro(codparc, gw ? undefined : daCarteira('p', meu)),
         )
       : null;
     if (!parceiro) {

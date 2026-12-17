@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiErrorMessage,
   convidarVendedor,
+  definirCarteiraVendedor,
   desativarVendedor,
+  getCarteiraVendedores,
   getSincronizacaoVendedores,
   listAcessosVendedores,
   listVendedoresErp,
@@ -74,6 +76,22 @@ export default function VendedoresPage() {
   });
 
   const acessos = useQuery({ queryKey: ['vendedores-acessos'], queryFn: listAcessosVendedores });
+
+  const carteira = useQuery({
+    queryKey: ['carteira-vendedores'],
+    queryFn: getCarteiraVendedores,
+  });
+  const todosClientes = useMemo(
+    () => new Set(carteira.data?.todos_clientes ?? []),
+    [carteira.data],
+  );
+  const definirTodos = useMutation({
+    mutationFn: ({ codvend, todos }: { codvend: number; todos: boolean }) =>
+      definirCarteiraVendedor(codvend, todos),
+    onMutate: () => setErro(null),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['carteira-vendedores'] }),
+    onError: (e: unknown) => setErro(apiErrorMessage(e, 'Não foi possível alterar a carteira')),
+  });
   const acessoPor = useMemo(
     () => new Map((acessos.data ?? []).map((a) => [a.codvend, a])),
     [acessos.data],
@@ -197,6 +215,7 @@ export default function VendedoresPage() {
               <th>E-mail</th>
               <th>Usuário Sankhya</th>
               <th>Situação</th>
+              <th title="Clientes em que é vendedor ou assessor no ERP; promotor (ERP) ou &quot;vê todos&quot; enxergam a base inteira">Carteira</th>
               <th>Acesso ao B2B</th>
             </tr>
           </thead>
@@ -229,6 +248,15 @@ export default function VendedoresPage() {
                   ) : null}
                 </td>
                 <td>
+                  <CelulaCarteira
+                    todos={todosClientes.has(v.codvend)}
+                    emUso={!!carteira.data?.em_uso}
+                    podeGerenciar={podeSincronizar}
+                    ocupado={definirTodos.isPending}
+                    aoAlternar={(todos) => definirTodos.mutate({ codvend: v.codvend, todos })}
+                  />
+                </td>
+                <td>
                   <CelulaAcesso
                     vendedor={v}
                     acesso={acessoPor.get(v.codvend)}
@@ -250,7 +278,7 @@ export default function VendedoresPage() {
             ))}
             {lista.data && lista.data.length === 0 ? (
               <tr>
-                <td colSpan={8} className="muted">
+                <td colSpan={9} className="muted">
                   Nenhum vendedor nesta situação.
                 </td>
               </tr>
@@ -270,6 +298,43 @@ export default function VendedoresPage() {
             setAviso(`Convite enviado para ${a.email}. O link vale por 7 dias.`);
           }}
         />
+      ) : null}
+    </div>
+  );
+}
+
+function CelulaCarteira({
+  todos,
+  emUso,
+  podeGerenciar,
+  ocupado,
+  aoAlternar,
+}: {
+  todos: boolean;
+  emUso: boolean;
+  podeGerenciar: boolean;
+  ocupado: boolean;
+  aoAlternar: (todos: boolean) => void;
+}) {
+  return (
+    <div>
+      <span className={todos ? 'status-ok' : undefined}>
+        {todos ? 'Todos os clientes' : emUso ? 'Própria' : '—'}
+      </span>
+      {podeGerenciar ? (
+        <label
+          className="muted"
+          style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.85em' }}
+          title="Libera a base inteira de clientes para este vendedor (ex.: promotor)"
+        >
+          <input
+            type="checkbox"
+            checked={todos}
+            disabled={ocupado}
+            onChange={(e) => aoAlternar(e.target.checked)}
+          />
+          vê todos
+        </label>
       ) : null}
     </div>
   );

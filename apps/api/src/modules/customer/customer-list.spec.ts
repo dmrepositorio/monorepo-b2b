@@ -239,6 +239,7 @@ describe('GET /customers/lista e busca de clientes sem limite de 50', () => {
     expect(res.body.data).toEqual({
       items: [],
       total: 0,
+      total_exato: true,
       pagina: 1,
       limit: 50,
       total_paginas: 1,

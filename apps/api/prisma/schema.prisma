@@ -402,6 +402,15 @@ model erp_vendedores {
   @@index([origem])
 }
 
+/// Carteira no B2B: `todos_clientes` libera a base inteira ao vendedor
+/// (além do promotor, TIPVEND = 'P' no ERP).
+model carteira_vendedores {
+  codvend        Int      @id
+  todos_clientes Boolean  @default(false)
+  alterado_por   BigInt?
+  updated_at     DateTime @default(now()) @db.Timestamp(0)
+}
+
 /// Favorito de produto do usuário logado — o coração na Pesquisa e na PDP.
 ///
 /// Fica local porque o Sankhya não tem onde guardar isso. É preferência da

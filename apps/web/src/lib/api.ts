@@ -1031,6 +1031,29 @@ export async function sincronizarVendedores(completa = false) {
   return unwrap(res);
 }
 
+/**
+ * Carteira dos vendedores: quem tem "vê todos" marcado no painel. A carteira
+ * em si é a do ERP (vendedor ou assessor do cliente; promotor vê todos).
+ */
+export type CarteiraVendedores = {
+  /** true com a API Gateway configurada: clientes lidos por ela. */
+  em_uso: boolean;
+  todos_clientes: number[];
+};
+
+export async function getCarteiraVendedores() {
+  const res = await http.get<ApiSuccess<CarteiraVendedores>>('/erp/carteira');
+  return unwrap(res);
+}
+
+export async function definirCarteiraVendedor(codvend: number, todosClientes: boolean) {
+  const res = await http.put<ApiSuccess<{ codvend: number; todos_clientes: boolean }>>(
+    `/erp/carteira/${codvend}`,
+    { todos_clientes: todosClientes },
+  );
+  return unwrap(res);
+}
+
 /** Acesso do vendedor ao B2B (conta própria, por convite). */
 export type AcessoVendedor = {
   codvend: number;
