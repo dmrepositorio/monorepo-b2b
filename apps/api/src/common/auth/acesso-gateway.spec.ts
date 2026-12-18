@@ -106,19 +106,17 @@ describe('Checkups pendentes com a API Gateway', () => {
     const checkins = {
       ultimoPorCliente: jest.fn(async () => new Map(visitados.map((c) => [c, antigo]))),
     };
-    const repo = { findCarteiraAtiva: jest.fn() };
-    const svc = new DashboardService(repo as any, {} as any, checkins as any, gw as any);
-    return { svc, repo, lidas: () => lidas };
+    const svc = new DashboardService({} as any, checkins as any, gw as any, {} as any, {} as any);
+    return { svc, lidas: () => lidas };
   }
 
   it('para de ler quando já tem 10 nunca visitados', async () => {
     const carteira = Array.from({ length: 500 }, (_, i) => i + 1);
-    const { svc, repo, lidas } = montar(carteira, []);
+    const { svc, lidas } = montar(carteira, []);
     const r = await (svc as any).checkupsPendentes(9);
     expect(r).toHaveLength(10);
     expect(r[0].codparc).toBe(1);
     expect(lidas()).toBe(1);
-    expect(repo.findCarteiraAtiva).not.toHaveBeenCalled();
   });
 
   it('lê a carteira inteira quando faltam nunca visitados, e completa com os mais antigos', async () => {

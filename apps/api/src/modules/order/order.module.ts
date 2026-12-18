@@ -11,6 +11,6 @@ import { SettingsModule } from '../settings/settings.module';
   imports: [PrismaModule, SettingsModule],
   controllers: [OrderController],
   providers: [OrderService, PedidoErpService, OrderCreateThrottlerGuard],
-  exports: [OrderService],
+  exports: [OrderService, PedidoErpService],
 })
 export class OrderModule {}
