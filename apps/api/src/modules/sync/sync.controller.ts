@@ -106,7 +106,7 @@ export class SyncController {
   @Get('frete')
   @ApiOperation({
     summary:
-      'Faixas de frete por cidade para o app offline, derivadas das regras de frete do B2B (/carriers/regras).',
+      'Faixas de frete por cidade para o app offline, derivadas das rotas das tabelas de cálculo de frete do Sankhya.',
   })
   async frete() {
     return this.syncService.frete();

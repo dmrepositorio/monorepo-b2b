@@ -45,6 +45,20 @@ class OpcoesFreteDto {
   @IsNumber({}, { message: 'Total inválido' })
   @Min(0, { message: 'Total inválido' })
   total?: number;
+
+  /** Empresa da venda (origem do frete); sem ela, a empresa padrão. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Empresa inválida' })
+  @Min(1, { message: 'Empresa inválida' })
+  codemp?: number;
+
+  /** Peso bruto da nota, para fórmulas que usam PESO. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Peso inválido' })
+  @Min(0, { message: 'Peso inválido' })
+  peso?: number;
 }
 
 /**
@@ -64,22 +78,44 @@ export class CarrierController {
   ) {}
 
   /**
-   * As opções de entrega do cliente: as transportadoras das regras de frete
-   * do B2B que atendem a cidade dele e o total do carrinho, cada uma com o
-   * frete e quem paga.
+   * As opções de entrega do cliente: as transportadoras das "Tabelas para
+   * cálculo de frete" do Sankhya com rota para a cidade dele, cada uma com o
+   * frete calculado para o total do carrinho e o prazo da rota.
    */
   @Get('opcoes')
   @ApiOperation({
-    summary: 'Transportadoras que atendem a cidade do cliente, com frete pelas regras do B2B.',
+    summary:
+      'Transportadoras com rota para a cidade do cliente, com frete pelas tabelas de cálculo de frete do Sankhya.',
   })
   async opcoes(@Query() query: OpcoesFreteDto, @UsuarioLogado() usuario: Sessao) {
     const codparc = await this.acesso.cliente(usuario, query.codparc);
-    return this.frete.opcoes(codparc, query.total ?? 0, query.codcid);
+    return this.frete.opcoes(codparc, query.total ?? 0, query.codcid, {
+      codemp: query.codemp,
+      peso: query.peso,
+    });
   }
 
   @Get()
   @ApiOperation({ summary: 'Transportadoras ativas (Parceiro com TRANSPORTADORA = S).' })
   async list(@Query() query: ListCarriersDto) {
     return this.erp.buscarTransportadoras(query.search?.trim() ?? '', query.limit ?? 30);
+  }
+}
+
+/**
+ * Tela "Frete (Sankhya)" do painel: só leitura. O cadastro das tabelas, rotas
+ * e transportadoras é feito no Sankhya (Comercial » Arquivo » Cadastros »
+ * Tabelas para cálculo de frete).
+ */
+@ApiTags('carriers')
+@RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+@Controller('carriers/tabelas-erp')
+export class FreteErpController {
+  constructor(private readonly frete: FreteService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Tabelas de cálculo de frete do Sankhya, com transportadoras e rotas.' })
+  listar() {
+    return this.frete.tabelasErp();
   }
 }

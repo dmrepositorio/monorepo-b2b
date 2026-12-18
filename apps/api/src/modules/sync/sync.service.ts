@@ -142,9 +142,9 @@ export class SyncService {
 
   /**
    * Faixas de frete por cidade para o app calcular offline. Vinham das
-   * tabelas AD_TABFRT/AD_TABFRTCID da Social; agora saem das regras de frete
-   * do B2B (`regras_frete`, as mesmas de /carriers/opcoes). Ver
-   * FreteService.faixasOffline.
+   * tabelas AD_TABFRT/AD_TABFRTCID da Social; agora saem das rotas das
+   * "Tabelas para cálculo de frete" do Sankhya (as mesmas de
+   * /carriers/opcoes). Ver FreteService.faixasOffline.
    */
   async frete() {
     return this.fretes.faixasOffline();
