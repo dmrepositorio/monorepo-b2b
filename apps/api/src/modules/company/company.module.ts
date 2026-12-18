@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { CompanyController } from './company.controller';
 import { CompanyService } from './company.service';
-import { SankhyaModule } from '../sankhya/sankhya.module';
+import { ComercialErpModule } from '../erp-gateway/comercial-erp.module';
 
 @Module({
-  imports: [SankhyaModule],
+  imports: [ComercialErpModule],
   controllers: [CompanyController],
   providers: [CompanyService],
 })

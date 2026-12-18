@@ -17,7 +17,11 @@ jest.mock('./orcamento-pdf.builder', () => ({
 import { OrcamentoController } from './orcamento.controller';
 import { OrcamentoService } from './orcamento.service';
 import { CreateOrcamentoDto } from './dto/create-orcamento.dto';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
+import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
+import { NegotiationService } from '../negotiation/negotiation.service';
+import { PedidoErpService } from '../order/pedido-erp.service';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { ProductImageService } from '../product-image/product-image.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -146,9 +150,38 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
     }),
   };
 
-  const repo = {
-    findClienteOrcamento: jest.fn(async (codparc: number) => ({
+  type ItemPreco = { codprod: number; codvol: string; quantidade: number };
+  /** Preço do ERP (`/v1/precos/contextualizado`): 100 por unidade pedida. */
+  const precoCem = (itens: ItemPreco[]) =>
+    new Map(itens.map((i) => [`${i.codprod}|${i.codvol}`, 100]));
+
+  const pedidoErp = {
+    notaModelo: jest.fn(async () => ({
+      nunota: 9001,
+      codemp: 1,
+      codtipoper: 1002,
+      codtipvenda: 42,
+    })),
+    unidades: jest.fn(async (codprods: number[]) =>
+      codprods.map((codprod) => ({
+        codprod,
+        codvol: 'PC',
+        descrvol: 'PECA',
+        fator: 1,
+        multipvlr: 1,
+      })),
+    ),
+    precos: jest.fn<Promise<Map<string, number>>, [unknown, ItemPreco[]]>(
+      async (_ctx, itens) => precoCem(itens),
+    ),
+  };
+
+  const clientes = {
+    // Carteira do vendedor pelo caminho do AcessoService que este teste cobre.
+    emUso: jest.fn(() => false),
+    porCodigo: jest.fn(async (codparc: number) => ({
       codparc,
+      codvend: CODVEND_VENDEDOR,
       razaosocial: `CLIENTE ${codparc} LTDA`,
       nomeparc: `CLIENTE ${codparc}`,
       cgc_cpf: '11222333000181',
@@ -163,46 +196,35 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       cidade: 'GOIANIA',
       uf: 'GO',
       cep: '74000000',
-      codparctransp: null,
-      nometransp: null,
     })),
-    findPerfilParceiro: jest.fn(async () => 'OFICINA'),
-    findVendedorOrcamento: jest.fn(async (codvend: number) => ({
+  };
+
+  const entrega = {
+    enderecos: jest.fn(async () => []),
+  };
+
+  const erp = {
+    perfilParceiro: jest.fn(async () => 'OFICINA'),
+    vendedor: jest.fn(async (codvend: number) => ({
+      apelido: `V${codvend}`,
       nome: `Vendedor ${codvend}`,
       email: `vend-${codvend}@exemplo.com`,
     })),
-    findCodtabDoCliente: jest.fn<Promise<number | null>, [number?]>(async () => 1),
-    findNegociacoesAtivas: jest.fn(async () => []),
-    findEnderecosEntrega: jest.fn(async () => []),
-    findUnidadesVenda: jest.fn(async ({ codprods }: { codprods: number[] }) =>
+    produtosOrcamento: jest.fn(async (codprods: number[]) =>
       codprods.map((codprod) => ({
         codprod,
+        descrprod: `PECA ${codprod}`,
+        compldesc: null,
+        referencia: `REF-${codprod}`,
+        marca: 'MARCA X',
         codvol: 'PC',
-        padrao: 'S',
-        fator: 1,
-        divide: 'M',
       })),
     ),
-    findProdutosOrcamento: jest.fn(
-      async ({
-        codprods,
-        codtab,
-      }: {
-        codprods: number[];
-        codtab: number | null;
-      }) =>
-        codprods.map((codprod) => ({
-          codprod,
-          descrprod: `PECA ${codprod}`,
-          compldesc: null,
-          referencia: `REF-${codprod}`,
-          marca: 'MARCA X',
-          codvol: 'PC',
-          preco: codtab === null ? null : 100,
-          preco_promo: null,
-        })),
-    ),
-    findTransportadoraNome: jest.fn(async () => null),
+    nomeParceiro: jest.fn(async () => 'TRANSPORTADORA TESTE'),
+  };
+
+  const negociacoes = {
+    findAtivasPorCodigo: jest.fn(async () => new Map()),
   };
 
   const images = {
@@ -217,7 +239,11 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       providers: [
         OrcamentoService,
         AcessoService,
-        { provide: SankhyaRepository, useValue: repo },
+        { provide: ClientesErpService, useValue: clientes },
+        { provide: ClientesEntregaService, useValue: entrega },
+        { provide: ComercialErpService, useValue: erp },
+        { provide: PedidoErpService, useValue: pedidoErp },
+        { provide: NegotiationService, useValue: negociacoes },
         { provide: SankhyaService, useValue: sankhya },
         { provide: ProductImageService, useValue: images },
         { provide: PrismaService, useValue: prisma },
@@ -271,15 +297,16 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
   function esperarSemConsultaErpNemGravacao() {
     expect(prisma.orcamentos.create).not.toHaveBeenCalled();
     expect(sankhya.queryFirst).not.toHaveBeenCalled();
-    expect(repo.findClienteOrcamento).not.toHaveBeenCalled();
-    expect(repo.findPerfilParceiro).not.toHaveBeenCalled();
-    expect(repo.findVendedorOrcamento).not.toHaveBeenCalled();
-    expect(repo.findCodtabDoCliente).not.toHaveBeenCalled();
-    expect(repo.findNegociacoesAtivas).not.toHaveBeenCalled();
-    expect(repo.findEnderecosEntrega).not.toHaveBeenCalled();
-    expect(repo.findUnidadesVenda).not.toHaveBeenCalled();
-    expect(repo.findProdutosOrcamento).not.toHaveBeenCalled();
-    expect(repo.findTransportadoraNome).not.toHaveBeenCalled();
+    expect(clientes.porCodigo).not.toHaveBeenCalled();
+    expect(erp.perfilParceiro).not.toHaveBeenCalled();
+    expect(erp.vendedor).not.toHaveBeenCalled();
+    expect(erp.produtosOrcamento).not.toHaveBeenCalled();
+    expect(erp.nomeParceiro).not.toHaveBeenCalled();
+    expect(negociacoes.findAtivasPorCodigo).not.toHaveBeenCalled();
+    expect(entrega.enderecos).not.toHaveBeenCalled();
+    expect(pedidoErp.unidades).not.toHaveBeenCalled();
+    expect(pedidoErp.precos).not.toHaveBeenCalled();
+    expect(pedidoErp.notaModelo).not.toHaveBeenCalled();
     expect(images.capas).not.toHaveBeenCalled();
   }
 
@@ -443,207 +470,77 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
   });
 
   describe('(d) B2B-35 — sessão sem podeAjustarPreco + item sem preço no ERP -> 400 sem gravar', () => {
-    it('recusa quando findCodtabDoCliente cai no catch (devolve null) mesmo com valor_unitario no corpo', async () => {
-      repo.findCodtabDoCliente.mockRejectedValueOnce(new Error('timeout ERP'));
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }],
-        }),
-        TOKEN_EMPRESA,
-      ).expect(400);
-
+    const recusa = async (
+      body: Record<string, unknown>,
+      token: string,
+      codprod = 500,
+    ) => {
+      const res = await postOrcamento(payloadBase(body), token).expect(400);
       expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
+        `Produto ${codprod} sem preço disponível para este cliente.`,
       );
       expect(prisma.orcamentos.create).not.toHaveBeenCalled();
-    });
+    };
 
-    it('recusa quando cliente não tem tabela de preço (findCodtabDoCliente devolve null)', async () => {
-      repo.findCodtabDoCliente.mockResolvedValueOnce(null);
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }],
-        }),
+    it('recusa quando a consulta de preço do ERP falha, mesmo com valor_unitario no corpo', async () => {
+      pedidoErp.precos.mockRejectedValueOnce(new Error('timeout ERP'));
+      await recusa(
+        { codparc: CODPARC_EMPRESA, itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }] },
         TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
       );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
     });
 
-    it('recusa quando cliente cai na tabela 0 sem preço cadastrado (SNK_PRECO null)', async () => {
-      repo.findCodtabDoCliente.mockResolvedValueOnce(0);
-      repo.findProdutosOrcamento.mockResolvedValueOnce([
+    it('recusa quando falta a nota modelo e o orçamento não traz negociação', async () => {
+      pedidoErp.notaModelo.mockRejectedValueOnce(new Error('sem nota modelo'));
+      await recusa(
+        { codparc: CODPARC_EMPRESA, itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }] },
+        TOKEN_EMPRESA,
+      );
+      expect(pedidoErp.precos).not.toHaveBeenCalled();
+    });
+
+    it('recusa quando o ERP não devolve preço para o produto', async () => {
+      pedidoErp.precos.mockResolvedValueOnce(new Map());
+      await recusa(
+        { codparc: CODPARC_EMPRESA, itens: [{ codprod: 500, quantidade: 2, valor_unitario: 2.5 }] },
+        TOKEN_EMPRESA,
+      );
+    });
+
+    it('recusa quando o ERP devolve preço 0 para conta empresa', async () => {
+      pedidoErp.precos.mockResolvedValueOnce(new Map([['500|PC', 0]]));
+      await recusa(
+        { codparc: CODPARC_EMPRESA, itens: [{ codprod: 500, quantidade: 2, valor_unitario: 10 }] },
+        TOKEN_EMPRESA,
+      );
+    });
+
+    it('recusa quando o ERP omite um dos itens, sem gravar parcialmente', async () => {
+      pedidoErp.precos.mockResolvedValueOnce(new Map([['500|PC', 100]]));
+      await recusa(
         {
-          codprod: 500,
-          descrprod: 'PECA 500',
-          compldesc: null,
-          referencia: 'REF-500',
-          marca: 'MARCA X',
-          codvol: 'PC',
-          preco: null,
-          preco_promo: null,
-        },
-      ]);
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 2.5 }],
-        }),
-        TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
-      );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
-    });
-
-    it('recusa quando SNK_PRECO devolve null (preco: null) mesmo com codtab válido e valor_unitario no corpo', async () => {
-      repo.findProdutosOrcamento.mockResolvedValueOnce([
-        {
-          codprod: 500,
-          descrprod: 'PECA 500',
-          compldesc: null,
-          referencia: 'REF-500',
-          marca: 'MARCA X',
-          codvol: 'PC',
-          preco: null,
-          preco_promo: null,
-        },
-      ]);
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 3.99 }],
-        }),
-        TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
-      );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
-    });
-
-    it('recusa quando SNK_PRECO devolve 0 (preco: 0) para conta empresa', async () => {
-      repo.findProdutosOrcamento.mockResolvedValueOnce([
-        {
-          codprod: 500,
-          descrprod: 'PECA 500',
-          compldesc: null,
-          referencia: 'REF-500',
-          marca: 'MARCA X',
-          codvol: 'PC',
-          preco: 0,
-          preco_promo: null,
-        },
-      ]);
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 10 }],
-        }),
-        TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
-      );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
-    });
-
-    it('recusa quando findProdutosOrcamento falha (cai no catch e vira [])', async () => {
-      repo.findProdutosOrcamento.mockRejectedValueOnce(
-        new Error('falha consulta produtos'),
-      );
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }],
-        }),
-        TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
-      );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
-    });
-
-    it('recusa quando findProdutosOrcamento devolve [] (ou omite um dos itens) sem gravar parcialmente', async () => {
-      repo.findProdutosOrcamento.mockResolvedValueOnce([
-        {
-          codprod: 500,
-          descrprod: 'PECA 500',
-          compldesc: null,
-          referencia: 'REF-500',
-          marca: 'MARCA X',
-          codvol: 'PC',
-          preco: 100,
-          preco_promo: null,
-        },
-      ]);
-
-      const res = await postOrcamento(
-        payloadBase({
           codparc: CODPARC_EMPRESA,
           itens: [
             { codprod: 500, quantidade: 1, valor_unitario: 100 },
             { codprod: 501, quantidade: 2, valor_unitario: 1.5 },
           ],
-        }),
+        },
         TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 501 sem preço disponível para este cliente.',
+        501,
       );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
     });
 
     it('recusa conta empresa sem preço no ERP mesmo quando não envia valor_unitario (não grava R$ 0,00)', async () => {
-      repo.findProdutosOrcamento.mockResolvedValueOnce([]);
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_EMPRESA,
-          itens: [{ codprod: 500, quantidade: 2 }],
-        }),
-        TOKEN_EMPRESA,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
-      );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
+      pedidoErp.precos.mockResolvedValueOnce(new Map());
+      await recusa({ codparc: CODPARC_EMPRESA, itens: [{ codprod: 500, quantidade: 2 }] }, TOKEN_EMPRESA);
     });
 
     it('recusa conta admin sem vínculo de vendedor (podeAjustarPreco: false) quando ERP não devolve preço', async () => {
-      repo.findProdutosOrcamento.mockResolvedValueOnce([]);
-
-      const res = await postOrcamento(
-        payloadBase({
-          codparc: CODPARC_CARTEIRA,
-          itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }],
-        }),
+      pedidoErp.precos.mockResolvedValueOnce(new Map());
+      await recusa(
+        { codparc: CODPARC_CARTEIRA, itens: [{ codprod: 500, quantidade: 2, valor_unitario: 1.5 }] },
         TOKEN_ADMIN_SEM_VEND,
-      ).expect(400);
-
-      expect(res.body.error).toBe(
-        'Produto 500 sem preço disponível para este cliente.',
       );
-      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
     });
 
     it('conta empresa enviando valor_unitario do corpo quando ERP devolve preço usa o preço oficial do ERP', async () => {
@@ -668,19 +565,8 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
   });
 
   describe('(e) B2B-35 — sessão com podeAjustarPreco (vendedor) preserva fluxo atual sem preço no ERP', () => {
-    it('vendedor com SNK_PRECO null continua usando valor_unitario do corpo como fallback', async () => {
-      repo.findProdutosOrcamento.mockResolvedValueOnce([
-        {
-          codprod: 500,
-          descrprod: 'PECA 500',
-          compldesc: null,
-          referencia: 'REF-500',
-          marca: 'MARCA X',
-          codvol: 'PC',
-          preco: null,
-          preco_promo: null,
-        },
-      ]);
+    it('vendedor sem preço no ERP continua usando valor_unitario do corpo como fallback', async () => {
+      pedidoErp.precos.mockResolvedValueOnce(new Map());
 
       const res = await postOrcamento(
         payloadBase({
@@ -702,8 +588,8 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       });
     });
 
-    it('vendedor com findCodtabDoCliente no catch continua usando valor_unitario do corpo como fallback', async () => {
-      repo.findCodtabDoCliente.mockRejectedValueOnce(new Error('timeout ERP'));
+    it('vendedor com a consulta de preço falhando continua usando valor_unitario do corpo', async () => {
+      pedidoErp.precos.mockRejectedValueOnce(new Error('timeout ERP'));
 
       const res = await postOrcamento(
         payloadBase({
@@ -722,10 +608,9 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       });
     });
 
-    it('vendedor com findProdutosOrcamento no catch continua usando valor_unitario + preco_ajustado', async () => {
-      repo.findProdutosOrcamento.mockRejectedValueOnce(
-        new Error('falha consulta produtos'),
-      );
+    it('vendedor com produtos e preços falhando continua usando valor_unitario + preco_ajustado', async () => {
+      erp.produtosOrcamento.mockRejectedValueOnce(new Error('falha consulta produtos'));
+      pedidoErp.precos.mockRejectedValueOnce(new Error('falha consulta preços'));
 
       const res = await postOrcamento(
         payloadBase({
@@ -752,7 +637,73 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
         valor_desconto: 5,
         valor_com_desconto: 70,
         valor_total: 140,
+        descricao_resumida: 'PRODUTO 500',
       });
+    });
+  });
+
+  describe('(f) dados do ERP pela API Gateway', () => {
+    it('preço na unidade escolhida, com a negociação do orçamento e o vendedor da sessão', async () => {
+      pedidoErp.unidades.mockResolvedValueOnce([
+        { codprod: 413, codvol: 'PC', descrvol: 'PECA', fator: 1, multipvlr: 1 },
+        { codprod: 413, codvol: 'CX', descrvol: 'CAIXA', fator: 10, multipvlr: 1 },
+      ]);
+      pedidoErp.precos.mockResolvedValueOnce(new Map([['413|CX', 59.669]]));
+      negociacoes.findAtivasPorCodigo.mockResolvedValueOnce(
+        new Map([
+          [
+            343,
+            {
+              codtipvenda: 343,
+              descricao: 'VENDA - 28/42',
+              taxajuro: 3,
+              tiptaxa: 'U',
+              tipjuro: 'I',
+              prazo: '28/42 dias',
+              desconto_maximo: null,
+              valor_maximo: null,
+            },
+          ],
+        ]),
+      );
+
+      const res = await postOrcamento(
+        payloadBase({
+          codparc: CODPARC_CARTEIRA,
+          codtipvenda: 343,
+          codparctransp: 13088,
+          itens: [{ codprod: 413, quantidade: 2, codvol: 'cx' }],
+        }),
+        TOKEN_VENDEDOR,
+      ).expect(200);
+
+      expect(pedidoErp.precos).toHaveBeenCalledWith(
+        { codemp: 1, codparc: CODPARC_CARTEIRA, codvend: CODVEND_VENDEDOR, codtipvenda: 343 },
+        [{ codprod: 413, codvol: 'CX', quantidade: 2 }],
+      );
+      expect(pedidoErp.notaModelo).not.toHaveBeenCalled();
+      expect(res.body.itens[0]).toMatchObject({ unidade: 'CX', valor_unitario: 59.67, valor_total: 119.34 });
+      expect(res.body.prazo_venda).toBe('28/42 dias');
+      expect(res.body.transportadora).toBe('TRANSPORTADORA TESTE');
+      expect(res.body.codparctransp).toBe(13088);
+      expect(res.body.cliente_perfil).toBe('OFICINA');
+      expect(res.body.vendedor_nome).toBe(`Vendedor ${CODVEND_VENDEDOR}`);
+      expect(res.body.cliente_endereco).toBe(
+        'RUA EXEMPLO, Nº 100, Bairro: CENTRO, Cidade: GOIANIA - GO, CEP: 74.000-000',
+      );
+    });
+
+    it('sem negociação usa a da nota modelo; admin sem vendedor usa o vendedor do cliente', async () => {
+      await postOrcamento(
+        payloadBase({ codparc: CODPARC_CARTEIRA, itens: [{ codprod: 500, quantidade: 1 }] }),
+        TOKEN_ADMIN_SEM_VEND,
+      ).expect(200);
+
+      expect(pedidoErp.precos).toHaveBeenCalledWith(
+        { codemp: 1, codparc: CODPARC_CARTEIRA, codvend: CODVEND_VENDEDOR, codtipvenda: 42 },
+        [{ codprod: 500, codvol: 'PC', quantidade: 1 }],
+      );
+      expect(erp.vendedor).not.toHaveBeenCalled();
     });
   });
 });

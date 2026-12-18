@@ -1,9 +1,14 @@
 import { Module } from '@nestjs/common';
 import { CarrierController } from './carrier.controller';
-import { SankhyaModule } from '../sankhya/sankhya.module';
+import { RegrasFreteController } from './regras-frete.controller';
+import { FreteService } from './frete.service';
+import { PrismaModule } from '../../prisma/prisma.module';
+import { ComercialErpModule } from '../erp-gateway/comercial-erp.module';
 
+/** Transportadoras do ERP (API Gateway) e regras de frete do B2B. */
 @Module({
-  imports: [SankhyaModule],
-  controllers: [CarrierController],
+  imports: [PrismaModule, ComercialErpModule],
+  controllers: [CarrierController, RegrasFreteController],
+  providers: [FreteService],
 })
 export class CarrierModule {}
