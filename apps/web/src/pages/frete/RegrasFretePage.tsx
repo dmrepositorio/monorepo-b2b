@@ -418,7 +418,7 @@ function RegraModal({
           </label>
         </div>
 
-        <div className="form-grid">
+        <div className="form-grid" style={{ marginTop: 12 }}>
           <label>
             Total a partir de (R$)
             <input type="number" min={0} step={0.01} value={form.valor_min} onChange={mudar('valor_min')} placeholder="0,00" />

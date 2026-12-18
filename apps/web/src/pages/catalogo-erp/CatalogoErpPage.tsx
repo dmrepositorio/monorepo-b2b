@@ -18,7 +18,8 @@ function resumo(s: StatusEspelho | null, nome: string) {
   if (!s || !s.iniciado_em) return `${nome}: ainda não carregado.`;
   if (s.rodando) return `${nome}: carregando desde ${dataHora(s.iniciado_em)} (${inteiro(s.lidos)} lidos)…`;
   if (s.erro) return `${nome}: a última carga falhou em ${dataHora(s.terminado_em)}: ${s.erro}`;
-  const tipo = s.tipo === 'completa' ? 'carga completa' : s.tipo === 'alteracoes' ? 'alterações' : 'carga';
+  const tipo =
+    s.tipo === 'completa' ? 'carga completa' : s.tipo === 'alteracoes' ? 'carga das alterações' : 'carga';
   return (
     `${nome}: última ${tipo} em ${dataHora(s.terminado_em)}, ${inteiro(s.lidos)} lidos, ` +
     `${inteiro(s.gravados)} gravados` +
@@ -90,19 +91,11 @@ function CartaoEspelho() {
       ) : null}
       {d ? (
         <>
-          <dl className="meta-list">
-            <dt>Produtos</dt>
-            <dd>
-              <strong>{inteiro(d.produtos)}</strong>
-            </dd>
-            <dt>Linhas de saldo</dt>
-            <dd>
-              <strong>{inteiro(d.estoque)}</strong>
-            </dd>
-            <dt>Última carga completa</dt>
-            <dd>{dataHora(d.ultima_completa)}</dd>
-            <dt>Último saldo</dt>
-            <dd>{dataHora(d.ultimo_estoque)}</dd>
+          <dl style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 40px', margin: '4px 0 12px' }}>
+            <Numero rotulo="Produtos" valor={inteiro(d.produtos)} destaque />
+            <Numero rotulo="Linhas de saldo" valor={inteiro(d.estoque)} destaque />
+            <Numero rotulo="Última carga completa" valor={dataHora(d.ultima_completa)} />
+            <Numero rotulo="Último saldo" valor={dataHora(d.ultimo_estoque)} />
           </dl>
           <p className={d.ultima?.erro ? 'error' : 'muted'}>{resumo(d.ultima, 'Produtos')}</p>
           <p className={d.ultima_estoque?.erro ? 'error' : 'muted'}>
@@ -147,6 +140,19 @@ function CartaoEspelho() {
         </button>
       </div>
     </section>
+  );
+}
+
+function Numero({ rotulo, valor, destaque }: { rotulo: string; valor: string; destaque?: boolean }) {
+  return (
+    <div>
+      <dt className="muted" style={{ fontSize: 12 }}>
+        {rotulo}
+      </dt>
+      <dd style={{ margin: '2px 0 0', fontSize: destaque ? 24 : 15, fontWeight: destaque ? 700 : 500 }}>
+        {valor}
+      </dd>
+    </div>
   );
 }
 

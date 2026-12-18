@@ -51,7 +51,7 @@ describe('CatalogoErpPage', () => {
     renderizar();
     expect(await screen.findByText('15.234')).toBeTruthy();
     expect(screen.getByText('40.210')).toBeTruthy();
-    expect(screen.getByText(/Produtos: última alterações em .*120 lidos, 118 gravados, 2 removidos/)).toBeTruthy();
+    expect(screen.getByText(/Produtos: última carga das alterações em .*120 lidos, 118 gravados, 2 removidos/)).toBeTruthy();
     expect(screen.getByText(/Saldo: a última carga falhou .*Gateway respondeu 502/)).toBeTruthy();
     expect((screen.getByLabelText('Todos os locais') as HTMLInputElement).checked).toBe(true);
   });
