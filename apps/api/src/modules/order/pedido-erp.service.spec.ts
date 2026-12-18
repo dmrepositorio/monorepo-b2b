@@ -316,5 +316,19 @@ describe('PedidoErpService', () => {
     expect(consulta.parametros).toContainEqual({ valor: '%REAL AUTO%', tipo: 'S' });
     expect(consulta.ordem).toBe('this.DTNEG DESC, this.NUNOTA DESC');
     expect([inicio, qtd]).toEqual([20, 20]);
+    expect(consulta.expressao).toContain('this.DTNEG >= TRUNC(SYSDATE) - 365');
+  });
+
+  it('limita a lista a 12 meses, menos quando busca por nunotas conhecidos', async () => {
+    const { erp, lr } = montar();
+    lr.faixa.mockResolvedValue({ linhas: [], temMais: false });
+    await erp.listar({ codvend: 9, limite: 10 });
+    await erp.listar({ codparc: 121, limite: 10 });
+    await erp.listar({ nunotas: [5, 6], limite: 10 });
+    const expressoes = lr.faixa.mock.calls.map((c) => c[0].expressao as string);
+    expect(expressoes[0]).toContain('this.DTNEG >= TRUNC(SYSDATE) - 365');
+    expect(expressoes[1]).toContain('this.DTNEG >= TRUNC(SYSDATE) - 365');
+    expect(expressoes[2]).toContain('this.NUNOTA IN (5,6)');
+    expect(expressoes[2]).not.toContain('DTNEG');
   });
 });

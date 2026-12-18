@@ -182,6 +182,9 @@ const int = (v: string | null | undefined): number | null => {
 const texto = (v: string | null | undefined): string | null => v?.trim() || null;
 
 /** dd/mm/aaaa[ hh:mm:ss] → aaaa-mm-dd. */
+/** Período da lista de pedidos (vendedor e cliente). */
+export const JANELA_LISTA_DIAS = 365;
+
 export function isoDeBr(v: string | null | undefined): string | null {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(v ?? '');
   return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
@@ -364,6 +367,11 @@ export class PedidoErpService {
       const validos = f.nunotas.filter((n) => Number.isInteger(n) && n > 0);
       if (!validos.length) return [];
       e.push(`this.NUNOTA IN (${validos.join(',')})`);
+    } else {
+      // Sem janela, a lista do vendedor varre o histórico inteiro (CODVEND não
+      // tem índice): passa de 60 s, e o Gateway corta respondendo
+      // "concorrência". Com 12 meses, leva de 1 a 3 s no sandbox.
+      e.push(`this.DTNEG >= TRUNC(SYSDATE) - ${JANELA_LISTA_DIAS}`);
     }
     const busca = f.busca?.trim() ?? '';
     if (busca) {
