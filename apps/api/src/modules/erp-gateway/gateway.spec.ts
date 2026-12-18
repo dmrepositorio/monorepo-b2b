@@ -153,6 +153,43 @@ describe('GatewayClient', () => {
     expect(urls[0].searchParams.get('modifiedSince')).toBe('01/12/2026 00:00');
   });
 
+  it('serviço do ERP: um por vez e repete quando o ERP cancela por concorrência', async () => {
+    const concorrencia = () =>
+      json(200, {
+        status: '0',
+        statusMessage:
+          'O serviço foi cancelado por situação de concorrência. Essa mesma sessão HTTP fez a requisição duas vezes simultaneamente.',
+      });
+    const { c, chamadas } = montarCliente([
+      concorrencia,
+      () => json(200, { status: '1', responseBody: { n: 1 } }),
+      () => json(200, { status: '1', responseBody: { n: 2 } }),
+      () => json(200, { status: '0', statusMessage: 'Outro erro' }),
+    ]);
+    const [a, b, e] = await Promise.all([
+      c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', { a: 1 }),
+      c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', { b: 1 }),
+      c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', { e: 1 }),
+    ]);
+    // A primeira foi repetida antes de a segunda sair: a fila mantém a ordem.
+    expect(a.responseBody.n).toBe(1);
+    expect(b.responseBody.n).toBe(2);
+    // Outro erro não é repetido: volta para quem chamou.
+    expect(e).toEqual({ status: '0', statusMessage: 'Outro erro' });
+    const corpos = chamadas.filter((x) => !x.url.endsWith('/authenticate')).map((x) => String(x.init.body));
+    expect(corpos).toEqual(['{"a":1}', '{"a":1}', '{"b":1}', '{"e":1}']);
+    expect(c.dormir).toHaveBeenCalledTimes(1);
+  });
+
+  it('serviço do ERP: desiste depois de várias recusas por concorrência', async () => {
+    const recusa = () =>
+      json(200, { status: '0', statusMessage: 'cancelado por situação de concorrência' });
+    const { c } = montarCliente(Array.from({ length: 7 }, () => recusa));
+    const r = await c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', {});
+    expect(r.status).toBe('0');
+    expect(c.dormir).toHaveBeenCalledTimes(6);
+  });
+
   it('sem configuração, recusa sem chamar a rede', async () => {
     _reiniciarGatewayParaTeste();
     const { c } = montarCliente([]);

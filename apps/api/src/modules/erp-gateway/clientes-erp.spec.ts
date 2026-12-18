@@ -26,7 +26,7 @@ function fakeGateway(responder: (ds: any) => any) {
   return {
     pedidos,
     configurado: true,
-    consultar: jest.fn(async (_caminho: string, body: any) => {
+    servico: jest.fn(async (_caminho: string, body: any) => {
       pedidos.push(body.requestBody.dataSet);
       return responder(body.requestBody.dataSet);
     }),

@@ -130,6 +130,18 @@ model order_submissions {
   revisao    Int      @default(0)
   created_at DateTime @default(now()) @db.Timestamp(0)
   updated_at DateTime @default(now()) @db.Timestamp(0)
+  /// vendedor | empresa (era AD_ORIGEM no ERP).
+  origem              String?   @db.VarChar(10)
+  codparc             Int?
+  codvend             Int?
+  /// Principal de um complemento (era AD_NUPEDPRI).
+  nunota_principal    Int?
+  /// Principal marcado "Aguarda Complemento" (era AD_AGUARDCOMPL).
+  aguarda_complemento Boolean   @default(false)
+  /// Envio confirmado no B2B (ou pagamento online aprovado). Nulo = editável.
+  enviado_em          DateTime? @db.Timestamp(0)
+
+  @@index([nunota], map: "order_submissions_nunota_idx")
 }
 
 /// Coordenada do endereço do cliente, para validar o check-in do vendedor.

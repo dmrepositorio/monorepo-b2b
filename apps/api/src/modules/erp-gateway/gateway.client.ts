@@ -46,6 +46,8 @@ const MARGEM_TOKEN_MS = 30_000;
 export const LIMITE_POR_MINUTO = 900;
 /** O Gateway corta o processamento em 2 minutos. */
 const TIMEOUT_MS = 130_000;
+/** Esperas ao repetir um serviço recusado por concorrência na sessão do ERP. */
+const ESPERAS_CONCORRENCIA_MS = [150, 300, 600, 1000, 1500, 2500];
 const ESPERAS_REPETICAO_MS = [500, 2_000];
 const REPETIVEIS = new Set([429, 502, 503, 504]);
 
@@ -71,6 +73,8 @@ export class GatewayClient implements OnModuleDestroy {
 
   /** Trocável nos testes. */
   fetch: typeof globalThis.fetch = (...a) => globalThis.fetch(...a);
+  /** Fila dos serviços `service.sbr`: um por vez (ver `servico`). */
+  private filaServico: Promise<void> = Promise.resolve();
   dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   agora = () => Date.now();
 
@@ -113,6 +117,37 @@ export class GatewayClient implements OnModuleDestroy {
   /** GET de um arquivo (PDF). Erro do Gateway vem como {@link GatewayError}, igual ao JSON. */
   async baixar(caminho: string): Promise<ArquivoGateway> {
     return this.chamar<ArquivoGateway>('GET', caminho, { binario: true });
+  }
+
+  /**
+   * Serviço do ERP pelo Gateway (`service.sbr`: loadRecords, simulador...).
+   *
+   * O Gateway usa UMA sessão no ERP por integração, e o ERP cancela a segunda
+   * chamada simultânea nela ("O serviço foi cancelado por situação de
+   * concorrência"): medido no sandbox, 3 de 6 leituras paralelas caíram.
+   * Aqui elas vão uma por vez dentro da API, e a recusa por concorrência (que
+   * pode vir de outro processo com a mesma integração) é repetida.
+   * Devolve a resposta crua: `status` '0' com outra mensagem fica para quem chamou.
+   */
+  async servico<T extends { status?: string; statusMessage?: string }>(
+    caminho: string,
+    body: unknown,
+  ): Promise<T> {
+    const anterior = this.filaServico;
+    let liberar!: () => void;
+    this.filaServico = new Promise<void>((r) => (liberar = r));
+    await anterior;
+    try {
+      for (let tentativa = 0; ; tentativa++) {
+        const r = await this.consultar<T>(caminho, body);
+        const concorrencia =
+          r?.status !== '1' && /concorr[êe]ncia/i.test(r?.statusMessage ?? '');
+        if (!concorrencia || tentativa >= ESPERAS_CONCORRENCIA_MS.length) return r;
+        await this.dormir(ESPERAS_CONCORRENCIA_MS[tentativa] + Math.floor(Math.random() * 100));
+      }
+    } finally {
+      liberar();
+    }
   }
 
   async put<T>(caminho: string, body: unknown): Promise<T> {

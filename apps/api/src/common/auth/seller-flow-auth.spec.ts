@@ -10,7 +10,13 @@ import { HttpExceptionFilter } from '../filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaService } from '../../modules/sankhya/sankhya.service';
-import { SankhyaRepository } from '../../modules/sankhya/sankhya.repository';
+import { PedidoErpService } from '../../modules/order/pedido-erp.service';
+import { ClientesEntregaService } from '../../modules/erp-gateway/clientes-entrega.service';
+import {
+  criarTabelaEnvios,
+  fakeEntrega,
+  FakePedidoErp,
+} from '../../modules/order/testing/fake-pedido-erp';
 import { OrderController } from '../../modules/order/order.controller';
 import { OrderService } from '../../modules/order/order.service';
 import { OrderCreateThrottlerGuard } from '../../modules/order/order-create-throttler.guard';
@@ -84,98 +90,32 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
 
       return null;
     }),
-    invokeCom: jest.fn(async (servico: string, _payload?: unknown) => {
-      if (servico === 'CACSP.incluirNota') {
-        return { pk: { NUNOTA: { $: '88500' } } };
-      }
-      return {};
-    }),
-    saveRecord: jest.fn(
-      async (_entidade: string, _campos?: unknown, _chave?: unknown) => ({}),
-    ),
-    invoke: jest.fn(async (_servico: string, _payload?: unknown) => ({})),
   };
 
-  const repo = {
-    findTopVigente: jest.fn(async () => ({ dhalter: '01/01/2026 00:00:00' })),
-    findUnidadesVenda: jest.fn(async () => [
-      { codprod: 500, codvol: 'PC', fator: 1, padrao: 'S' },
-    ]),
-    findCodtabDoCliente: jest.fn(async () => 1),
-    findPrecosPromocao: jest.fn(async () => [
-      { codprod: 500, preco: 60, preco_promo: null },
-    ]),
-    findDadosItem: jest.fn(async () => ({
-      codlocal: 1,
-      codvol: 'PC',
-      bloqueados: 0,
-      saldo_bloqueado: 0,
-      saldo_livre: 50,
-    })),
-    findAgoraDoBanco: jest.fn(async () => '02/12/2026 10:00:00'),
-    findItensByNunota: jest.fn(async () => [
-      {
-        sequencia: 1,
-        codprod: 500,
-        descrprod: 'PECA TESTE',
-        referencia: 'REF-500',
-        qtdneg: 2,
-        vlrunit: 60,
-        precobase: 60,
-        vlrtot: 120,
-        vlrdesc: 0,
-        percdesc: 0,
-        codvol: 'PC',
-        fator: 1,
-      },
-    ]),
-    findTransporteByNunota: jest.fn(async () => ({
-      codparctransp: 1,
-      redespacho: 1,
-      cidade: 10,
-      cidade_parceiro: 10,
-    })),
-    findTranspSocial: jest.fn(async () => 1),
-    findFretePedido: jest.fn(async () => null),
-    findPedidoByNunota: jest.fn(async (nunota: number) => ({
-      nunota,
-      numnota: 0,
-      dtneg: '02/12/2026',
-      codparc: CODPARC_EMPRESA,
-      nomeparc: 'EMPRESA EXEMPLO',
-      cgc_cpf: '11222333000181',
-      vlrnota: 120,
-      statusnota: 'A',
-      pendente: 'S',
-      codtipoper: nunota === NUNOTA_CARTEIRA ? 1008 : 1000,
-      codemp: 1,
-      codvend: CODVEND_PROPRIO,
-      ad_offline: 'S',
-    })),
-    findNegociacaoDoPedido: jest.fn(async () => ({
-      taxajuro: 5,
-      vlrmaxvenda: 10000,
-      vlrnota: 120,
-    })),
-    findToleranciaDesconto: jest.fn(async () => 2),
-    pedidoExigePix: jest.fn(async () => false),
-    findPedidoPrincipal: jest.fn(async (nunota: number) => {
-      const dono = pedidosBanco[nunota]?.codparc;
-      if (!dono) return null;
-      return {
-        nunota,
-        codparc: dono,
-        aguarda_complemento: 'S',
-        faturado: 'N',
-        codcontato_entrega: null,
-        endereco_entrega: null,
-        cidade_entrega: null,
-        codparctransp: 1,
-        nometransp: 'TRANSP EXEMPLO',
-        codtipvenda: 60,
-        descrtipvenda: '28 DIAS',
-      };
-    }),
+  // Pedido pela API Gateway (#14): o ERP é o fake; "chamar o ERP" = incluir/alterar.
+  const erp = new FakePedidoErp();
+  const envios = criarTabelaEnvios();
+
+  const prepararErp = () => {
+    erp.reset();
+    envios.reset();
+    erp.proximoNunota = 88499;
+    erp.produto(500, { codvol: 'PC', preco: 60, descrprod: 'PECA TESTE' });
+    for (const [nunota, p] of Object.entries(pedidosBanco)) {
+      erp.semear(
+        { nunota: Number(nunota), codparc: p.codparc, codvend: p.codvend, codtipvenda: 60 },
+        [{ codprod: 500, qtdneg: 2, vlrunit: 60, codvol: 'PC' }],
+      );
+      // Rascunho do B2B, marcado "Aguarda Complemento" (pode ser principal).
+      envios.semear({
+        uuid: `uuid-${nunota}`,
+        nunota: Number(nunota),
+        revisao: 1,
+        codparc: p.codparc,
+        codvend: p.codvend,
+        aguarda_complemento: true,
+      });
+    }
   };
 
   const negotiationService = {
@@ -238,11 +178,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         return usuarios[String(where.id)] ?? null;
       }),
     },
-    order_submissions: {
-      create: jest.fn(async () => ({})),
-      update: jest.fn(async () => ({})),
-      deleteMany: jest.fn(async () => ({ count: 0 })),
-    },
+    order_submissions: envios,
     mercadopago_orders: {
       findUnique: jest.fn(async () => null),
       upsert: jest.fn(async () => ({})),
@@ -280,7 +216,8 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         OrderCreateThrottlerGuard,
         AcessoService,
         { provide: SankhyaService, useValue: sankhya },
-        { provide: SankhyaRepository, useValue: repo },
+        { provide: PedidoErpService, useValue: erp },
+        { provide: ClientesEntregaService, useValue: fakeEntrega() },
         { provide: NegotiationService, useValue: negotiationService },
         { provide: CustomerService, useValue: customerService },
         {
@@ -321,8 +258,16 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
   });
 
   beforeEach(() => {
+    jest.restoreAllMocks();
     jest.clearAllMocks();
+    prepararErp();
+    jest.spyOn(erp, 'cabecalho');
   });
+
+  const incluido = () => {
+    expect(erp.chamadas.incluir).toHaveLength(1);
+    return erp.chamadas.incluir[0];
+  };
 
   const auth = (token: string) => ({
     'X-API-KEY': API_KEY,
@@ -340,33 +285,29 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
   });
 
   describe('1) POST /orders', () => {
-    it('cliente forjando origem="vendedor", codvend e codparc de terceiro grava como empresa (TOP 1000, AD_ORIGEM="2") com dados da sessão', async () => {
-      await request(app.getHttpServer())
+    it('cliente forjando origem="vendedor", codvend e codparc de terceiro grava como cliente (origem "empresa") com dados da sessão', async () => {
+      const corpo = payloadPedidoBase({
+        origem: 'vendedor',
+        codparc: CODPARC_TERCEIRO,
+        codvend: CODVEND_OUTRO,
+      });
+      const res = await request(app.getHttpServer())
         .post('/orders')
         .set(auth(TOKEN_EMPRESA))
-        .send(
-          payloadPedidoBase({
-            origem: 'vendedor',
-            codparc: CODPARC_TERCEIRO,
-            codvend: CODVEND_OUTRO,
-          }),
-        )
+        .send(corpo)
         .expect(200);
 
-      const chamadaIncluir = sankhya.invokeCom.mock.calls.find(
-        ([servico]) => servico === 'CACSP.incluirNota',
-      );
-      expect(chamadaIncluir).toBeDefined();
-      const cabecalho = (chamadaIncluir![1] as any).nota.cabecalho;
-      expect(cabecalho.CODPARC.$).toBe(String(CODPARC_EMPRESA));
-      expect(cabecalho.CODVEND.$).toBe(String(CODVEND_PROPRIO));
-      expect(cabecalho.CODTIPOPER.$).toBe('1000');
-
-      const chamadaSaveCab = sankhya.saveRecord.mock.calls.find(
-        ([entidade]) => entidade === 'CabecalhoNota',
-      );
-      expect(chamadaSaveCab).toBeDefined();
-      expect((chamadaSaveCab![1] as any).AD_ORIGEM).toBe('2');
+      const pedido = incluido();
+      expect(pedido.codparc).toBe(CODPARC_EMPRESA);
+      expect(pedido.codvend).toBe(CODVEND_PROPRIO);
+      // A origem (antes TOP 1000 + AD_ORIGEM "2") fica na marca do B2B e em order_submissions.
+      const marca = `B2B ${corpo.uuid.replace(/-/g, '').slice(0, 12)}`;
+      expect(pedido.observacao).toBe(`[${marca} cliente]`);
+      expect(envios.porNunota(res.body.data.nunota)).toMatchObject({
+        origem: 'empresa',
+        codparc: CODPARC_EMPRESA,
+        codvend: CODVEND_PROPRIO,
+      });
     });
 
     it('cliente forjando preco_ajustado (mesmo com origem="vendedor") recebe 403 sem chamar o ERP', async () => {
@@ -381,12 +322,13 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         )
         .expect(403);
 
-      expect(sankhya.invokeCom).not.toHaveBeenCalled();
-      expect(sankhya.saveRecord).not.toHaveBeenCalled();
+      expect(erp.escritas).toBe(0);
+      expect(erp.chamadas.precos).toHaveLength(0);
+      expect(envios.size()).toBe(Object.keys(pedidosBanco).length);
     });
 
-    it('vendedor forjando origem="empresa" tem origem forçada para "vendedor" (TOP 1008, AD_ORIGEM="1")', async () => {
-      await request(app.getHttpServer())
+    it('vendedor forjando origem="empresa" tem origem forçada para "vendedor"', async () => {
+      const res = await request(app.getHttpServer())
         .post('/orders')
         .set(auth(TOKEN_VENDEDOR))
         .send(
@@ -398,18 +340,11 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         )
         .expect(200);
 
-      const chamadaIncluir = sankhya.invokeCom.mock.calls.find(
-        ([servico]) => servico === 'CACSP.incluirNota',
-      );
-      const cabecalho = (chamadaIncluir![1] as any).nota.cabecalho;
-      expect(cabecalho.CODTIPOPER.$).toBe('1008');
-      expect(cabecalho.CODPARC.$).toBe(String(CODPARC_CARTEIRA));
-      expect(cabecalho.CODVEND.$).toBe(String(CODVEND_PROPRIO));
-
-      const chamadaSaveCab = sankhya.saveRecord.mock.calls.find(
-        ([entidade]) => entidade === 'CabecalhoNota',
-      );
-      expect((chamadaSaveCab![1] as any).AD_ORIGEM).toBe('1');
+      const pedido = incluido();
+      expect(pedido.codparc).toBe(CODPARC_CARTEIRA);
+      expect(pedido.codvend).toBe(CODVEND_PROPRIO);
+      expect(pedido.observacao).toMatch(/^\[B2B [0-9a-f]{12} vendedor\]$/);
+      expect(envios.porNunota(res.body.data.nunota)!.origem).toBe('vendedor');
     });
 
     it('vendedor enviando codparc fora da carteira recebe 403', async () => {
@@ -425,7 +360,8 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         )
         .expect(403);
 
-      expect(sankhya.invokeCom).not.toHaveBeenCalled();
+      expect(erp.escritas).toBe(0);
+      expect(erp.chamadas.precos).toHaveLength(0);
     });
 
     it('vendedor enviando codvend de outro vendedor recebe 403', async () => {
@@ -441,11 +377,12 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         )
         .expect(403);
 
-      expect(sankhya.invokeCom).not.toHaveBeenCalled();
+      expect(erp.escritas).toBe(0);
+      expect(erp.chamadas.precos).toHaveLength(0);
     });
 
     it('vendedor dentro da carteira com preco_ajustado continua funcionando normalmente', async () => {
-      await request(app.getHttpServer())
+      const res = await request(app.getHttpServer())
         .post('/orders')
         .set(auth(TOKEN_VENDEDOR))
         .send(
@@ -458,10 +395,13 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         )
         .expect(200);
 
-      const chamadaAjuste = sankhya.invokeCom.mock.calls.find(
-        ([servico]) => servico === 'CACSP.incluirAlterarItemNota',
-      );
-      expect(chamadaAjuste).toBeDefined();
+      // Abaixo do preço do ERP (60): vira desconto no item.
+      expect(incluido().itens[0]).toMatchObject({
+        codprod: 500,
+        valor_unitario: 60,
+        valor_desconto: 4,
+      });
+      expect(res.body.data.avisos).toHaveLength(1);
     });
 
     it('admin sem vínculo de vendedor não pode emitir pedido (403)', async () => {
@@ -470,6 +410,8 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         .set(auth(TOKEN_ADMIN))
         .send(payloadPedidoBase({ origem: 'vendedor', codparc: CODPARC_CARTEIRA }))
         .expect(403);
+
+      expect(erp.escritas).toBe(0);
     });
   });
 
@@ -526,20 +468,18 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         .set(auth(TOKEN_EMPRESA))
         .expect(403);
 
-      expect(sankhya.invokeCom).not.toHaveBeenCalled();
-      expect(sankhya.saveRecord).not.toHaveBeenCalled();
+      expect(erp.escritas).toBe(0);
+      expect(envios.porNunota(NUNOTA_TERCEIRO)!.enviado_em).toBeNull();
     });
 
-    it('cliente confirmando o próprio pedido funciona (200)', async () => {
+    it('cliente confirmando o próprio pedido funciona (200), sem chamar o ERP', async () => {
       await request(app.getHttpServer())
         .post(`/orders/${NUNOTA_EMPRESA}/confirmar`)
         .set(auth(TOKEN_EMPRESA))
         .expect(200);
 
-      expect(sankhya.invokeCom).toHaveBeenCalledWith(
-        'CACSP.confirmarNota',
-        expect.anything(),
-      );
+      expect(envios.porNunota(NUNOTA_EMPRESA)!.enviado_em).toBeInstanceOf(Date);
+      expect(erp.escritas).toBe(0);
     });
 
     it('vendedor tentando confirmar pedido fora da carteira recebe 403', async () => {
@@ -548,23 +488,18 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         .set(auth(TOKEN_VENDEDOR))
         .expect(403);
 
-      expect(sankhya.invokeCom).not.toHaveBeenCalled();
-      expect(sankhya.saveRecord).not.toHaveBeenCalled();
+      expect(erp.escritas).toBe(0);
+      expect(envios.porNunota(NUNOTA_TERCEIRO)!.enviado_em).toBeNull();
     });
 
-    it('vendedor confirmando pedido da própria carteira funciona (200)', async () => {
+    it('vendedor confirmando pedido da própria carteira funciona (200), sem chamar o ERP', async () => {
       await request(app.getHttpServer())
         .post(`/orders/${NUNOTA_CARTEIRA}/confirmar`)
         .set(auth(TOKEN_VENDEDOR))
         .expect(200);
 
-      // TOP 1008 (vendedor) tira AD_OFFLINE sem disparar CACSP.confirmarNota.
-      expect(sankhya.saveRecord).toHaveBeenCalledWith(
-        'CabecalhoNota',
-        { AD_OFFLINE: '' },
-        { NUNOTA: NUNOTA_CARTEIRA },
-      );
-      expect(sankhya.invokeCom).not.toHaveBeenCalled();
+      expect(envios.porNunota(NUNOTA_CARTEIRA)!.enviado_em).toBeInstanceOf(Date);
+      expect(erp.escritas).toBe(0);
     });
   });
 
@@ -575,7 +510,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         .set(auth(TOKEN_EMPRESA))
         .expect(403);
 
-      expect(repo.findPedidoPrincipal).not.toHaveBeenCalled();
+      expect(erp.cabecalho).not.toHaveBeenCalled();
     });
 
     it('cliente consultando pedido principal próprio recebe 200', async () => {
@@ -593,7 +528,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         .set(auth(TOKEN_VENDEDOR))
         .expect(403);
 
-      expect(repo.findPedidoPrincipal).not.toHaveBeenCalled();
+      expect(erp.cabecalho).not.toHaveBeenCalled();
     });
 
     it('vendedor consultando codparc dentro da carteira recebe 200', async () => {

@@ -9,7 +9,15 @@ import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
 import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
 import { SankhyaService } from '../sankhya/sankhya.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { PedidoErpService } from './pedido-erp.service';
+import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import {
+  criarTabelaEnvios,
+  fakeClientesErp,
+  fakeEntrega,
+  FakePedidoErp,
+} from './testing/fake-pedido-erp';
 import { SettingsService } from '../settings/settings.service';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { TokenService } from '../../common/auth/token.service';
@@ -104,295 +112,71 @@ const USUARIOS: Record<string, UsuarioMock> = {
   },
 };
 
-type PedidoMock = {
-  nunota: number;
-  numnota: number | null;
-  dtneg: string;
-  codparc: number;
-  nomeparc: string;
-  vlrnota: number;
-  statusnota: string;
-  pendente: string;
-  codtipoper: number;
-  codemp: number;
-  codvend: number;
-  ad_offline: string | null;
-  dtfatur: string | null;
-  tipmov: string;
-  carteiraCodvend: number;
-};
 
-function criarPedidosIniciais(): Map<number, PedidoMock> {
-  return new Map<number, PedidoMock>([
-    [
-      900001,
-      {
-        nunota: 900001,
-        numnota: null,
-        dtneg: '2026-12-01',
-        codparc: 10001,
-        nomeparc: 'EMPRESA FICTICIA ALPHA',
-        vlrnota: 250,
-        statusnota: 'A',
-        pendente: 'S',
-        codtipoper: 1000,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: 'S',
-        dtfatur: null,
-        tipmov: 'P',
-        carteiraCodvend: 501,
-      },
-    ],
-    [
-      900002,
-      {
-        nunota: 900002,
-        numnota: null,
-        dtneg: '2026-12-01',
-        codparc: 20002,
-        nomeparc: 'EMPRESA FICTICIA BETA',
-        vlrnota: 480,
-        statusnota: 'A',
-        pendente: 'S',
-        codtipoper: 1000,
-        codemp: 1,
-        codvend: 502,
-        ad_offline: 'S',
-        dtfatur: null,
-        tipmov: 'P',
-        carteiraCodvend: 502,
-      },
-    ],
-    [
-      900003,
-      {
-        nunota: 900003,
-        numnota: null,
-        dtneg: '2026-12-01',
-        codparc: 10001,
-        nomeparc: 'EMPRESA FICTICIA ALPHA',
-        vlrnota: 320,
-        statusnota: 'A',
-        pendente: 'S',
-        codtipoper: 1008,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: 'S',
-        dtfatur: null,
-        tipmov: 'P',
-        carteiraCodvend: 501,
-      },
-    ],
-    [
-      // Cliente mudou da carteira 501 para a 502, mas o pedido antigo guarda CODVEND 501.
-      900004,
-      {
-        nunota: 900004,
-        numnota: null,
-        dtneg: '2026-11-28',
-        codparc: 30003,
-        nomeparc: 'EMPRESA FICTICIA TRANSFERIDA',
-        vlrnota: 190,
-        statusnota: 'A',
-        pendente: 'S',
-        codtipoper: 1008,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: 'S',
-        dtfatur: null,
-        tipmov: 'P',
-        carteiraCodvend: 502,
-      },
-    ],
-    [
-      // Pedido já confirmado normalmente (DTFATUR preenchida e AD_OFFLINE limpa).
-      900005,
-      {
-        nunota: 900005,
-        numnota: 12345,
-        dtneg: '2026-12-01',
-        codparc: 10001,
-        nomeparc: 'EMPRESA FICTICIA ALPHA',
-        vlrnota: 600,
-        statusnota: 'A',
-        pendente: 'N',
-        codtipoper: 1000,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: null,
-        dtfatur: '2026-12-01',
-        tipmov: 'P',
-        carteiraCodvend: 501,
-      },
-    ],
-    [
-      // Pedido confirmado no ERP com DTFATUR preenchida, mesmo com AD_OFFLINE residual 'S'.
-      900006,
-      {
-        nunota: 900006,
-        numnota: 12346,
-        dtneg: '2026-12-01',
-        codparc: 10001,
-        nomeparc: 'EMPRESA FICTICIA ALPHA',
-        vlrnota: 710,
-        statusnota: 'A',
-        pendente: 'N',
-        codtipoper: 1000,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: 'S',
-        dtfatur: '2026-12-01',
-        tipmov: 'P',
-        carteiraCodvend: 501,
-      },
-    ],
-    [
-      // Pedido comum em aberto no ERP (não é rascunho: AD_OFFLINE = null, DTFATUR = null).
-      900007,
-      {
-        nunota: 900007,
-        numnota: null,
-        dtneg: '2026-12-01',
-        codparc: 10001,
-        nomeparc: 'EMPRESA FICTICIA ALPHA',
-        vlrnota: 510,
-        statusnota: 'A',
-        pendente: 'S',
-        codtipoper: 1000,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: null,
-        dtfatur: null,
-        tipmov: 'P',
-        carteiraCodvend: 501,
-      },
-    ],
-    [
-      // Documento que não é pedido (TIPMOV = 'V') do próprio CODPARC 10001.
-      900008,
-      {
-        nunota: 900008,
-        numnota: 99999,
-        dtneg: '2026-12-01',
-        codparc: 10001,
-        nomeparc: 'EMPRESA FICTICIA ALPHA',
-        vlrnota: 1000,
-        statusnota: 'L',
-        pendente: 'N',
-        codtipoper: 1100,
-        codemp: 1,
-        codvend: 501,
-        ad_offline: 'S',
-        dtfatur: null,
-        tipmov: 'V',
-        carteiraCodvend: 501,
-      },
-    ],
-  ]);
-}
+/** Cliente → vendedor dono da carteira hoje. */
+const CARTEIRA = new Map<number, number>([
+  [10001, 501],
+  [20002, 502],
+  // Cliente mudou da carteira 501 para a 502; os pedidos antigos guardam CODVEND 501.
+  [30003, 502],
+]);
 
-const ITEM_MOCK = {
-  sequencia: 1,
-  codprod: 55001,
+const item = (sequencia: number, codprod: number) => ({
+  sequencia,
+  codprod,
   descrprod: 'PECA FICTICIA TESTE',
   referencia: 'REF-001',
   qtdneg: 2,
-  vlrunit: 125,
-  vlrtot: 250,
   codvol: 'PC',
-  precobase: 125,
-  percdesc: 0,
-  vlrdesc: 0,
-  fator: 1,
-};
+  codvol_padrao: 'PC',
+  vlrunit: 125,
+});
+
+function semearPedidos(erp: FakePedidoErp, envios: ReturnType<typeof criarTabelaEnvios>) {
+  const rascunho = (nunota: number, codparc: number, codvend: number, itens = 2) => {
+    erp.semear(
+      { nunota, codparc, codvend, nomeparc: `EMPRESA ${codparc}` },
+      Array.from({ length: itens }, (_, i) => item(i + 1, 55001 + i)),
+    );
+    envios.semear({ uuid: `uuid-${nunota}`, nunota, revisao: 1, codparc, codvend });
+  };
+  rascunho(900001, 10001, 501);
+  rascunho(900002, 20002, 502);
+  rascunho(900003, 10001, 501);
+  rascunho(900004, 30003, 501);
+  // Confirmado pela empresa no ERP (STATUSNOTA L), sem ter sido "enviado" no B2B.
+  rascunho(900005, 10001, 501);
+  erp.confirmarNaEmpresa(900005);
+  // Faturado (DTFATUR) mesmo com STATUSNOTA A e sem enviado_em.
+  rascunho(900006, 10001, 501);
+  erp.faturar(900006);
+  // Pedido comum no ERP que não veio do B2B (sem order_submissions).
+  erp.semear({ nunota: 900007, codparc: 10001, codvend: 501 }, [item(1, 55001)]);
+  // Documento que não é pedido (TIPMOV V) do próprio CODPARC 10001.
+  erp.semear({ nunota: 900008, codparc: 10001, codvend: 501 }, [item(1, 55001)], {
+    tipmov: 'V',
+  });
+  // Já enviado pelo B2B (confirmar), ainda "a confirmar" no ERP.
+  rascunho(900009, 10001, 501);
+  envios.linhas.get('uuid-900009')!.enviado_em = new Date('2026-12-16T12:00:00Z');
+  // Rascunho de um item só.
+  rascunho(900010, 10001, 501, 1);
+}
 
 describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /orders/:nunota', () => {
   let app: INestApplication;
-  let pedidos: Map<number, PedidoMock>;
-  const sqls: string[] = [];
+  const erp = new FakePedidoErp();
+  const envios = criarTabelaEnvios();
+  const clientesErp = fakeClientesErp({ erp, carteira: CARTEIRA });
+  let fotoErp = '';
+  let fotoEnvios = '';
 
+  // Com a API Gateway em uso, a posse sai do ClientesErpService: o caminho
+  // antigo (SQL pelo SankhyaService) não pode ser usado.
   const sankhya = {
     usuario: 'INTEGRACAO_TESTE',
-    query: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      if (/from TGFITE/i.test(sql)) {
-        return [ITEM_MOCK];
-      }
-      return [];
-    }),
-    queryFirst: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-
-      // Checagem de posse em AcessoService.exigirPedido
-      if (/from tgfcab c/i.test(sql) && /as da_carteira/i.test(sql)) {
-        const matchNunota = sql.match(/c\.nunota\s*=\s*(\d+)/i);
-        const nunota = matchNunota ? Number(matchNunota[1]) : 0;
-        const pedido = pedidos.get(nunota);
-        if (!pedido) return null;
-        if (/c\.tipmov\s*=\s*'P'/i.test(sql) && pedido.tipmov !== 'P') {
-          return null;
-        }
-        const matchVend = sql.match(/p\.CODVEND\s*=\s*(\d+)/i);
-        const codvendSessao = matchVend ? Number(matchVend[1]) : 0;
-        return {
-          codvend: pedido.codvend,
-          codparc: pedido.codparc,
-          da_carteira: codvendSessao > 0 && pedido.carteiraCodvend === codvendSessao ? 1 : 0,
-        };
-      }
-
-      // Checagem de cliente na carteira em AcessoService.exigirCliente
-      if (/from tgfpar p/i.test(sql) && /where p\.codparc\s*=/i.test(sql)) {
-        const matchParc = sql.match(/p\.codparc\s*=\s*(\d+)/i);
-        const matchVend = sql.match(/p\.CODVEND\s*=\s*(\d+)/i);
-        const codparc = matchParc ? Number(matchParc[1]) : 0;
-        const codvend = matchVend ? Number(matchVend[1]) : 0;
-        const dono = [...pedidos.values()].find(
-          (p) => p.codparc === codparc && p.carteiraCodvend === codvend,
-        );
-        return dono ? { codparc } : null;
-      }
-
-      // SankhyaRepository.findPedidoByNunota
-      if (/from TGFCAB c/i.test(sql) && /c\.NUNOTA\s*=\s*(\d+)/i.test(sql)) {
-        const matchNunota = sql.match(/c\.NUNOTA\s*=\s*(\d+)/i);
-        const nunota = matchNunota ? Number(matchNunota[1]) : 0;
-        const pedido = pedidos.get(nunota);
-        if (!pedido || pedido.tipmov !== 'P') return null;
-        return { ...pedido, qtd_itens: 1 };
-      }
-
-      // SankhyaRepository.findItemNota
-      if (/from TGFITE i/i.test(sql)) {
-        return {
-          codprod: ITEM_MOCK.codprod,
-          codvol: ITEM_MOCK.codvol,
-          qtdneg: ITEM_MOCK.qtdneg,
-          vlrunit: ITEM_MOCK.vlrunit,
-          precobase: ITEM_MOCK.precobase,
-          percdesc: ITEM_MOCK.percdesc,
-          fator: ITEM_MOCK.fator,
-        };
-      }
-
-      // SankhyaRepository.pedidoExigePix
-      if (/from TGFCAB c/i.test(sql) && /TGFTPV/i.test(sql)) {
-        return { exige_pix: 0 };
-      }
-
-      return null;
-    }),
-    invoke: jest.fn(async (service: string, body: any) => {
-      if (service === 'DatasetSP.removeRecord') {
-        const nunota = Number(body?.pks?.[0]?.NUNOTA);
-        pedidos.delete(nunota);
-      }
-      return {};
-    }),
-    invokeCom: jest.fn(async () => ({})),
-    saveRecord: jest.fn(async () => ({})),
-    executarBotao: jest.fn(async () => ({})),
+    query: jest.fn(async () => []),
+    queryFirst: jest.fn(async () => null),
   };
 
   const usuariosPorId = new Map<bigint, UsuarioMock>(
@@ -401,8 +185,6 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
   const usuariosPorToken = new Map<string, UsuarioMock>(
     Object.values(USUARIOS).map((u) => [u.token, u]),
   );
-
-  const orderSubmissions = new Map<string, { uuid: string; nunota: number | null; revisao: number }>();
 
   const prisma = {
     users: {
@@ -427,27 +209,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         };
       }),
     },
-    order_submissions: {
-      create: jest.fn(async ({ data }: { data: { uuid: string } }) => {
-        if (orderSubmissions.has(data.uuid)) {
-          throw new Error('Unique constraint failed');
-        }
-        const row = { uuid: data.uuid, nunota: null, revisao: 0 };
-        orderSubmissions.set(data.uuid, row);
-        return row;
-      }),
-      findUnique: jest.fn(async ({ where }: { where: { uuid: string } }) => {
-        return orderSubmissions.get(where.uuid) ?? null;
-      }),
-      update: jest.fn(async () => ({})),
-      deleteMany: jest.fn(async ({ where }: { where: { nunota?: number; uuid?: string } }) => {
-        for (const [k, v] of orderSubmissions.entries()) {
-          if (where.nunota != null && v.nunota === where.nunota) orderSubmissions.delete(k);
-          if (where.uuid != null && k === where.uuid && v.nunota === null) orderSubmissions.delete(k);
-        }
-        return { count: 1 };
-      }),
-    },
+    order_submissions: envios,
     mercadopago_orders: {
       findUnique: jest.fn(async () => null),
       upsert: jest.fn(async () => ({})),
@@ -487,8 +249,10 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
       providers: [
         OrderService,
         OrderCreateThrottlerGuard,
-        SankhyaRepository,
         AcessoService,
+        { provide: PedidoErpService, useValue: erp },
+        { provide: ClientesEntregaService, useValue: fakeEntrega() },
+        { provide: ClientesErpService, useValue: clientesErp },
         { provide: SankhyaService, useValue: sankhya },
         { provide: SettingsService, useValue: settings },
         { provide: TokenService, useValue: tokens },
@@ -512,17 +276,22 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     await app.close();
   });
 
+  const fotografar = () => ({
+    erp: JSON.stringify([...erp.pedidos.entries()]),
+    envios: JSON.stringify([...envios.linhas.values()], (_k, v) =>
+      typeof v === 'bigint' ? String(v) : v,
+    ),
+  });
+
   beforeEach(() => {
-    pedidos = criarPedidosIniciais();
-    orderSubmissions.clear();
-    sqls.length = 0;
+    erp.reset();
+    envios.reset();
+    semearPedidos(erp, envios);
+    ({ erp: fotoErp, envios: fotoEnvios } = fotografar());
+    clientesErp.chamadas.pedido.length = 0;
+    clientesErp.chamadas.daCarteira.length = 0;
     sankhya.query.mockClear();
     sankhya.queryFirst.mockClear();
-    sankhya.invoke.mockClear();
-    sankhya.invokeCom.mockClear();
-    sankhya.saveRecord.mockClear();
-    sankhya.executarBotao.mockClear();
-    prisma.order_submissions.deleteMany.mockClear();
   });
 
   const auth = (token: string) => ({
@@ -530,12 +299,14 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     Authorization: `Bearer ${token}`,
   });
 
+  /** Nada gravado no ERP nem em order_submissions, e a posse veio da API Gateway. */
   const esperarNenhumaEscrita = () => {
-    expect(sankhya.invoke).not.toHaveBeenCalled();
-    expect(sankhya.invokeCom).not.toHaveBeenCalled();
-    expect(sankhya.saveRecord).not.toHaveBeenCalled();
-    expect(sankhya.executarBotao).not.toHaveBeenCalled();
-    expect(prisma.order_submissions.deleteMany).not.toHaveBeenCalled();
+    expect(erp.escritas).toBe(0);
+    const agora = fotografar();
+    expect(agora.erp).toBe(fotoErp);
+    expect(agora.envios).toBe(fotoEnvios);
+    expect(sankhya.query).not.toHaveBeenCalled();
+    expect(sankhya.queryFirst).not.toHaveBeenCalled();
   };
 
   describe('Cross-tenant (cliente A tentando operar em pedido do cliente B)', () => {
@@ -547,7 +318,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
 
       expect(res.body.error).toBe('Acesso negado.');
       esperarNenhumaEscrita();
-      expect(pedidos.has(900002)).toBe(true);
+      expect(clientesErp.chamadas.pedido).toEqual([900002]);
     });
 
     it('PATCH /orders/:nunota/itens de outro codparc devolve 403 neutro e não altera o pedido', async () => {
@@ -571,7 +342,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
       esperarNenhumaEscrita();
     });
 
-    it('POST /orders/:nunota/confirmar de outro codparc devolve 403 neutro e não confirma o pedido', async () => {
+    it('POST /orders/:nunota/confirmar de outro codparc devolve 403 neutro e não marca enviado', async () => {
       const res = await request(app.getHttpServer())
         .post('/orders/900002/confirmar')
         .set(auth(USUARIOS.empresaA.token))
@@ -579,9 +350,10 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
 
       expect(res.body.error).toBe('Acesso negado.');
       esperarNenhumaEscrita();
+      expect(envios.porNunota(900002)!.enviado_em).toBeNull();
     });
 
-    it('GET /orders/:nunota e POST /orders/:nunota/pix de outro codparc devolvem o mesmo 403 neutro', async () => {
+    it('GET /orders/:nunota, POST e GET /orders/:nunota/pix de outro codparc devolvem o mesmo 403 neutro', async () => {
       const getRes = await request(app.getHttpServer())
         .get('/orders/900002')
         .set(auth(USUARIOS.empresaA.token))
@@ -590,9 +362,14 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .post('/orders/900002/pix')
         .set(auth(USUARIOS.empresaA.token))
         .expect(403);
+      const pixGet = await request(app.getHttpServer())
+        .get('/orders/900002/pix')
+        .set(auth(USUARIOS.empresaA.token))
+        .expect(403);
 
       expect(getRes.body.error).toBe('Acesso negado.');
       expect(pixRes.body.error).toBe('Acesso negado.');
+      expect(pixGet.body.error).toBe('Acesso negado.');
       esperarNenhumaEscrita();
     });
 
@@ -605,23 +382,22 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .delete('/orders/900008')
         .set(auth(USUARIOS.empresaA.token))
         .expect(403);
+      const resGetNota = await request(app.getHttpServer())
+        .get('/orders/900008')
+        .set(auth(USUARIOS.empresaA.token))
+        .expect(403);
 
       expect(resInexistente.body.error).toBe('Acesso negado.');
       expect(resNotaFiscal.body.error).toBe('Acesso negado.');
+      expect(resGetNota.body.error).toBe('Acesso negado.');
+      expect(clientesErp.chamadas.pedido).toEqual([999999, 900008, 900008]);
       esperarNenhumaEscrita();
-      expect(pedidos.has(900008)).toBe(true);
-
-      const sqlPosse = sqls.find((s) => /as da_carteira/i.test(s))!;
-      expect(sqlPosse).toContain("and c.tipmov = 'P'");
     });
 
-    it('POST /orders com uuid vazado de outro cliente devolve 403 e não descarta o rascunho alheio', async () => {
+    it('POST /orders com uuid vazado de outro cliente devolve 403 e não altera o pedido alheio', async () => {
       const uuidAlheio = randomUUID();
-      orderSubmissions.set(uuidAlheio, {
-        uuid: uuidAlheio,
-        nunota: 900002,
-        revisao: 1,
-      });
+      envios.semear({ uuid: uuidAlheio, nunota: 900002, revisao: 1, codparc: 20002 });
+      ({ envios: fotoEnvios } = fotografar());
 
       const res = await request(app.getHttpServer())
         .post('/orders')
@@ -639,33 +415,25 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
 
       expect(res.body.error).toBe('Acesso negado.');
       esperarNenhumaEscrita();
-      expect(pedidos.has(900002)).toBe(true);
+      expect(erp.chamadas.precos).toHaveLength(0);
+      expect(erp.chamadas.simular).toHaveLength(0);
     });
   });
 
   describe('Próprio rascunho da conta de cliente (fluxo legítimo preservado)', () => {
-    it('DELETE /orders/:nunota do próprio rascunho devolve 200, chama removeRecord e solta o uuid', async () => {
-      orderSubmissions.set('uuid-proprio', { uuid: 'uuid-proprio', nunota: 900001, revisao: 0 });
-
+    it('DELETE /orders/:nunota do próprio rascunho devolve 409: quem cancela é a empresa, no ERP', async () => {
       const res = await request(app.getHttpServer())
         .delete('/orders/900001')
         .set(auth(USUARIOS.empresaA.token))
-        .expect(200);
+        .expect(409);
 
-      expect(res.body.status).toBe('success');
-      expect(res.body.data).toEqual({ nunota: 900001, excluido: true });
-      expect(sankhya.invoke).toHaveBeenCalledWith('DatasetSP.removeRecord', {
-        entityName: 'CabecalhoNota',
-        standAlone: false,
-        pks: [{ NUNOTA: '900001' }],
-      });
-      expect(prisma.order_submissions.deleteMany).toHaveBeenCalledWith({
-        where: { nunota: 900001 },
-      });
-      expect(pedidos.has(900001)).toBe(false);
+      expect(res.body.error).toContain('Peça o cancelamento');
+      esperarNenhumaEscrita();
+      expect(erp.pedidos.has(900001)).toBe(true);
+      expect(envios.porNunota(900001)).toBeDefined();
     });
 
-    it('PATCH /orders/:nunota/itens no próprio rascunho devolve 200', async () => {
+    it('PATCH /orders/:nunota/itens no próprio rascunho regrava o pedido inteiro pelo PUT (erp.alterar)', async () => {
       const res = await request(app.getHttpServer())
         .patch('/orders/900001/itens')
         .set(auth(USUARIOS.empresaA.token))
@@ -673,41 +441,77 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .expect(200);
 
       expect(res.body.status).toBe('success');
-      expect(sankhya.invokeCom).toHaveBeenCalledWith(
-        'CACSP.incluirAlterarItemNota',
-        expect.anything(),
-      );
+      expect(erp.chamadas.incluir).toHaveLength(0);
+      expect(erp.chamadas.alterar).toHaveLength(1);
+      const { nunota, corpo } = erp.chamadas.alterar[0];
+      expect(nunota).toBe(900001);
+      // PUT substitui tudo: vão os dois itens, com local e preço já gravados.
+      expect(corpo.itens).toEqual([
+        expect.objectContaining({ codprod: 55001, quantidade: 4, valor_unitario: 125, codlocal: 101 }),
+        expect.objectContaining({ codprod: 55002, quantidade: 2, valor_unitario: 125, codlocal: 101 }),
+      ]);
+      expect(res.body.data.itens[0]).toMatchObject({ sequencia: 1, quantidade: 4 });
     });
 
-    it('DELETE /orders/:nunota/itens/:seq no próprio rascunho devolve 200', async () => {
+    it('PATCH de sequência inexistente devolve 404 sem gravar', async () => {
+      await request(app.getHttpServer())
+        .patch('/orders/900001/itens')
+        .set(auth(USUARIOS.empresaA.token))
+        .send({ sequencia: 9, quantidade: 4 })
+        .expect(404);
+      esperarNenhumaEscrita();
+    });
+
+    it('DELETE /orders/:nunota/itens/:seq no próprio rascunho regrava sem o item', async () => {
       const res = await request(app.getHttpServer())
         .delete('/orders/900001/itens/1')
         .set(auth(USUARIOS.empresaA.token))
         .expect(200);
 
       expect(res.body.status).toBe('success');
-      expect(sankhya.invokeCom).toHaveBeenCalledWith(
-        'CACSP.excluirItemNota',
-        expect.anything(),
-      );
+      expect(erp.chamadas.alterar).toHaveLength(1);
+      expect(erp.chamadas.alterar[0].nunota).toBe(900001);
+      expect(erp.chamadas.alterar[0].corpo.itens).toEqual([
+        expect.objectContaining({ codprod: 55002 }),
+      ]);
+      expect(res.body.data.itens).toHaveLength(1);
     });
 
-    it('POST /orders/:nunota/confirmar no próprio rascunho TOP 1000 devolve 200 e confirma no ERP', async () => {
+    it('DELETE do último item do rascunho devolve 400 sem gravar', async () => {
+      const res = await request(app.getHttpServer())
+        .delete('/orders/900010/itens/1')
+        .set(auth(USUARIOS.empresaA.token))
+        .expect(400);
+
+      expect(res.body.error).toContain('ficaria sem itens');
+      esperarNenhumaEscrita();
+    });
+
+    it('POST /orders/:nunota/confirmar no próprio rascunho devolve 200, não chama o ERP e marca enviado_em', async () => {
       const res = await request(app.getHttpServer())
         .post('/orders/900001/confirmar')
         .set(auth(USUARIOS.empresaA.token))
         .expect(200);
 
       expect(res.body.status).toBe('success');
-      expect(sankhya.invokeCom).toHaveBeenCalledWith(
-        'CACSP.confirmarNota',
-        expect.anything(),
-      );
-      expect(sankhya.saveRecord).toHaveBeenCalledWith(
-        'CabecalhoNota',
-        { AD_OFFLINE: '' },
-        { NUNOTA: 900001 },
-      );
+      expect(res.body.data).toMatchObject({ nunota: 900001, rascunho: false, pix: null });
+      expect(erp.escritas).toBe(0);
+      expect(fotografar().erp).toBe(fotoErp);
+      expect(envios.porNunota(900001)!.enviado_em).toBeInstanceOf(Date);
+    });
+
+    it('Pix pelo ERP não existe mais: POST /pix 409 e GET /pix 404 no próprio pedido', async () => {
+      const post = await request(app.getHttpServer())
+        .post('/orders/900001/pix')
+        .set(auth(USUARIOS.empresaA.token))
+        .expect(409);
+      expect(post.body.error).toContain('Mercado Pago');
+
+      await request(app.getHttpServer())
+        .get('/orders/900001/pix')
+        .set(auth(USUARIOS.empresaA.token))
+        .expect(404);
+      esperarNenhumaEscrita();
     });
   });
 
@@ -732,7 +536,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .expect(403);
 
       esperarNenhumaEscrita();
-      expect(pedidos.has(900002)).toBe(true);
+      expect(clientesErp.chamadas.daCarteira).toContainEqual([20002, 501]);
     });
 
     it('vendedor perde escrita quando cliente sai da carteira mesmo com TGFCAB.CODVEND antigo, mas mantém GET histórico', async () => {
@@ -755,7 +559,6 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .expect(403);
 
       esperarNenhumaEscrita();
-      expect(pedidos.has(900004)).toBe(true);
 
       // Leitura histórica continua permitida para o vendedor que vendeu o pedido.
       const resGet = await request(app.getHttpServer())
@@ -765,7 +568,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
       expect(resGet.body.data.nunota).toBe(900004);
     });
 
-    it('vendedor consegue operar nos 4 endpoints de escrita para cliente da própria carteira', async () => {
+    it('vendedor opera nos endpoints de escrita para cliente da própria carteira (descartar segue 409)', async () => {
       await request(app.getHttpServer())
         .patch('/orders/900003/itens')
         .set(auth(USUARIOS.vendedorA.token))
@@ -777,70 +580,55 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         .set(auth(USUARIOS.vendedorA.token))
         .expect(200);
 
+      expect(erp.chamadas.alterar.map((c) => c.nunota)).toEqual([900003, 900003]);
+
       await request(app.getHttpServer())
         .post('/orders/900003/confirmar')
         .set(auth(USUARIOS.vendedorA.token))
         .expect(200);
+      expect(envios.porNunota(900003)!.enviado_em).toBeInstanceOf(Date);
 
-      const resDel = await request(app.getHttpServer())
+      await request(app.getHttpServer())
         .delete('/orders/900003')
         .set(auth(USUARIOS.vendedorA.token))
-        .expect(200);
+        .expect(409);
 
-      expect(resDel.body.data).toEqual({ nunota: 900003, excluido: true });
-      expect(pedidos.has(900003)).toBe(false);
+      expect(erp.pedidos.has(900003)).toBe(true);
+      expect(erp.chamadas.incluir).toHaveLength(0);
     });
   });
 
-  describe('Restrição a rascunho (recusa pedido já confirmado com DTFATUR ou pedido comum em aberto)', () => {
-    it('recusa DELETE e demais escritas em pedido já enviado (DTFATUR preenchida e AD_OFFLINE vazia)', async () => {
+  describe('Restrição ao pedido editável (enviado_em nulo, STATUSNOTA A e sem DTFATUR)', () => {
+    it.each([
+      ['confirmado pela empresa no ERP (STATUSNOTA L)', 900005],
+      ['faturado (DTFATUR preenchida)', 900006],
+      ['pedido do ERP que não veio do B2B (sem order_submissions)', 900007],
+      ['já enviado pelo B2B (enviado_em preenchido)', 900009],
+    ])('%s: recusa PATCH, DELETE item e confirmar com 400 e descartar com 409', async (_d, nunota) => {
       const chamadas = [
-        () => request(app.getHttpServer()).delete('/orders/900005'),
         () =>
           request(app.getHttpServer())
-            .patch('/orders/900005/itens')
+            .patch(`/orders/${nunota}/itens`)
             .send({ sequencia: 1, quantidade: 2 }),
-        () => request(app.getHttpServer()).delete('/orders/900005/itens/1'),
-        () => request(app.getHttpServer()).post('/orders/900005/confirmar'),
+        () => request(app.getHttpServer()).delete(`/orders/${nunota}/itens/1`),
+        () => request(app.getHttpServer()).post(`/orders/${nunota}/confirmar`),
       ];
       for (const chamar of chamadas) {
         const res = await chamar().set(auth(USUARIOS.empresaA.token)).expect(400);
         expect(res.body.error).toContain('já foi enviado');
       }
-      esperarNenhumaEscrita();
-      expect(pedidos.has(900005)).toBe(true);
-    });
-
-    it('recusa DELETE e demais escritas quando DTFATUR está preenchida mesmo com AD_OFFLINE ainda S', async () => {
-      const chamadas = [
-        () => request(app.getHttpServer()).delete('/orders/900006'),
-        () =>
-          request(app.getHttpServer())
-            .patch('/orders/900006/itens')
-            .send({ sequencia: 1, quantidade: 2 }),
-        () => request(app.getHttpServer()).delete('/orders/900006/itens/1'),
-        () => request(app.getHttpServer()).post('/orders/900006/confirmar'),
-      ];
-      for (const chamar of chamadas) {
-        const res = await chamar().set(auth(USUARIOS.empresaA.token)).expect(400);
-        expect(res.body.error).toContain('já foi enviado');
-      }
-      esperarNenhumaEscrita();
-      expect(pedidos.has(900006)).toBe(true);
-
-      const sqlPedido = sqls.find((s) => /to_char\(c\.DTFATUR/i.test(s));
-      expect(sqlPedido).toBeDefined();
-    });
-
-    it('recusa DELETE em pedido comum em aberto no ERP (AD_OFFLINE vazia, DTFATUR vazia)', async () => {
-      const res = await request(app.getHttpServer())
-        .delete('/orders/900007')
+      await request(app.getHttpServer())
+        .delete(`/orders/${nunota}`)
         .set(auth(USUARIOS.empresaA.token))
-        .expect(400);
+        .expect(409);
 
-      expect(res.body.error).toContain('já foi enviado');
       esperarNenhumaEscrita();
-      expect(pedidos.has(900007)).toBe(true);
+
+      const det = await request(app.getHttpServer())
+        .get(`/orders/${nunota}`)
+        .set(auth(USUARIOS.empresaA.token))
+        .expect(200);
+      expect(det.body.data.rascunho).toBe(false);
     });
   });
 

@@ -26,6 +26,8 @@ export type FiltroClientes = {
 /** Cliente com os nomes do endereço (tela de detalhe). */
 export type ClienteErp = Parceiro & {
   logradouro: string | null;
+  /** Tipo do logradouro (TSIEND.TIPO: AV, R...). */
+  tipo_logradouro?: string | null;
   bairro: string | null;
   cidade: string | null;
   uf: string | null;
@@ -165,7 +167,7 @@ export class ClientesErpService {
         Cidade: 'NOMECID,CODMUNFIS',
         'Cidade.UnidadeFederativa': 'UF',
         Bairro: 'NOMEBAI',
-        Endereco: 'NOMEEND',
+        Endereco: 'NOMEEND,TIPO',
       },
       expressao: `this.CODPARC = ? AND this.ATIVO = 'S'`,
       parametros: [{ valor: codparc, tipo: 'I' }],
@@ -175,6 +177,7 @@ export class ClientesErpService {
     return {
       ...paraParceiro(l),
       logradouro: l.Endereco_NOMEEND ?? null,
+      tipo_logradouro: l.Endereco_TIPO?.trim() || null,
       bairro: l.Bairro_NOMEBAI ?? null,
       cidade: l.Cidade_NOMECID ?? null,
       uf: l.Cidade_UnidadeFederativa_UF ?? null,

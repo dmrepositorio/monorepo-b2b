@@ -1,15 +1,16 @@
 import { Module } from '@nestjs/common';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
+import { PedidoErpService } from './pedido-erp.service';
 import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
-import { SankhyaModule } from '../sankhya/sankhya.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
 
+/** Pedido pela API Gateway (o ErpGatewayModule é global). */
 @Module({
-  imports: [SankhyaModule, PrismaModule, SettingsModule],
+  imports: [PrismaModule, SettingsModule],
   controllers: [OrderController],
-  providers: [OrderService, OrderCreateThrottlerGuard],
+  providers: [OrderService, PedidoErpService, OrderCreateThrottlerGuard],
   exports: [OrderService],
 })
 export class OrderModule {}
