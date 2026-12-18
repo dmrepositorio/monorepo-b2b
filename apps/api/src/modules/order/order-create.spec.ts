@@ -725,7 +725,9 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
     it('erro do ERP que não é timeout (GatewayError 500) não procura o pedido e solta o uuid', async () => {
       erp.falhar('incluir', new GatewayError(500, null, null, 'erro interno'));
 
-      await postOrder(payloadBase({ uuid: UUID })).expect(500);
+      // O filtro responde 502 com texto fixo, sem o detalhe do ERP.
+      const r = await postOrder(payloadBase({ uuid: UUID })).expect(502);
+      expect(r.body.error).toBe('O ERP recusou ou falhou: tente de novo');
 
       expect(erp.chamadas.recemGravado).toBe(0);
       expect(submissions.size()).toBe(0);
