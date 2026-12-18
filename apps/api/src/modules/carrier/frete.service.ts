@@ -1,9 +1,22 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { regras_frete } from '@prisma/client';
-import { PrismaService } from '../../prisma/prisma.service';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { empresaPadraoErp } from '../erp/erp-config.store';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
-import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
+import { FreteErpService } from '../erp-gateway/frete-erp.service';
+import {
+  AvisoFrete,
+  FreteTabela,
+  Local,
+  RotaFreteErp,
+  freteDasTabelas,
+  indiceRegioes,
+  menorPorTransportadora,
+  prazoTexto,
+  rotasEscolhidas,
+  trechosDaRota,
+} from './calculo-frete';
+import { FormulaNaoSuportada } from './formula-frete';
 
+/** Opção de entrega de `/carriers/opcoes` (formato do app; campos novos no fim). */
 export type OpcaoFreteB2b = {
   codparc: number;
   nome: string;
@@ -13,56 +26,62 @@ export type OpcaoFreteB2b = {
   cif_fob: string;
   minimo_cif: number;
   padrao: boolean;
+  /** Tabela do ERP usada (TGFCFR.NUCFR). */
+  nucfr: number;
+  /** Prazo da rota: Tempo + Unidade de Tempo ("1 dia", "72 horas"). */
+  prazo: string | null;
+  /** A conta feita, por extenso (rota e valores). */
+  calculo: string;
 };
 
-export type RegraFreteEntrada = {
-  codparctransp: number;
-  coduf?: number | null;
-  codcid?: number | null;
-  valor_min?: number | null;
-  valor_max?: number | null;
-  cif_fob: 'C' | 'F' | 'S' | 'R';
-  vlrfrete?: number | null;
-  tipo?: string | null;
-  descricao?: string | null;
-  prioridade?: number | null;
-  padrao?: boolean | null;
-  ativo?: boolean | null;
+export type ItemFreteOffline = {
+  codcid: number;
+  valor_de: number;
+  valor_ate: number | null;
+  frete: number;
 };
 
-const dec = (v: unknown): number => Number(v ?? 0) || 0;
-const arred2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-
-/** 2 = cidade, 1 = UF, 0 = geral. */
-const especificidade = (r: Pick<regras_frete, 'coduf' | 'codcid'>) =>
-  r.codcid != null ? 2 : r.coduf != null ? 1 : 0;
-
-/** A regra vale para o local (UF e cidade nulas valem para todas). */
-const atendeLocal = (r: Pick<regras_frete, 'coduf' | 'codcid'>, coduf: number, codcid: number) =>
-  (r.coduf == null || r.coduf === coduf) && (r.codcid == null || r.codcid === codcid);
-
-const naFaixa = (r: Pick<regras_frete, 'valor_min' | 'valor_max'>, total: number) =>
-  total >= dec(r.valor_min) && (r.valor_max == null || total <= dec(r.valor_max));
+const descreverRota = (r: RotaFreteErp) => {
+  const dest = r.codparcdest
+    ? `parceiro ${r.codparcdest}`
+    : r.codciddest
+      ? `cidade ${r.codciddest}`
+      : r.codregdest
+        ? `região ${r.codregdest}`
+        : r.ufdest
+          ? `UF ${r.ufdest}`
+          : 'qualquer destino';
+  const orig = r.codcidorig ? `cidade ${r.codcidorig}` : r.uforig ? `UF ${r.uforig}` : 'qualquer origem';
+  return `tabela ${r.nucfr}, ${orig} → ${dest}`;
+};
 
 /**
- * Opções de frete a partir das regras do B2B (UF, cidade, faixa do total e
- * transportadora), no lugar da view FRETE_SOCIAL e das funções fc_*_social.
- * Transportadora: Parceiro com TRANSPORTADORA = 'S' no ERP.
+ * Frete pelas "Tabelas para cálculo de frete" do Sankhya (TGFCFR/TGFRCF),
+ * como a simulação de frete da Central de Vendas. O cadastro é feito no ERP;
+ * o B2B só lê (FreteErpService) e calcula (calculo-frete.ts).
  */
 @Injectable()
 export class FreteService {
+  private readonly log = new Logger(FreteService.name);
+
   constructor(
-    private readonly prisma: PrismaService,
     private readonly entrega: ClientesEntregaService,
-    private readonly erp: ComercialErpService,
+    private readonly erp: FreteErpService,
   ) {}
 
   /**
-   * Opções de entrega do cliente: uma por transportadora, com a regra mais
-   * específica para a cidade (a escolhida ou a do cadastro) e o total.
-   * Cidade de outra UF não tem frete (entrega só na UF do cliente).
+   * Opções de entrega do cliente para o total do carrinho: uma por
+   * transportadora das tabelas do ERP que têm rota para o destino, com o
+   * menor frete entre as tabelas dela. Destino: a cidade escolhida (tem de
+   * ser da UF do cliente) ou a de entrega/cadastro do cliente. Origem: a
+   * cidade da empresa.
    */
-  async opcoes(codparc: number, total: number, codcid?: number): Promise<OpcaoFreteB2b[]> {
+  async opcoes(
+    codparc: number,
+    total: number,
+    codcid?: number,
+    opts: { codemp?: number; peso?: number } = {},
+  ): Promise<OpcaoFreteB2b[]> {
     const local = await this.entrega.ufDoParceiro(codparc);
     if (codcid) {
       const cidades = local ? await this.entrega.cidadesDaUf(local.coduf) : [];
@@ -73,241 +92,198 @@ export class FreteService {
       }
     }
     if (!local) return [];
-    const cidade = codcid ?? local.codcid;
-    const t = Number.isFinite(total) && total > 0 ? total : 0;
 
-    const regras = (await this.prisma.regras_frete.findMany({ where: { ativo: true } })).filter(
-      (r) => atendeLocal(r, local.coduf, cidade),
+    const cadastro = await this.erp.destinoParceiro(codparc);
+    const destino: Local = codcid
+      ? { codparc, codcid, coduf: local.coduf }
+      : cadastro
+        ? { codparc, codcid: cadastro.codcid, coduf: cadastro.coduf }
+        : { codparc, codcid: local.codcid, coduf: local.coduf };
+    const origem = await this.erp.origemEmpresa(opts.codemp ?? empresaPadraoErp());
+    if (!origem) return [];
+
+    const vlrnota = Number.isFinite(total) && total > 0 ? total : 0;
+    const peso = opts.peso && opts.peso > 0 ? opts.peso : 0;
+    const [dados, rotas] = await Promise.all([this.erp.cadastro(), this.erp.rotasPara(origem, destino)]);
+
+    const avisos: AvisoFrete[] = [];
+    const tabelas = freteDasTabelas(
+      rotasEscolhidas(rotas, origem, destino, indiceRegioes(dados.cidadesRegiao)),
+      { vlrnota, peso },
+      avisos,
     );
-    if (!regras.length) return [];
+    this.avisar(avisos, `destino ${destino.codcid}`);
 
-    const porTransp = new Map<number, regras_frete[]>();
-    for (const r of regras) {
-      const lista = porTransp.get(r.codparctransp) ?? [];
-      lista.push(r);
-      porTransp.set(r.codparctransp, lista);
-    }
+    // Transportadora inativa no ERP não aparece.
+    const ativas = dados.transportadoras.filter((t) => t.ativo);
+    const nomes = new Map(ativas.map((t) => [t.codparc, t.nome]));
+    const nomesTabela = new Map(dados.tabelas.map((t) => [t.nucfr, t.descricao]));
 
-    const nomes = new Map((await this.erp.transportadoras()).map((t) => [t.codparc, t.nomeparc]));
-    const escolhidas: { regra: regras_frete; opcao: OpcaoFreteB2b }[] = [];
-    for (const [codparctransp, lista] of porTransp) {
-      const nome = nomes.get(codparctransp);
-      // Transportadora inativa no ERP (ou que deixou de ser transportadora) não aparece.
-      if (nome === undefined) continue;
-      const nivel = Math.max(...lista.map(especificidade));
-      const doNivel = lista.filter((r) => especificidade(r) === nivel);
-      const regra = doNivel
-        .filter((r) => naFaixa(r, t))
-        .sort((a, b) => a.prioridade - b.prioridade || Number(a.id - b.id))[0];
-      if (!regra) continue;
-      const cobra = regra.cif_fob === 'F';
-      const proximoCif = doNivel
-        .filter((r) => r.cif_fob === 'C' && dec(r.valor_min) > t)
-        .map((r) => dec(r.valor_min))
-        .sort((a, b) => a - b)[0];
-      escolhidas.push({
-        regra,
-        opcao: {
-          codparc: codparctransp,
-          nome: nome.trim(),
-          descricao: regra.descricao?.trim() || null,
-          tipo: regra.tipo?.trim() || null,
-          // Só o FOB cobra do cliente; CIF a empresa paga, S/R não têm frete.
-          vlrfrete: cobra ? arred2(dec(regra.vlrfrete)) : 0,
-          cif_fob: regra.cif_fob,
-          minimo_cif: cobra && proximoCif ? proximoCif : 0,
-          padrao: regra.padrao,
-        },
-      });
-    }
+    return menorPorTransportadora(tabelas, ativas).map(({ codparc: transp, tabela }) =>
+      this.opcao(transp, nomes.get(transp) ?? nomesTabela.get(tabela.nucfr) ?? '', tabela, cadastro?.codparctransp ?? null),
+    );
+  }
 
-    return escolhidas
-      .sort(
-        (a, b) =>
-          a.regra.prioridade - b.regra.prioridade || a.opcao.nome.localeCompare(b.opcao.nome),
-      )
-      .map((e) => e.opcao);
+  private opcao(codparc: number, nome: string, t: FreteTabela, preferencial: number | null): OpcaoFreteB2b {
+    const principal = t.rotas.find((r) => r.rota.obrigatorio) ?? t.rotas[0];
+    const prazo = prazoTexto(principal.rota.tempo, principal.rota.unidtempo);
+    return {
+      codparc,
+      nome: nome.trim(),
+      descricao: prazo ? `Prazo: ${prazo}` : null,
+      tipo: null,
+      vlrfrete: t.valor,
+      // O valor da tabela é o frete que o cliente paga (FOB); o ERP não tem
+      // regra de CIF por valor nestas tabelas.
+      cif_fob: 'F',
+      minimo_cif: 0,
+      padrao: preferencial === codparc,
+      nucfr: t.nucfr,
+      prazo,
+      calculo: t.rotas.map((r) => `${descreverRota(r.rota)}: ${r.conta}`).join(' + '),
+    };
   }
 
   /**
-   * Frete da carga offline do app (`GET /sync/frete`), derivado das mesmas
-   * regras de `/carriers/opcoes`. Mantém o formato antigo (faixas da tabela
-   * AD_TABFRT/AD_TABFRTCID da Social):
-   * `{ minimo_nota, itens: [{ codcid, valor_de, valor_ate, frete }] }`.
+   * Frete da carga offline do app (`GET /sync/frete`), no formato antigo
+   * `{ minimo_nota, itens: [{ codcid, valor_de, valor_ate, frete }] }`,
+   * derivado das mesmas rotas de `/carriers/opcoes` (origem: a cidade da
+   * empresa padrão; destino: cada cidade que tem rota ou está numa região).
    *
-   * - Regra de cidade vale para ela; regra de UF vale para cada cidade da UF
-   *   (lista de cidades do ERP); regra geral (sem UF) não entra, porque não
-   *   dá para listar todas as cidades. Para a mesma transportadora na mesma
-   *   cidade vale o nível mais específico, como em `opcoes()`.
-   * - Uma transportadora por cidade: a que tem regra `padrao`, senão a de
-   *   menor prioridade, senão o menor código. Transportadora inativa no ERP
-   *   fica de fora.
-   * - `frete` é o que o cliente paga: o valor só no FOB; CIF, sem frete e
-   *   retira dão 0. `valor_ate` null = sem teto.
-   * - `minimo_nota` é 0: as regras não têm mínimo geral; o mínimo de cada
-   *   faixa já está em `valor_de`.
+   * - Por cidade fica uma tabela: a de menor frete na primeira faixa
+   *   (valor_de = 0); empate, o menor NUCFR.
+   * - Só entram os trechos de valor fixo: sem fórmula, o mínimo até o ponto
+   *   em que o percentual passa dele; com fórmula, os ramos de `IF` por
+   *   VLRNOTA com valor constante. O trecho em que o frete é percentual da
+   *   nota não cabe no formato e fica de fora (o app pede `/carriers/opcoes`).
+   * - Rotas de parceiro, de UF ou sem destino não entram: não dá para listar
+   *   as cidades. `minimo_nota` é 0: as tabelas não têm mínimo de nota.
    */
-  async faixasOffline(): Promise<{
+  async faixasOffline(codemp: number = empresaPadraoErp()): Promise<{
     minimo_nota: number;
-    itens: { codcid: number; valor_de: number; valor_ate: number | null; frete: number }[];
+    itens: ItemFreteOffline[];
   }> {
-    const regras = await this.prisma.regras_frete.findMany({ where: { ativo: true } });
-    if (!regras.length) return { minimo_nota: 0, itens: [] };
+    const origem = await this.erp.origemEmpresa(codemp);
+    if (!origem) return { minimo_nota: 0, itens: [] };
+    const [dados, rotas] = await Promise.all([this.erp.cadastro(), this.erp.rotas()]);
+    const regioes = indiceRegioes(dados.cidadesRegiao);
+    const comTransp = new Set(dados.transportadoras.filter((t) => t.ativo).map((t) => t.nucfr));
 
-    const ativas = new Set((await this.erp.transportadoras()).map((t) => t.codparc));
-    const validas = regras.filter((r) => ativas.has(r.codparctransp) && r.coduf != null);
+    const candidatas = rotas.filter((r) => comTransp.has(r.nucfr) && r.codparcdest === 0);
+    const cidades = new Set<number>();
+    for (const r of candidatas) if (r.codciddest) cidades.add(r.codciddest);
+    for (const c of dados.cidadesRegiao) if (comTransp.has(c.nucfr)) cidades.add(c.codcid);
+    const ufs = await this.erp.ufsDasCidades([...cidades]);
 
-    const cidadesPorUf = new Map<number, number[]>();
-    for (const coduf of new Set(validas.filter((r) => r.codcid == null).map((r) => r.coduf!))) {
-      cidadesPorUf.set(coduf, (await this.entrega.cidadesDaUf(coduf)).map((c) => c.codcid));
-    }
-
-    // cidade -> transportadora -> regras que valem ali
-    const mapa = new Map<number, Map<number, regras_frete[]>>();
-    for (const r of validas) {
-      const cidades = r.codcid != null ? [r.codcid] : (cidadesPorUf.get(r.coduf!) ?? []);
-      for (const codcid of cidades) {
-        const porTransp = mapa.get(codcid) ?? new Map<number, regras_frete[]>();
-        const lista = porTransp.get(r.codparctransp) ?? [];
-        lista.push(r);
-        porTransp.set(r.codparctransp, lista);
-        mapa.set(codcid, porTransp);
+    const itens: ItemFreteOffline[] = [];
+    const avisos: AvisoFrete[] = [];
+    for (const codcid of [...cidades].sort((a, b) => a - b)) {
+      const uf = ufs.get(codcid)?.uf;
+      if (!uf) continue;
+      const destino: Local = { codparc: 0, codcid, coduf: uf };
+      // UF/sem destino valeriam para todas as cidades: aqui só as de cidade/região.
+      const daCidade = candidatas.filter((r) => r.codciddest === codcid || r.codregdest !== 0);
+      const escolhidas = rotasEscolhidas(daCidade, origem, destino, regioes);
+      let melhor: { nucfr: number; trechos: ItemFreteOffline[] } | null = null;
+      for (const [nucfr, lista] of escolhidas) {
+        // Uma rota por tabela (há um evento só); com mais de um, a soma não é derivável.
+        if (lista.length !== 1 || !lista[0].obrigatorio) continue;
+        let trechos;
+        try {
+          trechos = trechosDaRota(lista[0]);
+        } catch (e) {
+          if (!(e instanceof FormulaNaoSuportada)) throw e;
+          avisos.push({ nucfr, formula: lista[0].formula, motivo: e.message });
+          continue;
+        }
+        const fixos = trechos
+          .filter((t) => t.valor != null && t.valor > 0)
+          .map((t) => ({ codcid, valor_de: t.de, valor_ate: t.ate, frete: t.valor! }));
+        if (!fixos.length || fixos[0].valor_de !== 0) continue;
+        if (
+          !melhor ||
+          fixos[0].frete < melhor.trechos[0].frete ||
+          (fixos[0].frete === melhor.trechos[0].frete && nucfr < melhor.nucfr)
+        ) {
+          melhor = { nucfr, trechos: fixos };
+        }
       }
+      if (melhor) itens.push(...melhor.trechos);
     }
-
-    const itens: { codcid: number; valor_de: number; valor_ate: number | null; frete: number }[] =
-      [];
-    for (const codcid of [...mapa.keys()].sort((a, b) => a - b)) {
-      const candidatas = [...mapa.get(codcid)!.entries()].map(([codparctransp, lista]) => {
-        const nivel = Math.max(...lista.map(especificidade));
-        const doNivel = lista.filter((r) => especificidade(r) === nivel);
-        return {
-          codparctransp,
-          regras: doNivel,
-          padrao: doNivel.some((r) => r.padrao),
-          prioridade: Math.min(...doNivel.map((r) => r.prioridade)),
-        };
-      });
-      candidatas.sort(
-        (a, b) =>
-          Number(b.padrao) - Number(a.padrao) ||
-          a.prioridade - b.prioridade ||
-          a.codparctransp - b.codparctransp,
-      );
-      const escolhida = candidatas[0];
-      for (const r of [...escolhida.regras].sort(
-        (a, b) => dec(a.valor_min) - dec(b.valor_min) || a.prioridade - b.prioridade,
-      )) {
-        itens.push({
-          codcid,
-          valor_de: dec(r.valor_min),
-          valor_ate: r.valor_max == null ? null : dec(r.valor_max),
-          frete: r.cif_fob === 'F' ? arred2(dec(r.vlrfrete)) : 0,
-        });
-      }
-    }
+    this.avisar(avisos, 'carga offline');
     return { minimo_nota: 0, itens };
   }
 
-  /** Regras cadastradas, com o nome da transportadora no ERP. */
-  async listarRegras() {
-    const [regras, transp] = await Promise.all([
-      this.prisma.regras_frete.findMany({
-        orderBy: [{ coduf: 'asc' }, { codcid: 'asc' }, { prioridade: 'asc' }, { id: 'asc' }],
-      }),
-      this.erp.transportadoras(),
-    ]);
-    const nomes = new Map(transp.map((t) => [t.codparc, t.nomeparc]));
-    return regras.map((r) => formatarRegra(r, nomes.get(r.codparctransp) ?? null));
-  }
-
-  async criarRegra(e: RegraFreteEntrada, alteradoPor?: number | null) {
-    const nome = await this.validar(e);
-    const r = await this.prisma.regras_frete.create({ data: this.dados(e, alteradoPor) });
-    return formatarRegra(r, nome);
-  }
-
-  async alterarRegra(id: number, e: RegraFreteEntrada, alteradoPor?: number | null) {
-    await this.existente(id);
-    const nome = await this.validar(e);
-    const r = await this.prisma.regras_frete.update({
-      where: { id: BigInt(id) },
-      data: { ...this.dados(e, alteradoPor), updated_at: new Date() },
-    });
-    return formatarRegra(r, nome);
-  }
-
-  async removerRegra(id: number) {
-    await this.existente(id);
-    await this.prisma.regras_frete.delete({ where: { id: BigInt(id) } });
-    return { removida: true, id };
-  }
-
-  private async existente(id: number) {
-    const r = await this.prisma.regras_frete.findUnique({ where: { id: BigInt(id) } });
-    if (!r) throw new NotFoundException('Regra de frete não encontrada.');
-    return r;
-  }
-
-  /** Transportadora ativa no ERP e faixa coerente; devolve o nome. */
-  private async validar(e: RegraFreteEntrada): Promise<string> {
-    const t = (await this.erp.transportadoras()).find((x) => x.codparc === e.codparctransp);
-    if (!t) {
-      throw new BadRequestException(
-        `O parceiro ${e.codparctransp} não é transportadora ativa no ERP.`,
+  private avisar(avisos: AvisoFrete[], onde: string) {
+    const vistos = new Set<string>();
+    for (const a of avisos) {
+      const k = `${a.nucfr}:${a.formula}`;
+      if (vistos.has(k)) continue;
+      vistos.add(k);
+      this.log.warn(
+        `Frete (${onde}): rota da tabela ${a.nucfr} ignorada, fórmula não suportada (${a.motivo}): ${a.formula}`,
       );
     }
-    const min = e.valor_min ?? 0;
-    if (e.valor_max != null && e.valor_max < min) {
-      throw new BadRequestException('O valor máximo da faixa é menor que o mínimo.');
-    }
-    if (e.codcid != null && e.coduf == null) {
-      throw new BadRequestException('Informe a UF da cidade.');
-    }
-    if (e.codcid != null && e.coduf != null) {
-      const cidades = await this.entrega.cidadesDaUf(e.coduf);
-      if (!cidades.some((c) => c.codcid === e.codcid)) {
-        throw new BadRequestException(`A cidade ${e.codcid} não é da UF ${e.coduf}.`);
-      }
-    }
-    return t.nomeparc;
   }
 
-  private dados(e: RegraFreteEntrada, alteradoPor?: number | null) {
+  /** Tela "Frete (Sankhya)": tabelas, transportadoras e rotas do ERP, só leitura. */
+  async tabelasErp() {
+    const [dados, rotas] = await Promise.all([this.erp.cadastro(), this.erp.rotas()]);
+    const transp = new Map<number, { codparc: number; nome: string | null; ativo: boolean }[]>();
+    for (const t of dados.transportadoras) {
+      const l = transp.get(t.nucfr) ?? [];
+      l.push({ codparc: t.codparc, nome: t.nome, ativo: t.ativo });
+      transp.set(t.nucfr, l);
+    }
+    const porTabela = new Map<number, RotaFreteErp[]>();
+    for (const r of rotas) {
+      const l = porTabela.get(r.nucfr) ?? [];
+      l.push(r);
+      porTabela.set(r.nucfr, l);
+    }
+    const cidades = new Set<number>();
+    for (const r of rotas) {
+      if (r.codciddest) cidades.add(r.codciddest);
+      if (r.codcidorig) cidades.add(r.codcidorig);
+    }
+    const nomesCid = await this.erp.ufsDasCidades([...cidades]);
+    const cid = (c: number) => (c ? (nomesCid.get(c)?.nome ?? null) : null);
+
     return {
-      codparctransp: e.codparctransp,
-      coduf: e.coduf ?? null,
-      codcid: e.codcid ?? null,
-      valor_min: e.valor_min ?? 0,
-      valor_max: e.valor_max ?? null,
-      cif_fob: e.cif_fob,
-      vlrfrete: e.vlrfrete ?? 0,
-      tipo: e.tipo?.trim() || null,
-      descricao: e.descricao?.trim() || null,
-      prioridade: e.prioridade ?? 0,
-      padrao: e.padrao ?? false,
-      ativo: e.ativo ?? true,
-      alterado_por: alteradoPor != null ? BigInt(alteradoPor) : null,
+      tabelas: dados.tabelas.map((t) => ({
+        nucfr: t.nucfr,
+        descricao: t.descricao,
+        observacao: t.observacao,
+        transportadoras: transp.get(t.nucfr) ?? [],
+        regioes: dados.regioes
+          .filter((r) => r.nucfr === t.nucfr)
+          .map((r) => ({
+            codreg: r.codreg,
+            nome: r.nome,
+            cidades: dados.cidadesRegiao
+              .filter((c) => c.nucfr === t.nucfr && c.codreg === r.codreg)
+              .map((c) => c.codcid),
+          })),
+        rotas: (porTabela.get(t.nucfr) ?? []).map((r) => ({
+          codevento: r.codevento,
+          evento: r.descrevento,
+          codcidorig: r.codcidorig || null,
+          cidade_origem: cid(r.codcidorig),
+          uforig: r.uforig || null,
+          codciddest: r.codciddest || null,
+          cidade_destino: cid(r.codciddest),
+          ufdest: r.ufdest || null,
+          codregdest: r.codregdest || null,
+          codparcdest: r.codparcdest || null,
+          obrigatorio: r.obrigatorio,
+          valor: r.valor,
+          percentual: r.percentual,
+          vlrmin: r.vlrmin,
+          formula: r.formula,
+          prazo: prazoTexto(r.tempo, r.unidtempo),
+          via: r.via,
+        })),
+      })),
     };
   }
-}
-
-function formatarRegra(r: regras_frete, nome: string | null) {
-  return {
-    id: Number(r.id),
-    codparctransp: r.codparctransp,
-    transportadora: nome?.trim() || null,
-    coduf: r.coduf,
-    codcid: r.codcid,
-    valor_min: dec(r.valor_min),
-    valor_max: r.valor_max == null ? null : dec(r.valor_max),
-    cif_fob: r.cif_fob,
-    vlrfrete: dec(r.vlrfrete),
-    tipo: r.tipo,
-    descricao: r.descricao,
-    prioridade: r.prioridade,
-    padrao: r.padrao,
-    ativo: r.ativo,
-    updated_at: r.updated_at.toISOString(),
-  };
 }
