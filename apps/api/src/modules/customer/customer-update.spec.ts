@@ -1,15 +1,16 @@
 import 'reflect-metadata';
-import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
-import { AddressInfo } from 'net';
-import axios from 'axios';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { CustomerController } from './customer.controller';
 import { CustomerService } from './customer.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
+import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
+import { DatasetSaveService } from '../erp-gateway/dataset-save.service';
+import { GatewayError } from '../erp-gateway/gateway.client';
+import type { ConsultaLR } from '../erp-gateway/load-records.service';
 import { UserPayloadBuilder } from '../auth/user-payload.builder';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { TokenService } from '../../common/auth/token.service';
@@ -21,41 +22,36 @@ import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap
 import { PERMISSOES } from '../admin/permissions.catalog';
 
 /**
- * PUT /customers/:codparc contra um Sankhya falso (servidor HTTP local).
- *
- * O SankhyaService é o de verdade, com o axios de verdade: o timeout que o
- * teste provoca é o mesmo que estoura em produção, só que com limite curto
- * para o teste não levar 60s. O ERP falso grava o saveRecord ANTES de
- * responder, como o Sankhya faz quando a resposta é que demora — é o pior
- * caso do reenvio (a alteração entrou, mas o cliente recebeu erro).
+ * PUT /customers/:codparc contra um ERP falso no nível da API Gateway: o
+ * loadRecords lê o parceiro e o DatasetSP.save (POST no Gateway) grava. O
+ * ERP falso grava ANTES de falhar, como o Sankhya faz quando a resposta é
+ * que se perde — é o pior caso do reenvio (a alteração entrou, mas o
+ * cliente recebeu erro).
  */
 
 const API_KEY = 'chave-de-teste';
 const TOKEN = 'token-com-permissao';
 const CODPARC = 123;
-const MENSAGEM_TIMEOUT =
-  'O ERP demorou demais para responder. Tente novamente em instantes.';
-const LIMITE_TESTE_MS = 300;
+const MENSAGEM_SEM_RESPOSTA = 'O ERP não respondeu; tente de novo.';
 
-type Parceiro = Record<string, string | number | null>;
+type Parceiro = Record<string, string | null>;
 
 function parceiroInicial(): Parceiro {
   return {
-    CODPARC,
+    CODPARC: String(CODPARC),
     NOMEPARC: 'MERCADO TESTE',
     RAZAOSOCIAL: 'MERCADO TESTE LTDA',
     CGC_CPF: '11222333000181',
     EMAIL: 'antigo@exemplo.com',
+    EMAILNFE: null,
     CEP: '74000000',
     TIPPESSOA: 'J',
     ATIVO: 'S',
     CLIENTE: 'S',
     FORNECEDOR: 'N',
-    CODVEND: 10,
-    CODTAB: 1,
-    CODREG: 1,
-    // Sem chave de endereço: o detalhe não consulta os nomes, e o ERP falso
-    // só precisa responder ao TGFPAR.
+    CODVEND: '10',
+    CODTAB: '1',
+    CODREG: '1',
     CODCID: null,
     CODEND: null,
     CODBAI: null,
@@ -67,95 +63,65 @@ function parceiroInicial(): Parceiro {
   };
 }
 
-/** Sankhya falso: login, executeQuery no TGFPAR e saveRecord do Parceiro. */
+/** ERP falso: loadRecords do Parceiro e DatasetSP.save (pelo POST do Gateway). */
 function erpFalso() {
   let parceiro = parceiroInicial();
-  let atrasoSaveMs = 0;
+  let semResposta = false;
   const saves: Record<string, string>[] = [];
-  const pendentes = new Set<NodeJS.Timeout>();
 
-  const responder = (res: ServerResponse, corpo: unknown) => {
-    if (res.destroyed) return;
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(corpo));
+  const lr = {
+    primeiro: jest.fn(async (c: ConsultaLR) => {
+      const alvo = Number(c.parametros?.[0]?.valor);
+      if (c.entidade !== 'Parceiro' || alvo !== CODPARC) return null;
+      return { ...parceiro };
+    }),
   };
 
-  const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    let bruto = '';
-    req.on('data', (c) => (bruto += c));
-    req.on('end', () => {
-      const servico = new URL(req.url ?? '/', 'http://erp').searchParams.get('serviceName');
-      const corpo = bruto ? JSON.parse(bruto) : {};
-
-      if (servico === 'MobileLoginSP.login') {
-        return responder(res, { status: '1', responseBody: { jsessionid: { $: 'sessao-teste' } } });
+  const gateway = {
+    post: jest.fn(async (_caminho: string, corpo: any) => {
+      const { fields, records } = corpo.requestBody;
+      const [{ values }] = records;
+      const campos: Record<string, string> = {};
+      fields.forEach((f: string, i: number) => {
+        if (values[String(i)] !== undefined) campos[f] = values[String(i)];
+      });
+      saves.push(campos);
+      // Grava já; o que se perde é só a resposta.
+      parceiro = { ...parceiro, ...campos };
+      if (semResposta) {
+        throw new GatewayError(0, 'SEM_RESPOSTA', null, 'Gateway não respondeu: timeout');
       }
-
-      if (servico === 'DbExplorerSP.executeQuery') {
-        const sql: string = corpo?.requestBody?.sql ?? '';
-        const alvo = /codparc\s*=\s*(\d+)/i.exec(sql);
-        const achou = /tgfpar/i.test(sql) && alvo && Number(alvo[1]) === CODPARC;
-        const campos = Object.keys(parceiro);
-        return responder(res, {
-          status: '1',
-          responseBody: {
-            fieldsMetadata: campos.map((name) => ({ name })),
-            rows: achou ? [campos.map((c) => parceiro[c])] : [],
-          },
-        });
-      }
-
-      if (servico === 'CRUDServiceProvider.saveRecord') {
-        const dataRow = corpo?.requestBody?.dataSet?.dataRow ?? {};
-        const campos: Record<string, string> = {};
-        for (const [k, v] of Object.entries<any>(dataRow.localFields ?? {})) campos[k] = v.$;
-        saves.push(campos);
-
-        // Grava já; o que atrasa é só a resposta.
-        parceiro = { ...parceiro, ...campos };
-        const envelope = {
-          status: '1',
-          responseBody: { entities: { entity: { fCODPARC: { $: String(CODPARC) } } } },
-        };
-        if (!atrasoSaveMs) return responder(res, envelope);
-        const t = setTimeout(() => {
-          pendentes.delete(t);
-          responder(res, envelope);
-        }, atrasoSaveMs);
-        pendentes.add(t);
-        return;
-      }
-
-      res.statusCode = 404;
-      res.end();
-    });
-  });
+      return {
+        status: '1',
+        responseBody: { result: [fields.map((f: string) => parceiro[f] ?? null)] },
+      };
+    }),
+  };
 
   return {
-    server,
+    lr,
+    gateway,
     saves,
     get parceiro() {
       return parceiro;
     },
     reset() {
       parceiro = parceiroInicial();
-      atrasoSaveMs = 0;
+      semResposta = false;
       saves.length = 0;
+      gateway.post.mockClear();
     },
-    lento(ms: number) {
-      atrasoSaveMs = ms;
+    semResposta() {
+      semResposta = true;
     },
-    fechar() {
-      pendentes.forEach(clearTimeout);
-      server.closeAllConnections?.();
-      return new Promise<void>((r) => server.close(() => r()));
+    responde() {
+      semResposta = false;
     },
   };
 }
 
-describe('PUT /customers/:codparc com o ERP normal e lento', () => {
+describe('PUT /customers/:codparc pela API Gateway, com o ERP normal e sem resposta', () => {
   let app: INestApplication;
-  let sankhya: SankhyaService;
   const erp = erpFalso();
 
   const prisma = {
@@ -182,21 +148,23 @@ describe('PUT /customers/:codparc com o ERP normal e lento', () => {
   const acesso = { exigirCliente: jest.fn(async () => undefined) };
 
   beforeAll(async () => {
-    await new Promise<void>((r) => erp.server.listen(0, '127.0.0.1', () => r()));
-    const { port } = erp.server.address() as AddressInfo;
-
     process.env.API_KEY = API_KEY;
-    process.env.API_SANKHYA_URL = `http://127.0.0.1:${port}/mge/service.sbr`;
-    process.env.SANKHYA_USERNAME = 'tecnico';
-    process.env.SANKHYA_PASSWORD = 'senha';
 
+    const ds = new DatasetSaveService(erp.gateway as any);
     const modulo = await Test.createTestingModule({
       controllers: [CustomerController],
       providers: [
         CustomerService,
-        SankhyaService,
-        SankhyaRepository,
         UserPayloadBuilder,
+        {
+          provide: ClientesErpService,
+          useValue: new ClientesErpService(prisma as any, erp.lr as any),
+        },
+        {
+          provide: ClientesGravacaoService,
+          useValue: new ClientesGravacaoService(erp.gateway as any, erp.lr as any, ds),
+        },
+        { provide: ClientesEntregaService, useValue: {} },
         { provide: AcessoService, useValue: acesso },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
@@ -204,10 +172,6 @@ describe('PUT /customers/:codparc com o ERP normal e lento', () => {
         { provide: APP_GUARD, useClass: SessionGuard },
       ],
     }).compile();
-
-    sankhya = modulo.get(SankhyaService);
-    // Mesmo axios e mesmo caminho de erro de produção; só o limite é curto.
-    (sankhya as any).http = axios.create({ timeout: LIMITE_TESTE_MS });
 
     app = modulo.createNestApplication({ logger: false });
     app.useGlobalPipes(
@@ -220,7 +184,6 @@ describe('PUT /customers/:codparc com o ERP normal e lento', () => {
 
   afterAll(async () => {
     await app.close();
-    await erp.fechar();
   });
 
   beforeEach(() => erp.reset());
@@ -244,11 +207,6 @@ describe('PUT /customers/:codparc com o ERP normal e lento', () => {
     reference: 'Ao lado da farmácia',
   };
 
-  it('o limite de produção das chamadas ao ERP é 60s', () => {
-    const real = new SankhyaService();
-    expect((real as any).http.defaults.timeout).toBe(60_000);
-  });
-
   it('ERP normal: grava e a consulta seguinte já traz o dado alterado', async () => {
     const res = await put(alteracao).expect(200);
 
@@ -262,51 +220,56 @@ describe('PUT /customers/:codparc com o ERP normal e lento', () => {
     expect(depois.body.data.endereco.referencia).toBe('Ao lado da farmácia');
   });
 
-  it('só manda ao ERP os campos enviados; o resto do cadastro fica como estava', async () => {
+  it('só manda ao ERP os campos enviados (DatasetSP.save com a chave); o resto fica como estava', async () => {
     await put({ email: 'novo@exemplo.com' }).expect(200);
 
     expect(erp.saves).toEqual([{ EMAIL: 'novo@exemplo.com' }]);
+    const corpo = erp.gateway.post.mock.calls[0][1];
+    expect(corpo.serviceName).toBe('DatasetSP.save');
+    expect(corpo.requestBody.records[0].pk).toEqual({ CODPARC: String(CODPARC) });
     expect(erp.parceiro.TELEFONE).toBe('62999990000');
     expect(erp.parceiro.NOMEPARC).toBe('MERCADO TESTE');
     expect(erp.parceiro.COMPLEMENTO).toBe('SALA 1');
   });
 
-  it('ERP lento além do limite: 504 com a mensagem amigável, não 500', async () => {
-    erp.lento(LIMITE_TESTE_MS * 4);
+  it('cliente inexistente: 404 sem gravar', async () => {
+    erp.lr.primeiro.mockResolvedValueOnce(null);
+    await put(alteracao).expect(404);
+    expect(erp.saves).toHaveLength(0);
+  });
+
+  it('ERP sem resposta: 503 com mensagem amigável, não 500', async () => {
+    erp.semResposta();
 
     const res = await put(alteracao);
 
-    expect(res.status).toBe(504);
-    expect(res.body).toEqual({
-      status: 'exception',
-      trace_id: expect.any(String),
-      show: false,
-      error: MENSAGEM_TIMEOUT,
-    });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toBe(MENSAGEM_SEM_RESPOSTA);
+    expect(JSON.stringify(res.body)).not.toMatch(/Gateway não respondeu|timeout/i);
   });
 
-  it('gravação não se repete sozinha depois do timeout', async () => {
-    erp.lento(LIMITE_TESTE_MS * 4);
+  it('gravação não se repete sozinha depois da falha', async () => {
+    erp.semResposta();
 
-    await put(alteracao).expect(504);
+    await put(alteracao).expect(503);
 
     expect(erp.saves).toHaveLength(1);
   });
 
-  it('reenviar depois do timeout não corrompe o cadastro', async () => {
-    erp.lento(LIMITE_TESTE_MS * 4);
-    await put(alteracao).expect(504);
-    // Pior caso: o ERP gravou apesar do timeout.
-    const aposTimeout = { ...erp.parceiro };
+  it('reenviar depois da falha não corrompe o cadastro', async () => {
+    erp.semResposta();
+    await put(alteracao).expect(503);
+    // Pior caso: o ERP gravou apesar da falha.
+    const aposFalha = { ...erp.parceiro };
 
-    erp.lento(0);
+    erp.responde();
     const res = await put(alteracao).expect(200);
 
     // O reenvio é o mesmo valor absoluto: o cadastro termina igual a ter
     // gravado uma vez só.
     expect(erp.saves).toHaveLength(2);
     expect(erp.saves[1]).toEqual(erp.saves[0]);
-    expect(erp.parceiro).toEqual(aposTimeout);
+    expect(erp.parceiro).toEqual(aposFalha);
 
     // A referência não duplica e o OBSERVACOES do ERP continua lá.
     expect(erp.parceiro.OBSERVACOES).toBe(

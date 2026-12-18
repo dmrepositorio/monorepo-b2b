@@ -26,6 +26,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { SankhyaService } from '../sankhya/sankhya.service';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
 
 const API_KEY = 'chave-de-teste-b2b-24';
 const CHAVES_SALDO = new Set([
@@ -451,6 +453,7 @@ describe('B2B-24 — Rotas públicas sem saldo (HTTP/Supertest) e regressão aut
       providers: [
         PublicCatalogService,
         AcessoService,
+        { provide: ClientesErpService, useValue: fakeClientesErp({}) },
         { provide: ProductService, useValue: productService },
         { provide: SankhyaService, useValue: sankhya },
         { provide: TokenService, useValue: tokens },

@@ -9,11 +9,12 @@ import { ApiKeyGuard } from '../guards/api-key.guard';
 import { HttpExceptionFilter } from '../filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../../modules/sankhya/sankhya.service';
 import { PedidoErpService } from '../../modules/order/pedido-erp.service';
 import { ClientesEntregaService } from '../../modules/erp-gateway/clientes-entrega.service';
+import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.service';
 import {
   criarTabelaEnvios,
+  fakeClientesErp,
   fakeEntrega,
   FakePedidoErp,
 } from '../../modules/order/testing/fake-pedido-erp';
@@ -60,41 +61,18 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
     [NUNOTA_TERCEIRO]: { codvend: CODVEND_OUTRO, codparc: CODPARC_TERCEIRO, da_carteira: 0 },
   };
 
-  const sankhya = {
-    usuario: 'TECNICO_TESTE',
-    queryFirst: jest.fn(async (sql: string) => {
-      if (/from tgfcab c/i.test(sql)) {
-        const matchNunota = /c\.nunota\s*=\s*(\d+)/i.exec(sql);
-        const nunota = Number(matchNunota?.[1] ?? 0);
-        const p = pedidosBanco[nunota];
-        if (!p) return null;
-        // Respeita o case when 1 = 0 usado para sessão de empresa.
-        const temCarteiraSql = !/case when 1 = 0/i.test(sql);
-        return {
-          codvend: p.codvend,
-          codparc: p.codparc,
-          da_carteira: temCarteiraSql ? p.da_carteira : 0,
-        };
-      }
-
-      if (/from tgfpar p\b/i.test(sql)) {
-        const matchParc = /p\.codparc\s*=\s*(\d+)/i.exec(sql);
-        const matchVend = /p\.CODVEND\s*=\s*(\d+)/i.exec(sql);
-        const codparc = Number(matchParc?.[1] ?? 0);
-        const codvend = Number(matchVend?.[1] ?? 0);
-        if (codvend === CODVEND_PROPRIO && codparc === CODPARC_CARTEIRA) {
-          return { codparc: CODPARC_CARTEIRA };
-        }
-        return null;
-      }
-
-      return null;
-    }),
-  };
-
   // Pedido pela API Gateway (#14): o ERP é o fake; "chamar o ERP" = incluir/alterar.
   const erp = new FakePedidoErp();
   const envios = criarTabelaEnvios();
+  // Posse pela API Gateway: pedido lido do fake do ERP, carteira do vendedor 301.
+  const clientesErp = fakeClientesErp({
+    erp,
+    carteira: new Map(
+      Object.values(pedidosBanco)
+        .filter((p) => p.da_carteira === 1)
+        .map((p) => [p.codparc, CODVEND_PROPRIO]),
+    ),
+  });
 
   const prepararErp = () => {
     erp.reset();
@@ -215,7 +193,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
         OrderService,
         OrderCreateThrottlerGuard,
         AcessoService,
-        { provide: SankhyaService, useValue: sankhya },
+        { provide: ClientesErpService, useValue: clientesErp },
         { provide: PedidoErpService, useValue: erp },
         { provide: ClientesEntregaService, useValue: fakeEntrega() },
         { provide: NegotiationService, useValue: negotiationService },

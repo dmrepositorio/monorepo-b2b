@@ -1,10 +1,6 @@
-import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
-import {
-  Checkin,
-  ParceiroEndereco,
-  SankhyaRepository,
-} from '../sankhya/sankhya.repository';
+import type { Checkin, ParceiroEndereco } from '../sankhya/sankhya.repository';
 import { CheckinStore } from './checkin.store';
 import { GeocodeService } from './geocode.service';
 import { CheckinFotoService } from './checkin-foto.service';
@@ -35,11 +31,10 @@ export class CheckinService {
   private readonly logger = new Logger(CheckinService.name);
 
   constructor(
-    private readonly repo: SankhyaRepository,
     private readonly store: CheckinStore,
     private readonly geocode: GeocodeService,
     private readonly fotos: CheckinFotoService,
-    @Optional() private readonly clientesErp?: ClientesErpService,
+    private readonly clientesErp: ClientesErpService,
   ) {}
 
   /**
@@ -170,17 +165,11 @@ export class CheckinService {
    */
   private async nomes(codparc: number, codvend: number, parceiro?: ParceiroEndereco) {
     const [cliente, nomevend] = await Promise.all([
-      (this.clientesErp?.emUso()
-        ? this.clientesErp.resumo(codparc)
-        : this.repo.findClienteResumoCheckout(codparc)
-      ).catch((erro: any) => {
+      this.clientesErp.resumo(codparc).catch((erro: any) => {
         this.logger.warn(`Dados do cliente ${codparc} não lidos: ${erro?.message ?? erro}`);
         return null;
       }),
-      (this.clientesErp?.emUso()
-        ? this.clientesErp.apelidoVendedor(codvend)
-        : this.repo.findApelidoVendedor(codvend)
-      ).catch((erro: any) => {
+      this.clientesErp.apelidoVendedor(codvend).catch((erro: any) => {
         this.logger.warn(`Apelido do vendedor ${codvend} não lido: ${erro?.message ?? erro}`);
         return null;
       }),

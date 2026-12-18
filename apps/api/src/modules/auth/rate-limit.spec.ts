@@ -13,8 +13,8 @@ import { UserController } from '../user/user.controller';
 import { UserService } from '../user/user.service';
 import { RegisterScanDetector } from '../user/register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ContasErpService } from '../erp-gateway/contas-erp.service';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { TokenService } from '../../common/auth/token.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { SessionGuard } from '../../common/auth/session.guard';
@@ -51,22 +51,21 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
 
   const nextIp = () => `198.51.100.${ipSeq++}`;
 
-  // O login do vendedor não fala mais com o Sankhya; o serviço fica só para
-  // o que ainda o injeta.
-  const sankhya = { login: jest.fn(), liberarLicenca: jest.fn() };
-
-  const sankhyaRepo = {
-    findParceiroByDocumento: jest.fn(async () => null),
-    findParceiroByCodparc: jest.fn(async () => ({
+  // Dados do ERP pela API Gateway (o login não valida senha no Sankhya).
+  const contasErp = {
+    clienteAtivoPorDocumento: jest.fn(async () => null),
+    vendedorPadrao: jest.fn(async () => 7),
+    dadosDoVendedor: jest.fn(async () => ({ cgc: '11111111000111' })),
+    dadosDoUsuario: jest.fn(async () => ({ cgc: '11111111000111' })),
+  };
+  const clientesErp = {
+    porCodigo: jest.fn(async () => ({
       codparc: 100,
       codvend: 7,
       nomeparc: 'EMPRESA TESTE',
       razaosocial: 'EMPRESA TESTE LTDA',
       email: 'empresa@teste.com',
     })),
-    findFallbackSeller: jest.fn(async () => ({ codvend: 7 })),
-    findErpDataBySeller: jest.fn(async () => ({ cgc: '11111111000111' })),
-    findVendorErpData: jest.fn(async () => ({ cgc: '11111111000111' })),
   };
 
   const prisma = {
@@ -197,8 +196,8 @@ describe('Rate limit e bloqueio temporário (B2B-15)', () => {
         { provide: UserPayloadBuilder, useValue: payloadBuilder },
         { provide: UserService, useValue: userService },
         { provide: PrismaService, useValue: prisma },
-        { provide: SankhyaService, useValue: sankhya },
-        { provide: SankhyaRepository, useValue: sankhyaRepo },
+        { provide: ContasErpService, useValue: contasErp },
+        { provide: ClientesErpService, useValue: clientesErp },
         { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
         { provide: APP_GUARD, useClass: ClientIpThrottlerGuard },

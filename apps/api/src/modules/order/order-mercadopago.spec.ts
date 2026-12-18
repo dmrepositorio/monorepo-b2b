@@ -98,12 +98,6 @@ function criarDepsOrder(opcoes?: {
     envios.semear({ uuid: `uuid-${nunota}`, nunota, revisao: 1, codparc: 1234, codvend: 5 });
   };
 
-  // Caminho antigo da posse (SQL): não pode ser usado com a API Gateway.
-  const sankhya = {
-    usuario: 'B2B.SOCIAL',
-    queryFirst: jest.fn(async () => null),
-  };
-
   const mpOrders = new Map<number, any>();
   const mpTestOrders = new Map<number, any>();
   const mpPayments: any[] = [];
@@ -210,7 +204,7 @@ function criarDepsOrder(opcoes?: {
     prisma as any,
     settings,
   );
-  const acesso = new AcessoService(sankhya as any, prisma as any, clientesErp as any);
+  const acesso = new AcessoService(clientesErp as any, prisma as any);
   const controller = new OrderController(orderService, acesso);
 
   return {
@@ -220,7 +214,6 @@ function criarDepsOrder(opcoes?: {
     envios,
     semearRascunho,
     clientesErp,
-    sankhya,
     prisma,
     settings,
     settingsMap,
@@ -309,7 +302,7 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
   });
 
   it('T4/T5: empresa de teste cria pedido de teste com nunota negativo da SEQUENCE, preço só-leitura e ZERO escrita no ERP', async () => {
-    const { controller, erp, sankhya, clientesErp, mpOrders, mpTestOrders } = criarDepsOrder({
+    const { controller, erp, clientesErp, mpOrders, mpTestOrders } = criarDepsOrder({
       settingsIniciais: {
         [MERCADOPAGO_CHAVES.ativo]: 'S',
         [MERCADOPAGO_CHAVES.modo]: 'teste',
@@ -363,7 +356,6 @@ describe('OrderService / OrderController — pagamento_online, modo teste e trav
       ),
     ).rejects.toThrow(ForbiddenException);
     expect(clientesErp.chamadas.pedido).toHaveLength(0);
-    expect(sankhya.queryFirst).not.toHaveBeenCalled();
   });
 
   it('T4: empresa diferente do cnpj_teste ou cnpj_teste vazio recebe 409 "meio de pagamento indisponível"', async () => {

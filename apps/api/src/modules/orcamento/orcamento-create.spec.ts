@@ -28,6 +28,8 @@ import { AcessoService } from '../../common/auth/acesso.service';
 import type { Sessao } from '../../common/auth/session.decorator';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
 
 const API_KEY = 'chave-de-teste-orcamentos';
 
@@ -217,6 +219,7 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       providers: [
         OrcamentoService,
         AcessoService,
+        { provide: ClientesErpService, useValue: fakeClientesErp({ carteira: new Map([[CODPARC_CARTEIRA, CODVEND_VENDEDOR]]) }) },
         { provide: SankhyaRepository, useValue: repo },
         { provide: SankhyaService, useValue: sankhya },
         { provide: ProductImageService, useValue: images },

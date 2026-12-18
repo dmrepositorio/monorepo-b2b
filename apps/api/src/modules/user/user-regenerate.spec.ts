@@ -17,7 +17,8 @@ import {
 } from './user.service';
 import { RegisterScanDetector } from './register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ContasErpService } from '../erp-gateway/contas-erp.service';
+import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import {
   EscopoCooldown,
   MailService,
@@ -173,7 +174,8 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
         UserService,
         RegisterScanDetector,
         { provide: PrismaService, useValue: prisma },
-        { provide: SankhyaRepository, useValue: {} },
+        { provide: ContasErpService, useValue: {} },
+        { provide: ClientesGravacaoService, useValue: {} },
         { provide: MailService, useValue: mail },
         { provide: CustomerService, useValue: {} },
         { provide: TokenService, useValue: tokens },
@@ -585,7 +587,8 @@ describe('PUT /api/user/regenerate/:cpfCnpj — resposta uniforme e proteções 
           RegisterScanDetector,
           { provide: SettingsService, useValue: settingsMock },
           { provide: PrismaService, useValue: prismaReal },
-          { provide: SankhyaRepository, useValue: {} },
+          { provide: ContasErpService, useValue: {} },
+          { provide: ClientesGravacaoService, useValue: {} },
           { provide: CustomerService, useValue: {} },
           { provide: APP_GUARD, useClass: ApiKeyGuard },
         ],

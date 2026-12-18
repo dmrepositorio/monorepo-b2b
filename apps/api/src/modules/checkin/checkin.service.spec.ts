@@ -15,9 +15,9 @@ import { CheckinService } from './checkin.service';
 import { CheckinFotoService, FotoAnalisada } from './checkin-foto.service';
 import { GeocodeService } from './geocode.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
-import { ParceiroEndereco, SankhyaRepository } from '../sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from './checkin.store';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AcessoService } from '../../common/auth/acesso.service';
@@ -92,9 +92,10 @@ function criarParceiro(overrides: Partial<ParceiroEndereco> = {}): ParceiroEnder
 }
 
 describe('CheckinService — check-in gravado no B2B (#16)', () => {
-  const repo = {
-    findClienteResumoCheckout: jest.fn(),
-    findApelidoVendedor: jest.fn(),
+  // Nome do cliente e apelido do vendedor pela API Gateway (loadRecords).
+  const clientesErp = {
+    resumo: jest.fn(),
+    apelidoVendedor: jest.fn(),
   };
   const store = {
     criar: jest.fn(),
@@ -126,19 +127,19 @@ describe('CheckinService — check-in gravado no B2B (#16)', () => {
       longitude: -49.2648,
       origem: 'cadastro',
     });
-    repo.findClienteResumoCheckout.mockResolvedValue({
+    clientesErp.resumo.mockResolvedValue({
       nomeparc: 'AUTO PECAS CARTEIRA',
       cnpj: '01735711000177',
       cidade: 'GOIANIA/GO',
     });
-    repo.findApelidoVendedor.mockResolvedValue('OTAVIO');
+    clientesErp.apelidoVendedor.mockResolvedValue('OTAVIO');
     store.criar.mockResolvedValue(1200);
 
     service = new CheckinService(
-      repo as any,
       store as any,
       geocode as any,
       fotos as any,
+      clientesErp as any,
     );
   });
 
@@ -225,8 +226,8 @@ describe('CheckinService — check-in gravado no B2B (#16)', () => {
   });
 
   it('ERP sem resposta para os nomes: grava mesmo assim, com o nome do cliente já lido', async () => {
-    repo.findClienteResumoCheckout.mockRejectedValueOnce(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
-    repo.findApelidoVendedor.mockRejectedValueOnce(new Error('ORA-00942'));
+    clientesErp.resumo.mockRejectedValueOnce(new GatewayTimeoutException(MENSAGEM_TIMEOUT));
+    clientesErp.apelidoVendedor.mockRejectedValueOnce(new Error('ORA-00942'));
 
     await service.registrar(criarDto(), {} as any, criarParceiro());
 
@@ -281,26 +282,21 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
   const CODPARC_TERCEIRO = 9999;
 
   let app: INestApplication;
-  const sqls: string[] = [];
-
-  const sankhya = {
-    query: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      return [];
-    }),
-    queryFirst: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      if (/from TGFPAR p/i.test(sql)) {
-        const matchParc = /p\.CODPARC\s*=\s*(\d+)/i.exec(sql);
-        const codparc = Number(matchParc?.[1] ?? 0);
-        const temCarteira = /p\.CODVEND\s*=\s*301/i.test(sql);
-        if (codparc === CODPARC_CARTEIRA && (!/p\.CODVEND/i.test(sql) || temCarteira)) {
-          return criarParceiro({ codparc: CODPARC_CARTEIRA });
-        }
-        return null;
-      }
-      return null;
-    }),
+  // Posse, endereço, nome e apelido pela API Gateway: o cliente 2001 é da
+  // carteira do vendedor 301; inexistente ou de outro vendedor responde null.
+  const clientesErp = {
+    endereco: jest.fn(async (codparc: number, codvend?: number) =>
+      codparc === CODPARC_CARTEIRA && (codvend === undefined || codvend === CODVEND_PROPRIO)
+        ? criarParceiro({ codparc: CODPARC_CARTEIRA })
+        : null,
+    ),
+    resumo: jest.fn(async () => ({
+      nomeparc: 'AUTO PECAS CARTEIRA',
+      cnpj: '01735711000177',
+      cidade: 'GOIANIA/GO',
+    })),
+    apelidoVendedor: jest.fn(async () => 'OTAVIO'),
+    daCarteira: jest.fn(),
   };
 
   const fotoService = {
@@ -372,9 +368,8 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
         CheckinService,
         CheckinStore,
         GeocodeService,
-        SankhyaRepository,
         AcessoService,
-        { provide: SankhyaService, useValue: sankhya },
+        { provide: ClientesErpService, useValue: clientesErp },
         { provide: CheckinFotoService, useValue: fotoService },
         {
           provide: SettingsService,
@@ -406,7 +401,6 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
   });
 
   beforeEach(() => {
-    sqls.length = 0;
     jest.clearAllMocks();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -417,7 +411,7 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
     jest.restoreAllMocks();
   });
 
-  it('vendedor em cliente da carteira consulta TGFPAR apenas 1 vez (autorização + endereço juntos) e retorna HTTP 200', async () => {
+  it('vendedor em cliente da carteira lê o parceiro 1 vez (autorização + endereço juntos) e retorna HTTP 200', async () => {
     const res = await request(app.getHttpServer())
       .post('/api/checkins')
       .set(auth(TOKEN_VENDEDOR))
@@ -440,11 +434,9 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
 
     // Autorização e endereço numa consulta só; a outra é o nome e o CNPJ
     // guardados no check-in.
-    const daCarteira = sqls.filter((s) => /from TGFPAR p/i.test(s) && /p\.CODVEND/i.test(s));
-    expect(daCarteira).toHaveLength(1);
-    expect(daCarteira[0]).toContain('p.CODVEND = 301');
-    // Nada é gravado nem lido em tabela de check-in do ERP.
-    expect(sqls.filter((s) => /CHECKIN/i.test(s))).toHaveLength(0);
+    expect(clientesErp.endereco).toHaveBeenCalledTimes(1);
+    expect(clientesErp.endereco).toHaveBeenCalledWith(CODPARC_CARTEIRA, CODVEND_PROPRIO);
+    expect(clientesErp.daCarteira).not.toHaveBeenCalled();
     expect(prisma.checkins.create).toHaveBeenCalledTimes(1);
     expect(prisma.checkins.create.mock.calls[0][0]).toMatchObject({
       data: { codparc: 2001, codvend: 301, nomeparc: 'AUTO PECAS CARTEIRA' },
@@ -468,7 +460,7 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
     expect(res.body.error).toBe('Este cliente não está na sua carteira.');
     expect(fotoService.analisar).not.toHaveBeenCalled();
     expect(fotoService.enviar).not.toHaveBeenCalled();
-    expect(sankhya.query).not.toHaveBeenCalled();
+    expect(prisma.checkins.findMany).not.toHaveBeenCalled();
     expect(prisma.checkins.create).not.toHaveBeenCalled();
   });
 
@@ -521,7 +513,7 @@ describe('POST /api/checkins — fluxo integrado, autorização e HTTP 504 (B2B-
   });
 
   it('GatewayTimeoutException na verificação da carteira retorna HTTP 504 amigável sem subir foto', async () => {
-    sankhya.queryFirst.mockRejectedValueOnce(
+    clientesErp.endereco.mockRejectedValueOnce(
       new GatewayTimeoutException(MENSAGEM_TIMEOUT),
     );
 

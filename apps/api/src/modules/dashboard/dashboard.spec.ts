@@ -23,6 +23,8 @@ import { HttpExceptionFilter } from '../../common/filters/http-exception.filter'
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { CheckinStore } from '../checkin/checkin.store';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
 
 const API_KEY = 'chave-de-teste';
 const TOKEN_VENDEDOR = 'token-vendedor-414';
@@ -217,6 +219,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         CheckinStore,
         SankhyaRepository,
         AcessoService,
+        { provide: ClientesErpService, useValue: fakeClientesErp({ emUso: false }) },
         { provide: SankhyaService, useValue: sankhya },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },

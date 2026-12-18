@@ -17,7 +17,6 @@ import { AcessoService } from '../../common/auth/acesso.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { SettingsService } from '../settings/settings.service';
 import { MERCADOPAGO_CHAVES } from '../settings/settings.catalog';
@@ -205,8 +204,11 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
     buscarPagamentosPorReferencia: jest.Mock;
   };
   let orderService: { confirmarPagamentoOnline: jest.Mock; resumoPagamento: jest.Mock };
-  let clientes: { emUso: () => boolean; porCodigo: jest.Mock };
-  let sankhya: { queryFirst: jest.Mock };
+  let clientes: {
+    porCodigo: jest.Mock;
+    pedido: jest.Mock;
+    daCarteira: jest.Mock;
+  };
   let prismaMock: any;
 
   // Banco em memória simulado para Prisma
@@ -643,22 +645,15 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       renovar: jest.fn(async (token: string) => tokensSessao[token] ?? null),
     };
 
-    sankhya = {
-      queryFirst: jest.fn(async (sql: string) => {
-        const match = sql.match(/where c\.nunota = (-?\d+)/i);
-        if (!match) return null;
-        const p = pedidosErp.get(Number(match[1]));
-        if (!p) return null;
-        return { codvend: p.codvend, codparc: p.codparc, da_carteira: 1 };
-      }),
-    };
-
-    // Pagador pela API Gateway. `emUso` false: a posse (AcessoService) segue
-    // pelo SQL simulado em `sankhya.queryFirst`; a do Gateway é coberta em
-    // order-idor.spec.ts.
+    // Pagador e posse (AcessoService) pela API Gateway: o pedido sai do ERP
+    // simulado em `pedidosErp`, com o cliente sempre na carteira.
     clientes = {
-      emUso: () => false,
       porCodigo: jest.fn(async (codparc: number) => clientesErp.get(codparc) ?? null),
+      pedido: jest.fn(async (nunota: number) => {
+        const p = pedidosErp.get(nunota);
+        return p ? { codvend: p.codvend, codparc: p.codparc } : null;
+      }),
+      daCarteira: jest.fn(async () => true),
     };
 
     orderService = {
@@ -696,7 +691,6 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
         PciCardDataGuard,
         { provide: PrismaService, useValue: prismaMock },
         { provide: TokenService, useValue: tokenServiceMock },
-        { provide: SankhyaService, useValue: sankhya },
         { provide: ClientesErpService, useValue: clientes },
         { provide: OrderService, useValue: orderService },
         { provide: MercadoPagoClient, useValue: mpClient },
@@ -953,13 +947,13 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       });
 
       // Outra empresa não consegue consultar nunota negativo (403, sem consultar ERP!)
-      sankhya.queryFirst.mockClear();
+      clientes.pedido.mockClear();
       await request(app.getHttpServer())
         .get('/api/payments/mercadopago/orders/-1')
         .set('X-API-KEY', API_KEY_TESTE)
         .set('Authorization', 'Bearer token-empresa-a')
         .expect(403);
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(clientes.pedido).not.toHaveBeenCalled();
 
       // Empresa de teste paga com cartão aprovado no sandbox -> usa TESTE_ACCESS_TOKEN e NUNCA chama ERP!
       mpClient.criarPagamento.mockResolvedValueOnce({

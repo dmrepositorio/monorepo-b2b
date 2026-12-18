@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Checkin } from '../sankhya/sankhya.repository';
+import type { Checkin } from '../sankhya/sankhya.repository';
 
 /** Fuso das datas mostradas: o app e o painel leem a hora "de parede". */
 const FUSO = process.env.FUSO_HORARIO || 'America/Sao_Paulo';

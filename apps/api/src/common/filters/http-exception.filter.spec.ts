@@ -34,6 +34,9 @@ import { SankhyaService } from '../../modules/sankhya/sankhya.service';
 import { UserPayloadBuilder } from '../../modules/auth/user-payload.builder';
 import { AcessoService } from '../auth/acesso.service';
 import { TokenService } from '../auth/token.service';
+import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.service';
+import { ClientesEntregaService } from '../../modules/erp-gateway/clientes-entrega.service';
+import { ClientesGravacaoService } from '../../modules/erp-gateway/clientes-gravacao.service';
 
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -352,6 +355,21 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
         { provide: ProductImageService, useValue: productImages },
         { provide: AcessoService, useValue: {} },
         { provide: TokenService, useValue: {} },
+        { provide: ClientesErpService, useValue: {} },
+        { provide: ClientesEntregaService, useValue: {} },
+        {
+          // CEP real do serviço: nenhum cliente do ERP no CEP e o ViaCEP diz "erro".
+          provide: ClientesGravacaoService,
+          useFactory: () => {
+            const g = new ClientesGravacaoService(
+              {} as any,
+              { primeiro: async () => null } as any,
+              {} as any,
+            );
+            g.fetch = async () => new Response(JSON.stringify({ erro: true }), { status: 200 });
+            return g;
+          },
+        },
       ],
     }).compile();
 

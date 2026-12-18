@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { ContasErpService } from '../erp-gateway/contas-erp.service';
 import { UserPayloadBuilder } from './user-payload.builder';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { TokenService } from '../../common/auth/token.service';
@@ -22,7 +23,8 @@ type LoginResult =
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly sankhyaRepo: SankhyaRepository,
+    private readonly contasErp: ContasErpService,
+    private readonly clientesErp: ClientesErpService,
     private readonly payload: UserPayloadBuilder,
     private readonly tokens: TokenService,
     private readonly lockout: LoginLockoutService,
@@ -104,10 +106,10 @@ export class AuthService {
     const erpUsername = integration.erp_username?.toUpperCase() ?? null;
 
     // Vínculo antigo (por usuário do ERP) continua lendo pelo usuário; o do
-    // convite lê pelo vendedor.
+    // convite lê pelo vendedor. Os dois pela API Gateway.
     const erp = erpUsername
-      ? await this.sankhyaRepo.findVendorErpData(erpUsername, codemp)
-      : await this.sankhyaRepo.findErpDataBySeller(codvend);
+      ? await this.contasErp.dadosDoUsuario(erpUsername, codemp)
+      : await this.contasErp.dadosDoVendedor(codvend);
 
     const usuario = this.payload.build({
       perfil: 'vendor',
@@ -200,7 +202,7 @@ export class AuthService {
    * Login da empresa (B2B).
    *
    * A conta é local: senha bcrypt na tabela `users`. Os dados cadastrais e o
-   * vendedor de atendimento continuam vindo do Sankhya (TGFPAR/TGFVEN).
+   * vendedor de atendimento continuam vindo do Sankhya, pela API Gateway.
    */
   async loginCompany(
     cgcCpf: string,
@@ -220,7 +222,7 @@ export class AuthService {
     // conta". As mensagens são diferentes na tela, então vale a consulta extra.
     if (!integration?.users?.password) {
       this.lockout.recordFailure(lockoutKey);
-      const parceiro = await this.sankhyaRepo.findParceiroByDocumento(documento);
+      const parceiro = await this.contasErp.clienteAtivoPorDocumento(documento);
       throw new BadRequestException(
         parceiro ? 'Usuário não cadastrado' : 'Cliente não cadastrado',
       );
@@ -249,14 +251,14 @@ export class AuthService {
     }
 
     const codparc = Number(integration.erp_sync_id ?? 0);
-    const parceiro = await this.sankhyaRepo.findParceiroByCodparc(codparc);
+    const parceiro = await this.clientesErp.porCodigo(codparc);
 
     // `||` e não `??`: o TGFPAR guarda CODVEND = 0 para milhares de clientes,
     // e zero precisa cair no vendedor de atendimento, não valer como vínculo.
     const codvend =
       Number(parceiro?.codvend) ||
       integration.seller_code ||
-      (await this.sankhyaRepo.findFallbackSeller())?.codvend ||
+      (await this.contasErp.vendedorPadrao()) ||
       0;
 
     if (!codvend) {
@@ -269,7 +271,7 @@ export class AuthService {
     });
 
     const vendorMeta = (vendorIntegration?.meta ?? {}) as Record<string, any>;
-    const erp = await this.sankhyaRepo.findErpDataBySeller(codvend);
+    const erp = await this.contasErp.dadosDoVendedor(codvend);
 
     // O app lê empresa.nomefantasia/razaosocial/cgc como String não-nulável:
     // devolver null aqui derruba o login com TypeError, sem mensagem. A antiga

@@ -24,7 +24,9 @@ import {
   ReservaIntervaloCodigo,
 } from '../mail/mail.service';
 import { SettingsService } from '../settings/settings.service';
-import { SankhyaRepository, Parceiro } from '../sankhya/sankhya.repository';
+import type { Parceiro } from '../sankhya/sankhya.repository';
+import { ContasErpService } from '../erp-gateway/contas-erp.service';
+import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import { UserController } from './user.controller';
 import {
   MAX_CONCURRENT_REGISTER_JOBS,
@@ -276,18 +278,20 @@ function criarMocks() {
     },
   };
 
-  const sankhya = {
-    findParceiroByDocumento: jest.fn(async (documento: string) => {
+  // ERP pela API Gateway: leituras (ContasErpService) e o e-mail gravado
+  // pelo DatasetSP.save (ClientesGravacaoService.alterar).
+  const erp = {
+    clienteAtivoPorDocumento: jest.fn(async (documento: string) => {
       if (documento === CNPJ_ERP_500) {
         throw new Error(`ORA-12541 falha ERP para ${documento} ${EMAIL_NOVO}`);
       }
       return parceirosErp.get(documento) ?? null;
     }),
-    findFallbackSeller: jest.fn(async () => ({ codvend: 99 })),
-    findEmailsContatoParceiro: jest.fn(
+    vendedorPadrao: jest.fn(async () => 99),
+    emailsDeContato: jest.fn(
       async (codparc: number) => contatosErp.get(codparc) ?? [],
     ),
-    atualizarEmailParceiro: jest.fn(async () => undefined),
+    alterar: jest.fn(async () => undefined),
   };
 
   const mail = {
@@ -352,7 +356,7 @@ function criarMocks() {
 
   return {
     prisma,
-    sankhya,
+    erp,
     mail,
     customers,
     usuariosDb,
@@ -396,7 +400,8 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
         UserService,
         RegisterScanDetector,
         { provide: PrismaService, useValue: mocks.prisma },
-        { provide: SankhyaRepository, useValue: mocks.sankhya },
+        { provide: ContasErpService, useValue: mocks.erp },
+        { provide: ClientesGravacaoService, useValue: mocks.erp },
         { provide: MailService, useValue: mocks.mail },
         { provide: CustomerService, useValue: mocks.customers },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
@@ -635,8 +640,8 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
   describe('D3: execução em segundo plano com teto de 20 trabalhos simultâneos', () => {
     it('descarta acima de 20 trabalhos simultâneos, devolve 200 uniforme e loga warn sem CNPJ/e-mail', async () => {
       const resolvers: Array<() => void> = [];
-      const origFind = mocks.sankhya.findParceiroByDocumento.getMockImplementation()!;
-      mocks.sankhya.findParceiroByDocumento.mockImplementation(
+      const origFind = mocks.erp.clienteAtivoPorDocumento.getMockImplementation()!;
+      mocks.erp.clienteAtivoPorDocumento.mockImplementation(
         () =>
           new Promise<Parceiro | null>((resolve) => {
             resolvers.push(() => resolve(null));
@@ -664,7 +669,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
           email: emailExtra,
         });
         expect(msgExtra).toBe(USER_UNIFORM_MESSAGE);
-        expect(mocks.sankhya.findParceiroByDocumento).toHaveBeenCalledTimes(
+        expect(mocks.erp.clienteAtivoPorDocumento).toHaveBeenCalledTimes(
           MAX_CONCURRENT_REGISTER_JOBS,
         );
         expect(warnSpy).toHaveBeenCalledTimes(1);
@@ -676,17 +681,17 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
         expect(warnMsg).not.toContain('@');
 
         // Restaura implementação normal, libera os 20 pendentes e confirma que novos trabalhos voltam a ser aceitos.
-        mocks.sankhya.findParceiroByDocumento.mockImplementation(origFind);
+        mocks.erp.clienteAtivoPorDocumento.mockImplementation(origFind);
         resolvers.forEach((r) => r());
         await userService.aguardarCadastrosPendentes();
 
         await userService.register(cnpjExtra, SENHA_TESTE);
         await userService.aguardarCadastrosPendentes();
-        expect(mocks.sankhya.findParceiroByDocumento).toHaveBeenCalledTimes(
+        expect(mocks.erp.clienteAtivoPorDocumento).toHaveBeenCalledTimes(
           MAX_CONCURRENT_REGISTER_JOBS + 1,
         );
       } finally {
-        mocks.sankhya.findParceiroByDocumento.mockImplementation(origFind);
+        mocks.erp.clienteAtivoPorDocumento.mockImplementation(origFind);
         resolvers.forEach((r) => r());
       }
     });
@@ -714,7 +719,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
         ...resAusente.body,
         trace_id: 'fixed',
       });
-      expect(mocks.sankhya.findParceiroByDocumento).not.toHaveBeenCalled();
+      expect(mocks.erp.clienteAtivoPorDocumento).not.toHaveBeenCalled();
       expect(mocks.prisma.users.findFirst).not.toHaveBeenCalled();
     });
   });
@@ -898,7 +903,8 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
           RegisterScanDetector,
           { provide: SettingsService, useValue: settingsMock },
           { provide: PrismaService, useValue: mocksReal.prisma },
-          { provide: SankhyaRepository, useValue: mocksReal.sankhya },
+          { provide: ContasErpService, useValue: mocksReal.erp },
+        { provide: ClientesGravacaoService, useValue: mocksReal.erp },
           { provide: CustomerService, useValue: mocksReal.customers },
           { provide: APP_GUARD, useClass: ApiKeyGuard },
         ],
@@ -1033,7 +1039,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
         password: '$2b$10$hashficticiooutroexistente',
         email_verified_at: new Date(),
       });
-      mocksReal.sankhya.findParceiroByDocumento.mockImplementationOnce(async () =>
+      mocksReal.erp.clienteAtivoPorDocumento.mockImplementationOnce(async () =>
         parceiroBase({
           codparc: 9090,
           cgc_cpf: cnpjOutroExistente,
@@ -1067,7 +1073,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
         let erpDelayMs = 0;
         let erpConcluidos = 0;
 
-        const origFindParceiro = mocks.sankhya.findParceiroByDocumento.getMockImplementation()!;
+        const origFindParceiro = mocks.erp.clienteAtivoPorDocumento.getMockImplementation()!;
         const origCustomersCreate = mocks.customers.create.getMockImplementation()!;
         const origUsersCreate = mocks.prisma.users.create.getMockImplementation()!;
         const origSendVerification = mocks.mail.sendVerificationCode.getMockImplementation()!;
@@ -1090,7 +1096,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
         };
 
         try {
-          mocks.sankhya.findParceiroByDocumento.mockImplementation(async (doc: string) => {
+          mocks.erp.clienteAtivoPorDocumento.mockImplementation(async (doc: string) => {
             if (erpDelayMs > 0) {
               await aguardarCancelavel(erpDelayMs);
             }
@@ -1208,7 +1214,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
           expect(spread3000).toBeLessThan(50);
         } finally {
           liberarTimersPendentes();
-          mocks.sankhya.findParceiroByDocumento.mockImplementation(origFindParceiro);
+          mocks.erp.clienteAtivoPorDocumento.mockImplementation(origFindParceiro);
           mocks.customers.create.mockImplementation(origCustomersCreate);
           mocks.prisma.users.create.mockImplementation(origUsersCreate);
           mocks.mail.sendVerificationCode.mockImplementation(origSendVerification);
@@ -1237,8 +1243,8 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
       }).expect(200);
       await userService.aguardarCadastrosPendentes();
 
-      expect(mocks.sankhya.findEmailsContatoParceiro).not.toHaveBeenCalled();
-      expect(mocks.sankhya.atualizarEmailParceiro).not.toHaveBeenCalled();
+      expect(mocks.erp.emailsDeContato).not.toHaveBeenCalled();
+      expect(mocks.erp.alterar).not.toHaveBeenCalled();
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
         EMAIL_NOVO,
         expect.stringMatching(/^\d{6}$/),
@@ -1267,7 +1273,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
       }).expect(200);
       await userService.aguardarCadastrosPendentes();
 
-      expect(mocks.sankhya.findEmailsContatoParceiro).not.toHaveBeenCalled();
+      expect(mocks.erp.emailsDeContato).not.toHaveBeenCalled();
       expect(mocks.prisma.users.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -1276,11 +1282,8 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
           }),
         }),
       );
-      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledTimes(1);
-      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledWith(
-        9101,
-        'loja.nfe@exemplo-ficticio.test',
-      );
+      expect(mocks.erp.alterar).toHaveBeenCalledTimes(1);
+      expect(mocks.erp.alterar).toHaveBeenCalledWith(9101, { email: 'loja.nfe@exemplo-ficticio.test' });
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
         'loja.nfe@exemplo-ficticio.test',
         expect.stringMatching(/^\d{6}$/),
@@ -1312,11 +1315,8 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
       }).expect(200);
       await userService.aguardarCadastrosPendentes();
 
-      expect(mocks.sankhya.findEmailsContatoParceiro).toHaveBeenCalledWith(9102);
-      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledWith(
-        9102,
-        'contato.loja@exemplo-ficticio.test',
-      );
+      expect(mocks.erp.emailsDeContato).toHaveBeenCalledWith(9102);
+      expect(mocks.erp.alterar).toHaveBeenCalledWith(9102, { email: 'contato.loja@exemplo-ficticio.test' });
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
         'contato.loja@exemplo-ficticio.test',
         expect.stringMatching(/^\d{6}$/),
@@ -1344,7 +1344,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
       }).expect(200);
       await userService.aguardarCadastrosPendentes();
 
-      expect(mocks.sankhya.findEmailsContatoParceiro).toHaveBeenCalledWith(9103);
+      expect(mocks.erp.emailsDeContato).toHaveBeenCalledWith(9103);
       expect(mocks.prisma.users.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -1353,10 +1353,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
           }),
         }),
       );
-      expect(mocks.sankhya.atualizarEmailParceiro).toHaveBeenCalledWith(
-        9103,
-        'novo.form@exemplo-ficticio.test',
-      );
+      expect(mocks.erp.alterar).toHaveBeenCalledWith(9103, { email: 'novo.form@exemplo-ficticio.test' });
       expect(mocks.mail.sendVerificationCode).toHaveBeenCalledWith(
         'novo.form@exemplo-ficticio.test',
         expect.stringMatching(/^\d{6}$/),
@@ -1381,14 +1378,14 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
       await userService.aguardarCadastrosPendentes();
 
       expect(mocks.prisma.users.create).not.toHaveBeenCalled();
-      expect(mocks.sankhya.atualizarEmailParceiro).not.toHaveBeenCalled();
+      expect(mocks.erp.alterar).not.toHaveBeenCalled();
       expect(mocks.mail.sendEmailAlreadyInUseNotice).toHaveBeenCalledWith(
         EMAIL_COMPARTILHADO,
         { reserva: expect.objectContaining({ permitido: true, escopo: 'aviso' }) },
       );
     });
 
-    it('cria a conta e envia o código mesmo se atualizarEmailParceiro falhar no ERP (loga warn sanitizado)', async () => {
+    it('cria a conta e envia o código mesmo se a gravação do e-mail falhar no ERP (loga warn sanitizado)', async () => {
       const cnpj = cnpjFicticio('20000005');
       const emailFallback = 'resiliente@exemplo-ficticio.test';
       mocks.parceirosErp.set(
@@ -1400,7 +1397,7 @@ describe('POST /api/user — resposta uniforme, e-mails E1/E2/E3, background, ra
           emailnfe: emailFallback,
         }),
       );
-      mocks.sankhya.atualizarEmailParceiro.mockRejectedValueOnce(
+      mocks.erp.alterar.mockRejectedValueOnce(
         new Error(`ORA-20101 trigger rejeitou ${cnpj} ${emailFallback}`),
       );
 

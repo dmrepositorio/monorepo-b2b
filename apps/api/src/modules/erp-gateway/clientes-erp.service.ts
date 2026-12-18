@@ -41,7 +41,7 @@ const MAX_LIMITE = 5000;
 /** Quanto tempo vale o "é promotor" lido do ERP. */
 const CACHE_PROMOTOR_MS = 5 * 60_000;
 
-const CAMPOS = [
+export const CAMPOS = [
   'CODPARC',
   'NOMEPARC',
   'RAZAOSOCIAL',

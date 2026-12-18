@@ -26,6 +26,8 @@ import { HttpExceptionFilter } from '../../common/filters/http-exception.filter'
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
 
 /**
  * Testes unitários e de integração HTTP de `GET /api/products/:codprod/similares`
@@ -571,6 +573,7 @@ describe('B2B-37 / B2B-38 — GET /api/products/:codprod/similares ponta a ponta
         SankhyaRepository,
         SankhyaService,
         AcessoService,
+        { provide: ClientesErpService, useValue: fakeClientesErp({}) },
         { provide: ProductImageService, useValue: imagens },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },

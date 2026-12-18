@@ -52,7 +52,8 @@ const EMPRESA = {
 describe('AuthService — login do vendedor com conta do B2B', () => {
   let hash: string;
   let prisma: any;
-  let repo: any;
+  let contas: any;
+  let clientes: any;
   let tokens: any;
   let lockout: LoginLockoutService;
   let service: AuthService;
@@ -87,13 +88,23 @@ describe('AuthService — login do vendedor com conta do B2B', () => {
         update: jest.fn(async () => ({})),
       },
     };
-    repo = {
-      findErpDataBySeller: jest.fn(async () => EMPRESA),
-      findVendorErpData: jest.fn(async () => EMPRESA),
+    contas = {
+      dadosDoVendedor: jest.fn(async () => EMPRESA),
+      dadosDoUsuario: jest.fn(async () => EMPRESA),
+      vendedorPadrao: jest.fn(async () => 75),
+      clienteAtivoPorDocumento: jest.fn(async () => null),
     };
+    clientes = { porCodigo: jest.fn(async () => null) };
     tokens = { assinar: jest.fn(async () => 'tok'), gravarDados: jest.fn() };
     lockout = new LoginLockoutService();
-    service = new AuthService(prisma, repo, new UserPayloadBuilder(), tokens, lockout);
+    service = new AuthService(
+      prisma,
+      contas,
+      clientes,
+      new UserPayloadBuilder(),
+      tokens,
+      lockout,
+    );
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
@@ -108,8 +119,8 @@ describe('AuthService — login do vendedor com conta do B2B', () => {
     expect(r.usuario.codvend).toBe(9);
     expect(r.usuario.email).toBe('nove@empresa.com');
     expect(r.usuario.empresa.cgc).toBe('11111111000111');
-    expect(repo.findErpDataBySeller).toHaveBeenCalledWith(9);
-    expect(repo.findVendorErpData).not.toHaveBeenCalled();
+    expect(contas.dadosDoVendedor).toHaveBeenCalledWith(9);
+    expect(contas.dadosDoUsuario).not.toHaveBeenCalled();
     const where = prisma.user_integrations.findFirst.mock.calls[0][0].where;
     expect(where.type).toBe('vendor');
     expect(where.OR[0].users.email.equals).toBe('nove@empresa.com');
@@ -120,7 +131,7 @@ describe('AuthService — login do vendedor com conta do B2B', () => {
 
     await service.loginVendor('SANKHYA', 'senha-certa-1', '198.51.100.2');
 
-    expect(repo.findVendorErpData).toHaveBeenCalledWith('SANKHYA', 1);
+    expect(contas.dadosDoUsuario).toHaveBeenCalledWith('SANKHYA', 1);
   });
 
   it.each([
@@ -165,7 +176,7 @@ describe('AuthService — login do vendedor com conta do B2B', () => {
 
   it('sem empresa no ERP recusa com 400 em vez de derrubar o app', async () => {
     prisma.user_integrations.findFirst.mockResolvedValue(vinculo());
-    repo.findErpDataBySeller.mockResolvedValue(null);
+    contas.dadosDoVendedor.mockResolvedValue(null);
 
     const erro: any = await falha(service.loginVendor('nove@empresa.com', 'senha-certa-1', '198.51.100.6'));
 
@@ -212,6 +223,76 @@ describe('AuthService — login do vendedor com conta do B2B', () => {
     it('conta que não é de vendedor não troca nada por aqui', async () => {
       prisma.users.findFirst.mockResolvedValue(null);
       await expect(service.alterarSenhaVendedor(sessao, 'a', 'b')).rejects.toThrow('Só o vendedor');
+    });
+  });
+
+  describe('login da empresa (dados do ERP pela API Gateway)', () => {
+    const empresa = (over: Record<string, any> = {}) => ({
+      user_id: 7n,
+      seller_code: null,
+      erp_sync_id: '121',
+      users: {
+        id: 7n,
+        name: 'Real Auto Pecas',
+        email: 'conta@real.com',
+        documento: '10266118000110',
+        password: hash,
+        email_verified_at: new Date(),
+        released: true,
+      },
+      ...over,
+    });
+    const parceiro = {
+      codparc: 121,
+      nomeparc: 'REAL AUTO PECAS',
+      razaosocial: 'REAL AUTO PECAS LTDA',
+      cgc_cpf: '10266118000110',
+      email: 'erp@real.com',
+      codvend: 0,
+    };
+
+    it('cliente sem vendedor no cadastro cai no vendedor de atendimento padrão', async () => {
+      prisma.user_integrations.findFirst
+        .mockResolvedValueOnce(empresa())
+        .mockResolvedValueOnce(null);
+      clientes.porCodigo.mockResolvedValue(parceiro);
+
+      const r: any = await service.loginCompany('10.266.118/0001-10', 'senha-certa-1', '198.51.100.7');
+
+      expect(r.autorizado).toBe(true);
+      expect(clientes.porCodigo).toHaveBeenCalledWith(121);
+      expect(contas.vendedorPadrao).toHaveBeenCalled();
+      expect(contas.dadosDoVendedor).toHaveBeenCalledWith(75);
+      expect(r.usuario.codvend).toBe(75);
+      expect(r.usuario.email).toBe('erp@real.com');
+      expect(r.usuario.customer.codparc).toBe(121);
+    });
+
+    it('vendedor do cadastro do cliente vale mais que o padrão', async () => {
+      prisma.user_integrations.findFirst
+        .mockResolvedValueOnce(empresa())
+        .mockResolvedValueOnce(null);
+      clientes.porCodigo.mockResolvedValue({ ...parceiro, codvend: 9 });
+
+      const r: any = await service.loginCompany('10266118000110', 'senha-certa-1', '198.51.100.8');
+
+      expect(r.usuario.codvend).toBe(9);
+      expect(contas.vendedorPadrao).not.toHaveBeenCalled();
+    });
+
+    it('sem conta: diz se o CNPJ é cliente no ERP ou não', async () => {
+      prisma.user_integrations.findFirst.mockResolvedValue(null);
+      contas.clienteAtivoPorDocumento.mockResolvedValueOnce(parceiro);
+      const comCadastro: any = await falha(
+        service.loginCompany('10266118000110', 'x', '198.51.100.9'),
+      );
+      expect(comCadastro.message).toBe('Usuário não cadastrado');
+      expect(contas.clienteAtivoPorDocumento).toHaveBeenCalledWith('10266118000110');
+
+      const semCadastro: any = await falha(
+        service.loginCompany('11222333000181', 'x', '198.51.100.10'),
+      );
+      expect(semCadastro.message).toBe('Cliente não cadastrado');
     });
   });
 });

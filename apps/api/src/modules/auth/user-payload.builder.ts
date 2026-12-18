@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ErpVendorData, Parceiro } from '../sankhya/sankhya.repository';
+import type { ErpVendorData, Parceiro } from '../sankhya/sankhya.repository';
 
 export type PerfilTipo = 'vendor' | 'company';
 

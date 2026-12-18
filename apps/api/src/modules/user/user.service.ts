@@ -6,7 +6,9 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Parceiro, SankhyaRepository } from '../sankhya/sankhya.repository';
+import type { Parceiro } from '../sankhya/sankhya.repository';
+import { ContasErpService } from '../erp-gateway/contas-erp.service';
+import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import {
   EscopoCooldown,
   MailService,
@@ -60,7 +62,8 @@ export class UserService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly sankhya: SankhyaRepository,
+    private readonly contasErp: ContasErpService,
+    private readonly gravacao: ClientesGravacaoService,
     private readonly mail: MailService,
     private readonly customers: CustomerService,
   ) {}
@@ -135,13 +138,13 @@ export class UserService {
     let code: string | undefined;
 
     try {
-      let parceiro = await this.sankhya.findParceiroByDocumento(documento);
+      let parceiro = await this.contasErp.clienteAtivoPorDocumento(documento);
 
       // Autocadastro: o CNPJ ainda não é parceiro, então o cadastro vem junto.
       if (!parceiro && cadastro) {
         try {
           await this.customers.create({ ...cadastro, document: documento });
-          parceiro = await this.sankhya.findParceiroByDocumento(documento);
+          parceiro = await this.contasErp.clienteAtivoPorDocumento(documento);
         } catch (err) {
           if (err instanceof HttpException && err.getStatus() < 500) {
             this.logger.warn(
@@ -250,7 +253,7 @@ export class UserService {
         code = generateVerificationCode();
         const codvend =
           parceiro.codvend ??
-          (await this.sankhya.findFallbackSeller())?.codvend ??
+          (await this.contasErp.vendedorPadrao()) ??
           null;
 
         const [passwordHash, verificationCodeHash] = await Promise.all([
@@ -321,16 +324,14 @@ export class UserService {
 
       if (emailResolvido.atualizarNoErp) {
         try {
-          await this.sankhya.atualizarEmailParceiro(
-            parceiro.codparc,
-            emailParceiro,
-          );
+          // DatasetSP.save só com o EMAIL (o PUT da API REST não grava).
+          await this.gravacao.alterar(parceiro.codparc, { email: emailParceiro });
           this.logger.log(
             `E-mail preenchido no ERP em POST /api/user: origem=${emailResolvido.origem}`,
           );
         } catch (err) {
           // Não impede o envio do código se alguma trigger legada do TGFPAR
-          // recusar o saveRecord; a conta local já foi criada com o e-mail.
+          // recusar a gravação; a conta local já foi criada com o e-mail.
           this.logger.warn(
             `Falha ao atualizar e-mail no ERP em POST /api/user (origem=${emailResolvido.origem}): ${this.sanitizarErroParaLog(
               err,
@@ -378,7 +379,7 @@ export class UserService {
       return { email: deEmailNfe, atualizarNoErp: true, origem: 'erp_emailnfe' };
     }
 
-    const emailsContato = await this.sankhya.findEmailsContatoParceiro(
+    const emailsContato = await this.contasErp.emailsDeContato(
       parceiro.codparc,
     );
     for (const candidato of emailsContato) {

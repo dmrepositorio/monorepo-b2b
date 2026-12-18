@@ -22,7 +22,8 @@ import {
 } from './user.service';
 import { RegisterScanDetector } from './register-scan-detector.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ContasErpService } from '../erp-gateway/contas-erp.service';
+import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import { MailService } from '../mail/mail.service';
 import { SettingsService } from '../settings/settings.service';
 import { CustomerService } from '../customer/customer.service';
@@ -144,7 +145,8 @@ describe('POST /api/user/password/redefine/:id e PUT /api/user/password/change/:
         RegisterScanDetector,
         { provide: SettingsService, useValue: settings },
         { provide: PrismaService, useValue: prisma },
-        { provide: SankhyaRepository, useValue: {} },
+        { provide: ContasErpService, useValue: {} },
+        { provide: ClientesGravacaoService, useValue: {} },
         { provide: CustomerService, useValue: {} },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
         { provide: APP_GUARD, useClass: ClientIpThrottlerGuard },
