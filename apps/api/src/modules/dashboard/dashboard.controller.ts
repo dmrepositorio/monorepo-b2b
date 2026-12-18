@@ -54,7 +54,7 @@ export class DashboardController {
   }
 
   @Get('goal')
-  @ApiOperation({ summary: 'Meta e realizado do mês (AD_INFGERVENDIA).' })
+  @ApiOperation({ summary: 'Meta (cadastrada no B2B) e realizado do mês (vendas no ERP).' })
   async goal(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
     return this.dashboardService.metaDoMes(this.acesso.vendedor(usuario, query.seller_id));
   }

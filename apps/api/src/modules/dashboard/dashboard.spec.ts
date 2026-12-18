@@ -9,11 +9,9 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
-import {
-  MetaVendedor,
-  SankhyaRepository,
-} from '../sankhya/sankhya.repository';
-import { SankhyaService } from '../sankhya/sankhya.service';
+import { MetasService } from './metas.service';
+import { MovimentoVendedor, PainelErpService } from './painel-erp.service';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { TokenService } from '../../common/auth/token.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -23,8 +21,6 @@ import { HttpExceptionFilter } from '../../common/filters/http-exception.filter'
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { CheckinStore } from '../checkin/checkin.store';
-import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
-import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
 
 const API_KEY = 'chave-de-teste';
 const TOKEN_VENDEDOR = 'token-vendedor-414';
@@ -32,85 +28,78 @@ const TOKEN_VENDEDOR_SEM_PERMISSAO = 'token-vendedor-sem-perm';
 const TOKEN_VENDEDOR_SEM_CODVEND = 'token-vendedor-sem-codvend';
 const TOKEN_EMPRESA = 'token-empresa';
 
-const META_MES_CORRENTE: MetaVendedor = {
-  codvend: 414,
-  apelido: 'BENEVAL',
-  datamov: '2026-12-02',
-  meta_mes: 100000,
-  venda_mes: 40000,
-  pedidos_faturar: 10000,
-  devolucao_mes: 2000,
-  excedente_mes: 1500,
-  meta_dia: 3000,
-  venda_dia: 4500,
-  dias_restantes: 20,
-  dt_atualizacao: '2026-12-02T15:00:00',
-  pedidos_hoje: 3,
-  pedidos_hoje_valor: 6200,
-  pedidos_mes: 12,
-  pedidos_mes_valor: 54000,
-};
-
-const META_MES_PASSADO: MetaVendedor = {
-  codvend: 414,
-  apelido: 'BENEVAL',
-  datamov: '2026-11-30',
-  meta_mes: 90000,
-  venda_mes: 75000,
-  pedidos_faturar: 0,
-  devolucao_mes: 3000,
-  excedente_mes: 950,
-  meta_dia: 0,
-  venda_dia: 0,
-  dias_restantes: 0,
-  dt_atualizacao: '2026-12-02T15:00:00',
-  pedidos_hoje: 0,
-  pedidos_hoje_valor: 0,
-  pedidos_mes: 28,
-  pedidos_mes_valor: 82000,
-};
-
-const META_ZERADA: MetaVendedor = {
-  codvend: 414,
-  apelido: 'BENEVAL',
-  datamov: '2026-02-28',
-  meta_mes: 0,
+type Mov = MovimentoVendedor;
+const MOV_ZERO: Mov = {
+  lido_em: Date.parse('2026-12-02T15:00:00-03:00'),
   venda_mes: 0,
-  pedidos_faturar: 0,
-  devolucao_mes: 0,
-  excedente_mes: 0,
-  meta_dia: 0,
   venda_dia: 0,
-  dias_restantes: 0,
-  dt_atualizacao: '2026-12-02T15:00:00',
+  devolucao_mes: 0,
+  pedidos_faturar: 0,
   pedidos_hoje: 0,
   pedidos_hoje_valor: 0,
   pedidos_mes: 0,
   pedidos_mes_valor: 0,
 };
 
+const MOV_MES_CORRENTE: Mov = {
+  lido_em: Date.parse('2026-12-02T15:00:00-03:00'),
+  venda_mes: 40000,
+  venda_dia: 4500,
+  devolucao_mes: 2000,
+  pedidos_faturar: 10000,
+  pedidos_hoje: 3,
+  pedidos_hoje_valor: 6200,
+  pedidos_mes: 12,
+  pedidos_mes_valor: 54000,
+};
+
+const MOV_MES_PASSADO: Mov = {
+  ...MOV_ZERO,
+  venda_mes: 75000,
+  devolucao_mes: 3000,
+  pedidos_mes: 28,
+  pedidos_mes_valor: 82000,
+};
+
 describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por vendedor', () => {
   let app: INestApplication;
-  const sqls: string[] = [];
 
-  let respostaMeta: MetaVendedor | null = META_MES_CORRENTE;
+  let metaCadastrada: number | null = 100000;
+  let movimento: Mov = MOV_MES_CORRENTE;
   let respostaCheckups: { codparc: number; nomeparc: string | null }[] = [
     { codparc: 100, nomeparc: 'AUTO PECAS CENTRO' },
   ];
   let ultimosCheckins: { codparc: number; _max: { registrado_em: Date | null } }[] = [];
 
-  const sankhya = {
-    queryFirst: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      return respostaMeta;
+  const sqlProibido = {
+    query: jest.fn(async () => {
+      throw new Error('SQL antigo não deveria ser usado');
     }),
-    query: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      return respostaCheckups;
+    queryFirst: jest.fn(async () => {
+      throw new Error('SQL antigo não deveria ser usado');
+    }),
+  };
+
+  const erp = {
+    movimentoVendedor: jest.fn(async () => movimento),
+    resumoCliente: jest.fn(),
+  };
+  const clientesErp = {
+    emUso: () => true,
+    daCarteira: jest.fn(async () => true),
+    endereco: jest.fn(async (codparc: number) => ({ codparc })),
+    pedido: jest.fn(async () => null),
+    carteiraAtiva: jest.fn(async function* () {
+      yield respostaCheckups;
     }),
   };
 
   const prisma = {
+    metas_vendedores: {
+      findUnique: jest.fn(async () =>
+        metaCadastrada === null ? null : { valor: metaCadastrada },
+      ),
+    },
     checkins: {
       groupBy: jest.fn(async () => ultimosCheckins),
     },
@@ -217,10 +206,10 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       providers: [
         DashboardService,
         CheckinStore,
-        SankhyaRepository,
+        MetasService,
         AcessoService,
-        { provide: ClientesErpService, useValue: fakeClientesErp({ emUso: false }) },
-        { provide: SankhyaService, useValue: sankhya },
+        { provide: PainelErpService, useValue: erp },
+        { provide: ClientesErpService, useValue: clientesErp },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
@@ -261,25 +250,59 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
 
   beforeEach(() => {
     fixarData('2026-12-02T15:00:00-03:00');
-    sqls.length = 0;
-    respostaMeta = META_MES_CORRENTE;
+    metaCadastrada = 100000;
+    movimento = MOV_MES_CORRENTE;
     respostaCheckups = [{ codparc: 100, nomeparc: 'AUTO PECAS CENTRO' }];
     ultimosCheckins = [];
     prisma.checkins.groupBy.mockClear();
-    sankhya.queryFirst.mockClear();
-    sankhya.query.mockClear();
+    prisma.metas_vendedores.findUnique.mockClear();
+    erp.movimentoVendedor.mockClear();
+    erp.resumoCliente.mockReset();
+    clientesErp.carteiraAtiva.mockClear();
     prisma.visits.count.mockClear().mockResolvedValue(4);
     prisma.visits.findMany.mockClear();
   });
 
   afterEach(() => {
     jest.useRealTimers();
+    // Nada do painel pode ir ao SQL antigo (DbExplorer/JSESSIONID).
+    expect(sqlProibido.query).not.toHaveBeenCalled();
+    expect(sqlProibido.queryFirst).not.toHaveBeenCalled();
   });
 
   const get = (path: string, token: string | null = TOKEN_VENDEDOR) => {
     const req = request(app.getHttpServer()).get(path).set('X-API-KEY', API_KEY);
     return token ? req.set('Authorization', `Bearer ${token}`) : req;
   };
+
+  describe('GET /dashboard/company (painel da empresa)', () => {
+    it('resumo e últimos pedidos do ERP, sempre da empresa da sessão', async () => {
+      erp.resumoCliente.mockResolvedValueOnce({
+        comprado_mes: 1234.567,
+        pedidos_mes: 3,
+        pedidos_abertos: 1,
+        valor_aberto: 99.999,
+        limite_credito: 5000,
+        ultima_compra: '2026-12-01',
+        ultimos: [{ nunota: 55, dtneg: '2026-12-01', vlrnota: 99.99, statusnota: 'A' }],
+      });
+
+      // customer_id de outro cliente é ignorado: vale o da sessão (777).
+      const res = await get('/dashboard/company?customer_id=1', TOKEN_EMPRESA).expect(200);
+
+      expect(erp.resumoCliente).toHaveBeenCalledWith(777, '2026-12-02');
+      expect(res.body.data).toEqual({
+        comprado_mes: 1234.57,
+        pedidos_mes: 3,
+        pedidos_abertos: 1,
+        valor_aberto: 100,
+        limite_credito: 5000,
+        tem_limite: true,
+        ultima_compra: '2026-12-01',
+        ultimos_pedidos: [{ nunota: 55, dtneg: '2026-12-01', valor: 99.99, status: 'A' }],
+      });
+    });
+  });
 
   describe('checkups pendentes (check-ins do B2B)', () => {
     it('lista quem está sem check-in há mais de 30 dias ou nunca teve, o mais esquecido primeiro', async () => {
@@ -305,10 +328,8 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       expect(prisma.checkins.groupBy).toHaveBeenCalledWith(
         expect.objectContaining({ by: ['codparc'], where: { codvend: 414 } }),
       );
-      // A carteira ainda vem do ERP, mas sem tabela de check-in no SQL.
-      const sqlCarteira = sankhya.query.mock.calls[0][0] as string;
-      expect(sqlCarteira).toContain('from TGFPAR p');
-      expect(sqlCarteira).not.toMatch(/CHECKIN/i);
+      // A carteira vem do ERP pela API Gateway; os check-ins, do B2B.
+      expect(clientesErp.carteiraAtiva).toHaveBeenCalledWith(414);
     });
   });
 
@@ -326,13 +347,14 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
             realizado_mes: 48000,
             percentual: 48,
             falta: 52000,
-            meta_dia: 3000,
+            // (100000 - 40000) / 21 dias úteis de 03/12 a 31/12.
+            meta_dia: 2857.14,
             venda_dia: 4500,
-            dias_restantes: 20,
+            dias_restantes: 21,
             venda_mes: 40000,
             pedidos_faturar: 10000,
             devolucao_mes: 2000,
-            excedente_mes: 1500,
+            excedente_mes: null,
             datamov: '2026-12-02',
             atualizado_em: '2026-12-02T15:00:00',
             pedidos_hoje: 3,
@@ -357,9 +379,14 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         },
       });
 
-      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
-      expect(sqlMeta).toContain("trunc(sysdate, 'MM')");
-      expect(sqlMeta).toContain('fc_valped_periodo_social');
+      expect(erp.movimentoVendedor).toHaveBeenCalledWith(
+        414,
+        { ano: 2026, mes: 12 },
+        '2026-12-02',
+      );
+      expect(prisma.metas_vendedores.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { codvend_mes: { codvend: 414, mes: '2026-12' } } }),
+      );
       expect(prisma.visits.count).toHaveBeenCalledWith({
         where: {
           seller_code: 414,
@@ -375,15 +402,14 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       expect(res.body.data.meta.realizado_mes).toBe(48000);
       expect(res.body.data.checkups_pendentes).toHaveLength(1);
       expect(res.body.data.followups_pendentes).toHaveLength(1);
-
-      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
-      expect(sqlMeta).toContain("trunc(sysdate, 'MM')");
+      expect(erp.movimentoVendedor).toHaveBeenCalledWith(414, { ano: 2026, mes: 12 }, '2026-12-02');
     });
   });
 
   describe('com parâmetro mes válido (meses fechados dentro dos últimos 12)', () => {
     it('filtra meta, vendas, devoluções, excedente, pedidos e visitas apenas para o mês escolhido', async () => {
-      respostaMeta = META_MES_PASSADO;
+      metaCadastrada = 90000;
+      movimento = MOV_MES_PASSADO;
       prisma.visits.count.mockResolvedValueOnce(7);
 
       const res = await get('/dashboard/seller?seller_id=414&mes=2026-11').expect(200);
@@ -404,7 +430,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
             venda_mes: 75000,
             pedidos_faturar: 0,
             devolucao_mes: 3000,
-            excedente_mes: 950,
+            excedente_mes: null,
             datamov: '2026-11-30',
             atualizado_em: '2026-12-02T15:00:00',
             pedidos_hoje: 0,
@@ -417,14 +443,14 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         },
       });
 
-      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
-      expect(sqlMeta).toContain("to_date('2026-11-01', 'YYYY-MM-DD')");
-      expect(sqlMeta).toContain("last_day(to_date('2026-11-01', 'YYYY-MM-DD'))");
-      expect(sqlMeta).toContain("add_months(to_date('2026-11-01', 'YYYY-MM-DD'), 1)");
-      expect(sqlMeta).not.toContain('fc_valped_periodo_social');
+      // Mês fechado: sem "hoje" (sem venda do dia nem fila a faturar).
+      expect(erp.movimentoVendedor).toHaveBeenCalledWith(414, { ano: 2026, mes: 11 }, undefined);
+      expect(prisma.metas_vendedores.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { codvend_mes: { codvend: 414, mes: '2026-11' } } }),
+      );
 
       // Não consulta checkups nem follow-ups correntes em mês fechado.
-      expect(sankhya.query).not.toHaveBeenCalled();
+      expect(clientesErp.carteiraAtiva).not.toHaveBeenCalled();
       expect(prisma.visits.findMany).not.toHaveBeenCalled();
 
       // Visitas filtradas na janela do mês em Brasília (UTC-3).
@@ -442,18 +468,19 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
 
     it('aceita exatamente o limite inferior de 11 meses anteriores (cruzando virada de ano)', async () => {
       fixarData('2026-03-15T10:00:00-03:00');
-      respostaMeta = { ...META_MES_PASSADO, datamov: '2025-04-30' };
+      metaCadastrada = 90000;
+      movimento = MOV_MES_PASSADO;
 
       const res = await get('/dashboard/seller?seller_id=414&mes=2025-04').expect(200);
 
       expect(res.body.status).toBe('success');
       expect(res.body.data.meta.tem_meta).toBe(true);
-      const sqlMeta = sankhya.queryFirst.mock.calls[0][0] as string;
-      expect(sqlMeta).toContain("to_date('2025-04-01', 'YYYY-MM-DD')");
+      expect(res.body.data.meta.datamov).toBe('2025-04-30');
+      expect(erp.movimentoVendedor).toHaveBeenCalledWith(414, { ano: 2025, mes: 4 }, undefined);
     });
 
     it('aceita 2026-01 quando o mês corrente é 2026-12 (12º mês da janela)', async () => {
-      respostaMeta = { ...META_MES_PASSADO, datamov: '2026-01-31' };
+      movimento = MOV_MES_PASSADO;
 
       const res = await get('/dashboard/seller?seller_id=414&mes=2026-01').expect(200);
       expect(res.body.status).toBe('success');
@@ -461,8 +488,9 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
   });
 
   describe('mês sem dados (estado vazio sem erro)', () => {
-    it('retorna tem_meta=false e meta_mes/realizado_mes nulos quando o ERP não retorna linha', async () => {
-      respostaMeta = null;
+    it('retorna tem_meta=false e meta_mes/realizado_mes nulos sem meta nem movimento no mês', async () => {
+      metaCadastrada = null;
+      movimento = MOV_ZERO;
       prisma.visits.count.mockResolvedValueOnce(0);
 
       const res = await get('/dashboard/seller?seller_id=414&mes=2026-02').expect(200);
@@ -483,7 +511,8 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     });
 
     it('retorna estado vazio (tem_meta=false) quando o mês fechado vem todo zerado', async () => {
-      respostaMeta = META_ZERADA;
+      metaCadastrada = 0;
+      movimento = MOV_ZERO;
       prisma.visits.count.mockResolvedValueOnce(0);
 
       const res = await get('/dashboard/seller?seller_id=414&mes=2026-02').expect(200);
@@ -501,12 +530,8 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     });
 
     it('preserva vendas e pedidos de mês passado quando há movimento mas sem meta cadastrada', async () => {
-      respostaMeta = {
-        ...META_ZERADA,
-        venda_mes: 15000,
-        pedidos_mes: 4,
-        pedidos_mes_valor: 16500,
-      };
+      metaCadastrada = null;
+      movimento = { ...MOV_ZERO, venda_mes: 15000, pedidos_mes: 4, pedidos_mes_valor: 16500 };
 
       const res = await get('/dashboard/seller?seller_id=414&mes=2026-02').expect(200);
 
@@ -540,7 +565,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       expect(res.body.status).toBe('bad_request');
       expect(typeof res.body.error).toBe('string');
       expect(res.body.error).toContain('AAAA-MM');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('rejeita parâmetro mes repetido (array) com HTTP 400', async () => {
@@ -549,7 +574,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       ).expect(400);
 
       expect(res.body.status).toBe('bad_request');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('rejeita mês anterior aos últimos 12 meses (12 meses atrás) com HTTP 400', async () => {
@@ -558,7 +583,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       expect(res.body.status).toBe('bad_request');
       expect(res.body.error).toContain('2026-01');
       expect(res.body.error).toContain('2026-12');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('rejeita mês futuro com HTTP 400', async () => {
@@ -566,7 +591,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
 
       expect(res.body.status).toBe('bad_request');
       expect(res.body.error).toContain('últimos 12 meses');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('respeita o fuso de Brasília na virada de mês (2026-12-01T01:30Z ainda é 2026-11 em Brasília)', async () => {
@@ -575,7 +600,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       // 2026-12 ainda é futuro em Brasília.
       await get('/dashboard/seller?seller_id=414&mes=2026-12').expect(400);
       // 2025-12 ainda faz parte dos 12 meses (2025-12 a 2026-11).
-      respostaMeta = { ...META_MES_PASSADO, datamov: '2025-12-31' };
+      movimento = MOV_MES_PASSADO;
       await get('/dashboard/seller?seller_id=414&mes=2025-12').expect(200);
     });
   });
@@ -583,7 +608,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
   describe('isolamento por vendedor e controle de acesso', () => {
     it('recusa requisição sem token de sessão (401)', async () => {
       await get('/dashboard/seller?seller_id=414&mes=2026-11', null).expect(401);
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('recusa perfil empresa mesmo com permissão dashboard.ver (403)', async () => {
@@ -593,7 +618,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       ).expect(403);
 
       expect(res.body.error).toContain('dados de vendedor');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('recusa vendedor sem permissão dashboard.ver (403)', async () => {
@@ -601,7 +626,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         '/dashboard/seller?seller_id=414&mes=2026-11',
         TOKEN_VENDEDOR_SEM_PERMISSAO,
       ).expect(403);
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('recusa conta sem codvend na sessão (403)', async () => {
@@ -609,42 +634,40 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         '/dashboard/seller?seller_id=414&mes=2026-11',
         TOKEN_VENDEDOR_SEM_CODVEND,
       ).expect(403);
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
     });
 
     it('recusa seller_id de outro vendedor (com e sem mes) (403)', async () => {
       const resMes = await get('/dashboard/seller?seller_id=777&mes=2026-11').expect(403);
       expect(resMes.body.error).toContain('outro vendedor');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
       expect(prisma.visits.count).not.toHaveBeenCalled();
 
       const resAtual = await get('/dashboard/seller?seller_id=777').expect(403);
       expect(resAtual.body.error).toContain('outro vendedor');
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(erp.movimentoVendedor).not.toHaveBeenCalled();
       expect(prisma.visits.count).not.toHaveBeenCalled();
     });
 
     it('aceita seller_id do próprio vendedor (414) com HTTP 200 (com e sem mes)', async () => {
-      respostaMeta = META_MES_PASSADO;
+      movimento = MOV_MES_PASSADO;
 
       await get('/dashboard/seller?seller_id=414&mes=2026-11').expect(200);
 
-      const sqlMes = sankhya.queryFirst.mock.calls[0][0] as string;
-      expect(sqlMes).toContain('v.CODVEND = 414');
+      expect(erp.movimentoVendedor).toHaveBeenCalledWith(414, expect.anything(), undefined);
       expect(prisma.visits.count).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ seller_code: 414 }),
         }),
       );
 
-      sankhya.queryFirst.mockClear();
+      erp.movimentoVendedor.mockClear();
       prisma.visits.count.mockClear();
-      respostaMeta = META_MES_CORRENTE;
+      movimento = MOV_MES_CORRENTE;
 
       await get('/dashboard/seller?seller_id=414').expect(200);
 
-      const sqlAtual = sankhya.queryFirst.mock.calls[0][0] as string;
-      expect(sqlAtual).toContain('v.CODVEND = 414');
+      expect(erp.movimentoVendedor).toHaveBeenCalledWith(414, expect.anything(), '2026-12-02');
       expect(prisma.visits.count).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ seller_code: 414 }),

@@ -778,3 +778,18 @@ model regras_frete {
 
   @@index([coduf, codcid], map: "regras_frete_local_idx")
 }
+
+/// Meta de venda do vendedor no mês, cadastrada no B2B (migração 070).
+///
+/// Substitui a meta da Social (função FC_META_VENDA_MES_SOCIAL e campos AD_*),
+/// que o ERP padrão não tem. O realizado continua vindo do ERP.
+model metas_vendedores {
+  codvend      Int
+  /// AAAA-MM
+  mes          String   @db.Char(7)
+  valor        Decimal  @db.Decimal(14, 2)
+  alterado_por BigInt?
+  updated_at   DateTime @default(now()) @db.Timestamp(0)
+
+  @@id([codvend, mes])
+}
