@@ -611,4 +611,14 @@ export type NotaCliente = {
   danfe: boolean;
 };
 
-export type NotasCliente = { notas: NotaCliente[]; pagina: number; tem_mais: boolean };
+export type NotasCliente = {
+  notas: NotaCliente[];
+  pagina: number;
+  tem_mais: boolean;
+  total: number;
+  /** Período lido, em meses, a partir de `desde` (AAAA-MM-DD). */
+  meses: number;
+  desde: string;
+  /** O período tinha mais notas do que o teto lido do ERP. */
+  incompleto: boolean;
+};

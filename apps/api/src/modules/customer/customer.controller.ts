@@ -204,15 +204,23 @@ export class CustomerController {
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get(':codparc/notas')
-  @ApiOperation({ summary: 'NF-e do cliente, 50 por página (pagina começa em 0).' })
+  @ApiOperation({
+    summary: 'NF-e do cliente dos últimos `meses` (padrão 12, até 60), mais recentes primeiro, 30 por página (pagina começa em 0).',
+  })
   async notas(
     @Param('codparc', ParseIntPipe) codparc: number,
     @Query('pagina') pagina: string | undefined,
+    @Query('meses') meses: string | undefined,
     @UsuarioLogado() usuario: Sessao,
   ) {
     await this.acesso.exigirCliente(usuario, codparc);
     const p = Number(pagina ?? 0);
-    return this.financeiro.notas(codparc, Number.isInteger(p) && p >= 0 ? p : 0);
+    const m = Number(meses ?? 0);
+    return this.financeiro.notas(
+      codparc,
+      Number.isInteger(p) && p >= 0 ? p : 0,
+      Number.isInteger(m) && m > 0 ? m : undefined,
+    );
   }
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)

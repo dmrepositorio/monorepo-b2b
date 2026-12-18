@@ -16,7 +16,10 @@ export const metadata: Metadata = {
   description: 'Títulos em aberto e notas fiscais.',
 };
 
-type Busca = { aba?: string; pagina?: string; cliente?: string; nota?: string };
+type Busca = { aba?: string; pagina?: string; cliente?: string; nota?: string; meses?: string };
+
+/** Período ampliado oferecido quando o cliente não acha a nota nos últimos 12 meses. */
+const MESES_AMPLIADO = 36;
 
 /**
  * Títulos em aberto e notas fiscais. A empresa vê os dela; o vendedor chega
@@ -31,6 +34,7 @@ export default async function FinanceiroPage({ searchParams }: { searchParams: P
   const aba = busca.aba === 'notas' ? 'notas' : 'titulos';
   const pagina = Math.max(0, Math.trunc(Number(busca.pagina) || 0));
   const filtroNota = Number(busca.nota) || null;
+  const meses = Number(busca.meses) === MESES_AMPLIADO ? MESES_AMPLIADO : null;
 
   if (!codparc) {
     return (
@@ -72,7 +76,7 @@ export default async function FinanceiroPage({ searchParams }: { searchParams: P
     } else {
       // Os títulos ligam cada nota aos boletos em aberto; se falharem, as notas aparecem sem isso.
       const [n, t] = await Promise.all([
-        apiServer<NotasCliente>(`/customers/${codparc}/notas?pagina=${pagina}`),
+        apiServer<NotasCliente>(`/customers/${codparc}/notas?pagina=${pagina}${meses ? `&meses=${meses}` : ''}`),
         apiServer<TitulosCliente>(`/customers/${codparc}/titulos`).catch(() => null),
       ]);
       notas = n;
@@ -119,8 +123,17 @@ export default async function FinanceiroPage({ searchParams }: { searchParams: P
           titulos={titulos}
           codparc={codparc}
           linkBoletos={(nota) => base({ nota: String(nota) })}
-          anterior={notas.pagina > 0 ? base({ aba: 'notas', pagina: String(notas.pagina - 1) }) : null}
-          proxima={notas.tem_mais ? base({ aba: 'notas', pagina: String(notas.pagina + 1) }) : null}
+          ampliar={notas.meses < MESES_AMPLIADO ? base({ aba: 'notas', meses: String(MESES_AMPLIADO) }) : null}
+          anterior={
+            notas.pagina > 0
+              ? base({ aba: 'notas', pagina: String(notas.pagina - 1), ...(meses ? { meses: String(meses) } : {}) })
+              : null
+          }
+          proxima={
+            notas.tem_mais
+              ? base({ aba: 'notas', pagina: String(notas.pagina + 1), ...(meses ? { meses: String(meses) } : {}) })
+              : null
+          }
         />
       ) : titulos ? (
         <Titulos dados={titulos} codparc={codparc} filtroNota={filtroNota} limparFiltro={base({})} />
@@ -327,6 +340,7 @@ function Notas({
   titulos,
   codparc,
   linkBoletos,
+  ampliar,
   anterior,
   proxima,
 }: {
@@ -334,15 +348,29 @@ function Notas({
   titulos: TitulosCliente | null;
   codparc: number;
   linkBoletos: (nota: number) => string;
+  ampliar: string | null;
   anterior: string | null;
   proxima: string | null;
 }) {
+  const periodo = dados.meses % 12 === 0 ? `${dados.meses / 12 === 1 ? '12 meses' : `${dados.meses / 12} anos`}` : `${dados.meses} meses`;
+  const linkAmpliar = ampliar ? (
+    <Link href={ampliar} className="font-bold text-accent hover:underline">
+      Ver notas dos últimos 3 anos
+    </Link>
+  ) : null;
   if (dados.notas.length === 0) {
     return (
       <EmptyState
-        title="Nenhuma nota fiscal"
-        description="As NF-e emitidas para a empresa aparecem aqui."
+        title={`Nenhuma nota fiscal nos últimos ${periodo}`}
+        description="As NF-e emitidas para a empresa aparecem aqui, da mais recente para a mais antiga."
         icon={<Receipt size={36} />}
+        action={
+          ampliar ? (
+            <Link href={ampliar} className={botaoAcao}>
+              Ver notas dos últimos 3 anos
+            </Link>
+          ) : undefined
+        }
       />
     );
   }
@@ -381,6 +409,13 @@ function Notas({
 
   return (
     <>
+      <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
+        <span>
+          {dados.total} {dados.total === 1 ? 'nota' : 'notas'} nos últimos {periodo}, da mais recente para a mais antiga
+          {dados.incompleto ? ' (mostrando as primeiras lidas)' : ''}
+        </span>
+        {linkAmpliar}
+      </p>
       <ul className="flex flex-col gap-2.5 md:hidden">
         {dados.notas.map((n) => (
           <li key={n.codigo} className="rounded-card border border-line bg-card p-4 shadow-card">
