@@ -318,7 +318,7 @@ function paraTitulo(r: ReceitaGw, hoje: string): TituloAberto {
   const barras = r.boleto?.codigoBarras?.trim() || null;
   return {
     codigo: Number(r.codigoFinanceiro),
-    numero_nota: numero(r.numeroNota),
+    numero_nota: numero(r.numeroNota) || null, // 0 = nota ainda sem número
     nota_codigo: numero(r.codigoNota) || null,
     parcela: numero(r.numeroParcela),
     empresa: r.nomeEmpresa?.trim() || null,
@@ -337,7 +337,7 @@ function paraNota(n: NfeGw): NotaCliente {
   const chave = n.chaveNFe?.trim() || null;
   return {
     codigo: Number(n.codigoNota),
-    numero: numero(n.numeroNota),
+    numero: numero(n.numeroNota) || null, // 0 = nota ainda sem número
     serie: n.serieNota?.trim() || null,
     empresa: n.nomeEmpresa?.trim() || null,
     emissao: dataIso(n.dataNegociacao),

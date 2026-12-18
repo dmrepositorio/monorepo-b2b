@@ -201,6 +201,11 @@ describe('FinanceiroClienteService', () => {
     expect(r).toMatchObject({ pagina: 1, tem_mais: false, total: 45, meses: 36 });
   });
 
+  it('nota ainda sem número (0) vira null', async () => {
+    const { svc } = montar([{ nota: [nfe({ numeroNota: '0' })] }]);
+    expect((await svc.notas(172)).notas[0].numero).toBeNull();
+  });
+
   it('mesesAtras ajusta o fim do mês', () => {
     expect(mesesAtras('2026-03-31', 1)).toBe('2026-02-28');
     expect(mesesAtras('2026-12-17', 12)).toBe('2025-12-17');
