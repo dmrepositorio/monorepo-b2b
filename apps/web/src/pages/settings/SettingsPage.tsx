@@ -32,7 +32,6 @@ import {
   copiarFotosErp,
   getErpConfig,
   saveErpConfig,
-  testErp,
   type TesteErp,
   getGatewayConfig,
   saveGatewayConfig,
@@ -1505,82 +1504,33 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
 }
 
 /**
- * Integração com o ERP (Sankhya) e empresa padrão.
- *
- * Cada empresa que usa o B2B aponta para o próprio Sankhya. Conexão nova é
- * testada com um único login antes de gravar: senha errada repetida bloqueia o
- * usuário no ERP. A senha nunca volta do servidor.
+ * Empresa padrão do ERP (CODEMP). A conexão com o Sankhya é a do cartão da
+ * API Gateway, logo abaixo.
  */
 function CartaoErp() {
   const qc = useQueryClient();
-  const [form, setForm] = useState({
-    url: '',
-    usuario: '',
-    senha: '',
-    ambiente: '' as '' | 'homologacao' | 'producao',
-    confirmar: '',
-    codemp: '1',
-  });
+  const [codemp, setCodemp] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [resultado, setResultado] = useState<TesteErp | null>(null);
 
   const config = useQuery({ queryKey: ['erp'], queryFn: getErpConfig });
 
   useEffect(() => {
-    const d = config.data;
-    if (!d) return;
-    setForm({
-      url: d.url ? d.url.replace(/\/service\.sbr$/, '') : '',
-      usuario: d.usuario ?? '',
-      senha: '',
-      ambiente: d.ambiente ?? '',
-      confirmar: '',
-      codemp: String(d.codemp),
-    });
+    if (config.data) setCodemp(config.data.codemp != null ? String(config.data.codemp) : '');
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () =>
-      saveErpConfig({
-        url: form.url.trim(),
-        usuario: form.usuario.trim(),
-        senha: form.senha.trim() || undefined,
-        ambiente: form.ambiente || undefined,
-        confirmar: form.confirmar.trim() || undefined,
-        codemp: form.codemp.trim() ? Number(form.codemp) : null,
-      }),
-    onSuccess: () => {
+    mutationFn: () => saveErpConfig({ codemp: codemp.trim() ? Number(codemp) : null }),
+    onSuccess: (d) => {
       setErro(null);
-      setAviso('Salvo. Use "Testar" para conferir a empresa.');
-      setResultado(null);
-      qc.invalidateQueries({ queryKey: ['erp'] });
+      setAviso('Salvo.');
+      qc.setQueryData(['erp'], d);
     },
     onError: (e: unknown) => {
       setAviso(null);
       setErro(apiErrorMessage(e, 'Não foi possível salvar'));
     },
   });
-
-  const testar = useMutation({
-    mutationFn: testErp,
-    onSuccess: (r) => {
-      setErro(null);
-      setAviso(null);
-      setResultado(r);
-    },
-    onError: (e: unknown) => {
-      setResultado(null);
-      setErro(apiErrorMessage(e, 'Não foi possível testar'));
-    },
-  });
-
-  const d = config.data;
-  const mudar = (campo: keyof typeof form) => (e: { target: { value: string } }) => {
-    setForm((f) => ({ ...f, [campo]: e.target.value }));
-    setAviso(null);
-  };
-  const producao = form.ambiente === 'producao';
 
   return (
     <form
@@ -1590,118 +1540,47 @@ function CartaoErp() {
         salvar.mutate();
       }}
     >
-      <h2 style={{ marginTop: 0 }}>ERP (Sankhya)</h2>
+      <h2 style={{ marginTop: 0 }}>Empresa padrão do ERP</h2>
       <p className="muted">
-        De onde vêm produtos, preços, estoque e clientes, e para onde vão os
-        pedidos.{' '}
-        {d?.origem === 'painel'
-          ? 'Valendo a configuração abaixo.'
-          : d?.origem === 'env'
-            ? 'Hoje vale a configuração do servidor (.env). Salve abaixo para usar outra.'
-            : 'Nenhum ERP configurado: a loja fica sem catálogo.'}
+        Usada no catálogo e quando o vendedor não tem empresa definida. A conexão com o Sankhya é
+        a da API Gateway, no cartão abaixo.
       </p>
-      {d?.login_suspenso ? (
-        <p style={{ color: '#E0343C' }}>
-          O Sankhya recusou o usuário técnico e a API parou de tentar, para não
-          bloqueá-lo. Corrija a senha e salve de novo.
-        </p>
+      {config.error ? (
+        <p style={{ color: '#E0343C' }}>Não foi possível carregar a empresa padrão.</p>
       ) : null}
 
       <div className="form-grid">
-        <label>
-          Endereço
-          <input
-            value={form.url}
-            placeholder="http://servidor:porta/mge"
-            onChange={mudar('url')}
-          />
-          <small className="muted" style={{ display: 'block', marginTop: 4 }}>
-            Vazio volta a usar o .env.
-          </small>
-        </label>
-        <label>
-          Ambiente
-          <select value={form.ambiente} onChange={mudar('ambiente')}>
-            <option value="">Escolha…</option>
-            <option value="homologacao">Homologação</option>
-            <option value="producao">Produção</option>
-          </select>
-        </label>
-        <label>
-          Usuário técnico
-          <input autoComplete="off" value={form.usuario} onChange={mudar('usuario')} />
-        </label>
-        <label>
-          Senha
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={form.senha}
-            placeholder={
-              d?.origem === 'painel' && d.senha_configurada
-                ? 'Configurada. Digite para trocar.'
-                : ''
-            }
-            onChange={mudar('senha')}
-          />
-        </label>
         <label>
           Empresa padrão (CODEMP)
           <input
             type="number"
             min={1}
-            value={form.codemp}
-            onChange={mudar('codemp')}
+            step={1}
+            value={codemp}
+            disabled={!config.data}
+            onChange={(e) => {
+              setCodemp(e.target.value);
+              setAviso(null);
+            }}
           />
           <small className="muted" style={{ display: 'block', marginTop: 4 }}>
-            Usada no catálogo e quando o vendedor não tem empresa definida.
+            Vazio volta ao padrão do servidor.
           </small>
         </label>
-        {producao ? (
-          <label>
-            Confirmação
-            <input
-              value={form.confirmar}
-              placeholder="Digite PRODUCAO"
-              onChange={mudar('confirmar')}
-            />
-            <small style={{ display: 'block', marginTop: 4, color: '#E0343C' }}>
-              Produção: pedidos, Pix, check-ins e cadastros feitos aqui serão REAIS.
-            </small>
-          </label>
-        ) : null}
       </div>
-
-      <p className="muted" style={{ marginTop: 8 }}>
-        Ao trocar endereço, usuário ou senha, a API faz um único login de teste
-        antes de gravar. Confira a senha: poucas tentativas erradas bloqueiam o
-        usuário no Sankhya.
-      </p>
 
       {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
       {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
-        <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
-          {salvar.isPending ? 'Testando e salvando…' : 'Salvar'}
-        </button>
         <button
-          type="button"
-          className="btn"
-          disabled={testar.isPending}
-          onClick={() => testar.mutate()}
+          type="submit"
+          className="btn btn-primary"
+          disabled={salvar.isPending || !config.data}
         >
-          {testar.isPending ? 'Testando…' : 'Testar'}
+          {salvar.isPending ? 'Salvando…' : 'Salvar'}
         </button>
       </div>
-
-      {resultado ? (
-        <p style={{ marginTop: 8, color: resultado.ok ? '#1E8E3E' : '#E0343C' }}>
-          {resultado.ok
-            ? `Conectado. Empresa ${resultado.empresa?.codemp}: ${resultado.empresa?.nome ?? '(sem nome)'}.`
-            : resultado.erro}
-        </p>
-      ) : null}
     </form>
   );
 }
