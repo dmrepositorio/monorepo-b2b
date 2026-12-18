@@ -1066,3 +1066,220 @@ export async function reativarVendedor(codvend: number) {
   const res = await http.post<ApiSuccess<AcessoVendedor>>(`/vendedores/${codvend}/reativar`);
   return unwrap(res);
 }
+
+/* ── Condições de pagamento (no lugar do AD_VLRMAXVENDA) ───────────── */
+
+/** Negociação ativa do ERP, como a loja e o app recebem (`GET /negotiations`). */
+export type NegociacaoErp = {
+  codtipvenda: number;
+  descricao: string;
+  do_vendedor: boolean;
+  pix: boolean;
+  juro_no_preco: number;
+  desconto_maximo: number;
+  valor_maximo: number | null;
+};
+
+/** Condição cadastrada no B2B para uma negociação. */
+export type CondicaoPagamento = {
+  codtipvenda: number;
+  descricao: string | null;
+  ativa_no_erp: boolean;
+  taxa_erp: number | null;
+  prazo: string | null;
+  desconto_maximo: number | null;
+  valor_maximo: number | null;
+  updated_at: string;
+};
+
+export type SalvarCondicaoPagamento = {
+  prazo: string | null;
+  desconto_maximo: number | null;
+  valor_maximo: number | null;
+};
+
+export async function listNegociacoes() {
+  const res = await http.get<ApiSuccess<NegociacaoErp[]>>('/negotiations');
+  return unwrap(res);
+}
+
+export async function listCondicoesPagamento() {
+  const res = await http.get<ApiSuccess<CondicaoPagamento[]>>('/negotiations/condicoes');
+  return unwrap(res);
+}
+
+export async function salvarCondicaoPagamento(codtipvenda: number, dados: SalvarCondicaoPagamento) {
+  const res = await http.put<ApiSuccess<CondicaoPagamento>>(
+    `/negotiations/condicoes/${codtipvenda}`,
+    dados,
+  );
+  return unwrap(res);
+}
+
+export async function removerCondicaoPagamento(codtipvenda: number) {
+  const res = await http.delete<ApiSuccess<{ removida: boolean; codtipvenda: number }>>(
+    `/negotiations/condicoes/${codtipvenda}`,
+  );
+  return unwrap(res);
+}
+
+/* ── Regras de frete ───────────────────────────────────────────────── */
+
+/** C = CIF (a empresa paga), F = FOB (o cliente paga), S = sem frete, R = retira. */
+export type TipoFrete = 'C' | 'F' | 'S' | 'R';
+
+export type RegraFrete = {
+  id: number;
+  codparctransp: number;
+  transportadora: string | null;
+  coduf: number | null;
+  codcid: number | null;
+  valor_min: number;
+  valor_max: number | null;
+  cif_fob: TipoFrete;
+  vlrfrete: number;
+  tipo: string | null;
+  descricao: string | null;
+  prioridade: number;
+  padrao: boolean;
+  ativo: boolean;
+  updated_at: string;
+};
+
+export type SalvarRegraFrete = {
+  codparctransp: number;
+  coduf: number | null;
+  codcid: number | null;
+  valor_min: number | null;
+  valor_max: number | null;
+  cif_fob: TipoFrete;
+  vlrfrete: number | null;
+  tipo: string | null;
+  descricao: string | null;
+  prioridade: number | null;
+  padrao: boolean;
+  ativo: boolean;
+};
+
+export type Transportadora = {
+  codparc: number;
+  nomeparc: string;
+  razaosocial: string | null;
+  cgc_cpf: string | null;
+};
+
+/** Endereço do CEP com as chaves do ERP (codcid null quando o ERP não conhece o CEP). */
+export type EnderecoCep = {
+  cep: string;
+  codend: number | null;
+  codbai: number | null;
+  codcid: number | null;
+  logradouro: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+export async function listRegrasFrete() {
+  const res = await http.get<ApiSuccess<RegraFrete[]>>('/carriers/regras');
+  return unwrap(res);
+}
+
+export async function criarRegraFrete(dados: SalvarRegraFrete) {
+  const res = await http.post<ApiSuccess<RegraFrete>>('/carriers/regras', dados);
+  return unwrap(res);
+}
+
+export async function alterarRegraFrete(id: number, dados: SalvarRegraFrete) {
+  const res = await http.put<ApiSuccess<RegraFrete>>(`/carriers/regras/${id}`, dados);
+  return unwrap(res);
+}
+
+export async function removerRegraFrete(id: number) {
+  const res = await http.delete<ApiSuccess<{ removida: boolean; id: number }>>(
+    `/carriers/regras/${id}`,
+  );
+  return unwrap(res);
+}
+
+export async function buscarTransportadoras(search: string, limit = 20) {
+  const res = await http.get<ApiSuccess<Transportadora[]>>('/carriers', {
+    params: { search, limit },
+  });
+  return unwrap(res);
+}
+
+export async function buscarCep(cep: string) {
+  const res = await http.get<ApiSuccess<EnderecoCep>>(
+    `/customers/cep/${encodeURIComponent(cep.replace(/\D/g, ''))}`,
+  );
+  return unwrap(res);
+}
+
+/* ── Metas dos vendedores ──────────────────────────────────────────── */
+
+export type MetaVendedor = { codvend: number; mes: string; valor: number };
+
+export async function listMetas(params: { mes?: string; codvend?: number }) {
+  const res = await http.get<ApiSuccess<MetaVendedor[]>>('/dashboard/metas', { params });
+  return unwrap(res);
+}
+
+export async function definirMeta(codvend: number, mes: string, valor: number) {
+  const res = await http.put<ApiSuccess<MetaVendedor>>(`/dashboard/metas/${codvend}/${mes}`, {
+    valor,
+  });
+  return unwrap(res);
+}
+
+export async function removerMeta(codvend: number, mes: string) {
+  const res = await http.delete<ApiSuccess<{ removida: boolean }>>(
+    `/dashboard/metas/${codvend}/${mes}`,
+  );
+  return unwrap(res);
+}
+
+/* ── Catálogo do ERP: espelho de produtos e locais de venda ────────── */
+
+export type StatusEspelho = {
+  rodando: boolean;
+  tipo: 'completa' | 'alteracoes' | null;
+  iniciado_em: string | null;
+  terminado_em: string | null;
+  lidos: number;
+  gravados: number;
+  removidos: number;
+  erro: string | null;
+};
+
+export type EspelhoProdutos = {
+  configurado: boolean;
+  produtos: number;
+  estoque: number;
+  ultima_completa: string | null;
+  ultimo_estoque: string | null;
+  ultima: StatusEspelho | null;
+  ultima_estoque: StatusEspelho | null;
+};
+
+export type LocaisVenda = { todos: boolean; locais: number[] };
+
+export async function getEspelhoProdutos() {
+  const res = await http.get<ApiSuccess<EspelhoProdutos>>('/erp/catalogo/espelho');
+  return unwrap(res);
+}
+
+export async function sincronizarEspelho(opcoes: { completa?: boolean; estoque?: boolean } = {}) {
+  const res = await http.post<ApiSuccess<EspelhoProdutos>>('/erp/catalogo/espelho', opcoes);
+  return unwrap(res);
+}
+
+export async function getLocaisVenda() {
+  const res = await http.get<ApiSuccess<LocaisVenda>>('/erp/catalogo/locais-venda');
+  return unwrap(res);
+}
+
+export async function salvarLocaisVenda(locais: number[]) {
+  const res = await http.put<ApiSuccess<LocaisVenda>>('/erp/catalogo/locais-venda', { locais });
+  return unwrap(res);
+}
