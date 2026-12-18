@@ -7,6 +7,7 @@ const receita = (o: Record<string, unknown> = {}) => ({
   codigoFinanceiro: 10,
   codigoParceiro: 172,
   numeroNota: 794184,
+  codigoNota: 3159371,
   numeroParcela: 1,
   nomeEmpresa: 'SOCIAL ',
   dataNegociacao: '2026-11-01 00:00:00',
@@ -21,6 +22,7 @@ const nfe = (o: Record<string, unknown> = {}) => ({
   codigoCliente: '172',
   numeroNota: '794184',
   serieNota: '1',
+  nomeEmpresa: 'SOCIAL ',
   dataNegociacao: '30/06/2025',
   valorNota: '113.52',
   nomeTipoOperacao: 'VENDA NF-E',
@@ -90,6 +92,7 @@ describe('FinanceiroClienteService', () => {
     expect(r.titulos.map((t) => t.codigo)).toEqual([10, 11]);
     expect(r.titulos[0]).toMatchObject({
       empresa: 'SOCIAL',
+      nota_codigo: 3159371,
       emissao: '2026-11-01',
       vencimento: '2026-12-01',
       vencido: true,
@@ -177,6 +180,7 @@ describe('FinanceiroClienteService', () => {
       codigo: 3159371,
       numero: 794184,
       serie: '1',
+      empresa: 'SOCIAL',
       emissao: '2025-06-30',
       valor: 113.52,
       operacao: 'VENDA NF-E',

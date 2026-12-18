@@ -28,6 +28,8 @@ const MSG_BOLETO_FALHOU =
 export type TituloAberto = {
   codigo: number;
   numero_nota: number | null;
+  /** NUNOTA da nota de origem: liga o título à NF-e (DANFE). */
+  nota_codigo: number | null;
   parcela: number | null;
   empresa: string | null;
   emissao: string | null;
@@ -46,6 +48,7 @@ export type NotaCliente = {
   codigo: number;
   numero: number | null;
   serie: string | null;
+  empresa: string | null;
   emissao: string | null;
   valor: number;
   operacao: string | null;
@@ -59,6 +62,7 @@ type ReceitaGw = {
   codigoFinanceiro: number;
   codigoParceiro?: number;
   numeroNota?: number | null;
+  codigoNota?: number | null;
   numeroParcela?: number | null;
   nomeEmpresa?: string | null;
   dataNegociacao?: string | null;
@@ -77,6 +81,7 @@ type NfeGw = {
   codigoNota: string | number;
   numeroNota?: string | number | null;
   serieNota?: string | null;
+  nomeEmpresa?: string | null;
   dataNegociacao?: string | null;
   valorNota?: string | number | null;
   nomeTipoOperacao?: string | null;
@@ -272,6 +277,7 @@ function paraTitulo(r: ReceitaGw, hoje: string): TituloAberto {
   return {
     codigo: Number(r.codigoFinanceiro),
     numero_nota: numero(r.numeroNota),
+    nota_codigo: numero(r.codigoNota) || null,
     parcela: numero(r.numeroParcela),
     empresa: r.nomeEmpresa?.trim() || null,
     emissao: dataIso(r.dataNegociacao),
@@ -291,6 +297,7 @@ function paraNota(n: NfeGw): NotaCliente {
     codigo: Number(n.codigoNota),
     numero: numero(n.numeroNota),
     serie: n.serieNota?.trim() || null,
+    empresa: n.nomeEmpresa?.trim() || null,
     emissao: dataIso(n.dataNegociacao),
     valor: Number(n.valorNota) || 0,
     operacao: n.nomeTipoOperacao?.trim() || null,
