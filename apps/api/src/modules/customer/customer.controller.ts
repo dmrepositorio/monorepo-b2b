@@ -8,8 +8,12 @@ import {
   ParseIntPipe,
   Post,
   Put,
+  Optional,
   Query,
+  Res,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CustomerService } from './customer.service';
 import {
@@ -29,6 +33,8 @@ import {
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { TokenService } from '../../common/auth/token.service';
+import { ArquivoGateway } from '../erp-gateway/gateway.client';
+import { FinanceiroClienteService } from '../erp-gateway/financeiro-cliente.service';
 
 @ApiTags('customers')
 @Controller('customers')
@@ -37,7 +43,17 @@ export class CustomerController {
     private readonly customerService: CustomerService,
     private readonly acesso: AcessoService,
     private readonly tokens: TokenService,
+    @Optional() private readonly financeiroGw?: FinanceiroClienteService,
   ) {}
+
+  private get financeiro(): FinanceiroClienteService {
+    if (!this.financeiroGw) {
+      throw new ServiceUnavailableException(
+        'Financeiro e notas precisam da API Gateway do Sankhya configurada.',
+      );
+    }
+    return this.financeiroGw;
+  }
 
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get()
@@ -160,6 +176,58 @@ export class CustomerController {
     return this.customerService.cidadesEntrega(codparc);
   }
 
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Get(':codparc/titulos')
+  @ApiOperation({
+    summary: 'Títulos a receber em aberto do cliente, com linha digitável e totais.',
+  })
+  async titulos(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    return this.financeiro.titulos(codparc);
+  }
+
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Get(':codparc/titulos/:codigo/boleto')
+  @ApiOperation({ summary: 'PDF do boleto de um título em aberto do cliente.' })
+  async boleto(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @Param('codigo', ParseIntPipe) codigo: number,
+    @UsuarioLogado() usuario: Sessao,
+    @Res() res: Response,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    enviarPdf(res, await this.financeiro.boleto(codparc, codigo), `boleto-${codigo}.pdf`);
+  }
+
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Get(':codparc/notas')
+  @ApiOperation({ summary: 'NF-e do cliente, 50 por página (pagina começa em 0).' })
+  async notas(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @Query('pagina') pagina: string | undefined,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    const p = Number(pagina ?? 0);
+    return this.financeiro.notas(codparc, Number.isInteger(p) && p >= 0 ? p : 0);
+  }
+
+  @RequirePermission(PERMISSOES.CLIENTES_VER)
+  @Get(':codparc/notas/:nunota/danfe')
+  @ApiOperation({ summary: 'PDF do DANFE de uma NF-e do cliente.' })
+  async danfe(
+    @Param('codparc', ParseIntPipe) codparc: number,
+    @Param('nunota', ParseIntPipe) nunota: number,
+    @UsuarioLogado() usuario: Sessao,
+    @Res() res: Response,
+  ) {
+    await this.acesso.exigirCliente(usuario, codparc);
+    enviarPdf(res, await this.financeiro.danfe(codparc, nunota), `DANFE-${nunota}.pdf`);
+  }
+
   // Depois de cep/ e seller/, que são rotas de dois segmentos.
   @RequirePermission(PERMISSOES.CLIENTES_VER)
   @Get(':codparc')
@@ -227,4 +295,13 @@ export class CustomerController {
     await this.acesso.exigirCliente(usuario, codparc);
     return this.customerService.update(codparc, dto);
   }
+}
+
+function enviarPdf(res: Response, arquivo: ArquivoGateway, nomePadrao: string) {
+  const nome = (arquivo.nome ?? nomePadrao).replace(/[^\w.-]/g, '_');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${nome}"`);
+  res.setHeader('Content-Length', String(arquivo.conteudo.length));
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(arquivo.conteudo);
 }

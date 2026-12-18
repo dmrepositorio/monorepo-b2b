@@ -4,6 +4,7 @@ import { ClientesEntregaService } from './clientes-entrega.service';
 import { ClientesErpService } from './clientes-erp.service';
 import { ClientesGravacaoService } from './clientes-gravacao.service';
 import { DatasetSaveService } from './dataset-save.service';
+import { FinanceiroClienteService } from './financeiro-cliente.service';
 import { GatewayClient } from './gateway.client';
 import { GatewayPainelService } from './gateway-painel.service';
 import { LoadRecordsService } from './load-records.service';
@@ -28,6 +29,7 @@ import { VendedoresGatewayService } from './vendedores-gateway.service';
     ClientesErpService,
     ClientesGravacaoService,
     ClientesEntregaService,
+    FinanceiroClienteService,
   ],
   exports: [
     GatewayClient,
@@ -38,6 +40,7 @@ import { VendedoresGatewayService } from './vendedores-gateway.service';
     ClientesErpService,
     ClientesGravacaoService,
     ClientesEntregaService,
+    FinanceiroClienteService,
   ],
 })
 export class ErpGatewayModule {}

@@ -31,7 +31,12 @@ type Opcoes = {
   body?: unknown;
   /** POST que só lê (loadRecords): pode repetir como um GET. */
   idempotente?: boolean;
+  /** Resposta é arquivo (PDF), não JSON. */
+  binario?: boolean;
 };
+
+/** Arquivo baixado do Gateway (DANFE, boleto). */
+export type ArquivoGateway = { conteudo: Buffer; tipo: string; nome: string | null };
 
 export type Pagina<T> = { itens: T[]; temMais: boolean };
 
@@ -105,6 +110,11 @@ export class GatewayClient implements OnModuleDestroy {
     return this.chamar<T>('POST', caminho, { body, idempotente: true });
   }
 
+  /** GET de um arquivo (PDF). Erro do Gateway vem como {@link GatewayError}, igual ao JSON. */
+  async baixar(caminho: string): Promise<ArquivoGateway> {
+    return this.chamar<ArquivoGateway>('GET', caminho, { binario: true });
+  }
+
   async put<T>(caminho: string, body: unknown): Promise<T> {
     return this.chamar<T>('PUT', caminho, { body });
   }
@@ -154,7 +164,7 @@ export class GatewayClient implements OnModuleDestroy {
   private async chamar<T>(
     metodo: string,
     caminho: string,
-    { query, body, idempotente: consulta }: Opcoes,
+    { query, body, idempotente: consulta, binario }: Opcoes,
   ): Promise<T> {
     const cfg = configGateway();
     if (!cfg) {
@@ -180,7 +190,7 @@ export class GatewayClient implements OnModuleDestroy {
           method: metodo,
           headers: {
             Authorization: `Bearer ${token}`,
-            Accept: 'application/json',
+            Accept: binario ? 'application/pdf, application/octet-stream, application/json' : 'application/json',
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
           },
           body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -209,6 +219,15 @@ export class GatewayClient implements OnModuleDestroy {
             : ESPERAS_REPETICAO_MS[tentativa],
         );
         continue;
+      }
+
+      if (binario && res.ok) {
+        const disposicao = res.headers.get('content-disposition') ?? '';
+        return {
+          conteudo: Buffer.from(await res.arrayBuffer()),
+          tipo: res.headers.get('content-type')?.split(';')[0] ?? 'application/octet-stream',
+          nome: /filename="?([^";]+)"?/.exec(disposicao)?.[1] ?? null,
+        } as T;
       }
 
       const texto = await res.text();

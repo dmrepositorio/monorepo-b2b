@@ -42,6 +42,9 @@ export default async function ClienteDetalhePage({ params }: Props) {
                   Editar
                 </Link>
               ) : null}
+              <Link href={`/financeiro?cliente=${c.codparc}`} className={botaoSecundario}>
+                Financeiro
+              </Link>
               <BotaoAtender codparc={c.codparc} destino="/vendedor/pdv">
                 {atendendo ? 'Continuar pedido' : 'Novo pedido'}
               </BotaoAtender>
