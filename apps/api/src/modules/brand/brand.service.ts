@@ -1,13 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { MarcaContagem, SankhyaRepository } from '../sankhya/sankhya.repository';
+import { BuscaProdutosService } from '../catalogo-erp/busca-produtos.service';
+
+type MarcaContagem = { nome: string; produtos: number };
 
 /**
  * Facet de marcas da tela de Pesquisa (`GE (16)`, `HELLA-LAMPADAS (30)`).
  *
  * A lista não vive numa tabela: `MARCA` é VARCHAR livre na TGFPRO, então
- * cada preenchimento é um `group by`. Medido em 2026-08-25: 372ms e 443
- * nomes — bem abaixo dos 32s do `regexp_like` de findProdutosPorGrupos.
- * Mesmo assim o resultado fica em memória (o mesmo padrão de Map+TTL do
+ * cada preenchimento é um `group by` sobre o espelho de produtos no Postgres
+ * (`erp_produtos`, alimentado pela API Gateway). Mesmo assim o resultado fica
+ * em memória (o mesmo padrão de Map+TTL do
  * PlateService; o projeto não tem Redis): a Pesquisa pede a facet junto
  * com a busca, e repetir 372ms a cada tecla não cabe.
  *
@@ -24,7 +26,7 @@ export class BrandService {
   private pending: Promise<MarcaContagem[]> | null = null;
   private readonly TTL = 12 * 60 * 60 * 1000;
 
-  constructor(private readonly repo: SankhyaRepository) {}
+  constructor(private readonly busca: BuscaProdutosService) {}
 
   async list(params: { search?: string; limit?: number }) {
     const todas = await this.todas();
@@ -55,7 +57,7 @@ export class BrandService {
 
   private async carregar(): Promise<MarcaContagem[]> {
     const t0 = Date.now();
-    const linhas = await this.repo.listarMarcas();
+    const linhas = await this.busca.marcas();
     const marcas = linhas
       .map((l) => ({
         nome: (l.nome ?? '').trim(),

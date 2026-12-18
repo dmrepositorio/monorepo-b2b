@@ -5,7 +5,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { BrandController } from './brand.controller';
 import { BrandService } from './brand.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { BuscaProdutosService } from '../catalogo-erp/busca-produtos.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { SessionGuard } from '../../common/auth/session.guard';
@@ -21,7 +21,7 @@ describe('GET /brands (B2B-17)', () => {
   let app: INestApplication;
 
   const repo = {
-    listarMarcas: jest.fn(async () => [
+    marcas: jest.fn(async () => [
       { nome: '  SKF  ', produtos: 4953, campo_extra_interno: 'nao-vazar' },
       { nome: 'RAINHA DA SETE', produtos: 5060 },
       { nome: '   ', produtos: 10 },
@@ -38,7 +38,7 @@ describe('GET /brands (B2B-17)', () => {
       controllers: [BrandController],
       providers: [
         BrandService,
-        { provide: SankhyaRepository, useValue: repo },
+        { provide: BuscaProdutosService, useValue: repo },
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },

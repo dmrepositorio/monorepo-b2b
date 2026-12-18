@@ -1,6 +1,8 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { BuscaProdutosService } from '../catalogo-erp/busca-produtos.service';
+import { CatalogoConfigService } from '../catalogo-erp/catalogo-config.service';
+import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 
 type CatalogItem = {
   codigo: string;
@@ -24,7 +26,11 @@ export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
   private readonly http: AxiosInstance;
 
-  constructor(private readonly repo: SankhyaRepository) {
+  constructor(
+    private readonly busca: BuscaProdutosService,
+    private readonly erp: CatalogoErpService,
+    private readonly config: CatalogoConfigService,
+  ) {
     this.http = axios.create({
       baseURL: process.env.CATALOG_API_URL ?? '',
       headers: { 'X-Catalog-Api-Key': process.env.CATALOG_API_KEY ?? '' },
@@ -52,11 +58,19 @@ export class CatalogService {
       codigos: this.codigosFabricante(item.notas),
     }));
 
-    // Uma varredura para todas as peças, não uma por peça.
-    const encontrados = await this.repo.findProdutosPorGrupos(
-      grupos,
+    // Uma consulta no espelho de produtos para todas as peças, e o saldo
+    // dos encontrados ao vivo no ERP, numa leitura só.
+    const achados = await this.busca.porReferencias(grupos);
+    const saldo = await this.erp.disponivel(
+      achados.map((p) => Number(p.codprod)),
       params.codemp,
+      await this.config.locaisVenda(),
     );
+    const encontrados = achados.map((p) => ({
+      ...p,
+      codprod: Number(p.codprod),
+      disponivel: saldo.get(Number(p.codprod)) ?? 0,
+    }));
 
     const porChave = new Map<string, typeof encontrados>();
     for (const produto of encontrados) {

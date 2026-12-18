@@ -372,11 +372,12 @@ model product_images {
 /// armazenamento S3. Serve para a rotina enviar só o que mudou.
 model erp_fotos {
   codprod    Int      @id
-  /// Endereço do ERP de onde a foto veio. Outro ERP recomeça a cópia.
-  erp        String   @db.VarChar(255)
+  /// Gateway (ambiente + Client ID) de onde a foto veio. Outro recomeça a cópia.
+  erp        String   @db.VarChar(300)
+  /// Total de bytes copiados do produto.
   bytes      Int
-  /// DTALTER do produto no ERP, como YYYYMMDDHH24MISS.
-  alterado   String?  @db.VarChar(14)
+  /// Assinatura das imagens alternativas no ERP ("NUIMG:DHALTER,...").
+  alterado   String?  @db.VarChar(1000)
   mime       String?  @db.VarChar(40)
   /// Nulo quando o arquivo não é imagem conhecida.
   object_key String?  @db.VarChar(255)
@@ -742,4 +743,53 @@ model mercadopago_test_orders {
   updated_at DateTime @default(now()) @db.Timestamp(0)
 
   @@index([codparc, created_at(sort: Desc)], map: "mercadopago_test_orders_codparc_created_at_index")
+}
+
+/// Espelho dos produtos ativos de revenda lidos pela API Gateway (migration 050).
+/// A busca da tela lê daqui; preço do cliente, saldo e unidades seguem ao vivo.
+model erp_produtos {
+  codprod         Int      @id
+  /// Gateway de origem (ambiente + Client ID). Outro Gateway recomeça o espelho.
+  origem          String   @db.VarChar(300)
+  descrprod       String?  @db.VarChar(300)
+  referencia      String?  @db.VarChar(100)
+  refforn         String?  @db.VarChar(100)
+  marca           String?  @db.VarChar(100)
+  codvol          String?  @db.VarChar(10)
+  agrupmin        Decimal? @db.Decimal(18, 4)
+  impoe_agrup     Boolean  @default(false)
+  codgrupoprod    Int?
+  /// Preço da tabela 0 vigente (TGFEXC).
+  preco_base      Decimal? @db.Decimal(18, 6)
+  /// Descrição em maiúsculas e sem acento (ordem e relevância da busca).
+  descr_norm      String   @default("") @db.VarChar(300)
+  marca_norm      String   @default("") @db.VarChar(100)
+  /// Descrição, marca, referência e ref. do fornecedor, normalizadas.
+  busca           String   @default("")
+  /// Referência, código no fornecedor e códigos de barras, sem pontuação.
+  codigos         String   @default("")
+  /// DTALTER do ERP (dd/mm/aaaa hh:mi:ss).
+  alterado_erp    String?  @db.VarChar(19)
+  /// Muda só quando o conteúdo muda (base do `desde` da carga offline).
+  atualizado_em   DateTime @default(now()) @db.Timestamp(0)
+  sincronizado_em DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([origem], map: "erp_produtos_origem_idx")
+  @@index([codgrupoprod], map: "erp_produtos_grupo_idx")
+  @@index([descr_norm, codprod], map: "erp_produtos_descr_idx")
+  @@index([atualizado_em], map: "erp_produtos_atualizado_idx")
+}
+
+/// Espelho do saldo (TGFEST) para a carga offline (migration 051).
+model erp_estoque {
+  codprod         Int
+  codemp          Int
+  codlocal        Int
+  estoque         Decimal  @default(0) @db.Decimal(18, 4)
+  reservado       Decimal  @default(0) @db.Decimal(18, 4)
+  origem          String   @db.VarChar(300)
+  sincronizado_em DateTime @default(now()) @db.Timestamp(0)
+
+  @@id([codprod, codemp, codlocal])
+  @@index([sincronizado_em], map: "erp_estoque_sincronizado_idx")
 }

@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { CatalogController } from './catalog.controller';
 import { CatalogService } from './catalog.service';
-import { SankhyaModule } from '../sankhya/sankhya.module';
+import { CatalogoErpModule } from '../catalogo-erp/catalogo-erp.module';
 
 @Module({
-  imports: [SankhyaModule],
+  imports: [CatalogoErpModule],
   controllers: [CatalogController],
   providers: [CatalogService],
 })

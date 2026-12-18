@@ -10,7 +10,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { ProductGroupController } from './product-group.controller';
 import { ProductGroupService } from './product-group.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
@@ -43,8 +43,8 @@ const ESPERADO = {
 };
 
 function montar() {
-  const repo = { listarGruposProduto: jest.fn().mockResolvedValue(GRUPOS) };
-  const service = new ProductGroupService(repo as unknown as SankhyaRepository);
+  const repo = { grupos: jest.fn().mockResolvedValue(GRUPOS) };
+  const service = new ProductGroupService(repo as unknown as CatalogoErpService);
   return { repo, service };
 }
 
@@ -66,8 +66,8 @@ describe('ProductGroupService — cache em memória', () => {
     expect(await service.list({})).toEqual(ESPERADO);
     expect(await service.list({})).toEqual(ESPERADO);
 
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(1);
-    expect(repo.listarGruposProduto).toHaveBeenCalledWith({
+    expect(repo.grupos).toHaveBeenCalledTimes(1);
+    expect(repo.grupos).toHaveBeenCalledWith({
       grau: 2,
       codgrupai: undefined,
       somenteCatalogo: undefined,
@@ -76,7 +76,7 @@ describe('ProductGroupService — cache em memória', () => {
 
   it('(b) chaves diferentes (grau, codgrupai, somente_catalogo) não se misturam', async () => {
     const { repo, service } = montar();
-    repo.listarGruposProduto.mockImplementation(async (p: any) => [
+    repo.grupos.mockImplementation(async (p: any) => [
       {
         codgrupoprod: p.grau * 1000 + (p.codgrupai ?? 0) + (p.somenteCatalogo === false ? 1 : 0),
         descrgrupoprod: `G${p.grau}-${p.codgrupai ?? 'x'}-${p.somenteCatalogo}`,
@@ -91,20 +91,20 @@ describe('ProductGroupService — cache em memória', () => {
     const c = await service.list({ grau: 2, codgrupai: 10 });
     const d = await service.list({ grau: 2, somenteCatalogo: false });
 
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(4);
+    expect(repo.grupos).toHaveBeenCalledTimes(4);
     expect(new Set([a, b, c, d].map((r) => r.categorias[0].nome)).size).toBe(4);
     expect(b.grau).toBe(3);
 
     // Cada uma volta do próprio cache.
     expect(await service.list({ grau: 2, codgrupai: 10 })).toEqual(c);
     expect(await service.list({ grau: 2, somenteCatalogo: false })).toEqual(d);
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(4);
+    expect(repo.grupos).toHaveBeenCalledTimes(4);
   });
 
   it('(c) duas chamadas simultâneas a frio fazem UMA consulta', async () => {
     const { repo, service } = montar();
     let soltar!: (v: unknown) => void;
-    repo.listarGruposProduto.mockReturnValue(new Promise((r) => (soltar = r)));
+    repo.grupos.mockReturnValue(new Promise((r) => (soltar = r)));
 
     const p1 = service.list({});
     const p2 = service.list({});
@@ -112,7 +112,7 @@ describe('ProductGroupService — cache em memória', () => {
 
     expect(await p1).toEqual(ESPERADO);
     expect(await p2).toEqual(ESPERADO);
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(1);
+    expect(repo.grupos).toHaveBeenCalledTimes(1);
   });
 
   it('(d) depois do TTL de 12h consulta de novo', async () => {
@@ -122,22 +122,22 @@ describe('ProductGroupService — cache em memória', () => {
     await service.list({});
     jest.advanceTimersByTime(DOZE_HORAS - 1);
     await service.list({});
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(1);
+    expect(repo.grupos).toHaveBeenCalledTimes(1);
 
     jest.advanceTimersByTime(2);
     await service.list({});
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(2);
+    expect(repo.grupos).toHaveBeenCalledTimes(2);
   });
 
   it('(e) erro do repo não fica em cache e a chamada seguinte tenta de novo', async () => {
     const { repo, service } = montar();
-    repo.listarGruposProduto.mockRejectedValueOnce(
+    repo.grupos.mockRejectedValueOnce(
       new GatewayTimeoutException(MENSAGEM_TIMEOUT),
     );
 
     await expect(service.list({})).rejects.toBeInstanceOf(GatewayTimeoutException);
     expect(await service.list({})).toEqual(ESPERADO);
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(2);
+    expect(repo.grupos).toHaveBeenCalledTimes(2);
   });
 
   it('(f) erro do repo com valor vencido em cache devolve o vencido e avisa', async () => {
@@ -146,39 +146,39 @@ describe('ProductGroupService — cache em memória', () => {
 
     await service.list({});
     jest.advanceTimersByTime(DOZE_HORAS + 1);
-    repo.listarGruposProduto.mockRejectedValueOnce(
+    repo.grupos.mockRejectedValueOnce(
       new GatewayTimeoutException(MENSAGEM_TIMEOUT),
     );
 
     expect(await service.list({})).toEqual(ESPERADO);
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(2);
+    expect(repo.grupos).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('cache vencido');
 
     // O vencido não renovou o prazo: a próxima tenta o ERP de novo.
     await service.list({});
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(3);
+    expect(repo.grupos).toHaveBeenCalledTimes(3);
   });
 
   it('(h) guarda no máximo 200 chaves e descarta a mais antiga', async () => {
     const { repo, service } = montar();
 
     for (let cod = 1; cod <= 201; cod++) await service.list({ codgrupai: cod });
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(201);
+    expect(repo.grupos).toHaveBeenCalledTimes(201);
     expect((service as any).cache.size).toBe(200);
 
     // A mais nova continua no cache; a 1ª (mais antiga) saiu.
     await service.list({ codgrupai: 201 });
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(201);
+    expect(repo.grupos).toHaveBeenCalledTimes(201);
     await service.list({ codgrupai: 1 });
-    expect(repo.listarGruposProduto).toHaveBeenCalledTimes(202);
+    expect(repo.grupos).toHaveBeenCalledTimes(202);
     expect((service as any).cache.size).toBe(200);
   });
 });
 
 describe('GET /product-groups — ERP lento', () => {
   let app: INestApplication;
-  const repo = { listarGruposProduto: jest.fn() };
+  const repo = { grupos: jest.fn() };
 
   beforeAll(async () => {
     process.env.API_KEY = API_KEY;
@@ -186,7 +186,7 @@ describe('GET /product-groups — ERP lento', () => {
       controllers: [ProductGroupController],
       providers: [
         ProductGroupService,
-        { provide: SankhyaRepository, useValue: repo },
+        { provide: CatalogoErpService, useValue: repo },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
       ],
     }).compile();
@@ -205,7 +205,7 @@ describe('GET /product-groups — ERP lento', () => {
   });
 
   it('(g) sem cache e ERP além do limite: 504 com a mensagem amigável, não 500', async () => {
-    repo.listarGruposProduto.mockRejectedValueOnce(
+    repo.grupos.mockRejectedValueOnce(
       new GatewayTimeoutException(MENSAGEM_TIMEOUT),
     );
 
