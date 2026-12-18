@@ -19,7 +19,7 @@ import ExclusaoDadosPage from './pages/exclusao/ExclusaoDadosPage';
 import PaginasPage from './pages/paginas/PaginasPage';
 import PaginaEditorPage from './pages/paginas/PaginaEditorPage';
 import CondicoesPagamentoPage from './pages/condicoes/CondicoesPagamentoPage';
-import RegrasFretePage from './pages/frete/RegrasFretePage';
+import FreteSankhyaPage from './pages/frete/FreteSankhyaPage';
 import MetasPage from './pages/metas/MetasPage';
 import CatalogoErpPage from './pages/catalogo-erp/CatalogoErpPage';
 
@@ -153,10 +153,10 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
             ),
           },
           {
-            path: 'regras-frete',
+            path: 'frete-sankhya',
             element: (
               <ExigePermissao permissao="admin.config.gerenciar">
-                <RegrasFretePage />
+                <FreteSankhyaPage />
               </ExigePermissao>
             ),
           },

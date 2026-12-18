@@ -1123,43 +1123,43 @@ export async function removerCondicaoPagamento(codtipvenda: number) {
   return unwrap(res);
 }
 
-/* ── Regras de frete ───────────────────────────────────────────────── */
+/* ── Frete (Sankhya) ───────────────────────────────────────────────── */
 
-/** C = CIF (a empresa paga), F = FOB (o cliente paga), S = sem frete, R = retira. */
-export type TipoFrete = 'C' | 'F' | 'S' | 'R';
-
-export type RegraFrete = {
-  id: number;
-  codparctransp: number;
-  transportadora: string | null;
-  coduf: number | null;
-  codcid: number | null;
-  valor_min: number;
-  valor_max: number | null;
-  cif_fob: TipoFrete;
-  vlrfrete: number;
-  tipo: string | null;
-  descricao: string | null;
-  prioridade: number;
-  padrao: boolean;
-  ativo: boolean;
-  updated_at: string;
+/** Rota de uma tabela de cálculo de frete do Sankhya (TGFRCF), só leitura. */
+export type RotaFreteErp = {
+  codevento: number;
+  evento: string | null;
+  codcidorig: number | null;
+  cidade_origem: string | null;
+  uforig: number | null;
+  codciddest: number | null;
+  cidade_destino: string | null;
+  ufdest: number | null;
+  codregdest: number | null;
+  codparcdest: number | null;
+  obrigatorio: boolean;
+  valor: number | null;
+  percentual: number;
+  vlrmin: number;
+  formula: string | null;
+  prazo: string | null;
+  via: string | null;
 };
 
-export type SalvarRegraFrete = {
-  codparctransp: number;
-  coduf: number | null;
-  codcid: number | null;
-  valor_min: number | null;
-  valor_max: number | null;
-  cif_fob: TipoFrete;
-  vlrfrete: number | null;
-  tipo: string | null;
-  descricao: string | null;
-  prioridade: number | null;
-  padrao: boolean;
-  ativo: boolean;
+/** Tabela para cálculo de frete do Sankhya (TGFCFR), com transportadoras e rotas. */
+export type TabelaFreteErp = {
+  nucfr: number;
+  descricao: string;
+  observacao: string | null;
+  transportadoras: { codparc: number; nome: string | null; ativo: boolean }[];
+  regioes: { codreg: number; nome: string | null; cidades: number[] }[];
+  rotas: RotaFreteErp[];
 };
+
+export async function listTabelasFreteErp() {
+  const res = await http.get<ApiSuccess<{ tabelas: TabelaFreteErp[] }>>('/carriers/tabelas-erp');
+  return unwrap(res);
+}
 
 export type Transportadora = {
   codparc: number;
@@ -1179,28 +1179,6 @@ export type EnderecoCep = {
   cidade: string | null;
   uf: string | null;
 };
-
-export async function listRegrasFrete() {
-  const res = await http.get<ApiSuccess<RegraFrete[]>>('/carriers/regras');
-  return unwrap(res);
-}
-
-export async function criarRegraFrete(dados: SalvarRegraFrete) {
-  const res = await http.post<ApiSuccess<RegraFrete>>('/carriers/regras', dados);
-  return unwrap(res);
-}
-
-export async function alterarRegraFrete(id: number, dados: SalvarRegraFrete) {
-  const res = await http.put<ApiSuccess<RegraFrete>>(`/carriers/regras/${id}`, dados);
-  return unwrap(res);
-}
-
-export async function removerRegraFrete(id: number) {
-  const res = await http.delete<ApiSuccess<{ removida: boolean; id: number }>>(
-    `/carriers/regras/${id}`,
-  );
-  return unwrap(res);
-}
 
 export async function buscarTransportadoras(search: string, limit = 20) {
   const res = await http.get<ApiSuccess<Transportadora[]>>('/carriers', {

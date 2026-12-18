@@ -30,7 +30,7 @@ export const MENU_PAINEL: ItemMenu[] = [
     icone: '¤',
     permissao: 'admin.config.gerenciar',
   },
-  { to: '/regras-frete', label: 'Regras de frete', icone: '⛟', permissao: 'admin.config.gerenciar' },
+  { to: '/frete-sankhya', label: 'Frete (Sankhya)', icone: '⛟', permissao: 'admin.config.gerenciar' },
   {
     to: '/catalogo-erp',
     label: 'Catálogo do ERP',
