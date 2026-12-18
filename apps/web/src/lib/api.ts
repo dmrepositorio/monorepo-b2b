@@ -591,29 +591,19 @@ export async function testSmtp(email: string, servidor: ServidorSmtp = 'principa
   return unwrap(res);
 }
 
-/** Integração com o ERP (Sankhya) e empresa padrão. */
+/**
+ * Empresa padrão do ERP. A conexão é a da API Gateway (`/settings/erp/gateway`);
+ * a conexão antiga (URL, usuário e senha) saiu.
+ */
 export type ErpConfig = {
-  origem: 'painel' | 'env' | null;
-  url: string | null;
-  usuario: string | null;
-  senha_configurada: boolean;
-  /** Null quando vem do .env, que não diz qual é. */
-  ambiente: 'homologacao' | 'producao' | null;
-  codemp: number;
-  codemp_origem: 'painel' | 'env' | 'padrao';
-  /** O ERP recusou o usuário técnico e a API parou de tentar. */
-  login_suspenso: boolean;
+  codemp: number | null;
 };
 
 export type SalvarErp = {
-  url?: string;
-  usuario?: string;
-  senha?: string;
-  ambiente?: 'homologacao' | 'producao';
-  confirmar?: string;
-  codemp?: number | null;
+  codemp: number | null;
 };
 
+/** Resultado do teste de conexão (API Gateway). */
 export type TesteErp = {
   ok: boolean;
   empresa: { codemp: number; nome: string | null } | null;
@@ -625,14 +615,8 @@ export async function getErpConfig() {
   return unwrap(res);
 }
 
-/** Conexão nova: a API faz um login de teste antes de gravar. */
 export async function saveErpConfig(dados: SalvarErp) {
   const res = await http.patch<ApiSuccess<ErpConfig>>('/settings/erp', dados);
-  return unwrap(res);
-}
-
-export async function testErp() {
-  const res = await http.post<ApiSuccess<TesteErp>>('/settings/erp/teste');
   return unwrap(res);
 }
 

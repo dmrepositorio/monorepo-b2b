@@ -396,10 +396,7 @@ describe('SettingsPage — aba Integrações (armazenamento S3)', () => {
       favicon: null,
     } as any);
     vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue(CONFIG);
-    vi.spyOn(api, 'getErpConfig').mockResolvedValue({
-      origem: null, url: null, usuario: null, senha_configurada: false, ambiente: null,
-      codemp: 1, codemp_origem: 'padrao', login_suspenso: false,
-    });
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({ codemp: 1 });
   });
 
   afterEach(() => {
@@ -455,7 +452,8 @@ describe('SettingsPage — aba Integrações (armazenamento S3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
     await screen.findByDisplayValue('https://s3.vendarapida.cloud');
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Testar' })[1]);
+    const cartao = screen.getByText('Armazenamento de arquivos (S3)').closest('form')!;
+    fireEvent.click(within(cartao).getByRole('button', { name: 'Testar' }));
 
     expect(await screen.findByText('O teste falhou.')).toBeTruthy();
     expect(screen.getByText(/Respondeu 403/)).toBeTruthy();
@@ -471,18 +469,7 @@ const GATEWAY_VAZIO: api.GatewayConfig = {
   nota_modelo: null,
 };
 
-describe('SettingsPage — aba Integrações (ERP)', () => {
-  const ERP: api.ErpConfig = {
-    origem: 'env',
-    url: 'http://erp.exemplo.com:8380/mge/service.sbr',
-    usuario: 'TECNICO',
-    senha_configurada: true,
-    ambiente: null,
-    codemp: 1,
-    codemp_origem: 'env',
-    login_suspenso: false,
-  };
-
+describe('SettingsPage — aba Integrações (empresa padrão do ERP)', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getSettings').mockResolvedValue({
       logo: null,
@@ -491,7 +478,7 @@ describe('SettingsPage — aba Integrações (ERP)', () => {
       cabecalho_orcamento: null,
       favicon: null,
     } as any);
-    vi.spyOn(api, 'getErpConfig').mockResolvedValue(ERP);
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({ codemp: 3 });
     vi.spyOn(api, 'getGatewayConfig').mockResolvedValue(GATEWAY_VAZIO);
     vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue({
       origem: null,
@@ -515,43 +502,39 @@ describe('SettingsPage — aba Integrações (ERP)', () => {
   async function abrir() {
     renderSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
-    await screen.findByDisplayValue('http://erp.exemplo.com:8380/mge');
+    await screen.findByDisplayValue('3');
   }
 
-  it('mostra o endereço sem /service.sbr, a origem e não preenche a senha', async () => {
+  it('mostra só a empresa padrão, sem URL, usuário, senha nem botão de teste da conexão antiga', async () => {
     await abrir();
-    expect(screen.getByText(/De onde vêm produtos/).textContent).toMatch(/\.env/);
-    expect((screen.getByLabelText('Senha') as HTMLInputElement).value).toBe('');
+    const cartao = screen.getByText('Empresa padrão do ERP').closest('form')!;
+    expect(within(cartao).getByLabelText(/Empresa padrão \(CODEMP\)/)).toBeTruthy();
+    expect(within(cartao).queryByLabelText('Senha')).toBeNull();
+    expect(within(cartao).queryByLabelText('Endereço')).toBeNull();
+    expect(within(cartao).queryByRole('button', { name: 'Testar' })).toBeNull();
+    expect('testErp' in api).toBe(false);
   });
 
-  it('produção pede confirmação e envia o que foi digitado', async () => {
-    const salvar = vi.spyOn(api, 'saveErpConfig').mockResolvedValue(ERP);
+  it('salva só o codemp', async () => {
+    const salvar = vi.spyOn(api, 'saveErpConfig').mockResolvedValue({ codemp: 5 });
     await abrir();
-    fireEvent.change(screen.getByLabelText('Ambiente'), { target: { value: 'producao' } });
-    fireEvent.change(screen.getByLabelText(/Confirmação/), { target: { value: 'PRODUCAO' } });
-    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'nova' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar' })[0]);
-
-    await waitFor(() => expect(salvar).toHaveBeenCalled());
-    expect(salvar.mock.calls[0][0]).toEqual({
-      url: 'http://erp.exemplo.com:8380/mge',
-      usuario: 'TECNICO',
-      senha: 'nova',
-      ambiente: 'producao',
-      confirmar: 'PRODUCAO',
-      codemp: 1,
-    });
+    const cartao = screen.getByText('Empresa padrão do ERP').closest('form')!;
+    fireEvent.change(within(cartao).getByLabelText(/Empresa padrão/), { target: { value: '5' } });
+    fireEvent.click(within(cartao).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(salvar).toHaveBeenCalledWith({ codemp: 5 }));
+    expect(await within(cartao).findByText('Salvo.')).toBeTruthy();
   });
 
-  it('teste mostra a empresa encontrada', async () => {
-    vi.spyOn(api, 'testErp').mockResolvedValue({
-      ok: true,
-      empresa: { codemp: 1, nome: 'MATRIZ' },
-      erro: null,
-    });
+  it('vazio envia null e mostra o erro da API', async () => {
+    const salvar = vi
+      .spyOn(api, 'saveErpConfig')
+      .mockRejectedValue({ response: { data: { status: 'error', error: 'Empresa 9 não existe no ERP.' } } });
     await abrir();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Testar' })[0]);
-    expect(await screen.findByText(/Conectado\. Empresa 1: MATRIZ/)).toBeTruthy();
+    const cartao = screen.getByText('Empresa padrão do ERP').closest('form')!;
+    fireEvent.change(within(cartao).getByLabelText(/Empresa padrão/), { target: { value: '' } });
+    fireEvent.click(within(cartao).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(salvar).toHaveBeenCalledWith({ codemp: null }));
+    expect(await within(cartao).findByText('Empresa 9 não existe no ERP.')).toBeTruthy();
   });
 });
 
@@ -573,16 +556,7 @@ describe('SettingsPage — API Gateway do Sankhya', () => {
       cabecalho_orcamento: null,
       favicon: null,
     } as any);
-    vi.spyOn(api, 'getErpConfig').mockResolvedValue({
-      origem: null,
-      url: null,
-      usuario: null,
-      senha_configurada: false,
-      ambiente: null,
-      codemp: 1,
-      codemp_origem: 'padrao',
-      login_suspenso: false,
-    });
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({ codemp: 1 });
     vi.spyOn(api, 'getGatewayConfig').mockResolvedValue(GRAVADO);
   });
 
@@ -657,16 +631,7 @@ describe('SettingsPage — fotos de produto do ERP', () => {
       cabecalho_orcamento: null,
       favicon: null,
     } as any);
-    vi.spyOn(api, 'getErpConfig').mockResolvedValue({
-      origem: 'env',
-      url: 'http://erp.exemplo.com:8380/mge',
-      usuario: 'TECNICO',
-      senha_configurada: true,
-      ambiente: null,
-      codemp: 1,
-      codemp_origem: 'env',
-      login_suspenso: false,
-    });
+    vi.spyOn(api, 'getErpConfig').mockResolvedValue({ codemp: 1 });
     vi.spyOn(api, 'getArmazenamentoConfig').mockResolvedValue({
       origem: 'env',
       endpoint: 'https://s3.exemplo.com',
