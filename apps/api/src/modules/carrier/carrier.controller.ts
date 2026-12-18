@@ -1,9 +1,22 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
 import { FreteService } from './frete.service';
+import { FreteConfigService } from './frete-config.service';
+import { FreteRegrasService } from './frete-regras.service';
 import {
   RequirePermission,
   Sessao,
@@ -59,6 +72,16 @@ class OpcoesFreteDto {
   @IsNumber({}, { message: 'Peso inválido' })
   @Min(0, { message: 'Peso inválido' })
   peso?: number;
+
+  /**
+   * Pedido já gravado no ERP: com a simulação do Sankhya ligada no painel, o
+   * frete vem do simulador do próprio ERP (pela API Gateway).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Pedido inválido' })
+  @Min(1, { message: 'Pedido inválido' })
+  nunota?: number;
 }
 
 /**
@@ -92,6 +115,7 @@ export class CarrierController {
     return this.frete.opcoes(codparc, query.total ?? 0, query.codcid, {
       codemp: query.codemp,
       peso: query.peso,
+      nunota: query.nunota,
     });
   }
 
@@ -117,5 +141,151 @@ export class FreteErpController {
   @ApiOperation({ summary: 'Tabelas de cálculo de frete do Sankhya, com transportadoras e rotas.' })
   listar() {
     return this.frete.tabelasErp();
+  }
+}
+
+const MAX_VALOR = 999_999_999_999;
+const CEP = /^\d{5}-?\d{3}$/;
+
+class ConfigFreteDto {
+  @IsBoolean()
+  sankhya!: boolean;
+
+  @IsIn(['percentual', 'valor'], { message: 'Rota sem fórmula: percentual ou valor' })
+  rotaSemFormula!: 'percentual' | 'valor';
+
+  @IsBoolean()
+  simulacaoErp!: boolean;
+
+  @IsIn(['reserva', 'sempre', 'desligado'], { message: 'Frete próprio: reserva, sempre ou desligado' })
+  proprio!: 'reserva' | 'sempre' | 'desligado';
+}
+
+const valor = (campo: string) => [
+  IsOptional(),
+  IsNumber({ maxDecimalPlaces: 4 }, { message: `${campo} inválido` }),
+  Min(0, { message: `${campo} inválido` }),
+  Max(MAX_VALOR, { message: `${campo} inválido` }),
+];
+const aplicar = (ds: PropertyDecorator[]): PropertyDecorator => (alvo, chave) =>
+  ds.forEach((d) => d(alvo, chave));
+
+export class RegraFreteDto {
+  @IsInt({ message: 'Transportadora inválida' })
+  @Min(1, { message: 'Transportadora inválida' })
+  codparctransp!: number;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  descricao?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(30)
+  modalidade?: string | null;
+
+  @IsOptional() @IsInt({ message: 'UF inválida' }) @Min(1, { message: 'UF inválida' })
+  coduf?: number | null;
+
+  @IsOptional() @IsInt({ message: 'Cidade inválida' }) @Min(1, { message: 'Cidade inválida' })
+  codcid?: number | null;
+
+  @IsOptional() @Matches(CEP, { message: 'CEP inicial inválido' })
+  cep_ini?: string | null;
+
+  @IsOptional() @Matches(CEP, { message: 'CEP final inválido' })
+  cep_fim?: string | null;
+
+  @aplicar(valor('Total mínimo')) valor_min?: number | null;
+  @aplicar(valor('Total máximo')) valor_max?: number | null;
+  @aplicar(valor('Peso mínimo')) peso_min?: number | null;
+  @aplicar(valor('Peso máximo')) peso_max?: number | null;
+  @aplicar(valor('Valor fixo')) valor_fixo?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 }, { message: 'Percentual inválido' })
+  @Min(0, { message: 'Percentual inválido' })
+  @Max(100, { message: 'Percentual inválido' })
+  percentual?: number | null;
+
+  @aplicar(valor('Valor por kg')) valor_kg?: number | null;
+  @aplicar(valor('Pedágio')) pedagio_100kg?: number | null;
+  @aplicar(valor('Mínimo')) minimo?: number | null;
+  @aplicar(valor('Grátis acima de')) gratis_acima?: number | null;
+
+  @IsOptional() @IsInt({ message: 'Prazo inválido' }) @Min(0) @Max(365)
+  prazo_dias?: number | null;
+
+  @IsOptional() @IsInt() @Min(-1000) @Max(1000)
+  prioridade?: number | null;
+
+  @IsOptional() @IsBoolean()
+  padrao?: boolean | null;
+
+  @IsOptional() @IsBoolean()
+  ativo?: boolean | null;
+}
+
+class SimularFreteDto extends OpcoesFreteDto {}
+
+/**
+ * Painel » Frete: como o frete é decidido (configuração), o frete próprio do
+ * B2B (regras) e o simulador, que mostra o resultado de cada fonte.
+ */
+@ApiTags('carriers')
+@RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+@Controller('carriers/frete')
+export class FreteAdminController {
+  constructor(
+    private readonly frete: FreteService,
+    private readonly config: FreteConfigService,
+    private readonly regras: FreteRegrasService,
+  ) {}
+
+  @Get('config')
+  @ApiOperation({ summary: 'Configuração do frete (fontes e ordem).' })
+  verConfig() {
+    return this.config.ler();
+  }
+
+  @Put('config')
+  @ApiOperation({ summary: 'Troca a configuração do frete.' })
+  salvarConfig(@Body() body: ConfigFreteDto) {
+    return this.config.salvar(body);
+  }
+
+  @Get('regras')
+  @ApiOperation({ summary: 'Regras do frete próprio do B2B.' })
+  listarRegras() {
+    return this.regras.listar();
+  }
+
+  @Post('regras')
+  @ApiOperation({ summary: 'Cria uma regra de frete próprio.' })
+  criarRegra(@Body() body: RegraFreteDto, @UsuarioLogado() usuario: Sessao) {
+    return this.regras.criar(body, usuario.id);
+  }
+
+  @Put('regras/:id')
+  @ApiOperation({ summary: 'Troca uma regra de frete próprio.' })
+  alterarRegra(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: RegraFreteDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.regras.alterar(id, body, usuario.id);
+  }
+
+  @Delete('regras/:id')
+  @ApiOperation({ summary: 'Remove uma regra de frete próprio.' })
+  removerRegra(@Param('id', ParseIntPipe) id: number) {
+    return this.regras.remover(id);
+  }
+
+  @Post('simular')
+  @ApiOperation({ summary: 'Simula o frete de um cliente, mostrando cada fonte.' })
+  simular(@Body() body: SimularFreteDto) {
+    return this.frete.calcular(body.codparc, body.total ?? 0, body.codcid, {
+      codemp: body.codemp,
+      peso: body.peso,
+      nunota: body.nunota,
+    });
   }
 }

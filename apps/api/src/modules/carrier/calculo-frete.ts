@@ -40,6 +40,9 @@ export type RotaFreteErp = {
 };
 
 /** Cidade de uma região da tabela (TGFCFC). */
+/** Rota sem fórmula: ver {@link valorDaRota}. */
+export type SemFormula = 'percentual' | 'valor';
+
 export type CidadeRegiaoFrete = { nucfr: number; codreg: number; codcid: number };
 
 export type Local = { codparc: number; codcid: number; coduf: number };
@@ -144,10 +147,16 @@ const fmt = (n: number) => String(arred2(n));
  * Valor de uma rota para a nota, com a conta por extenso.
  * - Com fórmula: a fórmula, no avaliador próprio (o ERP não aplica o mínimo
  *   por fora; a fórmula decide).
- * - Sem fórmula: Valor + Percentual × Valor da nota, nunca abaixo do mínimo.
+ * - Sem fórmula, modo 'percentual' (padrão): Valor + Percentual × Valor da
+ *   nota, nunca abaixo do mínimo. Modo 'valor': só o campo Valor, como o ERP
+ *   (a fórmula padrão do ERP é "VALOR").
  * Fórmula não suportada lança {@link FormulaNaoSuportada}.
  */
-export function valorDaRota(r: RotaFreteErp, nota: Nota): { valor: number; conta: string } {
+export function valorDaRota(
+  r: RotaFreteErp,
+  nota: Nota,
+  semFormula: SemFormula = 'percentual',
+): { valor: number; conta: string } {
   if (r.formula?.trim()) {
     const valor = arred2(avaliarFormula(analisarFormula(r.formula), variaveisDaRota(r, nota)));
     return {
@@ -156,6 +165,9 @@ export function valorDaRota(r: RotaFreteErp, nota: Nota): { valor: number; conta
     };
   }
   const fixo = r.valor ?? 0;
+  if (semFormula === 'valor') {
+    return { valor: arred2(fixo), conta: `sem fórmula, só o Valor (como o ERP) = ${fmt(fixo)}` };
+  }
   const perc = (r.percentual / 100) * nota.vlrnota;
   const bruto = fixo + perc;
   const valor = arred2(Math.max(bruto, r.vlrmin));
@@ -205,6 +217,7 @@ export function freteDasTabelas(
   escolhidas: Map<number, RotaFreteErp[]>,
   nota: Nota,
   avisos: AvisoFrete[] = [],
+  semFormula: SemFormula = 'percentual',
 ): FreteTabela[] {
   const out: FreteTabela[] = [];
   for (const [nucfr, rotas] of escolhidas) {
@@ -212,7 +225,7 @@ export function freteDasTabelas(
     try {
       const calc = [...rotas]
         .sort((a, b) => a.codevento - b.codevento)
-        .map((rota) => ({ rota, ...valorDaRota(rota, nota) }));
+        .map((rota) => ({ rota, ...valorDaRota(rota, nota, semFormula) }));
       const valor = arred2(calc.reduce((s, c) => s + c.valor, 0));
       if (valor <= 0) continue;
       out.push({ nucfr, valor, rotas: calc });

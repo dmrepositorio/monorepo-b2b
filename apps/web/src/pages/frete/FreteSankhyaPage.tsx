@@ -50,7 +50,7 @@ const casa = (t: TabelaFreteErp, termo: string) => {
  * transportadoras e as rotas que o B2B usa para calcular o frete. Só leitura:
  * o cadastro é feito no Sankhya.
  */
-export default function FreteSankhyaPage() {
+export default function FreteSankhyaPage({ embutida = false }: { embutida?: boolean } = {}) {
   const dados = useQuery({ queryKey: ['frete-sankhya'], queryFn: listTabelasFreteErp });
   const [busca, setBusca] = useState('');
   const [aberta, setAberta] = useState<number | null>(null);
@@ -63,14 +63,14 @@ export default function FreteSankhyaPage() {
   const rotas = dados.data?.tabelas.reduce((s, t) => s + t.rotas.length, 0) ?? 0;
 
   return (
-    <div className="page">
-      <header className="page-header">
-        <h1>Frete (Sankhya)</h1>
+    <div className={embutida ? undefined : 'page'}>
+      <header className={embutida ? undefined : 'page-header'}>
+        {embutida ? <h2>Tabelas do Sankhya</h2> : <h1>Frete (Sankhya)</h1>}
         <p className="muted">
-          O frete do app e da loja é calculado pelas tabelas de cálculo de frete do Sankhya: para
-          cada transportadora da tabela, a rota mais específica para o cliente (parceiro, cidade,
-          região, UF) e o valor pela fórmula ou por Valor + Percentual da nota, nunca abaixo do
-          mínimo. Rotas sem “Obrigatório?” não entram, como no ERP.
+          Como no ERP: para cada tabela, a rota mais específica para o cliente (parceiro, cidade,
+          região, UF) por evento; o frete é a soma dos eventos, pela fórmula ou, sem fórmula,
+          conforme a configuração. A tabela só entra se tiver ao menos um evento com
+          “Obrigatório?” = Sim. Por transportadora, vale a tabela de menor frete.
         </p>
       </header>
 

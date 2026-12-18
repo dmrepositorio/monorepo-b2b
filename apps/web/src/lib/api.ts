@@ -1105,6 +1105,114 @@ export async function listTabelasFreteErp() {
   return unwrap(res);
 }
 
+/* ── Frete: configuração, frete próprio e simulador ─────────────────── */
+
+/** Como o B2B decide o frete (ver FreteConfigService na API). */
+export type ConfigFrete = {
+  sankhya: boolean;
+  rotaSemFormula: 'percentual' | 'valor';
+  simulacaoErp: boolean;
+  proprio: 'reserva' | 'sempre' | 'desligado';
+};
+
+/** Regra do frete próprio do B2B (frete_regras). */
+export type RegraFreteB2b = {
+  id: number;
+  codparctransp: number;
+  transportadora: string | null;
+  descricao: string | null;
+  modalidade: string | null;
+  coduf: number | null;
+  codcid: number | null;
+  cep_ini: string | null;
+  cep_fim: string | null;
+  valor_min: number;
+  valor_max: number | null;
+  peso_min: number;
+  peso_max: number | null;
+  valor_fixo: number;
+  percentual: number;
+  valor_kg: number;
+  pedagio_100kg: number;
+  minimo: number;
+  gratis_acima: number | null;
+  prazo_dias: number | null;
+  prioridade: number;
+  padrao: boolean;
+  ativo: boolean;
+};
+
+export type SalvarRegraFreteB2b = Omit<RegraFreteB2b, 'id' | 'transportadora'>;
+
+/** Opção de entrega de `/carriers/opcoes` e do simulador. */
+export type OpcaoFrete = {
+  codparc: number;
+  nome: string;
+  descricao: string | null;
+  tipo: string | null;
+  vlrfrete: number;
+  cif_fob: string;
+  minimo_cif: number;
+  padrao: boolean;
+  nucfr: number | null;
+  prazo: string | null;
+  calculo: string;
+  origem: 'sankhya' | 'sankhya_erp' | 'proprio';
+  regra_id?: number;
+};
+
+export type SimulacaoFrete = {
+  config: ConfigFrete;
+  destino: { codparc: number; codcid: number; coduf: number; cep: string | null } | null;
+  sankhya_erp: { usado: boolean; ok: boolean; erro: string | null; opcoes: OpcaoFrete[] } | null;
+  sankhya: { usado: boolean; opcoes: OpcaoFrete[]; avisos: string[] } | null;
+  proprio: { usado: boolean; opcoes: OpcaoFrete[] } | null;
+  opcoes: OpcaoFrete[];
+};
+
+export type SimularFrete = {
+  codparc: number;
+  total: number;
+  peso?: number;
+  codcid?: number;
+  nunota?: number;
+};
+
+export async function getConfigFrete() {
+  const res = await http.get<ApiSuccess<ConfigFrete>>('/carriers/frete/config');
+  return unwrap(res);
+}
+
+export async function salvarConfigFrete(c: ConfigFrete) {
+  const res = await http.put<ApiSuccess<ConfigFrete>>('/carriers/frete/config', c);
+  return unwrap(res);
+}
+
+export async function listRegrasFreteB2b() {
+  const res = await http.get<ApiSuccess<RegraFreteB2b[]>>('/carriers/frete/regras');
+  return unwrap(res);
+}
+
+export async function criarRegraFreteB2b(r: SalvarRegraFreteB2b) {
+  const res = await http.post<ApiSuccess<RegraFreteB2b>>('/carriers/frete/regras', r);
+  return unwrap(res);
+}
+
+export async function alterarRegraFreteB2b(id: number, r: SalvarRegraFreteB2b) {
+  const res = await http.put<ApiSuccess<RegraFreteB2b>>(`/carriers/frete/regras/${id}`, r);
+  return unwrap(res);
+}
+
+export async function removerRegraFreteB2b(id: number) {
+  const res = await http.delete<ApiSuccess<{ removida: boolean; id: number }>>(`/carriers/frete/regras/${id}`);
+  return unwrap(res);
+}
+
+export async function simularFrete(p: SimularFrete) {
+  const res = await http.post<ApiSuccess<SimulacaoFrete>>('/carriers/frete/simular', p);
+  return unwrap(res);
+}
+
 export type Transportadora = {
   codparc: number;
   nomeparc: string;

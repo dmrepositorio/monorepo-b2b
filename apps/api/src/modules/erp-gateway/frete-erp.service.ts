@@ -1,6 +1,79 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { CidadeRegiaoFrete, Local, RotaFreteErp } from '../carrier/calculo-frete';
+import { GatewayClient } from './gateway.client';
 import { LinhaLR, LoadRecordsService } from './load-records.service';
+
+/**
+ * Simulação de frete do próprio Sankhya (Central de Vendas » Simular frete),
+ * pela API Gateway com o token OAuth, nunca por JSESSIONID. Calcula e não
+ * grava (SimulacaoFrete.calcularMenoresPrecos do ERP 4.14). Precisa do
+ * pedido no ERP: lê cliente, empresa, valor e peso da nota.
+ */
+export const SERVICO_SIMULAR_FRETE =
+  '/gateway/v1/mgecom/service.sbr?serviceName=CACSP.simularFreteNota&outputType=json';
+
+/** Uma transportadora da simulação do ERP, com a tabela de menor frete dela. */
+export type FreteSimuladoErp = {
+  codparc: number;
+  nome: string;
+  nucfr: number;
+  tabela: string;
+  vlrfrete: number;
+  tempo: number;
+  unidtempo: string | null;
+  eventos: { codevento: number; descricao: string; valor: number; formula: string | null }[];
+};
+
+export type SimulacaoFreteErp =
+  | { ok: true; fretes: FreteSimuladoErp[] }
+  | { ok: false; erro: string };
+
+type No = Record<string, unknown> | undefined;
+const lista = (x: unknown): No[] => {
+  const e = (x as { entities?: { entity?: unknown } } | undefined)?.entities?.entity;
+  if (!e) return [];
+  return (Array.isArray(e) ? e : [e]) as No[];
+};
+const txt = (n: No, campo: string): string | null => {
+  const v = (n?.[campo] as { $?: unknown } | undefined)?.$;
+  return v == null ? null : String(v);
+};
+
+/** Lê a resposta do `CACSP.simularFreteNota` (JSON do Gateway). */
+export function lerSimulacaoFrete(resposta: {
+  status?: string;
+  statusMessage?: string;
+  responseBody?: unknown;
+}): SimulacaoFreteErp {
+  if (resposta?.status !== '1') {
+    return { ok: false, erro: (resposta?.statusMessage ?? 'resposta inválida do ERP').trim() };
+  }
+  const corpo = resposta.responseBody as { TABELA_FRETE?: unknown } | undefined;
+  const fretes: FreteSimuladoErp[] = [];
+  for (const t of lista(corpo?.TABELA_FRETE)) {
+    const eventos = lista(t?.EVENTO_FRETE);
+    const principal = eventos[0];
+    for (const tr of lista(t?.TRANSPORTADORA)) {
+      fretes.push({
+        codparc: int(txt(tr, 'CODPARC')),
+        nome: (txt(tr, 'NOMEPARC') ?? '').trim(),
+        nucfr: int(txt(t, 'NUCFR')),
+        tabela: (txt(t, 'DESCRCALCFRET') ?? '').trim(),
+        vlrfrete: Math.round(Number(txt(t, 'VLRFRETE') ?? 0) * 100) / 100,
+        tempo: Number(txt(principal, 'TEMPO') ?? 0) || 0,
+        unidtempo: txt(principal, 'UNIDTEMPO'),
+        eventos: eventos.map((e) => ({
+          codevento: int(txt(e, 'CODEVENTO')),
+          descricao: (txt(e, 'DESCREVENTO') ?? '').trim(),
+          valor: Math.round(Number(txt(e, 'VLRCALCFRETE') ?? 0) * 100) / 100,
+          formula: txt(e, 'FORMULA'),
+        })),
+      });
+    }
+  }
+  fretes.sort((a, b) => a.vlrfrete - b.vlrfrete || a.codparc - b.codparc);
+  return { ok: true, fretes };
+}
 
 /**
  * "Tabelas para cálculo de frete" do Sankhya (Comercial » Arquivo »
@@ -54,6 +127,11 @@ const CAMPOS_ROTA =
   'NUCFR,CODEVENTO,UFORIG,UFDEST,CODCIDORIG,CODCIDDEST,CODPARCORIG,CODPARCDEST,CODREGORIG,CODREGDEST,' +
   'OBRIGATORIO,DISTANCIA,VIA,FORMULA,UNIDTEMPO,VALOR,PERCENTUAL,VLRMIN,TEMPO';
 
+const cepDe = (v: string | null | undefined) => {
+  const d = (v ?? '').replace(/\D/g, '');
+  return d.length === 8 ? d : null;
+};
+
 const int = (v: string | null | undefined) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.trunc(n) : 0;
@@ -98,7 +176,40 @@ export class FreteErpService {
   private emAndamento = new Map<string, Promise<unknown>>();
   agora = () => Date.now();
 
-  constructor(private readonly lr: LoadRecordsService) {}
+  constructor(
+    private readonly lr: LoadRecordsService,
+    @Optional() private readonly gateway?: GatewayClient,
+  ) {}
+
+  /** Frete pelo simulador do próprio Sankhya para um pedido já no ERP. */
+  async simularNota(nunota: number): Promise<SimulacaoFreteErp> {
+    if (!this.gateway) return { ok: false, erro: 'API Gateway não configurada.' };
+    try {
+      const r = await this.gateway.servico<{
+        status?: string;
+        statusMessage?: string;
+        responseBody?: unknown;
+      }>(SERVICO_SIMULAR_FRETE, {
+        serviceName: 'CACSP.simularFreteNota',
+        requestBody: { nota: { NUNOTA: String(nunota) } },
+      });
+      return lerSimulacaoFrete(r);
+    } catch (e) {
+      return { ok: false, erro: (e as Error).message };
+    }
+  }
+
+  /** Cliente do pedido no ERP (null se não existe). */
+  async parceiroDaNota(nunota: number): Promise<number | null> {
+    const l = await this.lr.primeiro({
+      entidade: 'CabecalhoNota',
+      campos: 'NUNOTA,CODPARC',
+      expressao: 'this.NUNOTA = ?',
+      parametros: [{ valor: nunota, tipo: 'I' }],
+      ordem: 'this.NUNOTA',
+    });
+    return l ? int(l.CODPARC) || null : null;
+  }
 
   /** Tabelas, transportadoras (com nome e se estão ativas), regiões e cidades. */
   cadastro(): Promise<CadastroFreteErp> {
@@ -240,11 +351,11 @@ export class FreteErpService {
    */
   async destinoParceiro(
     codparc: number,
-  ): Promise<(Local & { codparctransp: number | null }) | null> {
+  ): Promise<(Local & { codparctransp: number | null; cep: string | null }) | null> {
     const l = await this.lr.primeiro({
       entidade: 'Parceiro',
-      campos: 'CODPARC,CODCID',
-      ligadas: { Cidade: 'UF', ComplementoParc: 'CODCIDENTREGA,CODPARCTRANSP' },
+      campos: 'CODPARC,CODCID,CEP',
+      ligadas: { Cidade: 'UF', ComplementoParc: 'CODCIDENTREGA,CODPARCTRANSP,CEPENTREGA' },
       expressao: 'this.CODPARC = ?',
       parametros: [{ valor: codparc, tipo: 'I' }],
       ordem: 'this.CODPARC',
@@ -259,6 +370,8 @@ export class FreteErpService {
       codcid,
       coduf,
       codparctransp: int(l.ComplementoParc_CODPARCTRANSP) || null,
+      // CEP de entrega do complemento, senão o do cadastro (como o ERP).
+      cep: cepDe(l.ComplementoParc_CEPENTREGA) ?? cepDe(l.CEP),
     };
   }
 

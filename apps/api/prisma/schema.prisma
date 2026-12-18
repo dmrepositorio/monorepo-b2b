@@ -793,3 +793,35 @@ model erp_estoque {
   @@id([codprod, codemp, codlocal])
   @@index([sincronizado_em], map: "erp_estoque_sincronizado_idx")
 }
+
+/// Frete próprio do B2B (migração 053): reserva para quando as tabelas de
+/// cálculo de frete do Sankhya não têm rota para o cliente. Ver FreteService.
+model frete_regras {
+  id            BigInt   @id @default(autoincrement())
+  codparctransp Int
+  descricao     String?  @db.VarChar(120)
+  modalidade    String?  @db.VarChar(30)
+  coduf         Int?
+  codcid        Int?
+  cep_ini       String?  @db.Char(8)
+  cep_fim       String?  @db.Char(8)
+  valor_min     Decimal  @default(0) @db.Decimal(14, 2)
+  valor_max     Decimal? @db.Decimal(14, 2)
+  peso_min      Decimal  @default(0) @db.Decimal(14, 3)
+  peso_max      Decimal? @db.Decimal(14, 3)
+  valor_fixo    Decimal  @default(0) @db.Decimal(14, 2)
+  percentual    Decimal  @default(0) @db.Decimal(7, 4)
+  valor_kg      Decimal  @default(0) @db.Decimal(14, 4)
+  pedagio_100kg Decimal  @default(0) @db.Decimal(14, 2)
+  minimo        Decimal  @default(0) @db.Decimal(14, 2)
+  gratis_acima  Decimal? @db.Decimal(14, 2)
+  prazo_dias    Int?
+  prioridade    Int      @default(0)
+  padrao        Boolean  @default(false)
+  ativo         Boolean  @default(true)
+  alterado_por  BigInt?
+  created_at    DateTime @default(now()) @db.Timestamp(0)
+  updated_at    DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([codparctransp], map: "frete_regras_ativas_idx")
+}

@@ -24,7 +24,7 @@ export const MENU_PAINEL: ItemMenu[] = [
   { to: '/banners', label: 'Banners', icone: '▣', permissao: 'admin.banners.gerenciar' },
   { to: '/mailing', label: 'Mailing', icone: '✉', permissao: 'admin.mailing.ver' },
   { to: '/paginas', label: 'Páginas', icone: '▧', permissao: 'admin.paginas.gerenciar' },
-  { to: '/frete-sankhya', label: 'Frete (Sankhya)', icone: '⛟', permissao: 'admin.config.gerenciar' },
+  { to: '/frete', label: 'Frete', icone: '⛟', permissao: 'admin.config.gerenciar' },
   {
     to: '/catalogo-erp',
     label: 'Catálogo do ERP',

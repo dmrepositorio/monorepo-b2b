@@ -1,0 +1,151 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import FretePage, { precoTexto } from './FretePage';
+import * as api from '../../lib/api';
+
+const CONFIG: api.ConfigFrete = { sankhya: true, rotaSemFormula: 'percentual', simulacaoErp: false, proprio: 'reserva' };
+
+const REGRA: api.RegraFreteB2b = {
+  id: 7,
+  codparctransp: 900,
+  transportadora: 'FROTA PROPRIA',
+  descricao: 'Entrega em 2 dias úteis',
+  modalidade: 'Rodoviário',
+  coduf: 4,
+  codcid: null,
+  cep_ini: null,
+  cep_fim: null,
+  valor_min: 0,
+  valor_max: null,
+  peso_min: 0,
+  peso_max: 500,
+  valor_fixo: 15,
+  percentual: 0.6,
+  valor_kg: 0,
+  pedagio_100kg: 4.5,
+  minimo: 30,
+  gratis_acima: 5000,
+  prazo_dias: 2,
+  prioridade: 0,
+  padrao: false,
+  ativo: true,
+};
+
+function renderizar() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <FretePage />
+    </QueryClientProvider>,
+  );
+}
+
+describe('FretePage', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'getConfigFrete').mockResolvedValue(CONFIG);
+    vi.spyOn(api, 'salvarConfigFrete').mockImplementation(async (c) => c);
+    vi.spyOn(api, 'listRegrasFreteB2b').mockResolvedValue([REGRA]);
+    vi.spyOn(api, 'listTabelasFreteErp').mockResolvedValue({ tabelas: [] });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('configuração: liga a simulação do Sankhya e salva', async () => {
+    renderizar();
+    const caixa = await screen.findByLabelText(/simulador do Sankhya quando o pedido já estiver no ERP/);
+    fireEvent.click(caixa);
+    fireEvent.click(screen.getByLabelText(/Sempre, junto com o Sankhya/));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() =>
+      expect(api.salvarConfigFrete).toHaveBeenCalledWith({ ...CONFIG, simulacaoErp: true, proprio: 'sempre' }),
+    );
+    expect(await screen.findByText(/Configuração salva/)).toBeTruthy();
+  });
+
+  it('frete próprio: lista as regras com destino, preço e grátis acima de', async () => {
+    renderizar();
+    fireEvent.click(screen.getByRole('button', { name: 'Frete próprio' }));
+    const linha = (await screen.findByText('FROTA PROPRIA')).closest('tr')!;
+    expect(within(linha).getByText('UF 4')).toBeTruthy();
+    expect(within(linha).getByText(/R\$\s15,00 \+ 0,6% da nota \+ pedágio R\$\s4,50\/100 kg/)).toBeTruthy();
+    expect(within(linha).getByText(/R\$\s5\.000,00/)).toBeTruthy();
+    expect(within(linha).getByText('0 kg a 500 kg')).toBeTruthy();
+  });
+
+  it('frete próprio: nova regra exige a transportadora e envia os números', async () => {
+    vi.spyOn(api, 'buscarTransportadoras').mockResolvedValue([
+      { codparc: 900, nomeparc: 'FROTA PROPRIA', razaosocial: null, cgc_cpf: null },
+    ]);
+    const criar = vi.spyOn(api, 'criarRegraFreteB2b').mockResolvedValue(REGRA);
+    renderizar();
+    fireEvent.click(screen.getByRole('button', { name: 'Frete próprio' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Nova regra' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar regra' }));
+    expect(await screen.findByText('Escolha a transportadora.')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Buscar transportadora do ERP'), { target: { value: 'frota' } });
+    fireEvent.click(await screen.findByRole('button', { name: /FROTA PROPRIA \(900\)/ }));
+    fireEvent.change(screen.getByLabelText(/UF \(CODUF\)/), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText(/% da nota/), { target: { value: '1,5' } });
+    fireEvent.change(screen.getByLabelText(/Frete mínimo/), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar regra' }));
+    await waitFor(() => expect(criar).toHaveBeenCalled());
+    expect(criar.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ codparctransp: 900, coduf: 4, percentual: 1.5, minimo: 30, gratis_acima: null, ativo: true }),
+    );
+  });
+
+  it('simulador: mostra o que o cliente vê e a fonte de cada opção', async () => {
+    vi.spyOn(api, 'simularFrete').mockResolvedValue({
+      config: CONFIG,
+      destino: { codparc: 121, codcid: 258, coduf: 4, cep: '75920000' },
+      sankhya_erp: null,
+      sankhya: { usado: false, opcoes: [], avisos: ['Tabela 8 ignorada: variável não suportada'] },
+      proprio: {
+        usado: true,
+        opcoes: [],
+      },
+      opcoes: [
+        {
+          codparc: 900,
+          nome: 'FROTA PROPRIA',
+          descricao: null,
+          tipo: null,
+          vlrfrete: 30,
+          cif_fob: 'F',
+          minimo_cif: 5000,
+          padrao: false,
+          nucfr: null,
+          prazo: '2 dias úteis',
+          calculo: 'regra 7: 1.5% de 1000 = 15; abaixo do mínimo 30 → 30',
+          origem: 'proprio',
+          regra_id: 7,
+        },
+      ],
+    });
+    renderizar();
+    fireEvent.click(screen.getByRole('button', { name: 'Simulador' }));
+    fireEvent.change(screen.getByLabelText('Cliente (CODPARC)'), { target: { value: '121' } });
+    fireEvent.change(screen.getByLabelText('Total do pedido (R$)'), { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simular' }));
+    expect(await screen.findByText(/regra 7: 1.5% de 1000/)).toBeTruthy();
+    expect(vi.mocked(api.simularFrete).mock.calls[0][0]).toEqual({ codparc: 121, total: 1000, peso: undefined, codcid: undefined, nunota: undefined });
+    expect(screen.getByText('Frete próprio', { selector: 'td' })).toBeTruthy();
+    expect(screen.getByText(/grátis a partir de/)).toBeTruthy();
+    expect(screen.getByText(/Tabela 8 ignorada/)).toBeTruthy();
+    expect(screen.getByText(/CEP 75920-000/)).toBeTruthy();
+  });
+
+  it('tabelas do Sankhya ficam em aba própria, só leitura', async () => {
+    renderizar();
+    fireEvent.click(screen.getByRole('button', { name: 'Tabelas do Sankhya' }));
+    expect(await screen.findByText(/Somente leitura/)).toBeTruthy();
+  });
+
+  it('texto do preço', () => {
+    expect(precoTexto({ valor_fixo: 0, percentual: 0, valor_kg: 0, pedagio_100kg: 0 })).toBe('R$ 0,00');
+  });
+});

@@ -18,7 +18,7 @@ import SettingsPage from './pages/settings/SettingsPage';
 import ExclusaoDadosPage from './pages/exclusao/ExclusaoDadosPage';
 import PaginasPage from './pages/paginas/PaginasPage';
 import PaginaEditorPage from './pages/paginas/PaginaEditorPage';
-import FreteSankhyaPage from './pages/frete/FreteSankhyaPage';
+import FretePage from './pages/frete/FretePage';
 import MetasPage from './pages/metas/MetasPage';
 import CatalogoErpPage from './pages/catalogo-erp/CatalogoErpPage';
 
@@ -144,13 +144,14 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
             ),
           },
           {
-            path: 'frete-sankhya',
+            path: 'frete',
             element: (
               <ExigePermissao permissao="admin.config.gerenciar">
-                <FreteSankhyaPage />
+                <FretePage />
               </ExigePermissao>
             ),
           },
+          { path: 'frete-sankhya', element: <Navigate to="/frete" replace /> },
           {
             path: 'catalogo-erp',
             element: (

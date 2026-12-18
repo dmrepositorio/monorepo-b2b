@@ -1,4 +1,10 @@
-import { FRETE_VALIDADE_MS, FreteErpService, paraRota } from './frete-erp.service';
+import {
+  FRETE_VALIDADE_MS,
+  FreteErpService,
+  SERVICO_SIMULAR_FRETE,
+  lerSimulacaoFrete,
+  paraRota,
+} from './frete-erp.service';
 
 function montar() {
   const lr = {
@@ -19,7 +25,7 @@ function linhasDe(entidade: string): Record<string, string | null>[] {
       return [{ NUCFR: '4', CODPARC: '500' }, { NUCFR: '4', CODPARC: '501' }];
     case 'Parceiro':
       return [
-        { CODPARC: '500', NOMEPARC: 'AGUIA ', ATIVO: 'S', CODCID: '258', Cidade_UF: '4', ComplementoParc_CODCIDENTREGA: null, ComplementoParc_CODPARCTRANSP: '500' },
+        { CODPARC: '500', NOMEPARC: 'AGUIA ', ATIVO: 'S', CODCID: '258', CEP: '75920-000', Cidade_UF: '4', ComplementoParc_CODCIDENTREGA: null, ComplementoParc_CODPARCTRANSP: '500', ComplementoParc_CEPENTREGA: null },
         { CODPARC: '501', NOMEPARC: 'VELHA', ATIVO: 'N' },
       ];
     case 'RegiaoCalculoFrete':
@@ -106,7 +112,13 @@ describe('FreteErpService', () => {
   it('origem da empresa e destino do parceiro (cidade de entrega e transportadora preferencial)', async () => {
     const { svc } = montar();
     expect(await svc.origemEmpresa(1)).toEqual({ codparc: 0, codcid: 1, coduf: 4 });
-    expect(await svc.destinoParceiro(500)).toEqual({ codparc: 500, codcid: 258, coduf: 4, codparctransp: 500 });
+    expect(await svc.destinoParceiro(500)).toEqual({
+      codparc: 500,
+      codcid: 258,
+      coduf: 4,
+      codparctransp: 500,
+      cep: '75920000',
+    });
   });
 });
 
@@ -130,3 +142,81 @@ describe('FreteErpService.ufsDasCidades', () => {
     expect(lr.faixa).toHaveBeenCalledTimes(2);
   });
 });
+
+// Respostas reais do sandbox (18/12/2026), pelo Gateway com o token OAuth.
+const RESPOSTA_AGUIA = {
+  status: '1',
+  responseBody: {
+    TABELA_FRETE: {
+      entities: {
+        entity: {
+          VLRFRETE: { $: '22.31' },
+          TRANSPORTADORA: { entities: { entity: { NOMEPARC: { $: 'AGUIA TRANSPORTES' }, CODPARC: { $: '8269' }, NUCFR: { $: '4' } } } },
+          EVENTO_FRETE: {
+            entities: {
+              entity: {
+                VLRMIN: { $: '17.0' },
+                UNIDTEMPO: { $: 'DI' },
+                PERCENTUAL: { $: '1.4' },
+                VLRCALCFRETE: { $: '22.307039999999997' },
+                CODEVENTO: { $: '1' },
+                DESCREVENTO: { $: 'Frete' },
+                TEMPO: { $: '1.0' },
+                FORMULA: { $: 'IF(VLRNOTA * (PERCENTUAL/100) < VLRMIN , VLRMIN , VLRNOTA * (PERCENTUAL/100))' },
+                VALOR: { $: '0.0' },
+              },
+            },
+          },
+          NUCFR: { $: '4' },
+          OBSERVACAO: {},
+          DESCRCALCFRET: { $: 'AGUIA TRANSPORTES' },
+        },
+      },
+    },
+  },
+};
+
+describe('simulação de frete do Sankhya (CACSP.simularFreteNota pela API Gateway)', () => {
+  it('lê a resposta: uma transportadora por tabela, com os eventos', () => {
+    expect(lerSimulacaoFrete(RESPOSTA_AGUIA)).toEqual({
+      ok: true,
+      fretes: [
+        {
+          codparc: 8269,
+          nome: 'AGUIA TRANSPORTES',
+          nucfr: 4,
+          tabela: 'AGUIA TRANSPORTES',
+          vlrfrete: 22.31,
+          tempo: 1,
+          unidtempo: 'DI',
+          eventos: [{ codevento: 1, descricao: 'Frete', valor: 22.31, formula: expect.stringContaining('IF(') }],
+        },
+      ],
+    });
+  });
+
+  it('sem tabela (rotas sem fórmula e sem Valor no ERP): lista vazia', () => {
+    expect(lerSimulacaoFrete({ status: '1', responseBody: { TABELA_FRETE: { entities: {} } } })).toEqual({ ok: true, fretes: [] });
+  });
+
+  it('erro do ERP (fórmula inválida derruba a simulação inteira) vira { ok: false }', () => {
+    expect(
+      lerSimulacaoFrete({ status: '0', statusMessage: 'Erro ao avaliar a fórmula: VLRNOTA/100*PERCENTUAL=FRETE ' }),
+    ).toEqual({ ok: false, erro: 'Erro ao avaliar a fórmula: VLRNOTA/100*PERCENTUAL=FRETE' });
+  });
+
+  it('chama pelo Gateway (service.sbr do mgecom) e nunca derruba: erro vira { ok: false }', async () => {
+    const gateway = { servico: jest.fn(async () => RESPOSTA_AGUIA) };
+    const svc = new FreteErpService({} as any, gateway as any);
+    expect((await svc.simularNota(3361084)).ok).toBe(true);
+    expect(gateway.servico).toHaveBeenCalledWith(SERVICO_SIMULAR_FRETE, {
+      serviceName: 'CACSP.simularFreteNota',
+      requestBody: { nota: { NUNOTA: '3361084' } },
+    });
+    expect(SERVICO_SIMULAR_FRETE).toMatch(/^\/gateway\/v1\/mgecom\/service\.sbr\?serviceName=CACSP\.simularFreteNota/);
+    gateway.servico.mockRejectedValueOnce(new Error('Gateway não respondeu'));
+    expect(await svc.simularNota(1)).toEqual({ ok: false, erro: 'Gateway não respondeu' });
+    expect(await new FreteErpService({} as any).simularNota(1)).toEqual({ ok: false, erro: 'API Gateway não configurada.' });
+  });
+});
+
