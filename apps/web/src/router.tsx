@@ -19,7 +19,8 @@ import ExclusaoDadosPage from './pages/exclusao/ExclusaoDadosPage';
 import PaginasPage from './pages/paginas/PaginasPage';
 import PaginaEditorPage from './pages/paginas/PaginaEditorPage';
 
-export const router = createBrowserRouter([
+// Tipo explícito: o inferido aponta para dentro do .pnpm e o tsc recusa (TS2742).
+export const router: ReturnType<typeof createBrowserRouter> = createBrowserRouter([
   {
     element: <LoginPublicGate />,
     children: [

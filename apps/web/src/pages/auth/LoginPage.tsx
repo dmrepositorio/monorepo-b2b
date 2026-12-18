@@ -4,7 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { SocialLogo } from '@/components/brand/social-logo';
 import { ArcRevealHero } from '@/components/ui/arc-reveal-hero';
 import { AuthSlidePanel } from '@/components/auth/auth-slide-panel';
-import { adminLogin, apiErrorMessage, gatewayLogin } from '../../lib/api';
+import { apiErrorMessage, gatewayLogin } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 import { destinoAposLogin } from '../../components/layout/AuthGuard';
 import { cn } from '@/lib/utils';
