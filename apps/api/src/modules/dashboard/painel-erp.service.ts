@@ -39,6 +39,9 @@ export type MovimentoVendedor = {
   lido_em: number;
 };
 
+/** Meta de um vendedor no mês (TGFMET). */
+export type MetaErp = { codvend: number; valor: number };
+
 export type ResumoClienteErp = {
   comprado_mes: number;
   pedidos_mes: number;
@@ -136,6 +139,23 @@ export class PainelErpService {
     return this.lembrar(`vend:${codvend}:${formatarMes(periodo)}:${hoje ?? ''}`, () =>
       this.lerMovimento(codvend, periodo, hoje),
     );
+  }
+
+  /**
+   * Meta do vendedor no mês, cadastrada no Sankhya (TGFMET, entidade `Meta`):
+   * soma do PREVREC das linhas do vendedor com DTREF dentro do mês. Null
+   * quando nenhuma linha tem PREVREC maior que zero (vendedor sem meta).
+   */
+  metaVendedor(codvend: number, periodo: PeriodoMes): Promise<number | null> {
+    return this.lembrar(`meta:${codvend}:${formatarMes(periodo)}`, async () => {
+      const linhas = await this.lerMetas(periodo, codvend);
+      return linhas.length ? linhas[0].valor : null;
+    });
+  }
+
+  /** Metas do mês de todos os vendedores com PREVREC > 0, em ordem de código. */
+  metasDoMes(periodo: PeriodoMes): Promise<MetaErp[]> {
+    return this.lembrar(`metas:${formatarMes(periodo)}`, () => this.lerMetas(periodo));
   }
 
   /** Resumo da empresa no mês corrente e os 5 últimos pedidos. */
@@ -256,6 +276,42 @@ export class PainelErpService {
       }
     }
     return r;
+  }
+
+  /**
+   * Linhas da TGFMET no mês (DTREF é o 1º dia do mês na Social: CODMETA 1,
+   * uma linha por vendedor e mês, CODEMP e CODPARC zerados), somadas por
+   * vendedor. Só entram vendedores com alguma linha de PREVREC > 0.
+   */
+  private async lerMetas(periodo: PeriodoMes, codvend?: number): Promise<MetaErp[]> {
+    const { inicio, proximo } = limitesMes(periodo);
+    const linhas = await this.todas({
+      entidade: 'Meta',
+      campos: 'CODMETA,DTREF,CODVEND,PREVREC',
+      expressao:
+        (codvend ? 'this.CODVEND = ? AND ' : '') +
+        `this.DTREF >= TO_DATE(?, 'DD/MM/YYYY') AND this.DTREF < TO_DATE(?, 'DD/MM/YYYY')`,
+      parametros: [
+        ...(codvend ? [{ valor: codvend, tipo: 'I' as const }] : []),
+        { valor: br(inicio), tipo: 'S' },
+        { valor: br(proximo), tipo: 'S' },
+      ],
+      ordem: 'this.CODVEND, this.CODMETA',
+    });
+    const soma = new Map<number, { valor: number; tem: boolean }>();
+    for (const l of linhas) {
+      const v = Number(l.CODVEND);
+      if (!Number.isInteger(v) || v <= 0) continue;
+      const prev = num(l.PREVREC);
+      const atual = soma.get(v) ?? { valor: 0, tem: false };
+      atual.valor += prev;
+      atual.tem ||= prev > 0;
+      soma.set(v, atual);
+    }
+    return [...soma]
+      .filter(([, m]) => m.tem)
+      .map(([v, m]) => ({ codvend: v, valor: Math.round(m.valor * 100) / 100 }))
+      .sort((a, b) => a.codvend - b.codvend);
   }
 
   /** Todas as páginas de uma consulta, até o teto. */

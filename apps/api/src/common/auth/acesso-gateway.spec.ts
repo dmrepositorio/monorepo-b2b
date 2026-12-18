@@ -125,7 +125,7 @@ describe('Checkups pendentes com a API Gateway', () => {
     const checkins = {
       ultimoPorCliente: jest.fn(async () => new Map(visitados.map((c) => [c, antigo]))),
     };
-    const svc = new DashboardService({} as any, checkins as any, gw as any, {} as any, {} as any);
+    const svc = new DashboardService({} as any, checkins as any, gw as any, {} as any);
     return { svc, lidas: () => lidas };
   }
 

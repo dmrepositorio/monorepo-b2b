@@ -9,7 +9,6 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
-import { MetasService } from './metas.service';
 import { MovimentoVendedor, PainelErpService } from './painel-erp.service';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { AcessoService } from '../../common/auth/acesso.service';
@@ -27,6 +26,7 @@ const TOKEN_VENDEDOR = 'token-vendedor-414';
 const TOKEN_VENDEDOR_SEM_PERMISSAO = 'token-vendedor-sem-perm';
 const TOKEN_VENDEDOR_SEM_CODVEND = 'token-vendedor-sem-codvend';
 const TOKEN_EMPRESA = 'token-empresa';
+const TOKEN_GESTOR = 'token-gestor';
 
 type Mov = MovimentoVendedor;
 const MOV_ZERO: Mov = {
@@ -83,6 +83,12 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
   const erp = {
     movimentoVendedor: jest.fn(async () => movimento),
     resumoCliente: jest.fn(),
+    /** TGFMET: null quando o vendedor não tem linha com PREVREC > 0. */
+    metaVendedor: jest.fn(async () => metaCadastrada),
+    metasDoMes: jest.fn(async () => [
+      { codvend: 9, valor: 330000 },
+      { codvend: 414, valor: 100000 },
+    ]),
   };
   const clientesErp = {
     daCarteira: jest.fn(async () => true),
@@ -94,11 +100,6 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
   };
 
   const prisma = {
-    metas_vendedores: {
-      findUnique: jest.fn(async () =>
-        metaCadastrada === null ? null : { valor: metaCadastrada },
-      ),
-    },
     checkins: {
       groupBy: jest.fn(async () => ultimosCheckins),
     },
@@ -135,6 +136,17 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
             released: true,
             permissions: [],
             user_integrations: [{ type: 'vendor', seller_code: 414 }],
+          };
+        }
+        if (where.id === 5n) {
+          return {
+            id: 5n,
+            name: 'Gestor',
+            email: 'gestor@exemplo.com',
+            role: 'admin',
+            released: true,
+            permissions: [{ permission: PERMISSOES.ADMIN_USUARIOS_VER }],
+            user_integrations: [],
           };
         }
         if (where.id === 4n) {
@@ -176,6 +188,9 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       if (token === TOKEN_VENDEDOR_SEM_PERMISSAO) {
         return { sid: 'sid-sem-perm', userId: 3n, codvend: 414 };
       }
+      if (token === TOKEN_GESTOR) {
+        return { sid: 'sid-gestor', userId: 5n, codvend: null };
+      }
       if (token === TOKEN_VENDEDOR_SEM_CODVEND) {
         return { sid: 'sid-sem-codvend', userId: 4n, codvend: null };
       }
@@ -205,7 +220,6 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       providers: [
         DashboardService,
         CheckinStore,
-        MetasService,
         AcessoService,
         { provide: PainelErpService, useValue: erp },
         { provide: ClientesErpService, useValue: clientesErp },
@@ -254,7 +268,8 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     respostaCheckups = [{ codparc: 100, nomeparc: 'AUTO PECAS CENTRO' }];
     ultimosCheckins = [];
     prisma.checkins.groupBy.mockClear();
-    prisma.metas_vendedores.findUnique.mockClear();
+    erp.metaVendedor.mockClear();
+    erp.metasDoMes.mockClear();
     erp.movimentoVendedor.mockClear();
     erp.resumoCliente.mockReset();
     clientesErp.carteiraAtiva.mockClear();
@@ -273,6 +288,36 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     const req = request(app.getHttpServer()).get(path).set('X-API-KEY', API_KEY);
     return token ? req.set('Authorization', `Bearer ${token}`) : req;
   };
+
+  describe('GET /dashboard/metas (metas do mês da TGFMET, somente leitura)', () => {
+    it('lista a meta de cada vendedor no mês, lida do ERP', async () => {
+      const res = await get('/dashboard/metas?mes=2025-06', TOKEN_GESTOR).expect(200);
+      expect(erp.metasDoMes).toHaveBeenCalledWith({ ano: 2025, mes: 6 });
+      expect(res.body.data).toEqual([
+        { codvend: 9, mes: '2025-06', valor: 330000 },
+        { codvend: 414, mes: '2025-06', valor: 100000 },
+      ]);
+    });
+
+    it('exige admin.usuarios.ver: vendedor só com dashboard.ver recebe 403', async () => {
+      await get('/dashboard/metas?mes=2025-06', TOKEN_VENDEDOR).expect(403);
+      expect(erp.metasDoMes).not.toHaveBeenCalled();
+    });
+
+    it.each(['', '?mes=2025-13', '?mes=junho'])('mês ausente ou inválido (%s) dá 400', async (q) => {
+      await get(`/dashboard/metas${q}`, TOKEN_GESTOR).expect(400);
+      expect(erp.metasDoMes).not.toHaveBeenCalled();
+    });
+
+    it('não há mais cadastro de metas no B2B (PUT e DELETE não existem)', async () => {
+      await request(app.getHttpServer())
+        .put('/dashboard/metas/414/2025-06')
+        .set('X-API-KEY', API_KEY)
+        .set('Authorization', `Bearer ${TOKEN_GESTOR}`)
+        .send({ valor: 1 })
+        .expect(404);
+    });
+  });
 
   describe('GET /dashboard/company (painel da empresa)', () => {
     it('resumo e últimos pedidos do ERP, sempre da empresa da sessão', async () => {
@@ -383,9 +428,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         { ano: 2026, mes: 12 },
         '2026-12-02',
       );
-      expect(prisma.metas_vendedores.findUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { codvend_mes: { codvend: 414, mes: '2026-12' } } }),
-      );
+      expect(erp.metaVendedor).toHaveBeenCalledWith(414, { ano: 2026, mes: 12 });
       expect(prisma.visits.count).toHaveBeenCalledWith({
         where: {
           seller_code: 414,
@@ -444,9 +487,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
 
       // Mês fechado: sem "hoje" (sem venda do dia nem fila a faturar).
       expect(erp.movimentoVendedor).toHaveBeenCalledWith(414, { ano: 2026, mes: 11 }, undefined);
-      expect(prisma.metas_vendedores.findUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { codvend_mes: { codvend: 414, mes: '2026-11' } } }),
-      );
+      expect(erp.metaVendedor).toHaveBeenCalledWith(414, { ano: 2026, mes: 11 });
 
       // Não consulta checkups nem follow-ups correntes em mês fechado.
       expect(clientesErp.carteiraAtiva).not.toHaveBeenCalled();

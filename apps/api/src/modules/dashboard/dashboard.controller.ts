@@ -29,6 +29,13 @@ class SellerDashboardDto extends MetaDto {
   mes?: string;
 }
 
+class MetasDoMesDto {
+  /** Validado no serviço, para responder 400 como o `mes` do painel. */
+  @ApiPropertyOptional({ example: '2025-06', description: 'Mês (AAAA-MM), obrigatório.' })
+  @Allow()
+  mes?: string;
+}
+
 class CompanyDto {
   @Type(() => Number)
   @IsInt({ message: 'Cliente inválido' })
@@ -53,8 +60,18 @@ export class DashboardController {
     );
   }
 
+  @Get('metas')
+  @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
+  @ApiOperation({
+    summary:
+      'Metas do mês (mes=AAAA-MM) por vendedor, lidas do Sankhya (TGFMET). O cadastro é feito no ERP.',
+  })
+  async metas(@Query() query: MetasDoMesDto) {
+    return this.dashboardService.metasDoMes(query.mes);
+  }
+
   @Get('goal')
-  @ApiOperation({ summary: 'Meta (cadastrada no B2B) e realizado do mês (vendas no ERP).' })
+  @ApiOperation({ summary: 'Meta (TGFMET do Sankhya) e realizado do mês (vendas no ERP).' })
   async goal(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
     return this.dashboardService.metaDoMes(this.acesso.vendedor(usuario, query.seller_id));
   }

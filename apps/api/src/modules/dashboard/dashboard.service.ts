@@ -2,7 +2,6 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from '../checkin/checkin.store';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MetasService } from './metas.service';
 import {
   PainelErpService,
   PeriodoMes,
@@ -13,7 +12,7 @@ import {
   somarDias,
 } from './painel-erp.service';
 
-/** Linha da meta: valor do B2B e movimento do ERP. */
+/** Linha da meta: meta (TGFMET) e movimento do ERP. */
 export type MetaVendedor = {
   datamov: string | null;
   meta_mes: number | null;
@@ -45,7 +44,6 @@ export class DashboardService {
     private readonly prisma: PrismaService,
     private readonly checkins: CheckinStore,
     private readonly clientesErp: ClientesErpService,
-    private readonly metas: MetasService,
     private readonly erp: PainelErpService,
   ) {}
 
@@ -71,14 +69,14 @@ export class DashboardService {
   }
 
   /**
-   * Meta (cadastrada no B2B) e realizado (lido do ERP) do mês. Sem `periodo`,
-   * o mês corrente ao vivo; com ele, o mês fechado.
+   * Meta (TGFMET do Sankhya) e realizado (notas do ERP) do mês. Sem
+   * `periodo`, o mês corrente ao vivo; com ele, o mês fechado.
    */
   async metaDoMes(codvend: number, periodo?: PeriodoMes) {
     const hoje = hojeBrasilia();
     const p = periodo ?? mesAtualBrasilia();
     const [meta, mov] = await Promise.all([
-      this.metas.valor(codvend, formatarMes(p)),
+      this.erp.metaVendedor(codvend, p),
       this.erp.movimentoVendedor(codvend, p, periodo ? undefined : hoje),
     ]);
     const metaMes = meta ?? 0;
@@ -102,6 +100,19 @@ export class DashboardService {
     }
 
     return this.format(linha);
+  }
+
+  /**
+   * Metas de um mês (`AAAA-MM`) de todos os vendedores, lidas do Sankhya
+   * (TGFMET). Somente leitura: o cadastro é feito no ERP.
+   */
+  async metasDoMes(mes: unknown): Promise<{ codvend: number; mes: string; valor: number }[]> {
+    if (typeof mes !== 'string' || !MES_REGEX.test(mes)) {
+      throw new BadRequestException('Mês inválido. Use o formato AAAA-MM (ex.: 2026-11).');
+    }
+    const [ano, m] = mes.split('-').map(Number);
+    const metas = await this.erp.metasDoMes({ ano, mes: m });
+    return metas.map((x) => ({ codvend: x.codvend, mes, valor: x.valor }));
   }
 
   /**

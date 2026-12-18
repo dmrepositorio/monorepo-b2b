@@ -1216,26 +1216,13 @@ export async function buscarCep(cep: string) {
   return unwrap(res);
 }
 
-/* ── Metas dos vendedores ──────────────────────────────────────────── */
+/* ── Metas dos vendedores (TGFMET do Sankhya, somente leitura) ─────── */
 
+/** Meta do vendedor no mês: soma do PREVREC da TGFMET. O cadastro é no ERP. */
 export type MetaVendedor = { codvend: number; mes: string; valor: number };
 
-export async function listMetas(params: { mes?: string; codvend?: number }) {
+export async function listMetas(params: { mes: string }) {
   const res = await http.get<ApiSuccess<MetaVendedor[]>>('/dashboard/metas', { params });
-  return unwrap(res);
-}
-
-export async function definirMeta(codvend: number, mes: string, valor: number) {
-  const res = await http.put<ApiSuccess<MetaVendedor>>(`/dashboard/metas/${codvend}/${mes}`, {
-    valor,
-  });
-  return unwrap(res);
-}
-
-export async function removerMeta(codvend: number, mes: string) {
-  const res = await http.delete<ApiSuccess<{ removida: boolean }>>(
-    `/dashboard/metas/${codvend}/${mes}`,
-  );
   return unwrap(res);
 }
 
