@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
+import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
+import { NegociacaoAtiva, NegotiationService } from '../negotiation/negotiation.service';
+import { chavePreco, PedidoErpService } from '../order/pedido-erp.service';
 import { ProductImageService } from '../product-image/product-image.service';
 import { unidadesPorProduto } from '../product/unidades';
 import { CreateOrcamentoDto, ListOrcamentosDto } from './dto/create-orcamento.dto';
@@ -29,7 +33,11 @@ export class OrcamentoService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly repo: SankhyaRepository,
+    private readonly clientes: ClientesErpService,
+    private readonly entrega: ClientesEntregaService,
+    private readonly erp: ComercialErpService,
+    private readonly pedidoErp: PedidoErpService,
+    private readonly negociacoesErp: NegotiationService,
     private readonly images: ProductImageService,
     private readonly acesso: AcessoService,
   ) {}
@@ -53,67 +61,68 @@ export class OrcamentoService {
       cliente,
       perfil,
       vendedor,
-      codtab,
       negociacoes,
       enderecosContato,
       unidadesRows,
+      produtos,
       capas,
     ] = await Promise.all([
-      this.repo.findClienteOrcamento(codparc).catch((err: any) => {
+      this.clienteOrcamento(codparc).catch((err: any) => {
         this.logger.warn(
           `Falha ao consultar cliente ${codparc} para orçamento: ${err?.message ?? err}`,
         );
         return null;
       }),
-      this.repo.findPerfilParceiro(codparc),
+      this.erp.perfilParceiro(codparc).catch(() => null),
       codvend
-        ? this.repo.findVendedorOrcamento(codvend).catch((err: any) => {
+        ? this.erp.vendedor(codvend).catch((err: any) => {
             this.logger.warn(
               `Falha ao consultar vendedor ${codvend} para orçamento: ${err?.message ?? err}`,
             );
             return null;
           })
         : null,
-      this.repo.findCodtabDoCliente(codparc).catch((err: any) => {
-        this.logger.warn(
-          `Falha ao consultar tabela de preço do cliente ${codparc}: ${err?.message ?? err}`,
-        );
-        return null;
-      }),
       dto.codtipvenda
-        ? this.repo.findNegociacoesAtivas().catch(() => [])
-        : Promise.resolve([]),
+        ? this.negociacoesErp
+            .findAtivasPorCodigo()
+            .catch(() => new Map<number, NegociacaoAtiva>())
+        : Promise.resolve(new Map<number, NegociacaoAtiva>()),
       dto.codcontato_entrega
-        ? this.repo
-            .findEnderecosEntrega(codparc, dto.codcontato_entrega)
-            .catch(() => [])
+        ? this.entrega.enderecos(codparc, dto.codcontato_entrega).catch(() => [])
         : Promise.resolve([]),
-      this.repo.findUnidadesVenda({ codprods }).catch(() => []),
+      this.pedidoErp.unidades(codprods).catch(() => []),
+      this.erp.produtosOrcamento(codprods).catch(() => []),
       this.images.capas(codprods).catch(() => new Map<number, string>()),
     ]);
-
-    const produtos = await this.repo
-      .findProdutosOrcamento({
-        codprods,
-        codemp: dto.codemp,
-        codtab,
-        codparc,
-      })
-      .catch(() => []);
 
     const prodPorCod = new Map(produtos.map((p) => [Number(p.codprod), p]));
     const unidadesMap = unidadesPorProduto(unidadesRows, () => null);
 
-    // Negociação (prazo de venda + taxa de juro no preço)
-    const negociacao = dto.codtipvenda
-      ? negociacoes.find((n) => Number(n.codtipvenda) === dto.codtipvenda) ?? null
-      : null;
-    const juroNoPreco =
-      negociacao &&
-      negociacao.tiptaxa === 'I' &&
-      Number(negociacao.taxajuro ?? 0) > 0
-        ? Number(negociacao.taxajuro)
-        : 0;
+    // Negociação (prazo de venda). O preço já vem do ERP para a negociação.
+    const negociacao = dto.codtipvenda ? negociacoes.get(dto.codtipvenda) ?? null : null;
+
+    // Unidade de cada item: a pedida, se o produto vende nela; senão a padrão.
+    const unidadeDe = (entrada: { codprod: number; codvol?: string | null }) => {
+      const p = prodPorCod.get(entrada.codprod);
+      const listaUn = unidadesMap.get(entrada.codprod) ?? [];
+      const padraoUn = listaUn.find((u) => u.padrao);
+      const pedida = entrada.codvol?.trim().toUpperCase();
+      const un = pedida ? listaUn.find((u) => u.codvol === pedida) : padraoUn;
+      return un?.codvol || pedida || p?.codvol?.trim() || 'PC';
+    };
+
+    // Preço do ERP para o cliente, por produto e unidade (`/v1/precos/contextualizado`).
+    const precos = await this.precosOrcamento({
+      codemp: dto.codemp,
+      codparc,
+      codvend: codvend || cliente?.codvend || 0,
+      codtipvenda: dto.codtipvenda ?? null,
+      itens: dto.itens.map((i) => ({
+        codprod: i.codprod,
+        codvol: unidadeDe(i),
+        quantidade: i.quantidade,
+      })),
+    });
 
     // Endereço e cidade de entrega
     const contatoEntrega = enderecosContato[0] ?? null;
@@ -123,16 +132,11 @@ export class OrcamentoService {
         ? [cliente.cidade, cliente.uf].filter(Boolean).join(' - ')
         : null;
 
-    // Transportadora (escolhida ou padrão do cliente)
-    const codparctransp = dto.codparctransp ?? cliente?.codparctransp ?? null;
-    let transportadora: string | null = null;
-    if (dto.codparctransp) {
-      transportadora = await this.repo
-        .findTransportadoraNome(dto.codparctransp)
-        .catch(() => null);
-    } else if (cliente?.nometransp) {
-      transportadora = cliente.nometransp.trim();
-    }
+    // Transportadora escolhida (a padrão do cliente era campo AD_* da Social).
+    const codparctransp = dto.codparctransp ?? null;
+    const transportadora = dto.codparctransp
+      ? await this.erp.nomeParceiro(dto.codparctransp).catch(() => null)
+      : null;
 
     // Monta cada item calculando preço original, desconto e preço líquido
     const itens: OrcamentoItemSnapshot[] = [];
@@ -143,31 +147,14 @@ export class OrcamentoService {
 
     dto.itens.forEach((entrada, idx) => {
       const p = prodPorCod.get(entrada.codprod);
-      const listaUn = unidadesMap.get(entrada.codprod) ?? [];
-      const padraoUn = listaUn.find((u) => u.padrao);
-      const pedida = entrada.codvol?.trim().toUpperCase();
-      const un = pedida ? listaUn.find((u) => u.codvol === pedida) : padraoUn;
-      const unidade = un?.codvol || pedida || p?.codvol?.trim() || 'PC';
-      const fator = un?.fator ?? 1;
+      const unidade = unidadeDe(entrada);
 
-      // Preço de tabela na unidade escolhida (com juro da negociação, se houver)
-      const precoTabelaPadrao =
-        codtab != null && p?.preco != null && Number.isFinite(Number(p.preco))
-          ? Number(p.preco)
-          : null;
-      const precoPromoPadrao =
-        p?.preco_promo != null && Number(p.preco_promo) > 0
-          ? Number(p.preco_promo)
-          : null;
-
-      const precoTabelaUn =
-        precoTabelaPadrao != null
-          ? arred2(precoTabelaPadrao * fator * (1 + juroNoPreco / 100))
-          : null;
-      const precoPromoUn =
-        precoPromoPadrao != null
-          ? arred2(precoPromoPadrao * fator * (1 + juroNoPreco / 100))
-          : null;
+      // Preço do ERP na unidade escolhida, já com a negociação (o REST
+      // devolve na unidade pedida). Promoção da Social (FC_GET_VLR_PROMO_SOCIAL)
+      // não existe no ERP padrão.
+      const precoErp = precos.get(chavePreco(entrada.codprod, unidade));
+      const precoTabelaUn = precoErp != null && precoErp > 0 ? arred2(precoErp) : null;
+      const precoPromoUn: number | null = null;
 
       if (
         !usuario.podeAjustarPreco &&
@@ -263,7 +250,7 @@ export class OrcamentoService {
         cliente_perfil: perfil,
         cliente_endereco: enderecoCliente,
         codtipvenda: dto.codtipvenda ?? null,
-        prazo_venda: negociacao?.descricao?.trim() || null,
+        prazo_venda: negociacao?.prazo?.trim() || negociacao?.descricao?.trim() || null,
         codcontato_entrega: dto.codcontato_entrega ?? null,
         cidade_entrega: cidadeEntrega,
         codparctransp,
@@ -370,9 +357,7 @@ export class OrcamentoService {
     // Fallback de leitura para orçamentos gravados antes da correção da
     // consulta do cliente (sem alterar dados no banco).
     if (!dados.cliente_razao_social && !dados.cliente_nome && dados.codparc > 0) {
-      const cliente = await this.repo
-        .findClienteOrcamento(dados.codparc)
-        .catch(() => null);
+      const cliente = await this.clienteOrcamento(dados.codparc).catch(() => null);
       if (cliente) {
         dados.cliente_razao_social =
           cliente.razaosocial?.trim() || cliente.nomeparc?.trim() || null;
@@ -389,9 +374,6 @@ export class OrcamentoService {
           dados.cidade_entrega = [cliente.cidade, cliente.uf]
             .filter(Boolean)
             .join(' - ');
-        }
-        if (!dados.transportadora && cliente.nometransp) {
-          dados.transportadora = cliente.nometransp.trim();
         }
       }
     }
@@ -414,6 +396,57 @@ export class OrcamentoService {
     await this.buscarComAcesso(id, usuario);
     await this.prisma.orcamentos.delete({ where: { id: BigInt(id) } });
     return { excluido: true, id };
+  }
+
+  /** Cliente do cabeçalho (Parceiro pelo loadRecords, com o endereço por extenso). */
+  private async clienteOrcamento(codparc: number) {
+    const c = await this.clientes.porCodigo(codparc);
+    if (!c) return null;
+    return {
+      codparc: c.codparc,
+      codvend: c.codvend,
+      razaosocial: c.razaosocial,
+      nomeparc: c.nomeparc,
+      cgc_cpf: c.cgc_cpf,
+      identinscestad: c.identinscestad,
+      email: c.email,
+      emailnfe: c.emailnfe ?? null,
+      tipo_logradouro: c.tipo_logradouro ?? null,
+      logradouro: c.logradouro,
+      numend: c.numend != null ? String(c.numend) : null,
+      complemento: c.complemento,
+      bairro: c.bairro,
+      cidade: c.cidade,
+      uf: c.uf,
+      cep: c.cep,
+    };
+  }
+
+  /**
+   * Preços do ERP para os itens; sem a negociação, a da nota modelo. Falha
+   * do ERP vira mapa vazio: o item sem preço é recusado adiante (ou fica com
+   * o valor informado, para quem pode ajustar preço).
+   */
+  private async precosOrcamento(p: {
+    codemp: number;
+    codparc: number;
+    codvend: number;
+    codtipvenda: number | null;
+    itens: { codprod: number; codvol: string; quantidade: number }[];
+  }): Promise<Map<string, number>> {
+    try {
+      const codtipvenda =
+        p.codtipvenda || (await this.pedidoErp.notaModelo()).codtipvenda || 0;
+      return await this.pedidoErp.precos(
+        { codemp: p.codemp, codparc: p.codparc, codvend: p.codvend, codtipvenda },
+        p.itens,
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Falha ao consultar preços do cliente ${p.codparc} para orçamento: ${err?.message ?? err}`,
+      );
+      return new Map();
+    }
   }
 
   private async buscarComAcesso(id: number, usuario: Sessao) {
