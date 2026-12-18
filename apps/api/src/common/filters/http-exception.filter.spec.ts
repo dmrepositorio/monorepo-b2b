@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import 'reflect-metadata';
 import {
   ArgumentsHost,
@@ -31,6 +32,14 @@ import { ProductService } from '../../modules/product/product.service';
 import { ProductImageService } from '../../modules/product-image/product-image.service';
 import { SankhyaRepository } from '../../modules/sankhya/sankhya.repository';
 import { SankhyaService } from '../../modules/sankhya/sankhya.service';
+import { BuscaProdutosService } from '../../modules/catalogo-erp/busca-produtos.service';
+import { CatalogoConfigService } from '../../modules/catalogo-erp/catalogo-config.service';
+import { CatalogoErpService } from '../../modules/catalogo-erp/catalogo-erp.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  _reiniciarGatewayParaTeste,
+  definirGateway,
+} from '../../modules/erp-gateway/gateway-config.store';
 import { UserPayloadBuilder } from '../../modules/auth/user-payload.builder';
 import { AcessoService } from '../auth/acesso.service';
 import { TokenService } from '../auth/token.service';
@@ -323,17 +332,21 @@ describe('HttpExceptionFilter (B2B-18)', () => {
 
 describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18)', () => {
   let app: INestApplication;
-  const sqls: string[] = [];
+  /** Consultas ao espelho no Postgres: o texto SQL e os parâmetros separados. */
+  const consultas: { sql: string; valores: unknown[] }[] = [];
 
-  const sankhya = {
-    query: jest.fn(async (sql: string) => {
-      sqls.push(sql);
+  const prisma = {
+    $queryRaw: jest.fn(async (partes: TemplateStringsArray, ...valores: unknown[]) => {
+      const q = Prisma.sql(partes, ...valores);
+      consultas.push({ sql: q.sql, valores: q.values });
       return [];
     }),
-    queryFirst: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      return null;
-    }),
+  };
+
+  // Só o CEP (CustomerService) ainda passa pelo SankhyaService.
+  const sankhya = {
+    query: jest.fn(async () => []),
+    queryFirst: jest.fn(async () => null),
     lookupCep: jest.fn(async () => []),
   };
 
@@ -343,14 +356,21 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
   };
 
   beforeAll(async () => {
+    // O espelho é por origem (Gateway em uso): sem credenciais a busca nem consulta.
+    definirGateway({ ambiente: 'sandbox', clientId: 'teste', clientSecret: 's', xToken: 't' });
     const modulo = await Test.createTestingModule({
       controllers: [PublicCatalogController, CustomerController],
       providers: [
         PublicCatalogService,
         ProductService,
         CustomerService,
+        BuscaProdutosService,
+        // Só o CustomerService (CEP) ainda depende dele; o catálogo não.
         SankhyaRepository,
         UserPayloadBuilder,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CatalogoErpService, useValue: { similaresDe: jest.fn(async () => []) } },
+        { provide: CatalogoConfigService, useValue: { locaisVenda: jest.fn(async () => null) } },
         { provide: SankhyaService, useValue: sankhya },
         { provide: ProductImageService, useValue: productImages },
         { provide: AcessoService, useValue: {} },
@@ -385,21 +405,13 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
 
   afterAll(async () => {
     await app.close();
+    _reiniciarGatewayParaTeste();
   });
 
   beforeEach(() => {
-    sqls.length = 0;
+    consultas.length = 0;
     (app.get(PublicCatalogService) as any).cache.clear();
-    sankhya.query.mockReset();
-    sankhya.query.mockImplementation(async (sql: string) => {
-      sqls.push(sql);
-      return [];
-    });
-    sankhya.queryFirst.mockReset();
-    sankhya.queryFirst.mockImplementation(async (sql: string) => {
-      sqls.push(sql);
-      return null;
-    });
+    prisma.$queryRaw.mockClear();
     sankhya.lookupCep.mockReset();
     sankhya.lookupCep.mockResolvedValue([]);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -410,23 +422,26 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
     jest.restoreAllMocks();
   });
 
-  it('GET /api/public/products?search=x-- neutraliza "--" no SQL gerado e não dispara erro ORA', async () => {
+  it('GET /api/public/products?search=x-- manda o termo só como parâmetro, nunca no texto do SQL', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/public/products?search=x--')
       .expect(200);
 
     expect(res.body.status).toBe('success');
-    expect(sqls.length).toBeGreaterThan(0);
-    for (const sql of sqls) {
+    expect(consultas.length).toBeGreaterThan(0);
+    for (const { sql } of consultas) {
+      expect(sql).not.toMatch(/x--/i);
       expect(sql).not.toMatch(/'[^']*--[^']*'/);
       expect(sql).not.toMatch(/'[^']*\/\*[^']*'/);
     }
+    // O termo chega ao banco como valor ligado ($n).
+    expect(consultas.some((c) => c.valores.some((v) => String(v).includes('X')))).toBe(true);
     expect(JSON.stringify(res.body)).not.toMatch(/ORA-|Oracle/i);
   });
 
   it('GET /api/public/products?search=x-- não vaza ORA-01756 se o ERP ainda assim retornar erro Oracle', async () => {
     const errorSpy = jest.spyOn(Logger.prototype, 'error');
-    sankhya.query.mockRejectedValueOnce(
+    prisma.$queryRaw.mockRejectedValueOnce(
       new InternalServerErrorException(
         'ORA-01756: string entre aspas nao finalizada adequadamente',
       ),

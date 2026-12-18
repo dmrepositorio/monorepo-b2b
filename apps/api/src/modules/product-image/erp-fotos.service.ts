@@ -6,39 +6,38 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { ArmazenamentoConfigService } from '../armazenamento/armazenamento-config.service';
-import { conexaoErp } from '../erp/erp-config.store';
+import { GatewayClient } from '../erp-gateway/gateway.client';
+import { LoadRecordsService } from '../erp-gateway/load-records.service';
+import { origemGateway } from '../erp-gateway/vendedores-gateway.service';
+import { dataHoraErp } from '../catalogo-erp/espelho-produtos.service';
 
 export const FOTOS_ERP = {
   /** 'true' liga a cópia. */
   ativo: 'fotos_erp_ativo',
   /**
-   * Hora do ERP (YYYYMMDDHH24MISS) no início da última varredura completa que
-   * terminou sem pendências. Com ele, as próximas rodadas só olham os
-   * produtos alterados desde então.
+   * Hora do ERP (dd/mm/aaaa hh:mi:ss) no início da última varredura que
+   * terminou sem pendências. Com ele, as próximas rodadas só olham as
+   * imagens alteradas desde então.
    */
   marco: 'fotos_erp_marco',
   /** Quando terminou a última varredura completa (ISO). */
   completa: 'fotos_erp_completa',
-  /** Endereço do ERP a que o marco se refere. */
+  /** Gateway a que o marco se refere. */
   origem: 'fotos_erp_origem',
 } as const;
 
-/** O Oracle devolve no máximo 2000 bytes por DBMS_LOB.SUBSTR em SQL. */
-const PEDACO = 2000;
-/** Fotos até este tamanho vão em lote, várias por consulta. */
-const LIMITE_LOTE = 72_000;
-const PRODUTOS_POR_CONSULTA = 10;
-/** Foto grande vai sozinha, em janelas de 50 pedaços (100 KB) por consulta. */
-const PEDACOS_POR_JANELA = 50;
 /** Acima disso não é foto de catálogo: fica de fora. */
 const MAXIMO_BYTES = 10 * 1024 * 1024;
-const PAGINA_LISTAGEM = 5000;
 /** Varredura completa ao menos uma vez por dia, mesmo com o marco. */
 const VALIDADE_MARCO_MS = 24 * 60 * 60_000;
+/** Folga do marco: relógio do ERP e gravações em andamento. */
+const FOLGA_MARCO_MS = 60 * 60_000;
+/** Páginas de 50 imagens na listagem (até 100 mil imagens por rodada). */
+const MAX_PAGINAS_LISTAGEM = 2_000;
 
-export type Candidata = { codprod: number; bytes: number; alterado: string | null };
+/** Produto com imagens alternativas no ERP e a assinatura delas. */
+export type Candidata = { codprod: number; assinatura: string };
 
 export type StatusCopia = {
   rodando: boolean;
@@ -52,18 +51,7 @@ export type StatusCopia = {
   erro: string | null;
 };
 
-/**
- * Identifica o ERP em vigor pelo endereço, sem `/service.sbr` e sem barra no
- * fim. Null sem ERP configurado.
- */
-export function origemErp(): string | null {
-  const url = conexaoErp().url.trim();
-  if (!url) return null;
-  return url
-    .replace(/\/service\.sbr\/*$/i, '')
-    .replace(/\/+$/, '')
-    .toLowerCase();
-}
+type ImagemGw = { codigoImagem?: number; nomeArquivo?: string; tipoConteudo?: string };
 
 /** Tipo do arquivo pelos primeiros bytes; null se não for imagem conhecida. */
 export function tipoImagem(b: Buffer): string | null {
@@ -83,57 +71,41 @@ export function tipoImagem(b: Buffer): string | null {
   return null;
 }
 
-/** Colunas `C0..Cn` com os pedaços em hexadecimal, a partir do pedaço `de`. */
-export function colunasPedacos(de: number, quantos: number): string {
-  return Array.from({ length: quantos }, (_, i) => {
-    const inicio = (de + i) * PEDACO + 1;
-    return `RAWTOHEX(DBMS_LOB.SUBSTR(IMAGEM, ${PEDACO}, ${inicio})) C${i}`;
-  }).join(', ');
-}
-
-function juntarPedacos(linha: Record<string, unknown>, quantos: number): Buffer {
-  let hex = '';
-  for (let i = 0; i < quantos; i++) {
-    const v = linha[`c${i}`];
-    if (typeof v === 'string') hex += v;
+/** Junta as imagens de cada produto numa assinatura estável ("NUIMG:DHALTER,..."). */
+export function agruparCandidatas(
+  linhas: Record<string, string | null>[],
+): Candidata[] {
+  const porProduto = new Map<number, string[]>();
+  for (const l of linhas) {
+    const codprod = Number(l.CODPROD);
+    if (!Number.isInteger(codprod) || codprod <= 0) continue;
+    const lista = porProduto.get(codprod) ?? [];
+    lista.push(`${l.NUIMG ?? ''}:${l.DHALTER ?? ''}`);
+    porProduto.set(codprod, lista);
   }
-  return Buffer.from(hex, 'hex');
-}
-
-/** Agrupa as candidatas em consultas: até 10 fotos pequenas, ou 1 grande. */
-export function montarLotes(lista: Candidata[]): Candidata[][] {
-  const lotes: Candidata[][] = [];
-  let atual: Candidata[] = [];
-  for (const c of lista) {
-    if (c.bytes > LIMITE_LOTE) {
-      lotes.push([c]);
-      continue;
-    }
-    atual.push(c);
-    if (atual.length === PRODUTOS_POR_CONSULTA) {
-      lotes.push(atual);
-      atual = [];
-    }
-  }
-  if (atual.length) lotes.push(atual);
-  return lotes;
+  return [...porProduto.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([codprod, imgs]) => ({
+      codprod,
+      assinatura: imgs.sort().join(',').slice(0, 1000),
+    }));
 }
 
 /**
- * Copia as fotos do cadastro de produtos do ERP (`TGFPRO.IMAGEM`) para o
- * armazenamento S3 da integração, como `{prefixo}{CODPROD}_1.png`.
+ * Copia as imagens dos produtos do ERP para o armazenamento S3 da
+ * integração, como `{prefixo}{CODPROD}_{n}.png` (n = 1, 2...), pela API
+ * Gateway:
  *
- * Por que pelo DbExplorer, em pedaços: o endereço `.dbimage` do Sankhya
- * devolve só uma miniatura JPEG (≈5 KB contra 21 KB do original). A consulta
- * em hexadecimal devolve o arquivo inteiro: 10 produtos em ≈0,5 s.
+ * - quais produtos têm imagem: loadRecords na entidade padrão
+ *   ImagemAlternativaProduto (TGFIMAL), só os produtos ativos;
+ * - as imagens: `GET /v1/vendas/produtos/{cod}/imagens-alternativas` e o
+ *   download `.../imagens-alternativas/{codigoImagem}` (arquivo original).
  *
- * O arquivo vai como está, com o Content-Type real (PNG, JPEG...). O nome
- * segue o padrão `.png` que a loja e o índice já usam.
- *
- * Só envia o que mudou (tamanho ou DTALTER diferente da tabela `erp_fotos`).
- * Cada foto guarda o endereço do ERP de origem: trocar de ERP no painel
- * recomeça a cópia, porque o mesmo CODPROD em outro ERP é outro produto.
- * Produto que perdeu a foto no ERP não é apagado do bucket.
+ * A foto do cadastro (TGFPRO.IMAGEM) não tem endpoint no Gateway e não é mais
+ * copiada: só as imagens alternativas. O arquivo vai como está, com o
+ * Content-Type real; o nome segue o padrão `.png` que a loja e o índice já
+ * usam. Só envia o produto cuja assinatura das imagens mudou. Trocar de
+ * Gateway recomeça a cópia. Produto que perdeu a foto não é apagado do bucket.
  */
 @Injectable()
 export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
@@ -154,7 +126,8 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly sankhya: SankhyaService,
+    private readonly gateway: GatewayClient,
+    private readonly lr: LoadRecordsService,
     private readonly armazenamento: ArmazenamentoConfigService,
   ) {}
 
@@ -187,7 +160,7 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
   }
 
   async ver() {
-    const erp = origemErp();
+    const erp = origemGateway();
     const [ativo, total] = await Promise.all([
       this.ativo(),
       erp
@@ -217,9 +190,8 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Uma rodada. Com `limite`, copia no máximo esse tanto e deixa o resto para
-   * a próxima. Rodadas não se sobrepõem: quem chama durante uma recebe a
-   * mesma.
+   * Uma rodada. Com `limite`, copia no máximo esse tanto de produtos e deixa
+   * o resto para a próxima. Rodadas não se sobrepõem.
    */
   sincronizar(limite?: number): Promise<StatusCopia> {
     if (!this.execucao) {
@@ -245,61 +217,55 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     this.status = s;
 
     try {
-      if (this.sankhya.loginSuspenso) {
-        throw new Error('Login técnico no ERP suspenso; corrija a integração.');
-      }
-      const erp = origemErp();
-      if (!erp) throw new Error('ERP não configurado.');
+      const erp = origemGateway();
+      if (!erp) throw new Error('API Gateway do Sankhya não configurada.');
       const cliente = await this.armazenamento.cliente();
       if (!cliente) throw new Error('Armazenamento sem chave de acesso.');
       const { produtos } = await this.armazenamento.config();
 
-      const agora = await this.horaErp();
+      const agora = dataHoraErp(new Date(Date.now() - FOLGA_MARCO_MS));
       const marco = await this.marcoValido(erp);
       const candidatas = await this.listar(marco);
       s.analisadas = candidatas.length;
 
-      // Tudo deste ERP, sem `in`: 150 mil códigos passam do limite de
-      // parâmetros do Postgres. Foto vinda de outro ERP conta como nova.
       const conhecidas = new Map(
         (
           await this.prisma.erp_fotos.findMany({
             where: { erp },
-            select: { codprod: true, bytes: true, alterado: true },
+            select: { codprod: true, alterado: true },
           })
         ).map((l) => [l.codprod, l]),
       );
-      const mudaram = candidatas.filter((c) => {
-        const k = conhecidas.get(c.codprod);
-        return !k || k.bytes !== c.bytes || k.alterado !== c.alterado;
-      });
+      const mudaram = candidatas.filter(
+        (c) => conhecidas.get(c.codprod)?.alterado !== c.assinatura,
+      );
       const agoraVez = limite ? mudaram.slice(0, limite) : mudaram;
       s.pendentes = mudaram.length;
 
-      for (const lote of montarLotes(agoraVez)) {
-        // O ERP pode ter sido trocado no painel no meio da rodada.
-        if (origemErp() !== erp) throw new Error('O ERP mudou durante a cópia.');
-        const arquivos = await this.baixar(lote);
-        for (const c of lote) {
-          const arquivo = arquivos.get(c.codprod);
-          const mime = arquivo?.length ? tipoImagem(arquivo) : null;
-          const chave = `${produtos.prefixo}${c.codprod}_1.png`;
-          if (arquivo && mime) {
-            await cliente.putObject(produtos.bucket, chave, arquivo, arquivo.length, {
-              'Content-Type': mime,
-            });
-            await this.gravar(erp, c, mime, chave, arquivo.length);
-            s.copiadas++;
-          } else {
-            await this.gravar(erp, c, null, null, 0);
-            s.invalidas++;
-          }
-          s.pendentes--;
+      for (const c of agoraVez) {
+        // O Gateway pode ter sido trocado no painel no meio da rodada.
+        if (origemGateway() !== erp) throw new Error('O Gateway mudou durante a cópia.');
+        const arquivos = await this.baixar(c.codprod);
+        let enviados = 0;
+        let primeira: { chave: string; mime: string; bytes: number } | null = null;
+        for (const [i, arquivo] of arquivos.entries()) {
+          const mime = arquivo.length ? tipoImagem(arquivo) : null;
+          if (!mime || arquivo.length > MAXIMO_BYTES) continue;
+          const indice = i + 1;
+          const chave = `${produtos.prefixo}${c.codprod}_${indice}.png`;
+          await cliente.putObject(produtos.bucket, chave, arquivo, arquivo.length, {
+            'Content-Type': mime,
+          });
+          await this.indexar(c.codprod, indice, chave, arquivo.length);
+          enviados += arquivo.length;
+          primeira ??= { chave, mime, bytes: arquivo.length };
         }
+        await this.gravar(erp, c, primeira?.mime ?? null, primeira?.chave ?? null, enviados);
+        if (primeira) s.copiadas++;
+        else s.invalidas++;
+        s.pendentes--;
       }
 
-      // Rodada que não deixou nada para trás avança o marco. A completa
-      // também renova a validade dele.
       if (s.pendentes === 0) {
         await this.salvarChave(FOTOS_ERP.marco, agora);
         if (!marco) {
@@ -323,14 +289,6 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     return s;
   }
 
-  private async horaErp(): Promise<string> {
-    const l = await this.sankhya.queryFirst<{ agora: string }>(
-      "SELECT TO_CHAR(SYSDATE, 'YYYYMMDDHH24MISS') AS AGORA FROM DUAL",
-    );
-    if (!l?.agora) throw new Error('Não foi possível ler a hora do ERP.');
-    return l.agora;
-  }
-
   private async salvarChave(chave: string, valor: string) {
     await this.prisma.settings.upsert({
       where: { chave },
@@ -339,10 +297,7 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /**
-   * O marco, se a última varredura completa tiver menos de um dia; senão,
-   * null e a rodada faz varredura completa.
-   */
+  /** O marco, se a última varredura completa tiver menos de um dia. */
   private async marcoValido(erp: string): Promise<string | null> {
     const linhas = await this.prisma.settings.findMany({
       where: {
@@ -350,75 +305,72 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
       },
     });
     const v = (k: string) => linhas.find((l) => l.chave === k)?.valor ?? null;
-    // Marco de outro ERP não vale: a primeira rodada no ERP novo é completa.
     if (v(FOTOS_ERP.origem) !== erp) return null;
     const marco = v(FOTOS_ERP.marco);
     const completa = Date.parse(v(FOTOS_ERP.completa) ?? '');
-    if (!marco || !/^\d{14}$/.test(marco) || !completa) return null;
+    if (!marco || !/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/.test(marco) || !completa) {
+      return null;
+    }
     if (Date.now() - completa > VALIDADE_MARCO_MS) return null;
     return marco;
   }
 
-  /** Produtos ativos com foto, em páginas por CODPROD. */
+  /**
+   * Produtos ativos com imagem alternativa (todos, ou só os que têm imagem
+   * alterada desde o marco, com todas as imagens deles).
+   */
   private async listar(marco: string | null): Promise<Candidata[]> {
-    // Uma hora de folga: relógio do ERP e transações abertas no marco.
     const filtroMarco = marco
-      ? ` AND DTALTER >= TO_DATE('${marco}', 'YYYYMMDDHH24MISS') - 1/24`
+      ? ` AND this.CODPROD IN (SELECT i.CODPROD FROM TGFIMAL i WHERE i.DHALTER >= TO_DATE(?, 'DD/MM/YYYY HH24:MI:SS'))`
       : '';
-    const lista: Candidata[] = [];
-    let depois = 0;
-    for (;;) {
-      const linhas = await this.sankhya.query<{
-        codprod: number | string;
-        bytes: number | string | null;
-        alterado: string | null;
-      }>(
-        `SELECT * FROM (
-           SELECT CODPROD, DBMS_LOB.GETLENGTH(IMAGEM) AS BYTES,
-                  TO_CHAR(DTALTER, 'YYYYMMDDHH24MISS') AS ALTERADO
-             FROM TGFPRO
-            WHERE ATIVO = 'S' AND IMAGEM IS NOT NULL AND CODPROD > ${depois}${filtroMarco}
-            ORDER BY CODPROD
-         ) WHERE ROWNUM <= ${PAGINA_LISTAGEM}`,
+    const linhas: Record<string, string | null>[] = [];
+    let cursor = { codprod: 0, nuimg: 0 };
+    for (let p = 0; p < MAX_PAGINAS_LISTAGEM; p++) {
+      const r = await this.lr.pagina(
+        {
+          entidade: 'ImagemAlternativaProduto',
+          campos: 'CODPROD,NUIMG,DHALTER',
+          expressao:
+            `(this.CODPROD > ? OR (this.CODPROD = ? AND this.NUIMG > ?))` +
+            ` AND this.CODPROD IN (SELECT pr.CODPROD FROM TGFPRO pr WHERE pr.ATIVO = 'S')` +
+            filtroMarco,
+          parametros: [
+            { valor: cursor.codprod, tipo: 'I' },
+            { valor: cursor.codprod, tipo: 'I' },
+            { valor: cursor.nuimg, tipo: 'I' },
+            ...(marco ? [{ valor: marco, tipo: 'S' as const }] : []),
+          ],
+          ordem: 'this.CODPROD, this.NUIMG',
+        },
+        0,
       );
-      for (const l of linhas) {
-        const bytes = Number(l.bytes);
-        if (bytes > 0 && bytes <= MAXIMO_BYTES) {
-          lista.push({ codprod: Number(l.codprod), bytes, alterado: l.alterado ?? null });
-        }
-      }
-      if (linhas.length < PAGINA_LISTAGEM) break;
-      depois = Number(linhas[linhas.length - 1].codprod);
+      linhas.push(...r.linhas);
+      const ultima = r.linhas[r.linhas.length - 1];
+      if (!r.temMais || !ultima) break;
+      cursor = { codprod: Number(ultima.CODPROD), nuimg: Number(ultima.NUIMG) };
     }
-    return lista;
+    return agruparCandidatas(linhas);
   }
 
-  /** Baixa as fotos de um lote. Foto grande vem em várias consultas. */
-  private async baixar(lote: Candidata[]): Promise<Map<number, Buffer>> {
-    const arquivos = new Map<number, Buffer>();
-    if (lote.length === 1 && lote[0].bytes > LIMITE_LOTE) {
-      const { codprod, bytes } = lote[0];
-      const total = Math.ceil(bytes / PEDACO);
-      const partes: Buffer[] = [];
-      for (let de = 0; de < total; de += PEDACOS_POR_JANELA) {
-        const quantos = Math.min(PEDACOS_POR_JANELA, total - de);
-        const l = await this.sankhya.queryFirst<Record<string, unknown>>(
-          `SELECT ${colunasPedacos(de, quantos)} FROM TGFPRO WHERE CODPROD = ${codprod}`,
-        );
-        if (!l) return arquivos;
-        partes.push(juntarPedacos(l, quantos));
-      }
-      arquivos.set(codprod, Buffer.concat(partes));
-      return arquivos;
-    }
-
-    const quantos = Math.ceil(Math.max(...lote.map((c) => c.bytes)) / PEDACO);
-    const codigos = lote.map((c) => Number(c.codprod)).join(', ');
-    const linhas = await this.sankhya.query<Record<string, unknown>>(
-      `SELECT CODPROD, ${colunasPedacos(0, quantos)} FROM TGFPRO WHERE CODPROD IN (${codigos})`,
+  /** Baixa as imagens do produto, na ordem do ERP. A que falha fica de fora. */
+  private async baixar(codprod: number): Promise<Buffer[]> {
+    const lista = await this.gateway.get<{ imagensAlternativas?: ImagemGw[] }>(
+      `/v1/vendas/produtos/${codprod}/imagens-alternativas`,
     );
-    for (const l of linhas) {
-      arquivos.set(Number(l.codprod), juntarPedacos(l, quantos));
+    const arquivos: Buffer[] = [];
+    for (const img of lista?.imagensAlternativas ?? []) {
+      const cod = Number(img.codigoImagem);
+      if (!Number.isInteger(cod) || cod < 0) continue;
+      try {
+        const a = await this.gateway.baixar(
+          `/v1/vendas/produtos/${codprod}/imagens-alternativas/${cod}`,
+        );
+        arquivos.push(a.conteudo);
+      } catch (e) {
+        this.logger.warn(
+          `Imagem ${cod} do produto ${codprod} não baixou: ${(e as Error).message}`,
+        );
+      }
     }
     return arquivos;
   }
@@ -433,25 +385,42 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     const agora = new Date();
     await this.prisma.erp_fotos.upsert({
       where: { codprod: c.codprod },
-      create: { codprod: c.codprod, erp, bytes: c.bytes, alterado: c.alterado, mime, object_key: chave },
-      update: { erp, bytes: c.bytes, alterado: c.alterado, mime, object_key: chave, copiado_em: agora },
-    });
-    if (!chave) return;
-    // Entra no índice na hora; o sync do bucket confirma depois.
-    agora.setMilliseconds(0);
-    await this.prisma.product_images.upsert({
-      where: { codprod_indice: { codprod: c.codprod, indice: 1 } },
       create: {
         codprod: c.codprod,
-        indice: 1,
-        object_key: chave,
+        erp,
         bytes: bytesEnviados,
+        alterado: c.assinatura,
+        mime,
+        object_key: chave,
+      },
+      update: {
+        erp,
+        bytes: bytesEnviados,
+        alterado: c.assinatura,
+        mime,
+        object_key: chave,
+        copiado_em: agora,
+      },
+    });
+  }
+
+  /** Entra no índice na hora; o sync do bucket confirma depois. */
+  private async indexar(codprod: number, indice: number, chave: string, bytes: number) {
+    const agora = new Date();
+    agora.setMilliseconds(0);
+    await this.prisma.product_images.upsert({
+      where: { codprod_indice: { codprod, indice } },
+      create: {
+        codprod,
+        indice,
+        object_key: chave,
+        bytes,
         modificado_em: agora,
         sincronizado_em: agora,
       },
       update: {
         object_key: chave,
-        bytes: bytesEnviados,
+        bytes,
         etag: null,
         modificado_em: agora,
         sincronizado_em: agora,
