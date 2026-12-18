@@ -5,10 +5,11 @@ import { PedidoErpService } from './pedido-erp.service';
 import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
+import { CatalogoErpModule } from '../catalogo-erp/catalogo-erp.module';
 
 /** Pedido pela API Gateway (o ErpGatewayModule é global). */
 @Module({
-  imports: [PrismaModule, SettingsModule],
+  imports: [PrismaModule, SettingsModule, CatalogoErpModule],
   controllers: [OrderController],
   providers: [OrderService, PedidoErpService, OrderCreateThrottlerGuard],
   exports: [OrderService, PedidoErpService],

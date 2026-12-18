@@ -1,3 +1,4 @@
+import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { GatewayError } from '../erp-gateway/gateway.client';
 import {
@@ -26,7 +27,7 @@ function montar() {
     pagina: jest.fn(async (_c: any, _p?: number): Promise<any> => ({ linhas: [], temMais: false })),
     faixa: jest.fn(async (_c: any, _i?: number, _q?: number): Promise<any> => ({ linhas: [], temMais: false })),
   };
-  const erp = new PedidoErpService(gw as any, lr as any);
+  const erp = new PedidoErpService(gw as any, lr as any, new CatalogoErpService(gw as any, lr as any));
   return { gw, lr, erp };
 }
 

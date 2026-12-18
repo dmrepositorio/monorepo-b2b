@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { GatewayClient, GatewayError } from '../erp-gateway/gateway.client';
+import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 import { notaModeloGateway } from '../erp-gateway/gateway-config.store';
 import {
   LinhaLR,
@@ -239,6 +240,7 @@ export class PedidoErpService {
   constructor(
     private readonly gw: GatewayClient,
     private readonly lr: LoadRecordsService,
+    private readonly catalogo: CatalogoErpService,
   ) {}
 
   /** Nota modelo do pedido (cartão do Gateway no painel), com TOP e empresa. */
@@ -403,73 +405,13 @@ export class PedidoErpService {
     return linhas.map(paraCabecalho);
   }
 
-  /** Unidade padrão (fator 1) e alternativas ativas de cada produto. */
+  /**
+   * Unidade padrão (fator 1) e alternativas ativas de cada produto. A leitura
+   * é a do catálogo (CatalogoErpService.unidades), a mesma da loja e do app.
+   */
   async unidades(codprods: number[]): Promise<UnidadeErp[]> {
-    const ids = [...new Set(codprods)].filter((n) => Number.isInteger(n) && n > 0);
-    if (!ids.length) return [];
-    const lista = ids.join(',');
-    const ler = async (c: Parameters<LoadRecordsService['pagina']>[0]) => {
-      const todas: LinhaLR[] = [];
-      for (let p = 0; ; p++) {
-        const r = await this.lr.pagina(c, p);
-        todas.push(...r.linhas);
-        if (!r.temMais) break;
-      }
-      return todas;
-    };
-    const [padroes, alternativas] = await Promise.all([
-      ler({
-        entidade: 'Produto',
-        campos: 'CODPROD,CODVOL',
-        ligadas: { Volume: 'DESCRVOL' },
-        expressao: `this.CODPROD IN (${lista})`,
-        ordem: 'this.CODPROD',
-      }),
-      ler({
-        entidade: 'VolumeAlternativo',
-        campos: 'CODPROD,CODVOL,QUANTIDADE,MULTIPVLR,DIVIDEMULTIPLICA,CONTROLE',
-        ligadas: { Volume: 'DESCRVOL' },
-        expressao: `this.CODPROD IN (${lista}) AND this.ATIVO = 'S' AND this.QUANTIDADE > 1`,
-        ordem: 'this.CODPROD',
-      }),
-    ]);
-    const padraoDe = new Map(padroes.map((l) => [num(l.CODPROD), texto(l.CODVOL)]));
-    const res: UnidadeErp[] = [];
-    for (const l of padroes) {
-      const codvol = texto(l.CODVOL);
-      if (!codvol) continue;
-      res.push({
-        codprod: num(l.CODPROD),
-        codvol,
-        descrvol: texto(l.Volume_DESCRVOL),
-        fator: 1,
-        multipvlr: 1,
-      });
-    }
-    for (const l of alternativas) {
-      const codprod = num(l.CODPROD);
-      const codvol = texto(l.CODVOL);
-      const fator = num(l.QUANTIDADE);
-      // Mesmas regras da consulta antiga: só multiplica, sem controle, fator
-      // inteiro e diferente da padrão.
-      if (
-        !codvol ||
-        codvol === padraoDe.get(codprod) ||
-        (l.DIVIDEMULTIPLICA ?? 'M') !== 'M' ||
-        (l.CONTROLE ?? '').trim() !== '' ||
-        !Number.isInteger(fator)
-      ) {
-        continue;
-      }
-      res.push({
-        codprod,
-        codvol,
-        descrvol: texto(l.Volume_DESCRVOL),
-        fator,
-        multipvlr: num(l.MULTIPVLR) > 0 ? num(l.MULTIPVLR) : 1,
-      });
-    }
-    return res;
+    const linhas = await this.catalogo.unidades(codprods);
+    return linhas.filter((u): u is UnidadeErp => !!u.codvol);
   }
 
   /**
