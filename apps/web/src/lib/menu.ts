@@ -24,12 +24,6 @@ export const MENU_PAINEL: ItemMenu[] = [
   { to: '/banners', label: 'Banners', icone: '▣', permissao: 'admin.banners.gerenciar' },
   { to: '/mailing', label: 'Mailing', icone: '✉', permissao: 'admin.mailing.ver' },
   { to: '/paginas', label: 'Páginas', icone: '▧', permissao: 'admin.paginas.gerenciar' },
-  {
-    to: '/condicoes-pagamento',
-    label: 'Condições de pagamento',
-    icone: '¤',
-    permissao: 'admin.config.gerenciar',
-  },
   { to: '/regras-frete', label: 'Regras de frete', icone: '⛟', permissao: 'admin.config.gerenciar' },
   {
     to: '/catalogo-erp',

@@ -1067,62 +1067,6 @@ export async function reativarVendedor(codvend: number) {
   return unwrap(res);
 }
 
-/* ── Condições de pagamento (no lugar do AD_VLRMAXVENDA) ───────────── */
-
-/** Negociação ativa do ERP, como a loja e o app recebem (`GET /negotiations`). */
-export type NegociacaoErp = {
-  codtipvenda: number;
-  descricao: string;
-  do_vendedor: boolean;
-  pix: boolean;
-  juro_no_preco: number;
-  desconto_maximo: number;
-  valor_maximo: number | null;
-};
-
-/** Condição cadastrada no B2B para uma negociação. */
-export type CondicaoPagamento = {
-  codtipvenda: number;
-  descricao: string | null;
-  ativa_no_erp: boolean;
-  taxa_erp: number | null;
-  prazo: string | null;
-  desconto_maximo: number | null;
-  valor_maximo: number | null;
-  updated_at: string;
-};
-
-export type SalvarCondicaoPagamento = {
-  prazo: string | null;
-  desconto_maximo: number | null;
-  valor_maximo: number | null;
-};
-
-export async function listNegociacoes() {
-  const res = await http.get<ApiSuccess<NegociacaoErp[]>>('/negotiations');
-  return unwrap(res);
-}
-
-export async function listCondicoesPagamento() {
-  const res = await http.get<ApiSuccess<CondicaoPagamento[]>>('/negotiations/condicoes');
-  return unwrap(res);
-}
-
-export async function salvarCondicaoPagamento(codtipvenda: number, dados: SalvarCondicaoPagamento) {
-  const res = await http.put<ApiSuccess<CondicaoPagamento>>(
-    `/negotiations/condicoes/${codtipvenda}`,
-    dados,
-  );
-  return unwrap(res);
-}
-
-export async function removerCondicaoPagamento(codtipvenda: number) {
-  const res = await http.delete<ApiSuccess<{ removida: boolean; codtipvenda: number }>>(
-    `/negotiations/condicoes/${codtipvenda}`,
-  );
-  return unwrap(res);
-}
-
 /* ── Regras de frete ───────────────────────────────────────────────── */
 
 /** C = CIF (a empresa paga), F = FOB (o cliente paga), S = sem frete, R = retira. */

@@ -745,18 +745,6 @@ model mercadopago_test_orders {
   @@index([codparc, created_at(sort: Desc)], map: "mercadopago_test_orders_codparc_created_at_index")
 }
 
-/// Condição de pagamento do B2B por negociação do ERP (migration 060): prazo,
-/// desconto máximo por item e teto do total (no lugar do AD_VLRMAXVENDA).
-model condicoes_pagamento {
-  codtipvenda     Int      @id
-  prazo           String?  @db.VarChar(60)
-  desconto_maximo Decimal? @db.Decimal(5, 2)
-  valor_maximo    Decimal? @db.Decimal(14, 2)
-  alterado_por    BigInt?
-  created_at      DateTime @default(now()) @db.Timestamp(0)
-  updated_at      DateTime @default(now()) @db.Timestamp(0)
-}
-
 /// Regra de frete do B2B (migration 061): transportadora por UF, cidade e
 /// faixa do total, no lugar da view FRETE_SOCIAL da Social.
 model regras_frete {

@@ -19,6 +19,12 @@ export type NegociacaoErp = {
   taxajuro: number;
   tiptaxa: string | null;
   tipjuro: string | null;
+  /** GRUPOAUTOR (aba Características): sem grupo, vale para todo parceiro. */
+  grupoautor: string | null;
+  /** DESCMAX: % de desconto máximo da negociação (null se não preenchido). */
+  descmax: number | null;
+  /** VENDAMAX: valor máximo para venda (null se 0 ou vazio). */
+  vendamax: number | null;
 };
 
 export type EmpresaErp = {
@@ -91,7 +97,7 @@ export class ComercialErpService {
       const { linhas } = await this.lr.faixa(
         {
           entidade: 'TipoNegociacao',
-          campos: 'CODTIPVENDA,DESCRTIPVENDA,TAXAJURO,TIPTAXA,TIPJURO',
+          campos: 'CODTIPVENDA,DESCRTIPVENDA,TAXAJURO,TIPTAXA,TIPJURO,GRUPOAUTOR,DESCMAX,VENDAMAX',
           expressao: TPV_VIGENTE,
           ordem: 'this.DESCRTIPVENDA, this.CODTIPVENDA',
         },
@@ -350,5 +356,14 @@ function paraNegociacao(l: LinhaLR): NegociacaoErp {
     taxajuro: numero(l.TAXAJURO),
     tiptaxa: texto(l.TIPTAXA),
     tipjuro: texto(l.TIPJURO),
+    grupoautor: l.GRUPOAUTOR?.trim() ? l.GRUPOAUTOR : null,
+    descmax: positivo(l.DESCMAX),
+    vendamax: positivo(l.VENDAMAX),
   };
+}
+
+/** Número maior que zero, ou null (campo vazio ou 0 = sem limite). */
+function positivo(v: string | null | undefined): number | null {
+  const n = Number(v);
+  return v != null && v !== '' && Number.isFinite(n) && n > 0 ? n : null;
 }

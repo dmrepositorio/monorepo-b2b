@@ -203,6 +203,7 @@ function criarDepsOrder(opcoes?: {
     fakeEntrega() as any,
     prisma as any,
     settings,
+    { exigirAutorizada: jest.fn(async () => undefined) } as any,
   );
   const acesso = new AcessoService(clientesErp as any, prisma as any);
   const controller = new OrderController(orderService, acesso);

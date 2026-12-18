@@ -6,10 +6,11 @@ import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
 import { CatalogoErpModule } from '../catalogo-erp/catalogo-erp.module';
+import { NegotiationModule } from '../negotiation/negotiation.module';
 
 /** Pedido pela API Gateway (o ErpGatewayModule é global). */
 @Module({
-  imports: [PrismaModule, SettingsModule, CatalogoErpModule],
+  imports: [PrismaModule, SettingsModule, CatalogoErpModule, NegotiationModule],
   controllers: [OrderController],
   providers: [OrderService, PedidoErpService, OrderCreateThrottlerGuard],
   exports: [OrderService, PedidoErpService],

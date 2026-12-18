@@ -21,6 +21,7 @@ import { unidadesPorProduto } from '../product/unidades';
 import { SettingsService } from '../settings/settings.service';
 import { GatewayError } from '../erp-gateway/gateway.client';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
+import { NegotiationService } from '../negotiation/negotiation.service';
 import {
   CabecalhoErp,
   chavePreco,
@@ -127,6 +128,7 @@ export class OrderService {
     private readonly entrega: ClientesEntregaService,
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly negociacoes: NegotiationService,
   ) {}
 
   /**
@@ -649,6 +651,8 @@ export class OrderService {
     if (!dto.codtipvenda) {
       throw new BadRequestException('Negociação inválida.');
     }
+    // Grupo de autorização (GRUPOAUTOR): o ERP recusaria com CORE_E01861.
+    await this.negociacoes.exigirAutorizada(dto.codparc, Number(dto.codtipvenda));
 
     if (!dto.pagamento_online) {
       const codigosMp = await this.settings.codtipvendasMercadoPagoConfigurados();

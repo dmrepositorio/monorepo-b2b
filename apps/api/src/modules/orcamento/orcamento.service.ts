@@ -56,6 +56,11 @@ export class OrcamentoService {
     const codparc = await this.acesso.cliente(usuario, dto.codparc);
     const codprods = [...new Set(dto.itens.map((i) => i.codprod))];
 
+    // Só negociação que o grupo de autorização do cliente permite (CORE_E01861 no ERP).
+    if (dto.codtipvenda) {
+      await this.negociacoesErp.exigirAutorizada(codparc, dto.codtipvenda);
+    }
+
     // Consulta em paralelo tudo que enriquece o cabeçalho e os itens.
     const [
       cliente,
@@ -250,7 +255,7 @@ export class OrcamentoService {
         cliente_perfil: perfil,
         cliente_endereco: enderecoCliente,
         codtipvenda: dto.codtipvenda ?? null,
-        prazo_venda: negociacao?.prazo?.trim() || negociacao?.descricao?.trim() || null,
+        prazo_venda: negociacao?.descricao?.trim() || null,
         codcontato_entrega: dto.codcontato_entrega ?? null,
         cidade_entrega: cidadeEntrega,
         codparctransp,

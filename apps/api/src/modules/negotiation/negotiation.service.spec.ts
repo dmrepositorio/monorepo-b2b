@@ -1,38 +1,61 @@
-import { NotFoundException } from '@nestjs/common';
-import { PERMISSOES_KEY } from '../../common/auth/session.decorator';
-import { PERMISSOES } from '../admin/permissions.catalog';
-import { CondicoesPagamentoController } from './condicoes-pagamento.controller';
+import { BadRequestException } from '@nestjs/common';
+import { negociacaoAutorizada } from './grupo-autorizacao';
 import { NegotiationService } from './negotiation.service';
 
+const tpv = (o: Record<string, unknown>) => ({
+  taxajuro: 0,
+  tiptaxa: 'E',
+  tipjuro: 'O',
+  grupoautor: null,
+  descmax: null,
+  vendamax: null,
+  ...o,
+});
+
 const ERP = [
-  { codtipvenda: 11, descricao: 'À VISTA - 2%', taxajuro: 2, tiptaxa: 'E', tipjuro: 'O' },
-  { codtipvenda: 343, descricao: 'VENDA - 28/42', taxajuro: 3, tiptaxa: 'U', tipjuro: 'I' },
-  { codtipvenda: 77, descricao: 'BOM DIA 30', taxajuro: 0, tiptaxa: 'U', tipjuro: 'O' },
+  tpv({ codtipvenda: 11, descricao: 'À VISTA - 2%', taxajuro: 2 }),
+  tpv({ codtipvenda: 343, descricao: 'VENDA - 28/42', taxajuro: 3, tiptaxa: 'U', tipjuro: 'I', grupoautor: 'V' }),
+  tpv({ codtipvenda: 563, descricao: 'VENDA - 10/20', grupoautor: 'U', descmax: 7.5, vendamax: 5000 }),
+  tpv({ codtipvenda: 77, descricao: 'BOM DIA 30', tiptaxa: 'U' }),
 ];
 
-function montar(condicoes: any[] = []) {
+function montar(grupos: Record<number, string | null> = {}) {
   const erp = { negociacoesVigentes: jest.fn(async () => ERP) };
-  const prisma = {
-    condicoes_pagamento: {
-      findMany: jest.fn(async () => condicoes),
-      upsert: jest.fn(async ({ create }: any) => {
-        condicoes.push({ ...create, created_at: new Date(), updated_at: new Date() });
-        return create;
-      }),
-      deleteMany: jest.fn(async ({ where }: any) => {
-        const antes = condicoes.length;
-        condicoes.splice(0, condicoes.length, ...condicoes.filter((c) => c.codtipvenda !== where.codtipvenda));
-        return { count: antes - condicoes.length };
-      }),
-    },
+  const lr = {
+    primeiro: jest.fn(async (c: any) => {
+      const codparc = Number(c.parametros[0].valor);
+      return codparc in grupos ? { CODPARC: String(codparc), GRUPOAUTOR: grupos[codparc] } : null;
+    }),
   };
-  const svc = new NegotiationService(erp as any, prisma as any);
-  return { svc, erp, prisma, condicoes };
+  const svc = new NegotiationService(erp as any, lr as any);
+  return { svc, erp, lr };
 }
 
+describe('negociacaoAutorizada (regra CORE_E01861 do ERP)', () => {
+  it.each<[string | null, string | null, boolean, string]>([
+    ['VC', null, true, 'negociação sem grupo vale para todos'],
+    [null, null, true, 'parceiro e negociação sem grupo'],
+    ['VC', '  ', true, 'grupo só com espaços conta como vazio'],
+    ['VC', 'V', true, 'letra contida (121 + TPV 42 no sandbox)'],
+    ['VC', 'C', true, 'letra contida (121 + TPV 67)'],
+    ['VC', 'U', false, 'letra ausente (121 + TPV 563)'],
+    ['VC', 'T', false, 'letra ausente (121 + TPV 339)'],
+    ['UV', 'U', true, '24271 + TPV 563'],
+    ['VCT3', 'T', true, '30000 + TPV 339'],
+    ['vc', 'V', false, 'maiúsculas e minúsculas contam (25037 + TPV 42)'],
+    [null, 'V', false, 'parceiro sem grupo não usa negociação com grupo'],
+    ['', 'V', false, 'parceiro com grupo vazio'],
+    ['V,C', 'C', true, 'formato da ajuda, com vírgula'],
+    ['AB,CD', 'CD', true, 'grupo de várias letras contido no texto (indexOf do ERP)'],
+    ['ACBD', 'CD', false, 'grupo de várias letras não contíguo'],
+  ])('parceiro %j, negociação %j → %s (%s)', (parceiro, negociacao, esperado) => {
+    expect(negociacaoAutorizada(parceiro, negociacao)).toBe(esperado);
+  });
+});
+
 describe('NegotiationService.list', () => {
-  it('negociações do ERP sem "Bom dia", com juro no preço e sem condição cadastrada', async () => {
-    const { svc } = montar();
+  it('sem cliente: todas as negociações do ERP sem "Bom dia", com desconto e teto padrão', async () => {
+    const { svc, lr } = montar();
     expect(await svc.list(9)).toEqual([
       {
         codtipvenda: 11,
@@ -52,51 +75,68 @@ describe('NegotiationService.list', () => {
         desconto_maximo: 3,
         valor_maximo: null,
       },
+      {
+        codtipvenda: 563,
+        descricao: 'VENDA - 10/20',
+        do_vendedor: false,
+        pix: false,
+        juro_no_preco: 0,
+        // DESCMAX e VENDAMAX da TGFTPV.
+        desconto_maximo: 7.5,
+        valor_maximo: 5000,
+      },
     ]);
+    expect(lr.primeiro).not.toHaveBeenCalled();
   });
 
-  it('a condição de pagamento do B2B define desconto máximo e teto', async () => {
-    const { svc } = montar([
-      { codtipvenda: 343, prazo: '28/42 dias', desconto_maximo: '7.5', valor_maximo: '5000', updated_at: new Date() },
-    ]);
-    const r = await svc.list();
-    expect(r.find((n) => n.codtipvenda === 343)).toMatchObject({
-      desconto_maximo: 7.5,
-      valor_maximo: 5000,
-    });
+  it('com cliente: só as do grupo de autorização dele e as sem grupo', async () => {
+    const { svc, lr } = montar({ 121: 'VC', 24271: 'UV', 35379: null });
+    expect((await svc.list(9, 121)).map((n) => n.codtipvenda)).toEqual([11, 343]);
+    expect((await svc.list(9, 24271)).map((n) => n.codtipvenda)).toEqual([11, 343, 563]);
+    expect((await svc.list(9, 35379)).map((n) => n.codtipvenda)).toEqual([11]);
+    expect(lr.primeiro).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidade: 'Parceiro',
+        campos: 'CODPARC,GRUPOAUTOR',
+        parametros: [{ valor: 121, tipo: 'I' }],
+      }),
+    );
+  });
+
+  it('findAtivasPorCodigo mantém o "Bom dia" e traz o grupo', async () => {
+    const { svc } = montar();
     const mapa = await svc.findAtivasPorCodigo();
-    expect(mapa.get(343)).toMatchObject({ prazo: '28/42 dias', taxajuro: 3 });
-    // "Bom dia" fica fora da lista, mas continua sendo negociação ativa.
     expect(mapa.has(77)).toBe(true);
+    expect(mapa.get(343)).toMatchObject({ grupoautor: 'V', taxajuro: 3 });
   });
 });
 
-describe('NegotiationService: cadastro de condições', () => {
-  it('grava só negociação ativa no ERP', async () => {
-    const { svc, prisma } = montar();
-    await expect(svc.salvarCondicao(999, { prazo: 'x' })).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.condicoes_pagamento.upsert).not.toHaveBeenCalled();
-
-    const r = await svc.salvarCondicao(343, { prazo: ' 28/42 dias ', desconto_maximo: 5 }, 10);
-    expect(prisma.condicoes_pagamento.upsert.mock.calls[0][0].create).toMatchObject({
-      codtipvenda: 343,
-      prazo: '28/42 dias',
-      desconto_maximo: 5,
-      valor_maximo: null,
-      alterado_por: 10n,
-    });
-    expect(r).toMatchObject({ codtipvenda: 343, descricao: 'VENDA - 28/42', ativa_no_erp: true, prazo: '28/42 dias' });
+describe('NegotiationService.exigirAutorizada', () => {
+  it('recusa com 400 a negociação de grupo que o cliente não tem', async () => {
+    const { svc } = montar({ 121: 'VC' });
+    await expect(svc.exigirAutorizada(121, 563)).rejects.toThrow(BadRequestException);
+    await expect(svc.exigirAutorizada(121, 563)).rejects.toThrow(
+      'Negociação 563 não autorizada para este cliente (grupo de autorização).',
+    );
   });
 
-  it('remover inexistente responde 404', async () => {
-    const { svc } = montar([{ codtipvenda: 11, updated_at: new Date() }]);
-    await expect(svc.removerCondicao(343)).rejects.toBeInstanceOf(NotFoundException);
-    expect(await svc.removerCondicao(11)).toEqual({ removida: true, codtipvenda: 11 });
+  it('aceita a do grupo do cliente e a sem grupo, sem ler o parceiro à toa', async () => {
+    const { svc, lr } = montar({ 121: 'VC' });
+    await expect(svc.exigirAutorizada(121, 343)).resolves.toBeUndefined();
+    expect(lr.primeiro).toHaveBeenCalledTimes(1);
+    await expect(svc.exigirAutorizada(121, 11)).resolves.toBeUndefined();
+    expect(lr.primeiro).toHaveBeenCalledTimes(1);
   });
 
-  it('o cadastro exige a permissão de configurações do painel', () => {
-    expect(Reflect.getMetadata(PERMISSOES_KEY, CondicoesPagamentoController)).toEqual([
-      PERMISSOES.ADMIN_CONFIG_GERENCIAR,
-    ]);
+  it('negociação fora das ativas fica para o ERP decidir', async () => {
+    const { svc, lr } = montar({ 121: 'VC' });
+    await expect(svc.exigirAutorizada(121, 999)).resolves.toBeUndefined();
+    expect(lr.primeiro).not.toHaveBeenCalled();
+  });
+
+  it('parceiro sem grupo (ou não encontrado) não usa negociação com grupo', async () => {
+    const { svc } = montar({ 35379: null });
+    await expect(svc.exigirAutorizada(35379, 343)).rejects.toThrow(BadRequestException);
+    await expect(svc.exigirAutorizada(404, 343)).rejects.toThrow(BadRequestException);
   });
 });

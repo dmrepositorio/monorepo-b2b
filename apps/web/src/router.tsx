@@ -18,7 +18,6 @@ import SettingsPage from './pages/settings/SettingsPage';
 import ExclusaoDadosPage from './pages/exclusao/ExclusaoDadosPage';
 import PaginasPage from './pages/paginas/PaginasPage';
 import PaginaEditorPage from './pages/paginas/PaginaEditorPage';
-import CondicoesPagamentoPage from './pages/condicoes/CondicoesPagamentoPage';
 import RegrasFretePage from './pages/frete/RegrasFretePage';
 import MetasPage from './pages/metas/MetasPage';
 import CatalogoErpPage from './pages/catalogo-erp/CatalogoErpPage';
@@ -141,14 +140,6 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
             element: (
               <ExigePermissao permissao="admin.paginas.gerenciar">
                 <PaginaEditorPage />
-              </ExigePermissao>
-            ),
-          },
-          {
-            path: 'condicoes-pagamento',
-            element: (
-              <ExigePermissao permissao="admin.config.gerenciar">
-                <CondicoesPagamentoPage />
               </ExigePermissao>
             ),
           },

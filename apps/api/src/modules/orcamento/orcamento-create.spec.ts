@@ -217,6 +217,7 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
 
   const negociacoes = {
     findAtivasPorCodigo: jest.fn(async () => new Map()),
+    exigirAutorizada: jest.fn(async () => undefined),
   };
 
   const images = {
@@ -649,9 +650,9 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
               taxajuro: 3,
               tiptaxa: 'U',
               tipjuro: 'I',
-              prazo: '28/42 dias',
-              desconto_maximo: null,
-              valor_maximo: null,
+              grupoautor: 'V',
+              descmax: null,
+              vendamax: null,
             },
           ],
         ]),
@@ -673,7 +674,8 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       );
       expect(pedidoErp.notaModelo).not.toHaveBeenCalled();
       expect(res.body.itens[0]).toMatchObject({ unidade: 'CX', valor_unitario: 59.67, valor_total: 119.34 });
-      expect(res.body.prazo_venda).toBe('28/42 dias');
+      expect(res.body.prazo_venda).toBe('VENDA - 28/42');
+      expect(negociacoes.exigirAutorizada).toHaveBeenCalledWith(CODPARC_CARTEIRA, 343);
       expect(res.body.transportadora).toBe('TRANSPORTADORA TESTE');
       expect(res.body.codparctransp).toBe(13088);
       expect(res.body.cliente_perfil).toBe('OFICINA');
@@ -681,6 +683,20 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
       expect(res.body.cliente_endereco).toBe(
         'RUA EXEMPLO, Nº 100, Bairro: CENTRO, Cidade: GOIANIA - GO, CEP: 74.000-000',
       );
+    });
+
+    it('negociação fora do grupo de autorização do cliente: 400 sem consultar preço nem gravar', async () => {
+      negociacoes.exigirAutorizada.mockRejectedValueOnce(
+        new BadRequestException('Negociação 563 não autorizada para este cliente (grupo de autorização).'),
+      );
+      const res = await postOrcamento(
+        payloadBase({ codparc: CODPARC_CARTEIRA, codtipvenda: 563, itens: [{ codprod: 413, quantidade: 1 }] }),
+        TOKEN_VENDEDOR,
+      ).expect(400);
+      expect(res.body.error).toMatch(/não autorizada/);
+      expect(negociacoes.exigirAutorizada).toHaveBeenCalledWith(CODPARC_CARTEIRA, 563);
+      expect(pedidoErp.precos).not.toHaveBeenCalled();
+      expect(prisma.orcamentos.create).not.toHaveBeenCalled();
     });
 
     it('sem negociação usa a da nota modelo; admin sem vendedor usa o vendedor do cliente', async () => {

@@ -24,6 +24,7 @@ import { PedidoErpService } from './pedido-erp.service';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
 import { GatewayError } from '../erp-gateway/gateway.client';
 import { SettingsService } from '../settings/settings.service';
+import { NegotiationService } from '../negotiation/negotiation.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { SessionGuard } from '../../common/auth/session.guard';
@@ -58,6 +59,27 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
   /** `order_submissions` com a UNIQUE(uuid) (004_create_order_submissions.sql). */
   const submissions = criarTabelaEnvios();
   const erp = new FakePedidoErp();
+
+  /** Negociações do ERP e GRUPOAUTOR dos parceiros (TGFTPV e TGFPAR). */
+  const tpv = (codtipvenda: number, grupoautor: string | null) => ({
+    codtipvenda,
+    descricao: `TPV ${codtipvenda}`,
+    taxajuro: 0,
+    tiptaxa: null,
+    tipjuro: null,
+    grupoautor,
+    descmax: null,
+    vendamax: null,
+  });
+  const comercial = { negociacoesVigentes: jest.fn(async () => [tpv(60, null), tpv(42, 'V'), tpv(563, 'U')]) };
+  const gruposParceiro = new Map<number, string | null>([[170869, 'VC']]);
+  const lrParceiro = {
+    primeiro: jest.fn(async (c: { parametros: { valor: number }[] }) => ({
+      CODPARC: String(c.parametros[0].valor),
+      GRUPOAUTOR: gruposParceiro.get(Number(c.parametros[0].valor)) ?? null,
+    })),
+  };
+  const negociacoes = new NegotiationService(comercial as any, lrParceiro as any);
 
   const usuarios: Record<
     string,
@@ -166,6 +188,7 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
         { provide: PedidoErpService, useValue: erp },
         { provide: ClientesEntregaService, useValue: fakeEntrega() },
         { provide: SettingsService, useValue: settings },
+        { provide: NegotiationService, useValue: negociacoes },
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: tokens },
         { provide: AcessoService, useValue: acesso },
@@ -485,6 +508,26 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
 
   describe('#14 — pedido pela API Gateway (revisão, preço ajustado, unidade, simulador, timeout)', () => {
     const UUID = '0b0e3a52-8c1f-4d8e-9b55-2f6a7c1d9e01';
+
+    it('negociação de grupo de autorização que o cliente não tem: 400 antes de chamar o ERP', async () => {
+      // 170869 tem "VC"; a 563 é do grupo "U" (o ERP recusaria com CORE_E01861).
+      const res = await postOrder(payloadBase({ uuid: UUID, codtipvenda: 563 })).expect(400);
+      expect(res.body.error).toMatch(/Negociação 563 não autorizada para este cliente/);
+      expect(lrParceiro.primeiro).toHaveBeenCalledWith(
+        expect.objectContaining({ entidade: 'Parceiro', parametros: [{ valor: 170869, tipo: 'I' }] }),
+      );
+      expect(erp.escritas).toBe(0);
+      expect(erp.chamadas.incluir).toHaveLength(0);
+      expect(submissions.porNunota(4006001)).toBeUndefined();
+    });
+
+    it('negociação do grupo "V" contido em "VC" e negociação sem grupo passam', async () => {
+      await postOrder(payloadBase({ uuid: UUID, codtipvenda: 42 })).expect(200);
+      await postOrder(
+        payloadBase({ uuid: '0b0e3a52-8c1f-4d8e-9b55-2f6a7c1d9e02', codtipvenda: 60 }),
+      ).expect(200);
+      expect(erp.chamadas.incluir).toHaveLength(2);
+    });
 
     it('revisão maior altera o MESMO pedido no ERP (PUT) enquanto ele é editável', async () => {
       const r1 = await postOrder(payloadBase({ uuid: UUID, revisao: 1 })).expect(200);

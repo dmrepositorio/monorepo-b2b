@@ -98,6 +98,7 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
 
   const negotiationService = {
     list: jest.fn(async (codvend?: number) => [{ codtipvenda: 60, codvend }]),
+    exigirAutorizada: jest.fn(async () => undefined),
   };
 
   const customerService = {
@@ -396,11 +397,27 @@ describe('Autorização server-side dos 5 endpoints do fluxo de vendedor (B2B-22
   describe('2) GET /negotiations?seller_id=<N>', () => {
     it('cliente forjando seller_id de outro vendedor tem o parâmetro ignorado e usa o vendedor da sessão', async () => {
       await request(app.getHttpServer())
-        .get(`/negotiations?seller_id=${CODVEND_OUTRO}`)
+        .get(`/negotiations?seller_id=${CODVEND_OUTRO}&codparc=${CODPARC_TERCEIRO}`)
         .set(auth(TOKEN_EMPRESA))
         .expect(200);
 
-      expect(negotiationService.list).toHaveBeenCalledWith(CODVEND_PROPRIO);
+      // Empresa: sempre o próprio cliente, para o filtro do grupo de autorização.
+      expect(negotiationService.list).toHaveBeenCalledWith(CODVEND_PROPRIO, CODPARC_EMPRESA);
+    });
+
+    it('vendedor com codparc da carteira filtra pelo cliente; fora da carteira recebe 403', async () => {
+      await request(app.getHttpServer())
+        .get(`/negotiations?codparc=${CODPARC_CARTEIRA}`)
+        .set(auth(TOKEN_VENDEDOR))
+        .expect(200);
+      expect(negotiationService.list).toHaveBeenCalledWith(CODVEND_PROPRIO, CODPARC_CARTEIRA);
+
+      negotiationService.list.mockClear();
+      await request(app.getHttpServer())
+        .get(`/negotiations?codparc=${CODPARC_TERCEIRO}`)
+        .set(auth(TOKEN_VENDEDOR))
+        .expect(403);
+      expect(negotiationService.list).not.toHaveBeenCalled();
     });
 
     it('vendedor informando seller_id de outro vendedor recebe 403', async () => {

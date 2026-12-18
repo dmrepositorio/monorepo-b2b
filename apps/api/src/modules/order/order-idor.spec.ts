@@ -18,6 +18,7 @@ import {
   FakePedidoErp,
 } from './testing/fake-pedido-erp';
 import { SettingsService } from '../settings/settings.service';
+import { NegotiationService } from '../negotiation/negotiation.service';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { TokenService } from '../../common/auth/token.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -245,6 +246,7 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         { provide: ClientesEntregaService, useValue: fakeEntrega() },
         { provide: ClientesErpService, useValue: clientesErp },
         { provide: SettingsService, useValue: settings },
+        { provide: NegotiationService, useValue: { exigirAutorizada: jest.fn(async () => undefined) } },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
         { provide: APP_GUARD, useClass: ApiKeyGuard },

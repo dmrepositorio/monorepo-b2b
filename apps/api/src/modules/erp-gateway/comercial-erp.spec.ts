@@ -32,8 +32,8 @@ describe('ComercialErpService.negociacoesVigentes', () => {
   it('lê a versão vigente e ativa da TipoNegociacao e guarda por 10 minutos', async () => {
     const { svc, lr, chamadas } = montar({
       TipoNegociacao: () => [
-        { CODTIPVENDA: '343', DESCRTIPVENDA: ' VENDA - 28/42 ', TAXAJURO: '3', TIPTAXA: 'U', TIPJURO: 'I' },
-        { CODTIPVENDA: '30', DESCRTIPVENDA: 'VENDA - 30/60/90', TAXAJURO: null, TIPTAXA: 'U', TIPJURO: 'O' },
+        { CODTIPVENDA: '343', DESCRTIPVENDA: ' VENDA - 28/42 ', TAXAJURO: '3', TIPTAXA: 'U', TIPJURO: 'I', GRUPOAUTOR: 'V', DESCMAX: '7.5', VENDAMAX: '5000' },
+        { CODTIPVENDA: '30', DESCRTIPVENDA: 'VENDA - 30/60/90', TAXAJURO: null, TIPTAXA: 'U', TIPJURO: 'O', GRUPOAUTOR: ' ', DESCMAX: null, VENDAMAX: '0' },
       ],
     });
     let agora = 1_000_000;
@@ -41,9 +41,13 @@ describe('ComercialErpService.negociacoesVigentes', () => {
 
     const r = await svc.negociacoesVigentes();
     expect(r).toEqual([
-      { codtipvenda: 343, descricao: 'VENDA - 28/42', taxajuro: 3, tiptaxa: 'U', tipjuro: 'I' },
-      { codtipvenda: 30, descricao: 'VENDA - 30/60/90', taxajuro: 0, tiptaxa: 'U', tipjuro: 'O' },
+      { codtipvenda: 343, descricao: 'VENDA - 28/42', taxajuro: 3, tiptaxa: 'U', tipjuro: 'I', grupoautor: 'V', descmax: 7.5, vendamax: 5000 },
+      // Grupo só com espaços é sem grupo; DESCMAX vazio e VENDAMAX 0 são sem limite.
+      { codtipvenda: 30, descricao: 'VENDA - 30/60/90', taxajuro: 0, tiptaxa: 'U', tipjuro: 'O', grupoautor: null, descmax: null, vendamax: null },
     ]);
+    expect(chamadas[0].campos).toBe(
+      'CODTIPVENDA,DESCRTIPVENDA,TAXAJURO,TIPTAXA,TIPJURO,GRUPOAUTOR,DESCMAX,VENDAMAX',
+    );
     expect(chamadas[0].expressao).toContain("this.ATIVO = 'S'");
     expect(chamadas[0].expressao).toContain('MAX(X.DHALTER)');
     // Só campos nativos.

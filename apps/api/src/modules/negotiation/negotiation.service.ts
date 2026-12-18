@@ -1,35 +1,25 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../../prisma/prisma.service';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   ComercialErpService,
   NegociacaoErp,
 } from '../erp-gateway/comercial-erp.service';
+import { LoadRecordsService } from '../erp-gateway/load-records.service';
+import { negociacaoAutorizada } from './grupo-autorizacao';
 
-/** Negociação vigente do ERP com a condição de pagamento do B2B, se houver. */
-export type NegociacaoAtiva = NegociacaoErp & {
-  prazo: string | null;
-  desconto_maximo: number | null;
-  valor_maximo: number | null;
-};
-
-export type CondicaoPagamentoEntrada = {
-  prazo?: string | null;
-  desconto_maximo?: number | null;
-  valor_maximo?: number | null;
-};
-
-const dec = (v: unknown): number | null => (v == null ? null : Number(v));
+/** Negociação vigente do ERP (TipoNegociacao), com grupo, desconto e teto padrão. */
+export type NegociacaoAtiva = NegociacaoErp;
 
 @Injectable()
 export class NegotiationService {
   constructor(
     private readonly erp: ComercialErpService,
-    private readonly prisma: PrismaService,
+    private readonly lr: LoadRecordsService,
   ) {}
 
   /**
-   * Todas as negociações ativas do ERP (TipoNegociacao, versão vigente),
-   * com prazo, desconto máximo e teto da condição de pagamento do B2B.
+   * Negociações ativas do ERP (TipoNegociacao, versão vigente). Com `codparc`,
+   * só as que o grupo de autorização do parceiro permite, como o ERP confere
+   * ao gravar o pedido.
    *
    * `codvend` fica na assinatura pelo contrato da rota, mas não ordena mais:
    * a contagem das mais usadas pelo vendedor varria a TGFCAB e, pela API
@@ -39,87 +29,50 @@ export class NegotiationService {
    * `pix` vem sempre false: o Pix pelo ERP (regra 209 da Social) não existe
    * na API Gateway; o Pix é pelo Mercado Pago.
    */
-  async list(_codvend?: number) {
-    const ativas = await this.ativas();
+  async list(_codvend?: number, codparc?: number) {
+    const [ativas, grupo] = await Promise.all([
+      this.erp.negociacoesVigentes(),
+      codparc ? this.grupoDoParceiro(codparc) : Promise.resolve(undefined),
+    ]);
     return ativas
       .filter((n) => !/bom\s*dia/i.test(n.descricao))
+      .filter((n) => grupo === undefined || negociacaoAutorizada(grupo, n.grupoautor))
       .map((n) => formatar(n));
   }
 
   /** Negociações ativas indexadas por `CODTIPVENDA` (mesma fonte do `GET /negotiations`). */
   async findAtivasPorCodigo(): Promise<Map<number, NegociacaoAtiva>> {
-    const ativas = await this.ativas();
+    const ativas = await this.erp.negociacoesVigentes();
     return new Map(ativas.map((n) => [n.codtipvenda, n]));
   }
 
-  /** Cadastro de condições de pagamento, com a descrição vigente do ERP. */
-  async listarCondicoes() {
-    const [linhas, erp] = await Promise.all([
-      this.prisma.condicoes_pagamento.findMany({ orderBy: { codtipvenda: 'asc' } }),
-      this.erp.negociacoesVigentes(),
-    ]);
-    const porCodigo = new Map(erp.map((n) => [n.codtipvenda, n]));
-    return linhas.map((c) => {
-      const n = porCodigo.get(c.codtipvenda);
-      return {
-        codtipvenda: c.codtipvenda,
-        descricao: n?.descricao ?? null,
-        ativa_no_erp: !!n,
-        taxa_erp: n?.taxajuro ?? null,
-        prazo: c.prazo,
-        desconto_maximo: dec(c.desconto_maximo),
-        valor_maximo: dec(c.valor_maximo),
-        updated_at: c.updated_at.toISOString(),
-      };
+  /** GRUPOAUTOR do parceiro (TGFPAR, aba Crédito); null quando vazio. */
+  async grupoDoParceiro(codparc: number): Promise<string | null> {
+    const l = await this.lr.primeiro({
+      entidade: 'Parceiro',
+      campos: 'CODPARC,GRUPOAUTOR',
+      expressao: 'this.CODPARC = ?',
+      parametros: [{ valor: codparc, tipo: 'I' }],
+      ordem: 'this.CODPARC',
     });
+    return l?.GRUPOAUTOR?.trim() ? l.GRUPOAUTOR : null;
   }
 
-  /** Grava (cria ou troca) a condição de uma negociação ativa no ERP. */
-  async salvarCondicao(
-    codtipvenda: number,
-    e: CondicaoPagamentoEntrada,
-    alteradoPor?: number | bigint | null,
-  ) {
-    const erp = await this.erp.negociacoesVigentes();
-    if (!erp.some((n) => n.codtipvenda === codtipvenda)) {
-      throw new NotFoundException(`Negociação ${codtipvenda} não está ativa no ERP.`);
+  /**
+   * 400 se a negociação ativa tem grupo de autorização que o parceiro não
+   * tem: o ERP recusaria o pedido (CORE_E01861). Negociação fora da lista
+   * de ativas fica para o ERP decidir.
+   */
+  async exigirAutorizada(codparc: number, codtipvenda: number): Promise<void> {
+    const ativas = await this.findAtivasPorCodigo();
+    const n = ativas.get(codtipvenda);
+    if (!n?.grupoautor) return;
+    const grupo = await this.grupoDoParceiro(codparc);
+    if (!negociacaoAutorizada(grupo, n.grupoautor)) {
+      throw new BadRequestException(
+        `Negociação ${codtipvenda} não autorizada para este cliente (grupo de autorização).`,
+      );
     }
-    const dados = {
-      prazo: e.prazo?.trim() || null,
-      desconto_maximo: e.desconto_maximo ?? null,
-      valor_maximo: e.valor_maximo ?? null,
-      alterado_por: alteradoPor != null ? BigInt(alteradoPor) : null,
-      updated_at: new Date(),
-    };
-    await this.prisma.condicoes_pagamento.upsert({
-      where: { codtipvenda },
-      create: { codtipvenda, ...dados },
-      update: dados,
-    });
-    return (await this.listarCondicoes()).find((c) => c.codtipvenda === codtipvenda)!;
-  }
-
-  async removerCondicao(codtipvenda: number) {
-    const r = await this.prisma.condicoes_pagamento.deleteMany({ where: { codtipvenda } });
-    if (!r.count) throw new NotFoundException('Condição de pagamento não encontrada.');
-    return { removida: true, codtipvenda };
-  }
-
-  private async ativas(): Promise<NegociacaoAtiva[]> {
-    const [erp, condicoes] = await Promise.all([
-      this.erp.negociacoesVigentes(),
-      this.prisma.condicoes_pagamento.findMany(),
-    ]);
-    const porCodigo = new Map(condicoes.map((c) => [c.codtipvenda, c]));
-    return erp.map((n) => {
-      const c = porCodigo.get(n.codtipvenda);
-      return {
-        ...n,
-        prazo: c?.prazo ?? null,
-        desconto_maximo: dec(c?.desconto_maximo),
-        valor_maximo: dec(c?.valor_maximo),
-      };
-    });
   }
 }
 
@@ -137,11 +90,11 @@ function formatar(n: NegociacaoAtiva) {
      */
     juro_no_preco: n.tiptaxa === 'U' && n.tipjuro === 'I' ? taxa : 0,
     /**
-     * Desconto por item até onde o B2B aceita: o da condição de pagamento;
-     * sem condição cadastrada, a taxa da negociação no ERP.
+     * Desconto por item até onde o B2B aceita: o "% Desconto máximo"
+     * (DESCMAX) da negociação; sem ele, a taxa da negociação no ERP.
      */
-    desconto_maximo: Math.round((n.desconto_maximo ?? taxa) * 100) / 100,
-    /** Teto do total do pedido quando o vendedor aumenta preço (condição de pagamento). */
-    valor_maximo: n.valor_maximo || null,
+    desconto_maximo: Math.round((n.descmax ?? taxa) * 100) / 100,
+    /** Teto do total do pedido: "Valor máximo p/ venda" (VENDAMAX) da negociação. */
+    valor_maximo: n.vendamax,
   };
 }
