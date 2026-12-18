@@ -626,9 +626,9 @@ export class MercadoPagoService {
    * F6: Rotina protegida de admin para reprocessar SOMENTE a confirmação no ERP
    * de pedido preso em `confirmando_erp` ou `erro_confirmacao_erp`.
    *
-   * Antes de chamar `CACSP.confirmarNota`, `OrderService.confirmarPagamentoOnline`
-   * lê `STATUSNOTA` e `AD_OFFLINE` no ERP para nunca confirmar duas vezes uma
-   * nota já confirmada (ex.: quando só o `saveRecord` do `AD_OFFLINE` falhou).
+   * O B2B não confirma a nota no ERP (a confirmação é da empresa, no ERP):
+   * `OrderService.confirmarPagamentoOnline` lê o cabeçalho pela API Gateway e
+   * só marca o pedido como enviado no B2B, uma vez.
    */
   async reprocessarConfirmacaoErp(nunota: number) {
     if (nunota < 0) {
