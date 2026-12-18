@@ -10,5 +10,6 @@ import { ComercialErpModule } from '../erp-gateway/comercial-erp.module';
   imports: [PrismaModule, ComercialErpModule],
   controllers: [CarrierController, RegrasFreteController],
   providers: [FreteService],
+  exports: [FreteService],
 })
 export class CarrierModule {}

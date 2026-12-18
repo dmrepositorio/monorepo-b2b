@@ -3,6 +3,7 @@ import { BuscaProdutosService, ProdutoEspelho } from '../catalogo-erp/busca-prod
 import { CatalogoConfigService } from '../catalogo-erp/catalogo-config.service';
 import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 import { unidadesPorProduto } from '../product/unidades';
+import { FreteService } from '../carrier/frete.service';
 
 const FUSO_ERP = process.env.GATEWAY_FUSO || 'America/Sao_Paulo';
 
@@ -39,6 +40,7 @@ export class SyncService {
     private readonly busca: BuscaProdutosService,
     private readonly erp: CatalogoErpService,
     private readonly config: CatalogoConfigService,
+    private readonly fretes: FreteService,
   ) {}
 
   async produtos(params: { depoisDe?: number; desde?: string; limit?: number }) {
@@ -139,12 +141,13 @@ export class SyncService {
   }
 
   /**
-   * Tabela de frete da frota própria: faixa de valor da nota por cidade.
-   * Vinha das tabelas AD_TABFRT/AD_TABFRTCID da Social; agora é configuração
-   * do B2B (PUT /erp/catalogo/frete-proprio). Vazia até alguém cadastrar.
+   * Faixas de frete por cidade para o app calcular offline. Vinham das
+   * tabelas AD_TABFRT/AD_TABFRTCID da Social; agora saem das regras de frete
+   * do B2B (`regras_frete`, as mesmas de /carriers/opcoes). Ver
+   * FreteService.faixasOffline.
    */
   async frete() {
-    return this.config.freteProprio();
+    return this.fretes.faixasOffline();
   }
 
   private formatProduto(p: ProdutoEspelho) {

@@ -106,7 +106,7 @@ export class SyncController {
   @Get('frete')
   @ApiOperation({
     summary:
-      'Tabela de frete próprio (configuração do B2B): faixa de valor da nota por cidade.',
+      'Faixas de frete por cidade para o app offline, derivadas das regras de frete do B2B (/carriers/regras).',
   })
   async frete() {
     return this.syncService.frete();

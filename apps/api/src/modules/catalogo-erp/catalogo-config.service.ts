@@ -8,26 +8,11 @@ export const CATALOGO_CONFIG = {
    * AD_LOCAL_VENDAS, que não existem no ERP padrão.
    */
   locaisVenda: 'catalogo_locais_venda',
-  /**
-   * Tabela de frete da frota própria para a carga offline do app (JSON).
-   * Substitui as tabelas AD_TABFRT/AD_TABFRTCID da Social.
-   */
-  freteProprio: 'catalogo_frete_proprio',
 } as const;
-
-export type FaixaFrete = {
-  codcid: number;
-  valor_de: number;
-  valor_ate: number;
-  frete: number;
-};
-
-export type FreteProprio = { minimo_nota: number; itens: FaixaFrete[] };
 
 /** Releitura das configurações: mudanças do painel valem em até 1 minuto. */
 const VALIDADE_MS = 60_000;
 const MAX_LOCAIS = 1_000;
-const MAX_FAIXAS = 5_000;
 
 /**
  * Configurações do catálogo que o ERP padrão não tem, guardadas em `settings`.
@@ -69,39 +54,6 @@ export class CatalogoConfigService {
     return this.verLocaisVenda();
   }
 
-  async freteProprio(): Promise<FreteProprio> {
-    const l = await this.prisma.settings.findUnique({
-      where: { chave: CATALOGO_CONFIG.freteProprio },
-    });
-    return lerFrete(l?.valor ?? null);
-  }
-
-  async salvarFreteProprio(frete: FreteProprio): Promise<FreteProprio> {
-    if (!(frete.minimo_nota >= 0)) {
-      throw new BadRequestException('Mínimo da nota inválido.');
-    }
-    if (frete.itens.length > MAX_FAIXAS) {
-      throw new BadRequestException(`No máximo ${MAX_FAIXAS} faixas.`);
-    }
-    for (const f of frete.itens) {
-      if (
-        !Number.isInteger(f.codcid) ||
-        f.codcid <= 0 ||
-        !(f.valor_de >= 0) ||
-        !(f.valor_ate >= f.valor_de) ||
-        !(f.frete >= 0)
-      ) {
-        throw new BadRequestException(`Faixa inválida para a cidade ${f.codcid}.`);
-      }
-    }
-    const itens = [...frete.itens].sort(
-      (a, b) => a.codcid - b.codcid || a.valor_de - b.valor_de,
-    );
-    const valor = { minimo_nota: frete.minimo_nota, itens };
-    await this.gravar(CATALOGO_CONFIG.freteProprio, JSON.stringify(valor));
-    return valor;
-  }
-
   private async gravar(chave: string, valor: string | null) {
     await this.prisma.settings.upsert({
       where: { chave },
@@ -120,25 +72,5 @@ export function lerLocais(valor: string | null): number[] | null {
     return n.length ? [...new Set(n)] : null;
   } catch {
     return null;
-  }
-}
-
-export function lerFrete(valor: string | null): FreteProprio {
-  const vazio = { minimo_nota: 0, itens: [] };
-  if (!valor) return vazio;
-  try {
-    const d = JSON.parse(valor);
-    const itens = Array.isArray(d?.itens) ? d.itens : [];
-    return {
-      minimo_nota: Number(d?.minimo_nota) || 0,
-      itens: itens.map((f: Record<string, unknown>) => ({
-        codcid: Number(f.codcid),
-        valor_de: Number(f.valor_de) || 0,
-        valor_ate: Number(f.valor_ate) || 0,
-        frete: Number(f.frete) || 0,
-      })),
-    };
-  } catch {
-    return vazio;
   }
 }

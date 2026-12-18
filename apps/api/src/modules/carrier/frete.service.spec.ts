@@ -146,3 +146,58 @@ describe('FreteService: cadastro de regras', () => {
     ]);
   });
 });
+
+describe('FreteService.faixasOffline (GET /sync/frete)', () => {
+  it('sem regras: formato antigo vazio, sem consultar o ERP', async () => {
+    const { svc, erp, entrega } = montar([]);
+    await expect(svc.faixasOffline()).resolves.toEqual({ minimo_nota: 0, itens: [] });
+    expect(erp.transportadoras).not.toHaveBeenCalled();
+    expect(entrega.cidadesDaUf).not.toHaveBeenCalled();
+  });
+
+  it('deriva das regras: UF vira cada cidade, cidade vence UF, padrão escolhe a transportadora', async () => {
+    const { svc, entrega } = montar([
+      // Geral: não dá para listar todas as cidades, fica de fora.
+      regra({ codparctransp: 10000, cif_fob: 'R', prioridade: -1 }),
+      // Social Expresso (padrão) em GO: FOB 45 até 999,99; CIF a partir de 1.000.
+      regra({ codparctransp: 13088, coduf: GO, cif_fob: 'F', vlrfrete: 45, valor_max: 999.99, padrao: true }),
+      regra({ codparctransp: 13088, coduf: GO, cif_fob: 'C', vlrfrete: 45, valor_min: 1000 }),
+      // Em Goiânia a Social Expresso tem regra própria: vence a da UF.
+      regra({ codparctransp: 13088, coduf: GO, codcid: GOIANIA, cif_fob: 'F', vlrfrete: 20.005, valor_max: 499.99 }),
+      regra({ codparctransp: 13088, coduf: GO, codcid: GOIANIA, cif_fob: 'C', valor_min: 500 }),
+      // Braspress em Anápolis, mais barata mas não é a padrão: perde.
+      regra({ codparctransp: 25739, coduf: GO, codcid: ANAPOLIS, cif_fob: 'F', vlrfrete: 10, prioridade: -5 }),
+      // Transportadora inativa no ERP e regra inativa: fora.
+      regra({ codparctransp: 99999, coduf: GO, codcid: 999, cif_fob: 'F', vlrfrete: 1 }),
+      regra({ codparctransp: 13088, coduf: GO, codcid: 777, cif_fob: 'F', vlrfrete: 1, ativo: false }),
+    ]);
+
+    const r = await svc.faixasOffline();
+
+    expect(r).toEqual({
+      minimo_nota: 0,
+      itens: [
+        { codcid: GOIANIA, valor_de: 0, valor_ate: 499.99, frete: 20.01 },
+        { codcid: GOIANIA, valor_de: 500, valor_ate: null, frete: 0 },
+        { codcid: ANAPOLIS, valor_de: 0, valor_ate: 999.99, frete: 45 },
+        { codcid: ANAPOLIS, valor_de: 1000, valor_ate: null, frete: 0 },
+      ],
+    });
+    expect(entrega.cidadesDaUf).toHaveBeenCalledTimes(1);
+    expect(entrega.cidadesDaUf).toHaveBeenCalledWith(GO);
+  });
+
+  it('sem padrão: vale a menor prioridade, depois o menor código', async () => {
+    const { svc } = montar([
+      regra({ codparctransp: 25739, coduf: GO, codcid: GOIANIA, cif_fob: 'F', vlrfrete: 30, prioridade: 2 }),
+      regra({ codparctransp: 13088, coduf: GO, codcid: GOIANIA, cif_fob: 'F', vlrfrete: 40, prioridade: 1 }),
+      regra({ codparctransp: 25739, coduf: GO, codcid: ANAPOLIS, cif_fob: 'S' }),
+      regra({ codparctransp: 13088, coduf: GO, codcid: ANAPOLIS, cif_fob: 'F', vlrfrete: 9 }),
+    ]);
+    const r = await svc.faixasOffline();
+    expect(r.itens).toEqual([
+      { codcid: GOIANIA, valor_de: 0, valor_ate: null, frete: 40 },
+      { codcid: ANAPOLIS, valor_de: 0, valor_ate: null, frete: 9 },
+    ]);
+  });
+});

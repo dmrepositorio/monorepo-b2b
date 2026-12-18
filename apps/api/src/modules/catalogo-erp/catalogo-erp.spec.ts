@@ -2,7 +2,7 @@ import { GatewayTimeoutException, ServiceUnavailableException } from '@nestjs/co
 import { Prisma } from '@prisma/client';
 import { GatewayError } from '../erp-gateway/gateway.client';
 import { condExata, condPalavras } from './busca-produtos.service';
-import { lerFrete, lerLocais } from './catalogo-config.service';
+import { lerLocais } from './catalogo-config.service';
 import {
   CatalogoErpService,
   alternativasVendaveis,
@@ -214,13 +214,6 @@ describe('regras puras do catálogo', () => {
     expect(lerLocais('[]')).toBeNull();
     expect(lerLocais('lixo')).toBeNull();
     expect(lerLocais('[100, "200", 100, -1]')).toEqual([100, 200]);
-  });
-
-  it('lerFrete: sem configuração = sem frete próprio', () => {
-    expect(lerFrete(null)).toEqual({ minimo_nota: 0, itens: [] });
-    expect(
-      lerFrete('{"minimo_nota":300,"itens":[{"codcid":1,"valor_de":0,"valor_ate":500,"frete":25}]}'),
-    ).toEqual({ minimo_nota: 300, itens: [{ codcid: 1, valor_de: 0, valor_ate: 500, frete: 25 }] });
   });
 });
 

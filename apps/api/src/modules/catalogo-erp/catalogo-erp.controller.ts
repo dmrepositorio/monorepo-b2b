@@ -1,16 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import {
-  ArrayMaxSize,
-  IsArray,
-  IsBoolean,
-  IsInt,
-  IsNumber,
-  IsOptional,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, Min } from 'class-validator';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { CatalogoConfigService } from './catalogo-config.service';
@@ -37,39 +27,10 @@ export class LocaisVendaDto {
   locais!: number[];
 }
 
-export class FaixaFreteDto {
-  @IsInt()
-  @Min(1)
-  codcid!: number;
-
-  @IsNumber()
-  @Min(0)
-  valor_de!: number;
-
-  @IsNumber()
-  @Min(0)
-  valor_ate!: number;
-
-  @IsNumber()
-  @Min(0)
-  frete!: number;
-}
-
-export class FreteProprioDto {
-  @IsNumber()
-  @Min(0)
-  minimo_nota!: number;
-
-  @IsArray()
-  @ArrayMaxSize(5000)
-  @ValidateNested({ each: true })
-  @Type(() => FaixaFreteDto)
-  itens!: FaixaFreteDto[];
-}
-
 /**
  * Espelho de produtos e saldo (API Gateway) e as configurações do catálogo
- * que o ERP padrão não tem: locais de venda e tabela de frete próprio.
+ * que o ERP padrão não tem (locais de venda). O frete da carga offline sai
+ * das regras de frete do B2B (/carriers/regras).
  */
 @ApiTags('erp')
 @ApiBearerAuth()
@@ -107,19 +68,5 @@ export class CatalogoErpController {
   @ApiOperation({ summary: 'Define os locais de venda; lista vazia volta para todos.' })
   async salvarLocais(@Body() body: LocaisVendaDto) {
     return this.config.salvarLocaisVenda(body.locais);
-  }
-
-  @Get('frete-proprio')
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
-  @ApiOperation({ summary: 'Tabela de frete da frota própria (carga offline do app).' })
-  async frete() {
-    return this.config.freteProprio();
-  }
-
-  @Put('frete-proprio')
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
-  @ApiOperation({ summary: 'Grava a tabela de frete da frota própria.' })
-  async salvarFrete(@Body() body: FreteProprioDto) {
-    return this.config.salvarFreteProprio(body);
   }
 }
