@@ -238,6 +238,13 @@ export type LinhaDetalhamento = {
   valor: string;
 };
 
+/** "Donos MC" só existe no ERP da Social: pela API Gateway vem null e a linha some. */
+function linhaDonosMc(meta: MetaVendedor): LinhaDetalhamento[] {
+  return meta.excedente_mes != null
+    ? [{ rotulo: 'Donos MC', valor: moedaOuTraco(meta.excedente_mes) }]
+    : [];
+}
+
 /**
  * Monta as linhas do cartão "Detalhamento".
  * Em mês fechado (`!mesEhAtual`), a API devolve 0 literal para os campos diários
@@ -254,7 +261,7 @@ export function linhasDetalhamento(
       { rotulo: 'Pedidos no mês', valor: pedidosMes },
       { rotulo: 'Venda no mês (faturada)', valor: moedaOuTraco(meta.venda_mes) },
       { rotulo: 'Devoluções no mês', valor: moedaOuTraco(meta.devolucao_mes) },
-      { rotulo: 'Donos MC', valor: moedaOuTraco(meta.excedente_mes) },
+      ...linhaDonosMc(meta),
     ];
   }
 
@@ -269,7 +276,7 @@ export function linhasDetalhamento(
     { rotulo: 'Venda no mês (faturada)', valor: moedaOuTraco(meta.venda_mes) },
     { rotulo: 'A faturar (liberados)', valor: moedaOuTraco(meta.pedidos_faturar) },
     { rotulo: 'Devoluções no mês', valor: moedaOuTraco(meta.devolucao_mes) },
-    { rotulo: 'Donos MC', valor: moedaOuTraco(meta.excedente_mes) },
+    ...linhaDonosMc(meta),
   ];
 
   if (

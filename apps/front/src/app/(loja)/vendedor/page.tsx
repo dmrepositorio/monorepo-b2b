@@ -131,7 +131,9 @@ function Relatorio({ meta }: { meta: MetaVendedor | undefined }) {
       <Linha rotulo="Venda no mês (faturada)" valor={formatBRL(meta?.venda_mes ?? 0)} />
       <Linha rotulo="A faturar (liberados)" valor={formatBRL(meta?.pedidos_faturar ?? 0)} />
       <Linha rotulo="Devoluções no mês" valor={formatBRL(meta?.devolucao_mes ?? 0)} />
-      <Linha rotulo="Donos MC" valor={formatBRL(meta?.excedente_mes ?? 0)} />
+      {meta?.excedente_mes != null ? (
+        <Linha rotulo="Donos MC" valor={formatBRL(meta.excedente_mes)} />
+      ) : null}
       <Linha rotulo="Dias úteis restantes" valor={String(meta?.dias_restantes ?? 0)} />
       <p className="mt-2 text-[11.5px] leading-snug text-muted">
         Regra do ERP: pedido entra em &quot;a faturar&quot; quando é liberado, e em
