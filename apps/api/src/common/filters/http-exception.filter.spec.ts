@@ -19,6 +19,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import * as Sentry from '@sentry/node';
 import { HttpExceptionFilter } from './http-exception.filter';
+import { GatewayError } from '../../modules/erp-gateway/gateway.client';
 
 jest.mock('@sentry/node', () => ({
   captureException: jest.fn(),
@@ -328,6 +329,82 @@ describe('HttpExceptionFilter (B2B-18)', () => {
   });
 });
 
+describe('HttpExceptionFilter: GatewayError (falha da API Gateway do ERP)', () => {
+  let filter: HttpExceptionFilter;
+  let errorSpy: jest.SpyInstance;
+  const sentrySpy = Sentry.captureException as jest.Mock;
+
+  beforeEach(() => {
+    filter = new HttpExceptionFilter();
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    sentrySpy.mockClear();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  // Detalhe técnico típico do Sankhya: nunca pode chegar ao app.
+  const DETALHE = 'ORA-00942: tabela ou view não existe em br.com.sankhya.CRUDServiceProvider';
+
+  it.each([
+    [
+      'sem resposta (status 0)',
+      new GatewayError(0, 'SEM_RESPOSTA', null, `Gateway não respondeu: timeout ${DETALHE}`),
+      HttpStatus.GATEWAY_TIMEOUT,
+      'O ERP demorou demais para responder. Tente de novo.',
+    ],
+    [
+      'SEM_RESPOSTA com outro status',
+      new GatewayError(408, 'SEM_RESPOSTA', DETALHE, 'x'),
+      HttpStatus.GATEWAY_TIMEOUT,
+      'O ERP demorou demais para responder. Tente de novo.',
+    ],
+    [
+      'não configurado',
+      new GatewayError(0, 'NAO_CONFIGURADO', null, 'API Gateway do Sankhya não configurada.'),
+      HttpStatus.SERVICE_UNAVAILABLE,
+      'A integração com o ERP não está configurada.',
+    ],
+    [
+      '429 do Gateway',
+      new GatewayError(429, 'TOO_MANY_REQUESTS', DETALHE, 'Gateway 429: rate limit'),
+      HttpStatus.SERVICE_UNAVAILABLE,
+      'O ERP está ocupado agora. Tente de novo em instantes.',
+    ],
+    [
+      '400 do Gateway',
+      new GatewayError(400, 'BAD_REQUEST', DETALHE, `Gateway 400: ${DETALHE}`),
+      HttpStatus.BAD_GATEWAY,
+      'O ERP recusou ou falhou: tente de novo',
+    ],
+    [
+      '500 do Gateway',
+      new GatewayError(500, null, DETALHE, `Gateway 500: ${DETALHE}`),
+      HttpStatus.BAD_GATEWAY,
+      'O ERP recusou ou falhou: tente de novo',
+    ],
+    [
+      'serviço recusado (BoletoSP)',
+      new GatewayError(200, 'BOLETO_SP', DETALHE, 'BoletoSP: sem chave do arquivo'),
+      HttpStatus.BAD_GATEWAY,
+      'O ERP recusou ou falhou: tente de novo',
+    ],
+  ])('%s: status e texto fixos, detalhe só no log', (_nome, erro, esperado, texto) => {
+    const { host, status, json } = criarHost();
+
+    filter.catch(erro, host);
+
+    expect(status).toHaveBeenCalledWith(esperado);
+    const body = json.mock.calls[0][0];
+    expect(body).toEqual({ status: 'exception', trace_id: expect.stringMatching(UUID_V4), show: true, error: texto });
+    expect(JSON.stringify(body)).not.toMatch(/ORA-|Oracle|Sankhya|CRUDServiceProvider|Gateway/i);
+
+    // O detalhe original vai para o log e o Sentry com o mesmo trace_id.
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls[0][0]).toContain(`-> ${esperado} trace=${body.trace_id}`);
+    expect(errorSpy.mock.calls[0][1]).toContain(erro.message);
+    expect(sentrySpy).toHaveBeenCalledWith(erro, expect.objectContaining({ tags: expect.objectContaining({ trace_id: body.trace_id }) }));
+  });
+});
+
 describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18)', () => {
   let app: INestApplication;
   /** Consultas ao espelho no Postgres: o texto SQL e os parâmetros separados. */
@@ -450,9 +527,22 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
     );
   });
 
-  it('GET /api/customers/cep/00000000 (inexistente) retorna 404 com texto neutro sem mencionar Sankhya', async () => {
+  it('GET /api/customers/cep/00000000 (só zeros) retorna 400 sem consultar', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/customers/cep/00000000')
+      .expect(400);
+
+    expect(res.body).toEqual({
+      status: 'bad_request',
+      trace_id: expect.stringMatching(UUID_V4),
+      show: true,
+      error: 'CEP inválido',
+    });
+  });
+
+  it('GET /api/customers/cep/99999999 (inexistente) retorna 404 com texto neutro sem mencionar Sankhya', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/customers/cep/99999999')
       .expect(404);
 
     expect(res.body).toEqual({
