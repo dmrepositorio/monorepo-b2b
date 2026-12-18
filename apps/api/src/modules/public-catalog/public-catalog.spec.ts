@@ -24,7 +24,6 @@ import { HttpExceptionFilter } from '../../common/filters/http-exception.filter'
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { fakeCatalogo } from '../product/testing/fake-catalogo';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
@@ -404,10 +403,6 @@ describe('B2B-24 — Rotas públicas sem saldo (HTTP/Supertest) e regressão aut
     promocoes: jest.fn(),
   };
 
-  const sankhya = {
-    queryFirst: jest.fn(),
-  };
-
   const tokens = {
     renovar: jest.fn(async (token: string) => {
       if (token !== TOKEN_VALIDO) return null;
@@ -455,7 +450,6 @@ describe('B2B-24 — Rotas públicas sem saldo (HTTP/Supertest) e regressão aut
         AcessoService,
         { provide: ClientesErpService, useValue: fakeClientesErp({}) },
         { provide: ProductService, useValue: productService },
-        { provide: SankhyaService, useValue: sankhya },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
         { provide: APP_GUARD, useClass: ApiKeyGuard },

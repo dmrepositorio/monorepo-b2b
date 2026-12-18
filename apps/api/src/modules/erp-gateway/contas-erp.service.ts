@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { ErpVendorData, Parceiro } from '../sankhya/sankhya.repository';
+import type { ErpVendorData, Parceiro } from './tipos-erp';
 import { CAMPOS, paraParceiro } from './clientes-erp.service';
 import { LinhaLR, LoadRecordsService } from './load-records.service';
 

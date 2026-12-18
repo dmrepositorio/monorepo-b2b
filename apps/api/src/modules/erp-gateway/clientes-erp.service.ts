@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { Parceiro, ParceiroEndereco } from '../sankhya/sankhya.repository';
+import type { Parceiro, ParceiroEndereco } from './tipos-erp';
 import {
   ConsultaLR,
   LinhaLR,
@@ -130,11 +130,6 @@ export class ClientesErpService {
     private readonly prisma: PrismaService,
     private readonly lr: LoadRecordsService,
   ) {}
-
-  /** Com a API Gateway configurada, os clientes vêm por aqui; sem ela, pelo caminho antigo. */
-  emUso(): boolean {
-    return this.lr.disponivel;
-  }
 
   /**
    * Página de clientes. `total` é exato quando a lista acaba nesta página;

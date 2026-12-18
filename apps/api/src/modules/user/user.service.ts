@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { Parceiro } from '../sankhya/sankhya.repository';
+import type { Parceiro } from '../erp-gateway/tipos-erp';
 import { ContasErpService } from '../erp-gateway/contas-erp.service';
 import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import {

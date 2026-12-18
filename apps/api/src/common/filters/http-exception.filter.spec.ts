@@ -30,8 +30,6 @@ import { PublicCatalogController } from '../../modules/public-catalog/public-cat
 import { PublicCatalogService } from '../../modules/public-catalog/public-catalog.service';
 import { ProductService } from '../../modules/product/product.service';
 import { ProductImageService } from '../../modules/product-image/product-image.service';
-import { SankhyaRepository } from '../../modules/sankhya/sankhya.repository';
-import { SankhyaService } from '../../modules/sankhya/sankhya.service';
 import { BuscaProdutosService } from '../../modules/catalogo-erp/busca-produtos.service';
 import { CatalogoConfigService } from '../../modules/catalogo-erp/catalogo-config.service';
 import { CatalogoErpService } from '../../modules/catalogo-erp/catalogo-erp.service';
@@ -343,13 +341,6 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
     }),
   };
 
-  // Só o CEP (CustomerService) ainda passa pelo SankhyaService.
-  const sankhya = {
-    query: jest.fn(async () => []),
-    queryFirst: jest.fn(async () => null),
-    lookupCep: jest.fn(async () => []),
-  };
-
   const productImages = {
     capas: jest.fn(async () => new Map()),
     galeria: jest.fn(async () => []),
@@ -365,13 +356,10 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
         ProductService,
         CustomerService,
         BuscaProdutosService,
-        // Só o CustomerService (CEP) ainda depende dele; o catálogo não.
-        SankhyaRepository,
         UserPayloadBuilder,
         { provide: PrismaService, useValue: prisma },
         { provide: CatalogoErpService, useValue: { similaresDe: jest.fn(async () => []) } },
         { provide: CatalogoConfigService, useValue: { locaisVenda: jest.fn(async () => null) } },
-        { provide: SankhyaService, useValue: sankhya },
         { provide: ProductImageService, useValue: productImages },
         { provide: AcessoService, useValue: {} },
         { provide: TokenService, useValue: {} },
@@ -412,8 +400,6 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
     consultas.length = 0;
     (app.get(PublicCatalogService) as any).cache.clear();
     prisma.$queryRaw.mockClear();
-    sankhya.lookupCep.mockReset();
-    sankhya.lookupCep.mockResolvedValue([]);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     (Sentry.captureException as jest.Mock).mockClear();
   });

@@ -163,7 +163,6 @@ describe('POST /orcamentos — controle de preço sem podeAjustarPreco (B2B-33 /
 
   const clientes = {
     // Carteira do vendedor pelo caminho do AcessoService que este teste cobre.
-    emUso: jest.fn(() => true),
     daCarteira: jest.fn(
       async (codparc: number, codvend: number) =>
         codvend === CODVEND_VENDEDOR && codparc === CODPARC_CARTEIRA,

@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { Parceiro } from '../sankhya/sankhya.repository';
+import type { Parceiro } from '../erp-gateway/tipos-erp';
 import { UserPayloadBuilder } from '../auth/user-payload.builder';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
 import {

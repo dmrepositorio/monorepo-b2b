@@ -85,7 +85,6 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     resumoCliente: jest.fn(),
   };
   const clientesErp = {
-    emUso: () => true,
     daCarteira: jest.fn(async () => true),
     endereco: jest.fn(async (codparc: number) => ({ codparc })),
     pedido: jest.fn(async () => null),

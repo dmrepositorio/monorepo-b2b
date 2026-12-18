@@ -7,7 +7,7 @@
  */
 import { BadRequestException } from '@nestjs/common';
 import { GatewayError } from '../../erp-gateway/gateway.client';
-import type { EnderecoEntrega } from '../../sankhya/sankhya.repository';
+import type { EnderecoEntrega } from '../../erp-gateway/tipos-erp';
 import {
   CabecalhoErp,
   chavePreco,
@@ -464,20 +464,18 @@ function clonar<T>(v: T): T {
 
 /**
  * Fake do `ClientesErpService` para a posse (AcessoService) e o pagador
- * (Mercado Pago). `emUso()` true: a posse sai de `pedido()`/`daCarteira()`,
- * lidos do fake do ERP e da carteira informada.
+ * (Mercado Pago). A posse sai de `pedido()`/`daCarteira()`, lidos do fake
+ * do ERP e da carteira informada.
  */
 export function fakeClientesErp(opcoes: {
   erp?: FakePedidoErp;
   /** codparc → codvend dono da carteira. */
   carteira?: Map<number, number>;
   clientes?: Map<number, Record<string, unknown>>;
-  emUso?: boolean;
 }) {
   const chamadas = { pedido: [] as number[], daCarteira: [] as [number, number][] };
   return {
     chamadas,
-    emUso: () => opcoes.emUso ?? true,
     async pedido(nunota: number) {
       chamadas.pedido.push(nunota);
       const c = opcoes.erp ? await opcoes.erp.cabecalho(nunota) : null;

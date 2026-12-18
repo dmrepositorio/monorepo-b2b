@@ -123,7 +123,7 @@ export class SettingsController {
   @Get('erp')
   @ApiBearerAuth()
   @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
-  @ApiOperation({ summary: 'Conexão com o ERP e empresa padrão (sem a senha).' })
+  @ApiOperation({ summary: 'Empresa padrão do ERP gravada no painel (null: vale o .env ou 1).' })
   async erpConfig() {
     return this.erp.ver();
   }
@@ -131,17 +131,9 @@ export class SettingsController {
   @Patch('erp')
   @ApiBearerAuth()
   @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
-  @ApiOperation({ summary: 'Testa um login e grava a conexão com o ERP.' })
+  @ApiOperation({ summary: 'Grava a empresa padrão do ERP, conferida pela API Gateway.' })
   async salvarErp(@Body() body: SalvarErpDto) {
     return this.erp.salvar(body);
-  }
-
-  @Post('erp/teste')
-  @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
-  @ApiOperation({ summary: 'Consulta a empresa padrão no ERP com a conexão gravada.' })
-  async testarErp() {
-    return this.erp.testar();
   }
 
   @Get('erp/gateway')

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
-import type { Checkin, ParceiroEndereco } from '../sankhya/sankhya.repository';
+import type { Checkin, ParceiroEndereco } from '../erp-gateway/tipos-erp';
 import { CheckinStore } from './checkin.store';
 import { GeocodeService } from './geocode.service';
 import { CheckinFotoService } from './checkin-foto.service';

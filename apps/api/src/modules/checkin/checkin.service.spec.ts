@@ -15,7 +15,7 @@ import { CheckinService } from './checkin.service';
 import { CheckinFotoService, FotoAnalisada } from './checkin-foto.service';
 import { GeocodeService } from './geocode.service';
 import { CreateCheckinDto } from './dto/checkin.dto';
-import type { ParceiroEndereco } from '../sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../erp-gateway/tipos-erp';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from './checkin.store';
 import { SettingsService } from '../settings/settings.service';

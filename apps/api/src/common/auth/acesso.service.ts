@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { ParceiroEndereco } from '../../modules/sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../../modules/erp-gateway/tipos-erp';
 import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { OrigemPedido, Sessao } from './session.decorator';
 import { empresaPadraoErp } from '../../modules/erp/erp-config.store';

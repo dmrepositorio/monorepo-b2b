@@ -8,6 +8,7 @@ import {
 } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { ClientesErpService } from './clientes-erp.service';
+import { GatewayClient } from './gateway.client';
 
 export class CarteiraVendedorDto {
   @IsBoolean({ message: 'todos_clientes deve ser verdadeiro ou falso' })
@@ -19,16 +20,20 @@ export class CarteiraVendedorDto {
 @ApiBearerAuth()
 @Controller('erp')
 export class CarteiraController {
-  constructor(private readonly clientes: ClientesErpService) {}
+  constructor(
+    private readonly clientes: ClientesErpService,
+    private readonly gateway: GatewayClient,
+  ) {}
 
   @Get('carteira')
   @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
   @ApiOperation({
-    summary: 'Vendedores com "vê todos os clientes" e se a busca de clientes já é pela API Gateway.',
+    summary: 'Vendedores com "vê todos os clientes" e se a API Gateway está configurada.',
   })
   async carteira() {
     return {
-      em_uso: this.clientes.emUso(),
+      // Mesmo campo de antes: agora diz só se a API Gateway está configurada.
+      em_uso: this.gateway.configurado,
       todos_clientes: await this.clientes.vendedoresComTodos(),
     };
   }

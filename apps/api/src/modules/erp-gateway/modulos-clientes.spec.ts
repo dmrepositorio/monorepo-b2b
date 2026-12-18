@@ -20,10 +20,10 @@ import { CheckinService } from '../checkin/checkin.service';
 import { GeocodeService } from '../checkin/geocode.service';
 import { CheckoutModule } from '../checkout/checkout.module';
 import { CheckoutService } from '../checkout/checkout.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
-/** A tela de configurações (SettingsModule, usado pelo check-in) pede o painel do ERP antigo. */
+/** A tela de configurações (SettingsModule, usado pelo check-in) pede o painel da empresa padrão. */
 @Global()
 @Module({
   providers: [{ provide: ErpPainelService, useValue: {} }],
@@ -33,8 +33,8 @@ class PainelErpFalso {}
 
 /**
  * Clientes, posse, login, cadastro de conta, check-in e check-out falam com
- * o ERP só pela API Gateway: nenhum deles recebe o SankhyaService
- * (JSESSIONID) nem o SankhyaRepository (SQL cru).
+ * o ERP só pela API Gateway. O módulo antigo (JSESSIONID e SQL cru) foi
+ * apagado; aqui fica a garantia de que ele não volta.
  */
 describe('Clientes, posse, login, check-in e check-out sem o caminho antigo', () => {
   const migrados = [
@@ -48,17 +48,21 @@ describe('Clientes, posse, login, check-in e check-out sem o caminho antigo', ()
     CheckoutService,
   ];
 
+  it('o módulo sankhya (JSESSIONID) não existe mais', () => {
+    expect(existsSync(join(__dirname, '..', 'sankhya'))).toBe(false);
+  });
+
   it.each(migrados.map((c) => [c.name, c] as const))(
-    '%s não injeta SankhyaService nem SankhyaRepository',
+    '%s não injeta nada do caminho antigo',
     (_nome, classe) => {
       const deps: unknown[] = Reflect.getMetadata('design:paramtypes', classe) ?? [];
       expect(deps.length).toBeGreaterThan(0);
-      expect(deps).not.toContain(SankhyaService);
-      expect(deps).not.toContain(SankhyaRepository);
+      const nomes = deps.map((d) => (d as { name?: string })?.name ?? '');
+      expect(nomes.filter((n) => /^Sankhya/.test(n))).toEqual([]);
     },
   );
 
-  it('os módulos montam sem importar o SankhyaModule', async () => {
+  it('os módulos montam só com a API Gateway', async () => {
     const modulo = await Test.createTestingModule({
       imports: [
         PrismaModule,

@@ -15,7 +15,6 @@ function fakeGw(opcoes: {
 }) {
   const carteira = new Set(opcoes.carteira ?? []);
   return {
-    emUso: () => true,
     pedido: jest.fn(async () => opcoes.pedido ?? null),
     daCarteira: jest.fn(async (codparc: number) => carteira.has(codparc)),
     endereco: jest.fn(async (codparc: number, codvend?: number) =>
@@ -115,8 +114,7 @@ describe('Checkups pendentes com a API Gateway', () => {
     for (let i = 0; i < carteira.length; i += 50) paginas.push(carteira.slice(i, i + 50));
     let lidas = 0;
     const gw = {
-      emUso: () => true,
-      async *carteiraAtiva() {
+        async *carteiraAtiva() {
         for (const p of paginas) {
           lidas++;
           yield p.map((codparc) => ({ codparc, nomeparc: `CLIENTE ${codparc}` }));

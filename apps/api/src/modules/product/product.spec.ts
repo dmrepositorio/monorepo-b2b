@@ -19,7 +19,6 @@ import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import type { Sessao } from '../../common/auth/session.decorator';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
@@ -125,10 +124,6 @@ describe('B2B-21 — GET /products* valida codemp contra a sessão', () => {
     promocoes: jest.fn(),
   };
 
-  const sankhya = {
-    queryFirst: jest.fn(),
-  };
-
   const porToken = new Map(Object.values(USUARIOS).map((u) => [u.token, u]));
   const porId = new Map(Object.values(USUARIOS).map((u) => [u.userId, u]));
 
@@ -195,7 +190,6 @@ describe('B2B-21 — GET /products* valida codemp contra a sessão', () => {
         AcessoService,
         { provide: ClientesErpService, useValue: fakeClientesErp({}) },
         { provide: ProductService, useValue: productService },
-        { provide: SankhyaService, useValue: sankhya },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
         { provide: APP_GUARD, useClass: ApiKeyGuard },

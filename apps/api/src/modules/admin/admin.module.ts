@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { SettingsModule } from '../settings/settings.module';
 import { PrismaModule } from '../../prisma/prisma.module';
-import { SankhyaModule } from '../sankhya/sankhya.module';
 import { StorageService } from '../checkin/storage.service';
 import { CheckinStore } from '../checkin/checkin.store';
 import { ArmazenamentoConfigService } from '../armazenamento/armazenamento-config.service';
@@ -19,7 +18,7 @@ import {
 } from './admin-panel.service';
 
 @Module({
-  imports: [PrismaModule, SankhyaModule, SettingsModule],
+  imports: [PrismaModule, SettingsModule],
   controllers: [AdminAuthController, AdminUserController, AdminPanelController],
   providers: [
     AdminUserService,

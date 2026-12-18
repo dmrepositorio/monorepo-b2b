@@ -9,7 +9,6 @@ import {
   cotaGoogleGeocoding,
 } from '../../common/utils/google-geocoding.util';
 import { SettingsService } from '../settings/settings.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
 import { onlyDigits } from '../../common/utils/documento.util';
 import { ListAdminCheckinsDto, ListAdminFichasDto } from './dto/admin.dto';
 
@@ -29,7 +28,6 @@ export class AdminPanelService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly sankhya: SankhyaRepository,
     @Inject(STORAGE_CHECKIN) private readonly storageCheckin: StorageService,
     @Inject(STORAGE_FICHA) private readonly storageFicha: StorageService,
     private readonly settings: SettingsService,

@@ -5,7 +5,7 @@ import axios, { AxiosInstance } from 'axios';
 import { PrismaService } from '../../prisma/prisma.service';
 import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
 import { SettingsService } from '../settings/settings.service';
-import type { ParceiroEndereco } from '../sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../erp-gateway/tipos-erp';
 
 /** Precisão que vale como "porta": telhado, trecho numerado ou a própria rua. */
 const PRECISAO_GOOGLE = new Set([

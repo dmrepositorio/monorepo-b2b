@@ -285,7 +285,6 @@ export class SalvarArmazenamentoDto {
   url_publica_produtos?: string;
 }
 
-/** Integração com o ERP (Sankhya). Campo ausente não muda o que está gravado. */
 /** Credenciais da API Gateway do Sankhya e nota modelo do pedido. */
 export class SalvarGatewayDto {
   /** Vazio apaga as credenciais do Gateway. */
@@ -323,34 +322,9 @@ export class SalvarGatewayDto {
   notaModelo?: number | null;
 }
 
+/** Empresa padrão do ERP. A conexão é a da API Gateway (SalvarGatewayDto). */
 export class SalvarErpDto {
-  /** Vazio apaga a conexão do painel e volta a valer o `.env`. */
-  @IsOptional()
-  @IsString({ message: 'Endereço inválido' })
-  @MaxLength(300, { message: 'Endereço muito longo' })
-  url?: string;
-
-  @IsOptional()
-  @IsString({ message: 'Usuário inválido' })
-  @MaxLength(100, { message: 'Usuário muito longo' })
-  usuario?: string;
-
-  /** Vazio mantém a senha gravada (mesmo usuário). */
-  @IsOptional()
-  @IsString({ message: 'Senha inválida' })
-  @MaxLength(200, { message: 'Senha muito longa' })
-  senha?: string;
-
-  @IsOptional()
-  @IsIn(['homologacao', 'producao'], { message: 'Ambiente inválido' })
-  ambiente?: 'homologacao' | 'producao';
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  confirmar?: string;
-
-  /** Null apaga a do painel e volta ao `.env`. */
+  /** Null apaga a do painel e volta ao `.env` (EMPRESA_PADRAO_CODEMP) ou a 1. */
   @IsOptional()
   @ValidateIf((o) => o.codemp !== null)
   @IsInt({ message: 'Código da empresa inválido' })

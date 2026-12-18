@@ -8,7 +8,6 @@ import request from 'supertest';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
 import { OrderCreateThrottlerGuard } from './order-create-throttler.guard';
-import { SankhyaService } from '../sankhya/sankhya.service';
 import { PedidoErpService } from './pedido-erp.service';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
@@ -171,14 +170,6 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
   let fotoErp = '';
   let fotoEnvios = '';
 
-  // Com a API Gateway em uso, a posse sai do ClientesErpService: o caminho
-  // antigo (SQL pelo SankhyaService) não pode ser usado.
-  const sankhya = {
-    usuario: 'INTEGRACAO_TESTE',
-    query: jest.fn(async () => []),
-    queryFirst: jest.fn(async () => null),
-  };
-
   const usuariosPorId = new Map<bigint, UsuarioMock>(
     Object.values(USUARIOS).map((u) => [u.id, u]),
   );
@@ -253,7 +244,6 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
         { provide: PedidoErpService, useValue: erp },
         { provide: ClientesEntregaService, useValue: fakeEntrega() },
         { provide: ClientesErpService, useValue: clientesErp },
-        { provide: SankhyaService, useValue: sankhya },
         { provide: SettingsService, useValue: settings },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
@@ -290,8 +280,6 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     ({ erp: fotoErp, envios: fotoEnvios } = fotografar());
     clientesErp.chamadas.pedido.length = 0;
     clientesErp.chamadas.daCarteira.length = 0;
-    sankhya.query.mockClear();
-    sankhya.queryFirst.mockClear();
   });
 
   const auth = (token: string) => ({
@@ -305,8 +293,6 @@ describe('B2B-23 — Autorização e proteção contra IDOR de escrita em /order
     const agora = fotografar();
     expect(agora.erp).toBe(fotoErp);
     expect(agora.envios).toBe(fotoEnvios);
-    expect(sankhya.query).not.toHaveBeenCalled();
-    expect(sankhya.queryFirst).not.toHaveBeenCalled();
   };
 
   describe('Cross-tenant (cliente A tentando operar em pedido do cliente B)', () => {

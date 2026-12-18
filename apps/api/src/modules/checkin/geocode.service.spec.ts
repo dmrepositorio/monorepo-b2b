@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { GatewayTimeoutException, Logger } from '@nestjs/common';
 import { GeocodeService } from './geocode.service';
-import type { ParceiroEndereco } from '../sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../erp-gateway/tipos-erp';
 
 function criarParceiro(overrides: Partial<ParceiroEndereco> = {}): ParceiroEndereco {
   return {

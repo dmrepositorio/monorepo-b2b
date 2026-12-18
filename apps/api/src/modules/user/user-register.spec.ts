@@ -24,7 +24,7 @@ import {
   ReservaIntervaloCodigo,
 } from '../mail/mail.service';
 import { SettingsService } from '../settings/settings.service';
-import type { Parceiro } from '../sankhya/sankhya.repository';
+import type { Parceiro } from '../erp-gateway/tipos-erp';
 import { ContasErpService } from '../erp-gateway/contas-erp.service';
 import { ClientesGravacaoService } from '../erp-gateway/clientes-gravacao.service';
 import { UserController } from './user.controller';
