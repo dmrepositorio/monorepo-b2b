@@ -1,12 +1,13 @@
 import { ConflictException, HttpException, NotFoundException } from '@nestjs/common';
 import { _reiniciarGatewayParaTeste, definirGateway } from './gateway-config.store';
 import { GatewayClient, GatewayError } from './gateway.client';
-import { dataIso, FinanceiroClienteService, hojeBrasilia } from './financeiro-cliente.service';
+import { dataIso, FinanceiroClienteService, hojeBrasilia, mesesAtras } from './financeiro-cliente.service';
 
 const receita = (o: Record<string, unknown> = {}) => ({
   codigoFinanceiro: 10,
   codigoParceiro: 172,
   numeroNota: 794184,
+  codigoNota: 3159371,
   numeroParcela: 1,
   nomeEmpresa: 'SOCIAL ',
   dataNegociacao: '2026-11-01 00:00:00',
@@ -21,6 +22,7 @@ const nfe = (o: Record<string, unknown> = {}) => ({
   codigoCliente: '172',
   numeroNota: '794184',
   serieNota: '1',
+  nomeEmpresa: 'SOCIAL ',
   dataNegociacao: '30/06/2025',
   valorNota: '113.52',
   nomeTipoOperacao: 'VENDA NF-E',
@@ -90,6 +92,7 @@ describe('FinanceiroClienteService', () => {
     expect(r.titulos.map((t) => t.codigo)).toEqual([10, 11]);
     expect(r.titulos[0]).toMatchObject({
       empresa: 'SOCIAL',
+      nota_codigo: 3159371,
       emissao: '2026-11-01',
       vencimento: '2026-12-01',
       vencido: true,
@@ -166,17 +169,57 @@ describe('FinanceiroClienteService', () => {
     expect(erro.message).toContain('linha digitável');
   });
 
-  it('notas: página começa em 0; DANFE só com chave e protocolo', async () => {
+  it('notas: últimos 12 meses, todas as páginas do Gateway, mais recentes primeiro', async () => {
     const { svc, pedidos } = montar([
-      { nota: [nfe(), nfe({ codigoNota: '990280756', chaveNFe: '', numeroProtocoloNFe: '' })], temMais: true },
+      {
+        nota: [
+          nfe({ codigoNota: '1', dataNegociacao: '10/03/2026' }),
+          nfe({ codigoNota: '2', dataNegociacao: '05/12/2026' }),
+          nfe({ codigoNota: '3', dataNegociacao: '20/07/2026', codigoCliente: '999' }),
+        ],
+        temMais: true,
+      },
+      { nota: [nfe({ codigoNota: '4', dataNegociacao: '01/11/2026' }), nfe({ codigoNota: '1', dataNegociacao: '10/03/2026' })] },
     ]);
+    const r = await svc.notas(172);
+    expect(pedidos.map((x) => x.query)).toEqual([
+      { codigoCliente: 172, dataNegociacaoInicio: '17/12/2025', page: 0 },
+      { codigoCliente: 172, dataNegociacaoInicio: '17/12/2025', page: 1 },
+    ]);
+    expect(r.notas.map((n) => n.codigo)).toEqual([2, 4, 1]);
+    expect(r).toMatchObject({ pagina: 0, tem_mais: false, total: 3, meses: 12, desde: '2025-12-17', incompleto: false });
+  });
+
+  it('notas: pagina 30 por vez e aceita período maior', async () => {
+    const muitas = Array.from({ length: 45 }, (_, i) =>
+      nfe({ codigoNota: String(i + 1), dataNegociacao: `${String((i % 28) + 1).padStart(2, '0')}/06/2026` }),
+    );
+    const { svc, pedidos } = montar([{ nota: muitas }]);
+    const r = await svc.notas(172, 1, 36);
+    expect(pedidos[0].query.dataNegociacaoInicio).toBe('17/12/2023');
+    expect(r.notas).toHaveLength(15);
+    expect(r).toMatchObject({ pagina: 1, tem_mais: false, total: 45, meses: 36 });
+  });
+
+  it('nota ainda sem número (0) vira null', async () => {
+    const { svc } = montar([{ nota: [nfe({ numeroNota: '0' })] }]);
+    expect((await svc.notas(172)).notas[0].numero).toBeNull();
+  });
+
+  it('mesesAtras ajusta o fim do mês', () => {
+    expect(mesesAtras('2026-03-31', 1)).toBe('2026-02-28');
+    expect(mesesAtras('2026-12-17', 12)).toBe('2025-12-17');
+  });
+
+  it('notas: DANFE só com chave e protocolo', async () => {
+    const { svc } = montar([{ nota: [nfe(), nfe({ codigoNota: '990280756', chaveNFe: '', numeroProtocoloNFe: '' })] }]);
     const r = await svc.notas(172, 0);
-    expect(pedidos[0].query).toEqual({ codigoCliente: 172, page: 0 });
-    expect(r.tem_mais).toBe(true);
-    expect(r.notas[0]).toEqual({
+    const [autorizada, semDanfe] = [3159371, 990280756].map((c) => r.notas.find((n) => n.codigo === c)!);
+    expect(autorizada).toEqual({
       codigo: 3159371,
       numero: 794184,
       serie: '1',
+      empresa: 'SOCIAL',
       emissao: '2025-06-30',
       valor: 113.52,
       operacao: 'VENDA NF-E',
@@ -184,7 +227,7 @@ describe('FinanceiroClienteService', () => {
       chave: '5225',
       danfe: true,
     });
-    expect(r.notas[1].danfe).toBe(false);
+    expect(semDanfe.danfe).toBe(false);
   });
 
   it('danfe: confere que a nota é do cliente antes de baixar', async () => {

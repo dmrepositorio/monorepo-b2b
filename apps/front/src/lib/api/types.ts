@@ -576,6 +576,8 @@ export type OrcamentoDetalhe = OrcamentoResumo & {
 export type TituloAberto = {
   codigo: number;
   numero_nota: number | null;
+  /** NUNOTA da nota de origem (liga o título ao DANFE). */
+  nota_codigo: number | null;
   parcela: number | null;
   empresa: string | null;
   emissao: string | null;
@@ -600,6 +602,7 @@ export type NotaCliente = {
   codigo: number;
   numero: number | null;
   serie: string | null;
+  empresa: string | null;
   emissao: string | null;
   valor: number;
   operacao: string | null;
@@ -608,4 +611,14 @@ export type NotaCliente = {
   danfe: boolean;
 };
 
-export type NotasCliente = { notas: NotaCliente[]; pagina: number; tem_mais: boolean };
+export type NotasCliente = {
+  notas: NotaCliente[];
+  pagina: number;
+  tem_mais: boolean;
+  total: number;
+  /** Período lido, em meses, a partir de `desde` (AAAA-MM-DD). */
+  meses: number;
+  desde: string;
+  /** O período tinha mais notas do que o teto lido do ERP. */
+  incompleto: boolean;
+};

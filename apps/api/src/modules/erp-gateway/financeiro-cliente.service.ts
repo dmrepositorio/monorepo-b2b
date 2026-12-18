@@ -13,6 +13,12 @@ import { LoadRecordsService } from './load-records.service';
 const FUSO = 'America/Sao_Paulo';
 /** Teto de páginas de títulos (50 cada) de um cliente. */
 const MAX_PAGINAS_TITULOS = 20;
+/** Notas por página da nossa API (a ordem é feita aqui: o Gateway não ordena). */
+export const POR_PAGINA_NOTAS = 30;
+/** Teto de páginas do Gateway (50 cada) lidas para montar o período. */
+const MAX_PAGINAS_NOTAS = 10;
+export const MESES_NOTAS_PADRAO = 12;
+export const MESES_NOTAS_MAX = 60;
 /**
  * Impressão de boleto do ERP pela API Gateway (serviço legado). Exceção ao
  * "só REST" aprovada só para o PDF do boleto: `GET /v1/financeiros/{cod}/boletos`
@@ -28,6 +34,8 @@ const MSG_BOLETO_FALHOU =
 export type TituloAberto = {
   codigo: number;
   numero_nota: number | null;
+  /** NUNOTA da nota de origem: liga o título à NF-e (DANFE). */
+  nota_codigo: number | null;
   parcela: number | null;
   empresa: string | null;
   emissao: string | null;
@@ -46,6 +54,7 @@ export type NotaCliente = {
   codigo: number;
   numero: number | null;
   serie: string | null;
+  empresa: string | null;
   emissao: string | null;
   valor: number;
   operacao: string | null;
@@ -59,6 +68,7 @@ type ReceitaGw = {
   codigoFinanceiro: number;
   codigoParceiro?: number;
   numeroNota?: number | null;
+  codigoNota?: number | null;
   numeroParcela?: number | null;
   nomeEmpresa?: string | null;
   dataNegociacao?: string | null;
@@ -75,8 +85,10 @@ type RespostaBoletoSP = {
 
 type NfeGw = {
   codigoNota: string | number;
+  codigoCliente?: string | number;
   numeroNota?: string | number | null;
   serieNota?: string | null;
+  nomeEmpresa?: string | null;
   dataNegociacao?: string | null;
   valorNota?: string | number | null;
   nomeTipoOperacao?: string | null;
@@ -217,14 +229,49 @@ export class FinanceiroClienteService {
     return { conteudo: arquivo.conteudo, tipo: 'application/pdf', nome: `boleto-${codigo}.pdf` };
   }
 
-  /** NF-e do cliente, 50 por página (`pagina` começa em 0), mais recentes primeiro. */
-  async notas(codparc: number, pagina = 0) {
+  /**
+   * NF-e do cliente emitidas nos últimos `meses`, da mais recente para a mais
+   * antiga, {@link POR_PAGINA_NOTAS} por página (`pagina` começa em 0).
+   *
+   * `GET /v1/vendas/nfe` não tem ordenação (devolve em ordem qualquer), então
+   * o período é lido inteiro (até {@link MAX_PAGINAS_NOTAS} páginas) e
+   * ordenado e paginado aqui.
+   */
+  async notas(codparc: number, pagina = 0, meses = MESES_NOTAS_PADRAO) {
     this.exigirGateway();
-    const { itens, temMais } = await this.gateway.listar<NfeGw>('/v1/vendas/nfe', 'nota', {
-      codigoCliente: codparc,
-      page: Math.max(0, Math.trunc(pagina)),
-    });
-    return { notas: itens.map(paraNota), pagina, tem_mais: temMais };
+    const periodo = Math.min(MESES_NOTAS_MAX, Math.max(1, Math.trunc(meses) || MESES_NOTAS_PADRAO));
+    const desde = mesesAtras(hojeBrasilia(), periodo);
+    const porCodigo = new Map<number, NotaCliente>();
+    let incompleto = false;
+    for (let page = 0; page < MAX_PAGINAS_NOTAS; page++) {
+      const { itens, temMais } = await this.gateway.listar<NfeGw>('/v1/vendas/nfe', 'nota', {
+        codigoCliente: codparc,
+        dataNegociacaoInicio: dataBrDeIso(desde),
+        page,
+      });
+      for (const n of itens) {
+        // Filtro do lado de cá também: um parâmetro ignorado não pode mostrar nota de outro cliente.
+        if (n.codigoCliente !== undefined && Number(n.codigoCliente) !== codparc) continue;
+        const nota = paraNota(n);
+        porCodigo.set(nota.codigo, nota);
+      }
+      if (!temMais || !itens.length) break;
+      if (page === MAX_PAGINAS_NOTAS - 1) incompleto = true;
+    }
+    const todas = [...porCodigo.values()].sort(
+      (a, b) => (b.emissao ?? '').localeCompare(a.emissao ?? '') || b.codigo - a.codigo,
+    );
+    const ultima = Math.max(0, Math.ceil(todas.length / POR_PAGINA_NOTAS) - 1);
+    const p = Math.min(Math.max(0, Math.trunc(pagina) || 0), ultima);
+    return {
+      notas: todas.slice(p * POR_PAGINA_NOTAS, (p + 1) * POR_PAGINA_NOTAS),
+      pagina: p,
+      tem_mais: (p + 1) * POR_PAGINA_NOTAS < todas.length,
+      total: todas.length,
+      meses: periodo,
+      desde,
+      incompleto,
+    };
   }
 
   /** PDF do DANFE de uma NF-e do cliente. */
@@ -271,7 +318,8 @@ function paraTitulo(r: ReceitaGw, hoje: string): TituloAberto {
   const barras = r.boleto?.codigoBarras?.trim() || null;
   return {
     codigo: Number(r.codigoFinanceiro),
-    numero_nota: numero(r.numeroNota),
+    numero_nota: numero(r.numeroNota) || null, // 0 = nota ainda sem número
+    nota_codigo: numero(r.codigoNota) || null,
     parcela: numero(r.numeroParcela),
     empresa: r.nomeEmpresa?.trim() || null,
     emissao: dataIso(r.dataNegociacao),
@@ -289,8 +337,9 @@ function paraNota(n: NfeGw): NotaCliente {
   const chave = n.chaveNFe?.trim() || null;
   return {
     codigo: Number(n.codigoNota),
-    numero: numero(n.numeroNota),
+    numero: numero(n.numeroNota) || null, // 0 = nota ainda sem número
     serie: n.serieNota?.trim() || null,
+    empresa: n.nomeEmpresa?.trim() || null,
     emissao: dataIso(n.dataNegociacao),
     valor: Number(n.valorNota) || 0,
     operacao: n.nomeTipoOperacao?.trim() || null,
@@ -313,6 +362,21 @@ export function dataIso(v: string | null | undefined): string | null {
 export function hojeBrasilia(agora = new Date()): string {
   // en-CA formata como AAAA-MM-DD.
   return agora.toLocaleDateString('en-CA', { timeZone: FUSO });
+}
+
+/** `AAAA-MM-DD` de `meses` atrás (dia ajustado ao fim do mês quando não existe). */
+export function mesesAtras(hoje: string, meses: number): string {
+  const [a, m, d] = hoje.split('-').map(Number);
+  const alvo = new Date(Date.UTC(a, m - 1 - meses, 1));
+  const ultimoDia = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  alvo.setUTCDate(Math.min(d, ultimoDia));
+  return alvo.toISOString().slice(0, 10);
+}
+
+/** `AAAA-MM-DD` → `DD/MM/AAAA` (formato dos filtros de data do Gateway). */
+function dataBrDeIso(iso: string): string {
+  const [a, m, d] = iso.split('-');
+  return `${d}/${m}/${a}`;
 }
 
 function diasEntre(de: string, ate: string): number {
