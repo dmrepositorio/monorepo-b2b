@@ -236,6 +236,19 @@ describe('configuração dos conectores, retirada e a combinar', () => {
   });
 });
 
+describe('empresa do conector → transportadora do ERP', () => {
+  it('J&T e JeT são a mesma; Azul Cargo casa com Azul Cargo Express; sem mapa, a padrão', () => {
+    const mapa = [
+      { empresa: 'J&T', codparctransp: 1 },
+      { empresa: 'Azul Cargo', codparctransp: 2 },
+    ];
+    expect(transportadoraDoServico('JeT', mapa, 9)).toBe(1);
+    expect(transportadoraDoServico('J&T Express', mapa, 9)).toBe(1);
+    expect(transportadoraDoServico('Azul Cargo Express', mapa, 9)).toBe(2);
+    expect(transportadoraDoServico('Total Express', mapa, 9)).toBe(9);
+  });
+});
+
 describe('peso estimado (produto sem peso bruto)', () => {
   const caixa = { altura: 10, largura: 15, comprimento: 20 };
   const semPeso = (codprod: number, extra: Record<string, unknown> = {}) => ({

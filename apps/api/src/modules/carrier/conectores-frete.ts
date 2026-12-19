@@ -172,6 +172,8 @@ export function transportadoraDoServico(
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
+      // "J&T" no SuperFrete, "JeT" no Melhor Envio.
+      .replace(/&/g, 'e')
       .replace(/[^a-z0-9]/g, '');
   const e = norm(empresa);
   const achado = mapa.find((m) => {

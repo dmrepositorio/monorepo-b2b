@@ -46,8 +46,12 @@ const NOME_CONECTOR: Record<ConectorFreteId, string> = {
   superfrete: 'SuperFrete',
 };
 
-/** Empresas que os conectores devolvem; cada uma vira uma transportadora do ERP. */
-const EMPRESAS_CONECTOR = ['Correios', 'Jadlog', 'Loggi', 'J&T'];
+/**
+ * Empresas que os conectores devolvem (cotação real do Melhor Envio em
+ * 19/12/2026); cada uma vira uma transportadora do ERP. As outras vão para
+ * "Outras empresas".
+ */
+const EMPRESAS_CONECTOR = ['Correios', 'Jadlog', 'Loggi', 'J&T', 'LATAM Cargo', 'Azul Cargo', 'Total Express'];
 
 /**
  * Painel » Frete: de onde vem o frete do app e da loja (Sankhya, simulador do
