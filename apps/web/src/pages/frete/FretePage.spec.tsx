@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import FretePage, { precoTexto } from './FretePage';
+import FretePage, { csvSemPeso, precoTexto } from './FretePage';
 import * as api from '../../lib/api';
 
 const conector = (id: api.ConectorFreteId): api.ConfigConectorFrete => ({
@@ -25,6 +25,45 @@ const CONFIG: api.ConfigFrete = {
   conectores: [conector('melhor_envio'), conector('superfrete')],
   retirada: { ativo: false, descricao: '' },
   aCombinar: { ativo: false, quando: 'sem_opcao', descricao: '' },
+  peso: { porGrupo: [], padrao: null, acrescimoEstimadoPct: 0 },
+};
+
+const SEM_PESO: api.ResumoSemPeso = {
+  lidos: 1200,
+  pendentes: 0,
+  sem_peso: 2,
+  sem_medidas: 40,
+  total: 2,
+  pagina: 1,
+  por_pagina: 50,
+  itens: [
+    {
+      codprod: 240,
+      descrprod: 'PARAFUSO; SEXTAVADO "M8"',
+      referencia: 'PS-8',
+      marca: 'CISER',
+      codgrupoprod: 1010100,
+      grupo: 'FIXADORES',
+      pesobruto: null,
+      pesoliq: 0.012,
+      altura: null,
+      largura: null,
+      espessura: null,
+    },
+    {
+      codprod: 315,
+      descrprod: 'ARRUELA',
+      referencia: null,
+      marca: null,
+      codgrupoprod: null,
+      grupo: null,
+      pesobruto: null,
+      pesoliq: null,
+      altura: null,
+      largura: null,
+      espessura: null,
+    },
+  ],
 };
 
 const REGRA: api.RegraFreteB2b = {
@@ -269,6 +308,49 @@ describe('FretePage', () => {
     expect(screen.getByText('Sem frete (retira)')).toBeTruthy();
     expect(screen.getByText(/Loggi · Loggi: Não atende\./)).toBeTruthy();
     expect(screen.getByText(/1 produto\(s\) com peso, 3 kg/)).toBeTruthy();
+  });
+
+  it('configuração: peso padrão, acréscimo e peso por grupo', async () => {
+    renderizar();
+    fireEvent.change(await screen.findByLabelText('Peso padrão por unidade (kg)'), { target: { value: '0,5' } });
+    fireEvent.change(screen.getByLabelText('Acréscimo no frete com peso estimado (%)'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Incluir grupo' }));
+    expect(screen.getByText(/Informe o código do grupo e o peso/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Código do grupo'), { target: { value: '1010100' } });
+    fireEvent.change(screen.getByLabelText('Peso por unidade (kg)'), { target: { value: '1,25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Incluir grupo' }));
+    expect(screen.getByText('1,25 kg')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(api.salvarConfigFrete).toHaveBeenCalled());
+    expect(vi.mocked(api.salvarConfigFrete).mock.calls[0][0].peso).toEqual({
+      porGrupo: [{ codgrupoprod: 1010100, peso: 1.25 }],
+      padrao: 0.5,
+      acrescimoEstimadoPct: 10,
+    });
+  });
+
+  it('produtos sem peso: totais, lista, filtro e página', async () => {
+    const listar = vi.spyOn(api, 'listProdutosSemPeso').mockResolvedValue(SEM_PESO);
+    renderizar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Produtos sem peso' }));
+    expect(await screen.findByText(/de 1200 produtos lidos/)).toBeTruthy();
+    expect(screen.getByText('1010100 – FIXADORES')).toBeTruthy();
+    expect(screen.getByText('0,012 kg')).toBeTruthy();
+    expect(listar).toHaveBeenLastCalledWith({ filtro: 'sem_peso', busca: undefined, grupo: undefined, pagina: 1, por_pagina: 50 });
+    fireEvent.change(screen.getByLabelText('Mostrar'), { target: { value: 'sem_medidas' } });
+    fireEvent.change(screen.getByLabelText('Grupo (código)'), { target: { value: '1010100' } });
+    await waitFor(() =>
+      expect(listar).toHaveBeenLastCalledWith({ filtro: 'sem_medidas', busca: undefined, grupo: 1010100, pagina: 1, por_pagina: 50 }),
+    );
+  });
+
+  it('produtos sem peso: CSV com ; e aspas', () => {
+    const csv = csvSemPeso(SEM_PESO.itens).split('\r\n');
+    expect(csv[0]).toBe(
+      'Código;Descrição;Referência;Marca;Grupo;Nome do grupo;Peso bruto (kg);Peso líquido (kg);Altura (mm);Largura (mm);Espessura (mm)',
+    );
+    expect(csv[1]).toBe('240;"PARAFUSO; SEXTAVADO ""M8""";PS-8;CISER;1010100;FIXADORES;;0,012;;;');
+    expect(csv[2]).toBe('315;ARRUELA;;;;;;;;;');
   });
 
   it('tabelas do Sankhya ficam em aba própria, só leitura', async () => {

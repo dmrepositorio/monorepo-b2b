@@ -26,6 +26,7 @@ import {
   Min,
   IsObject,
 } from 'class-validator';
+import { MedidasProdutosService } from '../catalogo-erp/medidas-produtos.service';
 import { CONECTORES } from './conectores-frete';
 import { ConectoresFreteService } from './conectores-frete.service';
 import { ItemFrete, lerItensFrete } from './frete-volumes';
@@ -180,6 +181,37 @@ function itensDoFrete(texto?: string): ItemFrete[] {
   return itens;
 }
 
+class ProdutosSemPesoDto {
+  @IsOptional()
+  @IsIn(['sem_peso', 'sem_medidas'], { message: 'Filtro: sem_peso ou sem_medidas' })
+  filtro?: 'sem_peso' | 'sem_medidas';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Grupo inválido' })
+  @Min(1, { message: 'Grupo inválido' })
+  grupo?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  busca?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  pagina?: number;
+
+  /** Até 20.000, para a exportação em CSV. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20000)
+  por_pagina?: number;
+}
+
 class ConfigFreteDto {
   @IsBoolean()
   sankhya!: boolean;
@@ -205,6 +237,10 @@ class ConfigFreteDto {
   @IsOptional()
   @IsObject()
   aCombinar?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  peso?: Record<string, unknown>;
 }
 
 const valor = (campo: string) => [
@@ -284,7 +320,22 @@ export class FreteAdminController {
     private readonly config: FreteConfigService,
     private readonly regras: FreteRegrasService,
     private readonly conectores: ConectoresFreteService,
+    private readonly medidas: MedidasProdutosService,
   ) {}
+
+  @Get('produtos-sem-peso')
+  @ApiOperation({
+    summary: 'Produtos do espelho sem peso bruto (ou com medidas incompletas) no cadastro do ERP.',
+  })
+  produtosSemPeso(@Query() q: ProdutosSemPesoDto) {
+    return this.medidas.semPeso({
+      filtro: q.filtro,
+      grupo: q.grupo,
+      busca: q.busca,
+      pagina: q.pagina,
+      porPagina: q.por_pagina,
+    });
+  }
 
   @Get('conectores')
   @ApiOperation({ summary: 'Conectores de frete: token configurado no servidor e ambiente.' })

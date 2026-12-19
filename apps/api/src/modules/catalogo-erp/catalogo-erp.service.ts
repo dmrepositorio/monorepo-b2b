@@ -66,7 +66,9 @@ export type ProdutoDetalheErp = {
 /** Peso (kg) e medidas (mm) do cadastro do produto. */
 export type MedidasProdutoErp = {
   codprod: number;
+  codgrupoprod?: number | null;
   pesobruto: number | null;
+  pesoliq?: number | null;
   altura: number | null;
   largura: number | null;
   espessura: number | null;
@@ -339,7 +341,7 @@ export class CatalogoErpService {
     for (const bloco of blocos(ids, POR_LISTA)) {
       const linhas = await this.todas({
         entidade: 'Produto',
-        campos: 'CODPROD,PESOBRUTO,ALTURA,LARGURA,ESPESSURA',
+        campos: 'CODPROD,CODGRUPOPROD,PESOBRUTO,PESOLIQ,ALTURA,LARGURA,ESPESSURA',
         expressao: `this.CODPROD IN (${bloco.join(',')})`,
         ordem: 'this.CODPROD',
       });
@@ -350,11 +352,32 @@ export class CatalogoErpService {
         };
         res.push({
           codprod: num(l.CODPROD),
+          codgrupoprod: positivo(l.CODGRUPOPROD),
           pesobruto: positivo(l.PESOBRUTO),
+          pesoliq: positivo(l.PESOLIQ),
           altura: positivo(l.ALTURA),
           largura: positivo(l.LARGURA),
           espessura: positivo(l.ESPESSURA),
         });
+      }
+    }
+    return res;
+  }
+
+  /** Descrição dos grupos de produto (GrupoProduto), por código. */
+  async nomesDosGrupos(codigos: number[]): Promise<Map<number, string>> {
+    const ids = idsValidos(codigos);
+    const res = new Map<number, string>();
+    for (const bloco of blocos(ids, POR_LISTA)) {
+      const linhas = await this.todas({
+        entidade: 'GrupoProduto',
+        campos: 'CODGRUPOPROD,DESCRGRUPOPROD',
+        expressao: `this.CODGRUPOPROD IN (${bloco.join(',')})`,
+        ordem: 'this.CODGRUPOPROD',
+      });
+      for (const l of linhas) {
+        const nome = texto(l.DESCRGRUPOPROD);
+        if (nome) res.set(num(l.CODGRUPOPROD), nome);
       }
     }
     return res;

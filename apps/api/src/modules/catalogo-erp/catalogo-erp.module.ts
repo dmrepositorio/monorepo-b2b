@@ -4,6 +4,7 @@ import { CatalogoConfigService } from './catalogo-config.service';
 import { CatalogoErpController } from './catalogo-erp.controller';
 import { CatalogoErpService } from './catalogo-erp.service';
 import { EspelhoProdutosService } from './espelho-produtos.service';
+import { MedidasProdutosService } from './medidas-produtos.service';
 
 /**
  * Catálogo pela API Gateway: leituras ao vivo no ERP (preço, saldo,
@@ -18,7 +19,14 @@ import { EspelhoProdutosService } from './espelho-produtos.service';
     CatalogoConfigService,
     BuscaProdutosService,
     EspelhoProdutosService,
+    MedidasProdutosService,
   ],
-  exports: [CatalogoErpService, CatalogoConfigService, BuscaProdutosService, EspelhoProdutosService],
+  exports: [
+    CatalogoErpService,
+    CatalogoConfigService,
+    BuscaProdutosService,
+    EspelhoProdutosService,
+    MedidasProdutosService,
+  ],
 })
 export class CatalogoErpModule {}

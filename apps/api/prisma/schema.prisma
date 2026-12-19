@@ -773,6 +773,14 @@ model erp_produtos {
   /// Muda só quando o conteúdo muda (base do `desde` da carga offline).
   atualizado_em   DateTime @default(now()) @db.Timestamp(0)
   sincronizado_em DateTime @default(now()) @db.Timestamp(0)
+  /// Peso bruto e líquido (kg) e medidas (mm) do cadastro do ERP (migração 054).
+  pesobruto       Decimal? @db.Decimal(14, 4)
+  pesoliq         Decimal? @db.Decimal(14, 4)
+  altura          Decimal? @db.Decimal(14, 4)
+  largura         Decimal? @db.Decimal(14, 4)
+  espessura       Decimal? @db.Decimal(14, 4)
+  /// A linha já foi sincronizada com peso e medidas.
+  medidas_lidas   Boolean  @default(false)
 
   @@index([origem], map: "erp_produtos_origem_idx")
   @@index([codgrupoprod], map: "erp_produtos_grupo_idx")

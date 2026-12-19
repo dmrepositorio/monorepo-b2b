@@ -46,6 +46,17 @@ export type ConfigConector = {
   codparcPadrao: number | null;
 };
 
+/**
+ * Peso de produto sem peso bruto no cadastro: o líquido, senão o do grupo,
+ * senão o padrão (kg por unidade). Cotação com peso estimado leva o
+ * acréscimo de segurança (%), para não cobrar a menos.
+ */
+export type ConfigPesoFrete = {
+  porGrupo: { codgrupoprod: number; peso: number }[];
+  padrao: number | null;
+  acrescimoEstimadoPct: number;
+};
+
 export type ConfigFrete = {
   sankhya: boolean;
   rotaSemFormula: 'percentual' | 'valor';
@@ -54,6 +65,7 @@ export type ConfigFrete = {
   conectores: ConfigConector[];
   retirada: { ativo: boolean; descricao: string };
   aCombinar: { ativo: boolean; quando: 'sem_opcao' | 'sempre'; descricao: string };
+  peso: ConfigPesoFrete;
 };
 
 export const conectorPadrao = (id: ConectorId): ConfigConector => ({
@@ -77,6 +89,7 @@ export const CONFIG_FRETE_PADRAO: ConfigFrete = {
   conectores: CONECTORES.map(conectorPadrao),
   retirada: { ativo: false, descricao: '' },
   aCombinar: { ativo: false, quando: 'sem_opcao', descricao: '' },
+  peso: { porGrupo: [], padrao: null, acrescimoEstimadoPct: 0 },
 };
 
 const numEntre = (v: unknown, min: number, max: number, padrao: number) => {
@@ -88,6 +101,29 @@ const inteiroPositivo = (v: unknown): number | null => {
   const n = Number(v);
   return v != null && Number.isInteger(n) && n > 0 ? n : null;
 };
+
+function lerPeso(j: unknown): ConfigPesoFrete {
+  const c = (j && typeof j === 'object' ? j : {}) as Record<string, unknown>;
+  const vistos = new Set<number>();
+  const porGrupo = (Array.isArray(c.porGrupo) ? c.porGrupo : [])
+    .map((g) => {
+      const o = (g ?? {}) as Record<string, unknown>;
+      const peso = Number(o.peso);
+      return { codgrupoprod: inteiroPositivo(o.codgrupoprod), peso: Number.isFinite(peso) && peso > 0 ? Math.min(peso, 10000) : null };
+    })
+    .filter((g): g is { codgrupoprod: number; peso: number } => {
+      if (g.codgrupoprod == null || g.peso == null || vistos.has(g.codgrupoprod)) return false;
+      vistos.add(g.codgrupoprod);
+      return true;
+    })
+    .slice(0, 500);
+  const padrao = Number(c.padrao);
+  return {
+    porGrupo,
+    padrao: c.padrao != null && Number.isFinite(padrao) && padrao > 0 ? Math.min(padrao, 10000) : null,
+    acrescimoEstimadoPct: numEntre(c.acrescimoEstimadoPct, 0, 200, 0),
+  };
+}
 
 function lerConector(id: ConectorId, j: unknown): ConfigConector {
   const p = conectorPadrao(id);
@@ -145,6 +181,7 @@ export function lerConfigFrete(valor: string | null | undefined): ConfigFrete {
         quando: comb.quando === 'sempre' ? 'sempre' : 'sem_opcao',
         descricao: texto(comb.descricao, 200),
       },
+      peso: lerPeso(j.peso),
     };
   } catch {
     return { ...CONFIG_FRETE_PADRAO };

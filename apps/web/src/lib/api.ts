@@ -1132,7 +1132,52 @@ export type ConfigFrete = {
   conectores: ConfigConectorFrete[];
   retirada: { ativo: boolean; descricao: string };
   aCombinar: { ativo: boolean; quando: 'sem_opcao' | 'sempre'; descricao: string };
+  /** Produto sem peso bruto: líquido, senão o do grupo, senão o padrão (kg por unidade). */
+  peso: {
+    porGrupo: { codgrupoprod: number; peso: number }[];
+    padrao: number | null;
+    acrescimoEstimadoPct: number;
+  };
 };
+
+/** Produto do espelho sem peso bruto (ou com medidas incompletas) no cadastro do ERP. */
+export type ProdutoSemPeso = {
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  marca: string | null;
+  codgrupoprod: number | null;
+  grupo: string | null;
+  pesobruto: number | null;
+  pesoliq: number | null;
+  altura: number | null;
+  largura: number | null;
+  espessura: number | null;
+};
+
+export type ResumoSemPeso = {
+  lidos: number;
+  pendentes: number;
+  sem_peso: number;
+  sem_medidas: number;
+  total: number;
+  pagina: number;
+  por_pagina: number;
+  itens: ProdutoSemPeso[];
+};
+
+export type FiltroSemPeso = {
+  filtro?: 'sem_peso' | 'sem_medidas';
+  grupo?: number;
+  busca?: string;
+  pagina?: number;
+  por_pagina?: number;
+};
+
+export async function listProdutosSemPeso(f: FiltroSemPeso = {}) {
+  const res = await http.get<ApiSuccess<ResumoSemPeso>>('/carriers/frete/produtos-sem-peso', { params: f });
+  return unwrap(res);
+}
 
 /** Token do conector no servidor (o valor nunca vem). */
 export type StatusConectorFrete = { id: ConectorFreteId; configurado: boolean; ambiente: 'sandbox' | 'producao' };
@@ -1205,7 +1250,13 @@ export type SimulacaoFrete = {
   sankhya_erp: { usado: boolean; ok: boolean; erro: string | null; opcoes: OpcaoFrete[] } | null;
   sankhya: { usado: boolean; opcoes: OpcaoFrete[]; avisos: string[] } | null;
   proprio: { usado: boolean; opcoes: OpcaoFrete[] } | null;
-  volumes: { peso: number; sem_peso: number[]; produtos: number } | null;
+  volumes: {
+    peso: number;
+    sem_peso: number[];
+    produtos: number;
+    /** Produtos sem peso bruto, com o peso estimado e de onde veio. */
+    estimados?: { codprod: number; fonte: 'liquido' | 'grupo' | 'padrao'; peso: number }[];
+  } | null;
   conectores: {
     id: ConectorFreteId;
     usado: boolean;

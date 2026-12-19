@@ -38,7 +38,8 @@ const PAGINAS_POR_PONTO = 10;
 const FUSO_ERP = process.env.GATEWAY_FUSO || 'America/Sao_Paulo';
 
 const CAMPOS_PRODUTO =
-  'CODPROD,DESCRPROD,REFERENCIA,REFFORN,MARCA,CODVOL,AGRUPMIN,USAIMPAGRUPMIN,ATIVO,USOPROD,CODGRUPOPROD,DTALTER';
+  'CODPROD,DESCRPROD,REFERENCIA,REFFORN,MARCA,CODVOL,AGRUPMIN,USAIMPAGRUPMIN,ATIVO,USOPROD,CODGRUPOPROD,DTALTER,' +
+  'PESOBRUTO,PESOLIQ,ALTURA,LARGURA,ESPESSURA';
 
 export type StatusEspelho = {
   rodando: boolean;
@@ -97,6 +98,20 @@ export type LinhaEspelho = {
   busca: string;
   codigos: string;
   alterado_erp: string | null;
+  /** kg; null = vazio ou zero no ERP. */
+  pesobruto: number | null;
+  pesoliq: number | null;
+  /** mm. */
+  altura: number | null;
+  largura: number | null;
+  espessura: number | null;
+};
+
+/** Número positivo do ERP, ou null (vazio, zero, negativo ou lixo). */
+const positivo = (v: string | null | undefined): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
 };
 
 const corta = (v: string | null | undefined, max: number) => {
@@ -132,6 +147,11 @@ export function linhaEspelho(
     busca: normalizar([descr, marca, ref, refforn].filter(Boolean).join(' ')),
     codigos: codigos.join(' '),
     alterado_erp: corta(l.DTALTER, 19),
+    pesobruto: positivo(l.PESOBRUTO),
+    pesoliq: positivo(l.PESOLIQ),
+    altura: positivo(l.ALTURA),
+    largura: positivo(l.LARGURA),
+    espessura: positivo(l.ESPESSURA),
   };
 }
 
@@ -430,12 +450,14 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
       return Prisma.sql`(${r.codprod}, ${origem}, ${r.descrprod}, ${r.referencia}, ${r.refforn},
         ${r.marca}, ${r.codvol}, ${r.agrupmin}, ${r.impoe_agrup}, ${r.codgrupoprod},
         ${r.preco_base}, ${r.descr_norm}, ${r.marca_norm}, ${r.busca}, ${r.codigos},
-        ${r.alterado_erp}, ${agora}, ${agora})`;
+        ${r.alterado_erp}, ${agora}, ${agora}, ${r.pesobruto}, ${r.pesoliq}, ${r.altura},
+        ${r.largura}, ${r.espessura}, TRUE)`;
     });
     await this.prisma.$executeRaw`
       INSERT INTO erp_produtos (codprod, origem, descrprod, referencia, refforn, marca, codvol,
         agrupmin, impoe_agrup, codgrupoprod, preco_base, descr_norm, marca_norm, busca, codigos,
-        alterado_erp, atualizado_em, sincronizado_em)
+        alterado_erp, atualizado_em, sincronizado_em, pesobruto, pesoliq, altura, largura,
+        espessura, medidas_lidas)
       VALUES ${Prisma.join(valores)}
       ON CONFLICT (codprod) DO UPDATE SET
         origem = EXCLUDED.origem, descrprod = EXCLUDED.descrprod,
@@ -445,6 +467,8 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
         preco_base = EXCLUDED.preco_base, descr_norm = EXCLUDED.descr_norm,
         marca_norm = EXCLUDED.marca_norm, busca = EXCLUDED.busca, codigos = EXCLUDED.codigos,
         alterado_erp = EXCLUDED.alterado_erp,
+        pesobruto = EXCLUDED.pesobruto, pesoliq = EXCLUDED.pesoliq, altura = EXCLUDED.altura,
+        largura = EXCLUDED.largura, espessura = EXCLUDED.espessura, medidas_lidas = TRUE,
         atualizado_em = CASE
           WHEN (erp_produtos.descrprod, erp_produtos.referencia, erp_produtos.marca,
                 erp_produtos.codvol, erp_produtos.agrupmin, erp_produtos.impoe_agrup,

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
+import { MedidasProdutosService } from '../catalogo-erp/medidas-produtos.service';
 import { empresaPadraoErp } from '../erp/erp-config.store';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
 import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
@@ -75,7 +76,13 @@ export type SimulacaoFrete = {
   sankhya: { usado: boolean; opcoes: OpcaoFreteB2b[]; avisos: string[] } | null;
   proprio: { usado: boolean; opcoes: OpcaoFreteB2b[] } | null;
   /** Peso e volumes tirados dos itens do carrinho (cadastro do ERP). */
-  volumes: { peso: number; sem_peso: number[]; produtos: number } | null;
+  volumes: {
+    peso: number;
+    sem_peso: number[];
+    produtos: number;
+    /** Produtos sem peso bruto, com o peso estimado e de onde veio. */
+    estimados: { codprod: number; fonte: 'liquido' | 'grupo' | 'padrao'; peso: number }[];
+  } | null;
   conectores: ResultadoConectorFrete[];
   opcoes: OpcaoFreteB2b[];
 };
@@ -118,6 +125,7 @@ export class FreteService {
     @Optional() private readonly comercial?: ComercialErpService,
     @Optional() private readonly conectores?: ConectoresFreteService,
     @Optional() private readonly catalogo?: CatalogoErpService,
+    @Optional() private readonly medidasProdutos?: MedidasProdutosService,
   ) {}
 
   /**
@@ -190,11 +198,24 @@ export class FreteService {
     if (opts.itens?.length && this.catalogo && (ativos.length || !(opts.peso && opts.peso > 0))) {
       const codprods = [...new Set(opts.itens.map((i) => i.codprod))];
       const [medidas, unidades] = await Promise.all([
-        this.catalogo.medidas(codprods),
+        // Espelho primeiro (sem chamada ao ERP no carrinho); o ERP só para o que faltar.
+        this.medidasProdutos ? this.medidasProdutos.medidas(codprods) : this.catalogo.medidas(codprods),
         opts.itens.some((i) => i.codvol) ? this.catalogo.unidades(codprods) : Promise.resolve([]),
       ]);
-      vol = volumesDoPedido(opts.itens, medidas, unidades, vlrnota, ativos[0]?.caixa ?? { altura: 10, largura: 15, comprimento: 20 });
-      res.volumes = { peso: vol.peso, sem_peso: vol.semPeso, produtos: vol.volumes.length };
+      vol = volumesDoPedido(
+        opts.itens,
+        medidas,
+        unidades,
+        vlrnota,
+        ativos[0]?.caixa ?? { altura: 10, largura: 15, comprimento: 20 },
+        config.peso,
+      );
+      res.volumes = {
+        peso: vol.peso,
+        sem_peso: vol.semPeso,
+        produtos: vol.volumes.length,
+        estimados: vol.estimados,
+      };
     }
     const peso = opts.peso && opts.peso > 0 ? opts.peso : (vol?.peso ?? 0);
 
@@ -272,7 +293,7 @@ export class FreteService {
       const ativasErp = this.comercial ? await this.comercial.transportadoras() : null;
       const nomes = ativasErp ? new Map(ativasErp.map((t) => [t.codparc, t.nomeparc])) : null;
       res.conectores = await Promise.all(
-        ativos.map((c) => this.porConector(c, cep, vol, peso, nomes, preferencial)),
+        ativos.map((c) => this.porConector(c, cep, vol, peso, nomes, preferencial, config.peso.acrescimoEstimadoPct)),
       );
       const jaTem = new Set(res.opcoes.map((o) => o.codparc));
       // Mesma transportadora em dois conectores: fica a mais barata.
@@ -308,6 +329,7 @@ export class FreteService {
     peso: number,
     nomes: Map<number, string> | null,
     preferencial: number | null,
+    acrescimoEstimado = 0,
   ): Promise<ResultadoConectorFrete> {
     const r: ResultadoConectorFrete = { id: c.id, usado: false, erro: null, cotacoes: [], opcoes: [] };
     const nome = NOME_CONECTOR[c.id];
@@ -335,7 +357,9 @@ export class FreteService {
       const codparc = transportadoraDoServico(q.empresa, c.mapa, c.codparcPadrao);
       // Sem transportadora no ERP (ou inativa) o pedido não teria quem levar.
       if (!codparc || (nomes && !nomes.has(codparc))) continue;
-      const valor = Math.round(q.valor * (1 + c.ajustePct / 100) * 100) / 100;
+      // Peso estimado: acréscimo de segurança, somado ao ajuste do conector.
+      const extra = vol.estimados.length ? acrescimoEstimado : 0;
+      const valor = Math.round(q.valor * (1 + (c.ajustePct + extra) / 100) * 100) / 100;
       const dias = q.prazo_dias != null ? q.prazo_dias + c.prazoExtra : null;
       const prazo = dias != null ? prazoDias(dias) : null;
       const opcao: OpcaoFreteB2b = {
@@ -351,7 +375,11 @@ export class FreteService {
         prazo,
         calculo:
           `${nome}, ${q.servico}: ${q.valor}` +
-          (c.ajustePct ? ` ${c.ajustePct > 0 ? '+' : '−'} ${Math.abs(c.ajustePct)}% = ${valor}` : '') +
+          (c.ajustePct || extra
+            ? ` ${c.ajustePct + extra > 0 ? '+' : '−'} ${Math.abs(c.ajustePct + extra)}%` +
+              (extra ? ` (${extra}% por peso estimado)` : '') +
+              ` = ${valor}`
+            : '') +
           (c.prazoExtra ? `; prazo ${q.prazo_dias} + ${c.prazoExtra} dia(s)` : ''),
         origem: 'conector',
         conector: c.id,

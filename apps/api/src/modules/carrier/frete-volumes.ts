@@ -4,12 +4,22 @@ import type { VolumeFrete } from './conectores-frete';
 /** Item do carrinho para o frete: quantidade na unidade escolhida. */
 export type ItemFrete = { codprod: number; qtd: number; codvol?: string | null };
 
+/** De onde veio o peso de um produto sem peso bruto no cadastro. */
+export type FontePeso = 'liquido' | 'grupo' | 'padrao';
+
+export type EstimativaPeso = {
+  porGrupo: { codgrupoprod: number; peso: number }[];
+  padrao: number | null;
+};
+
 export type VolumesPedido = {
-  /** Peso bruto total (kg), só dos produtos com peso no cadastro. */
+  /** Peso total (kg), com os estimados. */
   peso: number;
   volumes: VolumeFrete[];
-  /** Produtos sem peso bruto no cadastro: a cotação por pacote não vale. */
+  /** Produtos sem peso nenhum (nem estimado): a cotação por pacote não vale. */
   semPeso: number[];
+  /** Produtos com peso estimado (sem peso bruto no cadastro). */
+  estimados: { codprod: number; fonte: FontePeso; peso: number }[];
 };
 
 /**
@@ -37,6 +47,9 @@ export function lerItensFrete(texto: string | undefined | null): ItemFrete[] | n
  * e o peso total. Medidas do ERP em mm viram cm; produto sem medida usa a
  * caixa padrão do painel. O valor de cada unidade (seguro) é o total do
  * pedido dividido pelas unidades: o GET do carrinho não traz preço por item.
+ *
+ * Sem peso bruto: o peso líquido do cadastro, senão o do grupo do produto
+ * (painel), senão o padrão por unidade (painel).
  */
 export function volumesDoPedido(
   itens: ItemFrete[],
@@ -44,7 +57,9 @@ export function volumesDoPedido(
   unidades: UnidadeVendaRow[],
   total: number,
   caixa: { altura: number; largura: number; comprimento: number },
+  estimativa: EstimativaPeso = { porGrupo: [], padrao: null },
 ): VolumesPedido {
+  const pesoGrupo = new Map(estimativa.porGrupo.map((g) => [g.codgrupoprod, g.peso]));
   const porProd = new Map(medidas.map((m) => [m.codprod, m]));
   const fatorDe = (codprod: number, codvol?: string | null) =>
     (codvol && unidades.find((u) => u.codprod === codprod && u.codvol === codvol)?.fator) || 1;
@@ -60,24 +75,32 @@ export function volumesDoPedido(
   let peso = 0;
   const volumes: VolumeFrete[] = [];
   const semPeso: number[] = [];
+  const estimados: VolumesPedido['estimados'] = [];
   for (const [codprod, qtd] of qtdBase) {
     const m = porProd.get(codprod);
     const quantidade = Math.ceil(qtd);
-    if (!m?.pesobruto) {
-      semPeso.push(codprod);
-      continue;
+    let pesoUnit = m?.pesobruto ?? null;
+    if (!pesoUnit) {
+      const grupo = m?.codgrupoprod != null ? pesoGrupo.get(m.codgrupoprod) : undefined;
+      const fonte: FontePeso | null = m?.pesoliq ? 'liquido' : grupo ? 'grupo' : estimativa.padrao ? 'padrao' : null;
+      if (!fonte) {
+        semPeso.push(codprod);
+        continue;
+      }
+      pesoUnit = fonte === 'liquido' ? m!.pesoliq! : fonte === 'grupo' ? grupo! : estimativa.padrao!;
+      estimados.push({ codprod, fonte, peso: pesoUnit });
     }
-    peso += m.pesobruto * qtd;
-    const temMedida = m.altura && m.largura && m.espessura;
+    peso += pesoUnit * qtd;
+    const temMedida = m?.altura && m?.largura && m?.espessura;
     volumes.push({
       id: String(codprod),
       quantidade,
-      altura: temMedida ? m.altura! / 10 : caixa.altura,
-      largura: temMedida ? m.largura! / 10 : caixa.largura,
-      comprimento: temMedida ? m.espessura! / 10 : caixa.comprimento,
-      peso: m.pesobruto,
+      altura: temMedida ? m!.altura! / 10 : caixa.altura,
+      largura: temMedida ? m!.largura! / 10 : caixa.largura,
+      comprimento: temMedida ? m!.espessura! / 10 : caixa.comprimento,
+      peso: pesoUnit,
       valor: valorUnit,
     });
   }
-  return { peso: Math.round(peso * 1000) / 1000, volumes, semPeso };
+  return { peso: Math.round(peso * 1000) / 1000, volumes, semPeso, estimados };
 }

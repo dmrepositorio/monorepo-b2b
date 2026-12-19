@@ -236,6 +236,84 @@ describe('configuração dos conectores, retirada e a combinar', () => {
   });
 });
 
+describe('peso estimado (produto sem peso bruto)', () => {
+  const caixa = { altura: 10, largura: 15, comprimento: 20 };
+  const semPeso = (codprod: number, extra: Record<string, unknown> = {}) => ({
+    codprod,
+    pesobruto: null,
+    altura: null,
+    largura: null,
+    espessura: null,
+    ...extra,
+  });
+
+  it('usa o líquido, senão o do grupo, senão o padrão, e diz de onde veio', () => {
+    const r = volumesDoPedido(
+      [
+        { codprod: 1, qtd: 2 },
+        { codprod: 2, qtd: 1 },
+        { codprod: 3, qtd: 4 },
+        { codprod: 4, qtd: 1 },
+      ],
+      [
+        semPeso(1, { pesoliq: 0.8, codgrupoprod: 50 }),
+        semPeso(2, { codgrupoprod: 50 }),
+        semPeso(3, { codgrupoprod: 99 }),
+        { codprod: 4, codgrupoprod: 50, pesobruto: 3, altura: null, largura: null, espessura: null },
+      ],
+      [],
+      0,
+      caixa,
+      { porGrupo: [{ codgrupoprod: 50, peso: 1.2 }], padrao: 0.25 },
+    );
+    expect(r.semPeso).toEqual([]);
+    expect(r.estimados).toEqual([
+      { codprod: 1, fonte: 'liquido', peso: 0.8 },
+      { codprod: 2, fonte: 'grupo', peso: 1.2 },
+      { codprod: 3, fonte: 'padrao', peso: 0.25 },
+    ]);
+    // 2 × 0,8 + 1,2 + 4 × 0,25 + 3 = 6,8 kg
+    expect(r.peso).toBe(6.8);
+    expect(r.volumes.map((v) => v.peso)).toEqual([0.8, 1.2, 0.25, 3]);
+  });
+
+  it('sem nenhuma reserva, o produto fica sem peso', () => {
+    const r = volumesDoPedido([{ codprod: 1, qtd: 1 }], [semPeso(1, { codgrupoprod: 50 })], [], 0, caixa);
+    expect(r.semPeso).toEqual([1]);
+    expect(r.estimados).toEqual([]);
+    // produto fora do cadastro também
+    const r2 = volumesDoPedido([{ codprod: 9, qtd: 1 }], [], [], 0, caixa, { porGrupo: [], padrao: 0.5 });
+    expect(r2.estimados).toEqual([{ codprod: 9, fonte: 'padrao', peso: 0.5 }]);
+  });
+
+  it('a configuração limpa grupos repetidos, pesos inválidos e o acréscimo', () => {
+    const c = lerConfigFrete(
+      JSON.stringify({
+        peso: {
+          porGrupo: [
+            { codgrupoprod: 50, peso: 1.2 },
+            { codgrupoprod: 50, peso: 9 },
+            { codgrupoprod: 'x', peso: 1 },
+            { codgrupoprod: 60, peso: 0 },
+            { codgrupoprod: 70, peso: '2.5' },
+          ],
+          padrao: -1,
+          acrescimoEstimadoPct: 999,
+        },
+      }),
+    );
+    expect(c.peso).toEqual({
+      porGrupo: [
+        { codgrupoprod: 50, peso: 1.2 },
+        { codgrupoprod: 70, peso: 2.5 },
+      ],
+      padrao: null,
+      acrescimoEstimadoPct: 200,
+    });
+    expect(lerConfigFrete(null).peso).toEqual({ porGrupo: [], padrao: null, acrescimoEstimadoPct: 0 });
+  });
+});
+
 describe('frete: conectores, retirada e a combinar no cálculo', () => {
   const MEDIDAS = [{ codprod: 10, pesobruto: 1.5, altura: 100, largura: 150, espessura: 200 }];
 
@@ -293,6 +371,29 @@ describe('frete: conectores, retirada e a combinar no cálculo', () => {
   };
   const SF = { ...conectorPadrao('superfrete'), ativo: true, cepOrigem: '74000000', mapa: [{ empresa: 'Correios', codparctransp: 700 }] };
 
+  it('peso estimado soma o acréscimo de segurança ao ajuste do conector', async () => {
+    const { svc, catalogo } = montar({
+      sankhya: false,
+      proprio: 'desligado',
+      conectores: [ME],
+      peso: { porGrupo: [], padrao: 1.5, acrescimoEstimadoPct: 5 },
+    });
+    catalogo.medidas.mockResolvedValue([
+      { codprod: 10, pesobruto: null, altura: 100, largura: 150, espessura: 200 },
+    ] as any);
+    const r = await svc.calcular(121, 100, undefined, { itens: [{ codprod: 10, qtd: 2 }] });
+    expect(r.volumes).toEqual({
+      peso: 3,
+      sem_peso: [],
+      produtos: 1,
+      estimados: [{ codprod: 10, fonte: 'padrao', peso: 1.5 }],
+    });
+    const correios = r.opcoes.find((o) => o.codparc === 700)!;
+    // 35,10 × (1 + 15%) = 40,365 → 40,37
+    expect(correios.vlrfrete).toBe(40.37);
+    expect(correios.calculo).toContain('(5% por peso estimado)');
+  });
+
   it('Melhor Envio: uma opção por transportadora do ERP, a mais barata, com ajuste e prazo extra', async () => {
     const { svc, cotar } = montar({ sankhya: false, proprio: 'desligado', conectores: [ME] });
     const r = await svc.calcular(121, 100, undefined, { itens: [{ codprod: 10, qtd: 2 }] });
@@ -302,7 +403,7 @@ describe('frete: conectores, retirada e a combinar no cálculo', () => {
       volumes: [{ id: '10', quantidade: 2, altura: 10, largura: 15, comprimento: 20, peso: 1.5, valor: 50 }],
       servicos: '',
     });
-    expect(r.volumes).toEqual({ peso: 3, sem_peso: [], produtos: 1 });
+    expect(r.volumes).toEqual({ peso: 3, sem_peso: [], produtos: 1, estimados: [] });
     expect(r.opcoes).toEqual([
       expect.objectContaining({
         codparc: 700,

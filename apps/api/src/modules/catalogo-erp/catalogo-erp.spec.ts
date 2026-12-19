@@ -160,6 +160,17 @@ describe('regras puras do catálogo', () => {
     expect(escaparLike('50%_a\\b')).toBe('50\\%\\_a\\\\b');
   });
 
+  it('linhaEspelho lê peso e medidas; zero, vazio e lixo viram null', () => {
+    const r = linhaEspelho(
+      { CODPROD: '7', DESCRPROD: 'X', PESOBRUTO: '1.25', PESOLIQ: '0', ALTURA: '', LARGURA: 'abc', ESPESSURA: '30' } as any,
+      [],
+      null,
+    );
+    expect(r).toEqual(
+      expect.objectContaining({ pesobruto: 1.25, pesoliq: null, altura: null, largura: null, espessura: 30 }),
+    );
+  });
+
   it('linhaEspelho monta a linha de busca e junta os códigos sem repetir', () => {
     const r = linhaEspelho(
       {

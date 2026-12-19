@@ -8,6 +8,7 @@ import {
   criarRegraFreteB2b,
   getConectoresFrete,
   getConfigFrete,
+  listProdutosSemPeso,
   listRegrasFreteB2b,
   removerRegraFreteB2b,
   salvarConfigFrete,
@@ -18,13 +19,14 @@ import {
   type StatusConectorFrete,
   type EnderecoCep,
   type OpcaoFrete,
+  type ProdutoSemPeso,
   type RegraFreteB2b,
   type SalvarRegraFreteB2b,
   type SimulacaoFrete,
 } from '../../lib/api';
 import FreteSankhyaPage from './FreteSankhyaPage';
 
-type Aba = 'config' | 'regras' | 'simulador' | 'sankhya';
+type Aba = 'config' | 'regras' | 'simulador' | 'sem-peso' | 'sankhya';
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const num = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
@@ -58,6 +60,7 @@ export default function FretePage() {
     { id: 'config', nome: 'Como calcular' },
     { id: 'regras', nome: 'Frete próprio' },
     { id: 'simulador', nome: 'Simulador' },
+    { id: 'sem-peso', nome: 'Produtos sem peso' },
     { id: 'sankhya', nome: 'Tabelas do Sankhya' },
   ];
   return (
@@ -89,6 +92,7 @@ export default function FretePage() {
           {aba === 'config' ? <CartaoConfig /> : null}
           {aba === 'regras' ? <RegrasProprias /> : null}
           {aba === 'simulador' ? <Simulador /> : null}
+          {aba === 'sem-peso' ? <ProdutosSemPeso /> : null}
           {aba === 'sankhya' ? <FreteSankhyaPage embutida /> : null}
         </div>
       </div>
@@ -266,6 +270,8 @@ function CartaoConfig() {
         </div>
       </fieldset>
 
+      <CamposPeso peso={form.peso} onChange={(p) => muda('peso', p)} />
+
       {form.conectores.map((c, i) => (
         <CamposConector
           key={c.id}
@@ -285,6 +291,299 @@ function CartaoConfig() {
         {salvar.isPending ? 'Salvando…' : 'Salvar'}
       </button>
     </form>
+  );
+}
+
+/** Peso de reserva para produto sem peso bruto no cadastro do ERP. */
+function CamposPeso({ peso, onChange }: { peso: ConfigFrete['peso']; onChange: (p: ConfigFrete['peso']) => void }) {
+  const [grupo, setGrupo] = useState('');
+  const [kg, setKg] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  function incluir() {
+    const g = numero(grupo);
+    const p = numero(kg);
+    if (!g || !Number.isInteger(g) || g <= 0 || !p || Number.isNaN(p) || p <= 0) {
+      setErro('Informe o código do grupo e o peso por unidade (kg).');
+      return;
+    }
+    setErro(null);
+    onChange({
+      ...peso,
+      porGrupo: [...peso.porGrupo.filter((x) => x.codgrupoprod !== g), { codgrupoprod: g, peso: p }],
+    });
+    setGrupo('');
+    setKg('');
+  }
+  return (
+    <fieldset className="fieldset">
+      <legend>Produto sem peso no cadastro</legend>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Sem o peso bruto, o frete usa o peso líquido do cadastro; sem ele, o peso do grupo do
+        produto; sem ele, o peso padrão. Veja a lista na aba "Produtos sem peso" e complete o
+        cadastro no Sankhya.
+      </p>
+      <div className="form-grid">
+        <label>
+          Peso padrão por unidade (kg)
+          <input
+            inputMode="decimal"
+            value={peso.padrao ?? ''}
+            onChange={(e) => {
+              const v = numero(e.target.value);
+              onChange({ ...peso, padrao: v != null && !Number.isNaN(v) && v > 0 ? v : null });
+            }}
+            placeholder="Vazio: não estima"
+          />
+        </label>
+        <label>
+          Acréscimo no frete com peso estimado (%)
+          <input
+            type="number"
+            min={0}
+            max={200}
+            value={peso.acrescimoEstimadoPct}
+            onChange={(e) => onChange({ ...peso, acrescimoEstimadoPct: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </label>
+      </div>
+      <h3 style={{ marginBottom: 4 }}>Peso por grupo de produto</h3>
+      {peso.porGrupo.length ? (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Grupo (código)</th>
+              <th>Peso por unidade</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {peso.porGrupo.map((g) => (
+              <tr key={g.codgrupoprod}>
+                <td>{g.codgrupoprod}</td>
+                <td>{num(g.peso)} kg</td>
+                <td>
+                  <button
+                    type="button"
+                    className="btn btn-link"
+                    onClick={() => onChange({ ...peso, porGrupo: peso.porGrupo.filter((x) => x !== g) })}
+                  >
+                    Remover
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">Nenhum grupo com peso.</p>
+      )}
+      <div className="form-grid">
+        <label>
+          Código do grupo
+          <input inputMode="numeric" value={grupo} onChange={(e) => setGrupo(e.target.value)} />
+        </label>
+        <label>
+          Peso por unidade (kg)
+          <input inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} />
+        </label>
+        <div style={{ alignSelf: 'end' }}>
+          <button type="button" className="btn" onClick={incluir}>
+            Incluir grupo
+          </button>
+        </div>
+      </div>
+      {erro ? (
+        <p className="error" role="alert">
+          {erro}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/* ── Produtos sem peso ─────────────────────────────────────────────── */
+
+const POR_PAGINA = 50;
+const FONTE_PESO = { liquido: 'peso líquido', grupo: 'peso do grupo', padrao: 'peso padrão' } as const;
+const mm = (v: number | null) => (v == null ? '—' : `${num(v)} mm`);
+const kgTxt = (v: number | null) => (v == null ? '—' : `${num(v)} kg`);
+
+/** Campo de CSV com aspas quando precisa (separador ;, como o Excel em pt-BR). */
+export function campoCsv(v: string | number | null): string {
+  if (v == null) return '';
+  const s = typeof v === 'number' ? String(v).replace('.', ',') : v;
+  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function csvSemPeso(itens: ProdutoSemPeso[]): string {
+  const cab = ['Código', 'Descrição', 'Referência', 'Marca', 'Grupo', 'Nome do grupo', 'Peso bruto (kg)', 'Peso líquido (kg)', 'Altura (mm)', 'Largura (mm)', 'Espessura (mm)'];
+  const linhas = itens.map((p) =>
+    [p.codprod, p.descrprod, p.referencia, p.marca, p.codgrupoprod, p.grupo, p.pesobruto, p.pesoliq, p.altura, p.largura, p.espessura]
+      .map(campoCsv)
+      .join(';'),
+  );
+  return [cab.join(';'), ...linhas].join('\r\n');
+}
+
+function ProdutosSemPeso() {
+  const [filtro, setFiltro] = useState<'sem_peso' | 'sem_medidas'>('sem_peso');
+  const [busca, setBusca] = useState('');
+  const [grupo, setGrupo] = useState('');
+  const [pagina, setPagina] = useState(1);
+  const [exportando, setExportando] = useState(false);
+  const [erroCsv, setErroCsv] = useState<string | null>(null);
+  const g = numero(grupo);
+  const params = {
+    filtro,
+    busca: busca.trim() || undefined,
+    grupo: g && Number.isInteger(g) && g > 0 ? g : undefined,
+  };
+  const q = useQuery({
+    queryKey: ['frete-sem-peso', params, pagina],
+    queryFn: () => listProdutosSemPeso({ ...params, pagina, por_pagina: POR_PAGINA }),
+  });
+  const r = q.data;
+  const paginas = r ? Math.max(1, Math.ceil(r.total / POR_PAGINA)) : 1;
+
+  async function exportar() {
+    setExportando(true);
+    setErroCsv(null);
+    try {
+      const tudo = await listProdutosSemPeso({ ...params, pagina: 1, por_pagina: 20000 });
+      const blob = new Blob(['\ufeff' + csvSemPeso(tudo.itens)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filtro === 'sem_peso' ? 'produtos-sem-peso.csv' : 'produtos-sem-medidas.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErroCsv(apiErrorMessage(e, 'Não foi possível exportar'));
+    } finally {
+      setExportando(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Produtos sem peso</h2>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Produtos ativos de revenda sem peso bruto no cadastro do Sankhya, ou com peso mas sem
+        altura, largura e espessura. O cadastro é corrigido no Sankhya; o B2B atualiza na próxima
+        sincronização do catálogo (alterações a cada 15 minutos).
+      </p>
+      {r ? (
+        <p>
+          <strong>{r.sem_peso}</strong> sem peso bruto e <strong>{r.sem_medidas}</strong> com medidas
+          incompletas, de {r.lidos} produtos lidos.
+          {r.pendentes ? ` ${r.pendentes} produto(s) ainda esperam a próxima carga completa do catálogo.` : ''}
+        </p>
+      ) : null}
+      <div className="form-grid">
+        <label>
+          Mostrar
+          <select
+            value={filtro}
+            onChange={(e) => {
+              setFiltro(e.target.value as typeof filtro);
+              setPagina(1);
+            }}
+          >
+            <option value="sem_peso">Sem peso bruto</option>
+            <option value="sem_medidas">Com peso, sem medidas</option>
+          </select>
+        </label>
+        <label>
+          Buscar
+          <input
+            value={busca}
+            maxLength={60}
+            onChange={(e) => {
+              setBusca(e.target.value);
+              setPagina(1);
+            }}
+            placeholder="Código, descrição, marca ou referência"
+          />
+        </label>
+        <label>
+          Grupo (código)
+          <input
+            inputMode="numeric"
+            value={grupo}
+            onChange={(e) => {
+              setGrupo(e.target.value);
+              setPagina(1);
+            }}
+          />
+        </label>
+        <div style={{ alignSelf: 'end' }}>
+          <button type="button" className="btn" onClick={exportar} disabled={exportando || !r?.total}>
+            {exportando ? 'Exportando…' : 'Exportar CSV'}
+          </button>
+        </div>
+      </div>
+      {erroCsv ? (
+        <p className="error" role="alert">
+          {erroCsv}
+        </p>
+      ) : null}
+      {q.error ? (
+        <p className="error" role="alert">
+          {apiErrorMessage(q.error, 'Não foi possível ler os produtos')}
+        </p>
+      ) : q.isLoading ? (
+        <p className="muted">Carregando…</p>
+      ) : r && r.itens.length ? (
+        <>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Descrição</th>
+                <th>Grupo</th>
+                <th>Peso bruto</th>
+                <th>Peso líquido</th>
+                <th>Altura</th>
+                <th>Largura</th>
+                <th>Espessura</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.itens.map((p) => (
+                <tr key={p.codprod}>
+                  <td>{p.codprod}</td>
+                  <td>
+                    {p.descrprod ?? '—'}
+                    {p.referencia || p.marca ? (
+                      <div className="muted">{[p.referencia, p.marca].filter(Boolean).join(' · ')}</div>
+                    ) : null}
+                  </td>
+                  <td>{p.codgrupoprod == null ? '—' : `${p.codgrupoprod}${p.grupo ? ` – ${p.grupo}` : ''}`}</td>
+                  <td>{kgTxt(p.pesobruto)}</td>
+                  <td>{kgTxt(p.pesoliq)}</td>
+                  <td>{mm(p.altura)}</td>
+                  <td>{mm(p.largura)}</td>
+                  <td>{mm(p.espessura)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <button type="button" className="btn" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>
+              Anterior
+            </button>
+            <span className="muted">
+              Página {pagina} de {paginas} ({r.total} produto(s))
+            </span>
+            <button type="button" className="btn" disabled={pagina >= paginas} onClick={() => setPagina(pagina + 1)}>
+              Próxima
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">Nenhum produto nesta lista.</p>
+      )}
+    </section>
   );
 }
 
@@ -1031,6 +1330,11 @@ function ResultadoSimulacao({ r }: { r: SimulacaoFrete }) {
         <p className="muted">
           Itens: {r.volumes.produtos} produto(s) com peso, {num(r.volumes.peso)} kg
           {r.volumes.sem_peso.length ? `; sem peso no cadastro: ${r.volumes.sem_peso.join(', ')}` : ''}.
+          {r.volumes.estimados?.length
+            ? ` Peso estimado: ${r.volumes.estimados
+                .map((e) => `${e.codprod} (${num(e.peso)} kg, ${FONTE_PESO[e.fonte]})`)
+                .join(', ')}.`
+            : ''}
         </p>
       ) : null}
     </div>
