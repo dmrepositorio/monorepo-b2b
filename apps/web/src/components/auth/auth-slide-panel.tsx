@@ -22,7 +22,7 @@ const DEFAULT_SLIDES: AuthSlide[] = [
     image:
       'https://images.unsplash.com/photo-1625047509248-ec889cbff17f?auto=format&fit=crop&w=1200&q=80',
     title: 'Força de Vendas',
-    subtitle: 'Pedidos, carteira e visitas num só lugar — feito para o vendedor Social.',
+    subtitle: 'Pedidos, carteira e visitas num só lugar — feito para o vendedor.',
     pills: ['Carteira', 'Visitas'],
   },
   {

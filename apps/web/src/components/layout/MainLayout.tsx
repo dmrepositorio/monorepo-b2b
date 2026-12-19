@@ -2,15 +2,18 @@ import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getSettings, getUsoGeocoding, http } from '../../lib/api';
-import { NOME_PADRAO } from '../../lib/marca';
+import { NOME_PADRAO, useMarcaPainel } from '../../lib/marca';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
 import { MENU_PAINEL, podeVer } from '../../lib/menu';
+import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /**
- * Casca do painel no formato do 00board: barra lateral escura com o logo no
- * topo, a navegação e o perfil embaixo; barra superior com o caminho da tela
- * e a troca de tema claro/escuro.
+ * Casca do painel no estilo shadcn/ui (#34): barra lateral com o logo, a
+ * navegação e o perfil embaixo; barra superior com o caminho da tela e a
+ * troca de tema claro/escuro.
  */
 export function MainLayout() {
   const user = useAuthStore((s) => s.user);
@@ -19,6 +22,7 @@ export function MainLayout() {
   const { pathname } = useLocation();
   const [tema, setTema] = useState<Tema>(temaAtual);
   const links = MENU_PAINEL.filter((l) => podeVer(user, l.permissao));
+  useMarcaPainel(); // aplica a cor da marca no tema
 
   const atual = links.find((l) => (l.end ? pathname === l.to : pathname.startsWith(l.to)));
 
@@ -29,34 +33,54 @@ export function MainLayout() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <NavLink className="logo" to="/painel" aria-label="Início">
-          <MarcaLateral />
+    <div className="grid min-h-screen bg-background text-foreground md:grid-cols-[256px_minmax(0,1fr)]">
+      <aside className="flex flex-col border-b bg-[var(--sidebar)] text-[var(--sidebar-text)] md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-b-0 md:border-r">
+        <NavLink
+          className="flex min-h-[56px] items-center gap-2.5 px-5 pt-4 pb-3 text-[15px] font-semibold tracking-tight text-[var(--sidebar-strong)] no-underline"
+          to="/painel"
+          aria-label="Início"
+        >
+          <MarcaLateral tema={tema} />
         </NavLink>
 
-        <p className="sidebar-label">Painel</p>
-        <nav className="side-nav">
+        <p className="px-5 pb-1 pt-3 text-xs font-medium text-muted-foreground">Painel</p>
+        <nav className="flex flex-1 flex-col gap-0.5 px-3">
           {links.map((l) => (
-            <NavLink key={l.to} to={l.to} end={l.end}>
-              <span className="side-nav-icone" aria-hidden>
-                {l.icone}
-              </span>
+            <NavLink
+              key={l.to}
+              to={l.to}
+              end={l.end}
+              className={({ isActive }) =>
+                cn(
+                  'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm no-underline transition-colors',
+                  isActive
+                    ? 'bg-[var(--sidebar-hover)] font-medium text-[var(--sidebar-strong)]'
+                    : 'text-[var(--sidebar-text)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-strong)]',
+                )
+              }
+            >
+              <l.icone className="size-4 shrink-0" aria-hidden />
               {l.label}
             </NavLink>
           ))}
         </nav>
 
-        <div className="profile">
-          <span className="avatar" aria-hidden>
+        <div className="m-3 flex items-center gap-2.5 rounded-lg border bg-card p-2.5">
+          <span
+            className="inline-flex size-8 flex-none items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground"
+            aria-hidden
+          >
             {iniciais(user?.nome)}
           </span>
-          <div className="profile-info">
-            <strong>{user?.nome}</strong>
-            <span>{user?.email}</span>
+          <div className="grid min-w-0 leading-tight">
+            <strong className="truncate text-sm font-medium text-foreground">{user?.nome}</strong>
+            <span className="truncate text-xs text-muted-foreground">{user?.email}</span>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
+            className="ml-auto size-8 flex-none"
             aria-label="Sair"
             title="Sair"
             onClick={() => {
@@ -64,31 +88,30 @@ export function MainLayout() {
               navigate('/login');
             }}
           >
-            ↪
-          </button>
+            <LogOut />
+          </Button>
         </div>
       </aside>
 
-      <div className="app-main">
-        <header className="topbar">
-          <div className="breadcrumbs">
-            <span>B2B Admin</span>
-            <b>/</b>
-            <strong>{atual?.label ?? 'Painel'}</strong>
-          </div>
-          <div className="top-actions">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={tema === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'}
-              title={tema === 'dark' ? 'Tema claro' : 'Tema escuro'}
-              onClick={trocarTema}
-            >
-              {tema === 'dark' ? '☀' : '◐'}
-            </button>
-          </div>
+      <div className="min-w-0">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b bg-background/90 px-6 backdrop-blur">
+          <nav aria-label="Caminho" className="flex items-center gap-2 text-sm">
+            <span className="text-muted-foreground">B2B Admin</span>
+            <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+            <strong className="font-medium">{atual?.label ?? 'Painel'}</strong>
+          </nav>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={tema === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'}
+            title={tema === 'dark' ? 'Tema claro' : 'Tema escuro'}
+            onClick={trocarTema}
+          >
+            {tema === 'dark' ? <Sun /> : <Moon />}
+          </Button>
         </header>
-        <main className="main">
+        <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
           <AvisoCotaGeocoding />
           <Outlet />
         </main>
@@ -129,25 +152,36 @@ function AvisoCotaGeocoding() {
 }
 
 /**
- * O logo das Configurações. A barra é escura, então vale o do rodapé (feito
- * para fundo escuro) e, sem ele, o do cabeçalho. Sem nenhum, a inicial.
+ * O logo da marca. A barra lateral segue o tema: no claro vale o logo do
+ * cabeçalho (feito para fundo claro); no escuro, o do rodapé. Sem nenhum, a
+ * inicial do nome.
  */
-function MarcaLateral() {
+function MarcaLateral({ tema }: { tema: Tema }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
   const base = (http.defaults.baseURL ?? '').replace(/\/$/, '');
-  const arquivo = settings.data?.logo_rodape_efetivo ?? null;
-  const slug = settings.data?.logo_rodape ? 'logo-rodape' : 'logo';
-  const nome = settings.data?.marca?.nome || NOME_PADRAO;
+  const d = settings.data;
+  const nome = d?.marca?.nome || NOME_PADRAO;
+  const [arquivo, slug] =
+    tema === 'dark'
+      ? [d?.logo_rodape_efetivo ?? null, d?.logo_rodape ? 'logo-rodape' : 'logo']
+      : [d?.logo ?? d?.logo_rodape ?? null, d?.logo ? 'logo' : 'logo-rodape'];
 
   if (!arquivo) {
     return (
       <>
-        <span className="logo-inicial">{nome.charAt(0).toUpperCase()}</span>B2B Admin
+        <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground">
+          {nome.charAt(0).toUpperCase()}
+        </span>
+        B2B Admin
       </>
     );
   }
   return (
-    <img className="logo-imagem" src={`${base}/settings/${slug}?v=${arquivo.versao}`} alt={nome} />
+    <img
+      className="block max-h-[44px] max-w-[180px] object-contain"
+      src={`${base}/settings/${slug}?v=${arquivo.versao}`}
+      alt={nome}
+    />
   );
 }
 

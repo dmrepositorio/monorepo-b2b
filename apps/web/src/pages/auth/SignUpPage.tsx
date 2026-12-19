@@ -9,7 +9,7 @@ export default function SignUpPage() {
         <h1 className="text-2xl font-bold text-social-ink">Criar conta</h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
           O cadastro de empresa (CNPJ) é feito pelo aplicativo Força de Vendas ou com
-          apoio do seu vendedor Social. Contas de vendedor são criadas pela equipe
+          apoio do seu vendedor. Contas de vendedor são criadas pela equipe
           interna.
         </p>
         <ul className="mt-6 space-y-2 text-sm text-slate-700">

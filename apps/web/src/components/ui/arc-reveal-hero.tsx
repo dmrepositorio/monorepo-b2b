@@ -34,7 +34,6 @@ const DEFAULT_GREETINGS: ArcRevealGreeting[] = [
   { text: 'Carteira.', lang: 'pt-BR' },
   { text: 'Agilidade.', lang: 'pt-BR' },
   { text: 'Confiança.', lang: 'pt-BR' },
-  { text: 'Social.', lang: 'pt-BR' },
 ];
 
 type Phase = 'intro' | 'reveal' | 'done';
