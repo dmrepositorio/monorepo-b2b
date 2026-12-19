@@ -67,7 +67,8 @@ export async function Footer({ variant = 'full' }: FooterProps) {
       <footer className="border-t border-white/[.08] bg-dark-3">
         <div className="mx-auto flex max-w-container flex-col items-center justify-between gap-4 px-6 py-4 loja:flex-row">
           <span className="text-[12px] text-[#6E747E]">
-            © {ano} {nome} — {slogan}
+            © {ano} {nome}
+            {slogan ? ` — ${slogan}` : ''}
           </span>
           <div className="flex items-center gap-4">
             <span className="inline-flex items-center gap-1.5 text-[12px] text-[#8B929C]">
@@ -126,6 +127,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
               Sábado · 08h às 12h
             </span>
           </div>
+          {telefone ? (
           <div className="mt-4 flex items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-accent">
               <Phone size={17} weight="fill" color="#FFFFFF" />
@@ -139,6 +141,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
               </span>
             </span>
           </div>
+          ) : null}
         </div>
 
         <div>
@@ -177,7 +180,8 @@ export async function Footer({ variant = 'full' }: FooterProps) {
 
       <div className="mx-auto mt-11 flex max-w-container flex-col items-center justify-between gap-5 border-t border-line px-6 py-[18px] loja:flex-row">
         <span className="text-[12.5px] text-muted">
-          © {ano} {nome} — {slogan}
+          © {ano} {nome}
+          {slogan ? ` — ${slogan}` : ''}
         </span>
         <div className="flex gap-2">
           {REDES.map(({ nome, Icone }) => (

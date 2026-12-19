@@ -20,7 +20,7 @@ const passos = (nome: string, telefone: string) => [
   {
     titulo: '2. Peça o protocolo antes de enviar',
     texto:
-      `Ligue na central ${telefone}, segunda a sexta das 8h às 18h e sábado das 8h às 12h, ou fale pelo atendimento do site. Não despache a peça por conta própria: sem protocolo a mercadoria chega sem destino e a análise não começa.`,
+      `${telefone ? `Ligue na central ${telefone}, segunda a sexta das 8h às 18h e sábado das 8h às 12h, ou fale` : 'Fale'} pelo atendimento do site. Não despache a peça por conta própria: sem protocolo a mercadoria chega sem destino e a análise não começa.`,
   },
   {
     titulo: `3. A ${nome} confere o caso`,

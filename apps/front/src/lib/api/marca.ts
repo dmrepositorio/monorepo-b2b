@@ -17,19 +17,23 @@ export type Marca = {
    * significa que nem o do rodapé nem o do cabeçalho foram enviados.
    */
   logoRodapeUrl: string | null;
-  /** Já com o padrão aplicado: nunca vazio. */
+  /**
+   * Já com o padrão aplicado. Sem nome no painel, tudo é o da Social; com
+   * nome, o que faltar fica neutro (nunca o slogan ou o telefone da Social).
+   */
   nome: string;
   slogan: string;
   descricao: string;
   /** `#RRGGBB`. */
   corPrimaria: string;
   corEscura: string;
+  /** Vazio = some do rodapé. */
   telefone: string;
   /** Texto do rodapé: a descrição do painel ou o padrão. */
   sobre: string;
 };
 
-type MarcaApi = {
+export type MarcaApi = {
   nome: string | null;
   slogan: string | null;
   descricao: string | null;
@@ -54,18 +58,10 @@ export async function carregarMarca(): Promise<Marca> {
       logo_rodape_efetivo: ArquivoConfig;
       marca?: MarcaApi;
     }>('/settings', { timeoutMs: SSR_VITRINE_TIMEOUT_MS });
-    const m = dados.marca;
-
     return {
       logoUrl: comVersao(dados.logo),
       logoRodapeUrl: comVersao(dados.logo_rodape_efetivo),
-      nome: m?.nome || MARCA_PADRAO.nome,
-      slogan: m?.slogan || MARCA_PADRAO.slogan,
-      descricao: m?.descricao || MARCA_PADRAO.descricao,
-      corPrimaria: m?.cor_primaria || MARCA_PADRAO.corPrimaria,
-      corEscura: m?.cor_escura || MARCA_PADRAO.corEscura,
-      telefone: m?.telefone || MARCA_PADRAO.telefone,
-      sobre: m?.descricao || MARCA_PADRAO.sobre,
+      ...resolverMarca(dados.marca),
     };
   } catch {
     const { nome, slogan, descricao, corPrimaria, corEscura, telefone, sobre } =
@@ -82,6 +78,22 @@ export async function carregarMarca(): Promise<Marca> {
       sobre,
     };
   }
+}
+
+/** Aplica os padrões (ver `Marca.nome`). Exportada para teste. */
+export function resolverMarca(m: MarcaApi | null | undefined) {
+  const propria = m?.nome || null;
+  const p = MARCA_PADRAO;
+  const descricao = m?.descricao || (propria ? `Catálogo B2B da ${propria}.` : p.descricao);
+  return {
+    nome: propria ?? p.nome,
+    slogan: m?.slogan || (propria ? '' : p.slogan),
+    descricao,
+    corPrimaria: m?.cor_primaria || p.corPrimaria,
+    corEscura: m?.cor_escura || p.corEscura,
+    telefone: m?.telefone || (propria ? '' : p.telefone),
+    sobre: m?.descricao || (propria ? descricao : p.sobre),
+  };
 }
 
 /** A versão muda a cada upload e serve de cache-buster no browser. */
