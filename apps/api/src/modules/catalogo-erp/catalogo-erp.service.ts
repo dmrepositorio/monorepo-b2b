@@ -63,6 +63,15 @@ export type ProdutoDetalheErp = {
   pesoliq: number | null;
 };
 
+/** Peso (kg) e medidas (mm) do cadastro do produto. */
+export type MedidasProdutoErp = {
+  codprod: number;
+  pesobruto: number | null;
+  altura: number | null;
+  largura: number | null;
+  espessura: number | null;
+};
+
 export type GrupoProdutoErp = {
   codgrupoprod: number;
   descrgrupoprod: string | null;
@@ -316,6 +325,37 @@ export class CatalogoErpService {
         });
       }
       res.push(...alternativasVendaveis(alternativas, (c) => padraoDe.get(c) ?? null));
+    }
+    return res;
+  }
+
+  /**
+   * Peso bruto (kg) e medidas (mm) do cadastro, para cotar frete. Produto
+   * sem o campo preenchido vem com null.
+   */
+  async medidas(codprods: number[]): Promise<MedidasProdutoErp[]> {
+    const ids = idsValidos(codprods);
+    const res: MedidasProdutoErp[] = [];
+    for (const bloco of blocos(ids, POR_LISTA)) {
+      const linhas = await this.todas({
+        entidade: 'Produto',
+        campos: 'CODPROD,PESOBRUTO,ALTURA,LARGURA,ESPESSURA',
+        expressao: `this.CODPROD IN (${bloco.join(',')})`,
+        ordem: 'this.CODPROD',
+      });
+      for (const l of linhas) {
+        const positivo = (v: string | null | undefined) => {
+          const n = numOuNulo(v);
+          return n != null && n > 0 ? n : null;
+        };
+        res.push({
+          codprod: num(l.CODPROD),
+          pesobruto: positivo(l.PESOBRUTO),
+          altura: positivo(l.ALTURA),
+          largura: positivo(l.LARGURA),
+          espessura: positivo(l.ESPESSURA),
+        });
+      }
     }
     return res;
   }

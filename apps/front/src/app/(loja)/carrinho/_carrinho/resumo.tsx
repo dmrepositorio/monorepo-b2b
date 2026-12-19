@@ -51,6 +51,10 @@ export function ResumoPedido({
           <dd className="text-right font-semibold text-ink-2">
             {!entrega ? (
               'Calculado no envio'
+            ) : entrega.cif_fob === 'A' ? (
+              'A combinar'
+            ) : entrega.cif_fob === 'D' ? (
+              'Retirar no local'
             ) : entrega.vlrfrete > 0 ? (
               <Price value={entrega.vlrfrete} />
             ) : (

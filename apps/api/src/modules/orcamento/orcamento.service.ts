@@ -1,3 +1,4 @@
+import { CODPARC_A_COMBINAR, CODPARC_RETIRADA } from '../carrier/opcoes-especiais';
 import {
   BadRequestException,
   ForbiddenException,
@@ -25,6 +26,8 @@ const TIPO_FRETE_LABEL: Record<string, string> = {
   F: 'FOB - Por conta do destinatário',
   S: 'Sem frete',
   R: 'Retira na Social',
+  D: 'Retirar no local',
+  A: 'Frete a combinar',
 };
 
 @Injectable()
@@ -139,9 +142,14 @@ export class OrcamentoService {
 
     // Transportadora escolhida (a padrão do cliente era campo AD_* da Social).
     const codparctransp = dto.codparctransp ?? null;
-    const transportadora = dto.codparctransp
-      ? await this.erp.nomeParceiro(dto.codparctransp).catch(() => null)
-      : null;
+    const transportadora =
+      dto.codparctransp === CODPARC_RETIRADA
+        ? 'Retirar no local'
+        : dto.codparctransp === CODPARC_A_COMBINAR
+          ? 'Frete a combinar'
+          : dto.codparctransp
+            ? await this.erp.nomeParceiro(dto.codparctransp).catch(() => null)
+            : null;
 
     // Monta cada item calculando preço original, desconto e preço líquido
     const itens: OrcamentoItemSnapshot[] = [];

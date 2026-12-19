@@ -4,7 +4,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FretePage, { precoTexto } from './FretePage';
 import * as api from '../../lib/api';
 
-const CONFIG: api.ConfigFrete = { sankhya: true, rotaSemFormula: 'percentual', simulacaoErp: false, proprio: 'reserva' };
+const conector = (id: api.ConectorFreteId): api.ConfigConectorFrete => ({
+  id,
+  ativo: false,
+  cepOrigem: '',
+  servicos: '',
+  ajustePct: 0,
+  prazoExtra: 0,
+  pesoMax: 30,
+  caixa: { altura: 10, largura: 15, comprimento: 20 },
+  mapa: [],
+  codparcPadrao: null,
+});
+
+const CONFIG: api.ConfigFrete = {
+  sankhya: true,
+  rotaSemFormula: 'percentual',
+  simulacaoErp: false,
+  proprio: 'reserva',
+  conectores: [conector('melhor_envio'), conector('superfrete')],
+  retirada: { ativo: false, descricao: '' },
+  aCombinar: { ativo: false, quando: 'sem_opcao', descricao: '' },
+};
 
 const REGRA: api.RegraFreteB2b = {
   id: 7,
@@ -47,6 +68,10 @@ describe('FretePage', () => {
     vi.spyOn(api, 'salvarConfigFrete').mockImplementation(async (c) => c);
     vi.spyOn(api, 'listRegrasFreteB2b').mockResolvedValue([REGRA]);
     vi.spyOn(api, 'listTabelasFreteErp').mockResolvedValue({ tabelas: [] });
+    vi.spyOn(api, 'getConectoresFrete').mockResolvedValue([
+      { id: 'melhor_envio', configurado: true, ambiente: 'sandbox' },
+      { id: 'superfrete', configurado: false, ambiente: 'sandbox' },
+    ]);
   });
   afterEach(() => {
     cleanup();
@@ -108,6 +133,8 @@ describe('FretePage', () => {
         usado: true,
         opcoes: [],
       },
+      volumes: null,
+      conectores: [],
       opcoes: [
         {
           codparc: 900,
@@ -132,11 +159,116 @@ describe('FretePage', () => {
     fireEvent.change(screen.getByLabelText('Total do pedido (R$)'), { target: { value: '1000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Simular' }));
     expect(await screen.findByText(/regra 7: 1.5% de 1000/)).toBeTruthy();
-    expect(vi.mocked(api.simularFrete).mock.calls[0][0]).toEqual({ codparc: 121, total: 1000, peso: undefined, codcid: undefined, nunota: undefined });
+    expect(vi.mocked(api.simularFrete).mock.calls[0][0]).toEqual({
+      codparc: 121,
+      total: 1000,
+      peso: undefined,
+      itens: undefined,
+      codcid: undefined,
+      nunota: undefined,
+    });
     expect(screen.getByText('Frete próprio', { selector: 'td' })).toBeTruthy();
     expect(screen.getByText(/grátis a partir de/)).toBeTruthy();
     expect(screen.getByText(/Tabela 8 ignorada/)).toBeTruthy();
     expect(screen.getByText(/CEP 75920-000/)).toBeTruthy();
+  });
+
+  it('configuração: liga retirar no local e frete a combinar, com o texto para o cliente', async () => {
+    renderizar();
+    fireEvent.click(await screen.findByLabelText(/Oferecer "Retirar no local"/));
+    const textos = screen.getAllByLabelText('Texto para o cliente');
+    fireEvent.change(textos[0], { target: { value: 'Galpão 2, 8h às 17h' } });
+    fireEvent.click(screen.getByLabelText(/Oferecer "Frete a combinar"/));
+    fireEvent.click(screen.getByLabelText('Sempre, no fim da lista'));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(api.salvarConfigFrete).toHaveBeenCalled());
+    expect(vi.mocked(api.salvarConfigFrete).mock.calls[0][0]).toEqual({
+      ...CONFIG,
+      retirada: { ativo: true, descricao: 'Galpão 2, 8h às 17h' },
+      aCombinar: { ativo: true, quando: 'sempre', descricao: '' },
+    });
+  });
+
+  it('conector: mostra o token do servidor e liga Correios a uma transportadora do ERP', async () => {
+    vi.spyOn(api, 'buscarTransportadoras').mockResolvedValue([
+      { codparc: 700, nomeparc: 'CORREIOS', razaosocial: null, cgc_cpf: null },
+    ]);
+    renderizar();
+    expect(await screen.findByText(/Token configurado no servidor · ambiente: sandbox/)).toBeTruthy();
+    expect(screen.getByText(/Sem token no servidor: peça ao suporte para configurar o token do SuperFrete/)).toBeTruthy();
+    const me = screen.getByRole('group', { name: /Melhor Envio/ });
+    fireEvent.click(within(me).getByLabelText('Cotar pelo Melhor Envio'));
+    fireEvent.change(within(me).getByLabelText('CEP de origem'), { target: { value: '74.000-000' } });
+    const ajuste = within(me).getByLabelText('Acréscimo/desconto (%)');
+    fireEvent.change(ajuste, { target: { value: '10' } });
+    fireEvent.blur(ajuste);
+    fireEvent.change(within(me).getByLabelText('Transportadora do ERP para Correios'), { target: { value: 'corr' } });
+    fireEvent.click(await within(me).findByRole('button', { name: /CORREIOS \(700\)/ }));
+    expect(within(me).getByText('CORREIOS (700)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(api.salvarConfigFrete).toHaveBeenCalled());
+    expect(vi.mocked(api.salvarConfigFrete).mock.calls[0][0].conectores![0]).toEqual({
+      ...conector('melhor_envio'),
+      ativo: true,
+      cepOrigem: '74000000',
+      ajustePct: 10,
+      mapa: [{ empresa: 'Correios', codparctransp: 700 }],
+    });
+  });
+
+  it('simulador: cotação do conector, itens e retirar no local', async () => {
+    const opcao = (o: Partial<api.OpcaoFrete>): api.OpcaoFrete => ({
+      codparc: 700,
+      nome: 'CORREIOS',
+      descricao: null,
+      tipo: null,
+      vlrfrete: 38.61,
+      cif_fob: 'F',
+      minimo_cif: 0,
+      padrao: false,
+      nucfr: null,
+      prazo: '8 dias úteis',
+      calculo: 'Melhor Envio, PAC: 35.1 + 10% = 38.61',
+      origem: 'conector',
+      conector: 'melhor_envio',
+      servico: 'PAC',
+      ...o,
+    });
+    vi.spyOn(api, 'simularFrete').mockResolvedValue({
+      config: { ...CONFIG, conectores: [{ ...conector('melhor_envio'), ativo: true }, conector('superfrete')], retirada: { ativo: true, descricao: '' } },
+      destino: { codparc: 121, codcid: 258, coduf: 4, cep: '75920000' },
+      sankhya_erp: null,
+      sankhya: { usado: false, opcoes: [], avisos: [] },
+      proprio: null,
+      volumes: { peso: 3, sem_peso: [], produtos: 1 },
+      conectores: [
+        {
+          id: 'melhor_envio',
+          usado: true,
+          erro: null,
+          cotacoes: [
+            { servico_id: 1, servico: 'PAC', empresa: 'Correios', valor: 35.1, prazo_dias: 7, erro: null },
+            { servico_id: 17, servico: 'Loggi', empresa: 'Loggi', valor: null, prazo_dias: null, erro: 'Não atende.' },
+          ],
+          opcoes: [opcao({})],
+        },
+      ],
+      opcoes: [
+        opcao({}),
+        opcao({ codparc: -1, nome: 'Retirar no local', vlrfrete: 0, cif_fob: 'D', prazo: null, calculo: 'retirada pelo cliente, sem frete', origem: 'retirada', conector: undefined, servico: undefined }),
+      ],
+    });
+    renderizar();
+    fireEvent.click(screen.getByRole('button', { name: 'Simulador' }));
+    fireEvent.change(screen.getByLabelText('Cliente (CODPARC)'), { target: { value: '121' } });
+    fireEvent.change(screen.getByLabelText('Total do pedido (R$)'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText(/Itens/), { target: { value: '10:2, 11:1:CX' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simular' }));
+    expect(await screen.findByText('Melhor Envio (PAC)')).toBeTruthy();
+    expect(vi.mocked(api.simularFrete).mock.calls[0][0]).toEqual(expect.objectContaining({ itens: '10:2,11:1:CX' }));
+    expect(screen.getByText('Sem frete (retira)')).toBeTruthy();
+    expect(screen.getByText(/Loggi · Loggi: Não atende\./)).toBeTruthy();
+    expect(screen.getByText(/1 produto\(s\) com peso, 3 kg/)).toBeTruthy();
   });
 
   it('tabelas do Sankhya ficam em aba própria, só leitura', async () => {

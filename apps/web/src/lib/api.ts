@@ -1107,13 +1107,40 @@ export async function listTabelasFreteErp() {
 
 /* ── Frete: configuração, frete próprio e simulador ─────────────────── */
 
+export type ConectorFreteId = 'melhor_envio' | 'superfrete';
+
+/** Conector de cotação de pacotes (Melhor Envio, SuperFrete). */
+export type ConfigConectorFrete = {
+  id: ConectorFreteId;
+  ativo: boolean;
+  cepOrigem: string;
+  servicos: string;
+  ajustePct: number;
+  prazoExtra: number;
+  pesoMax: number;
+  caixa: { altura: number; largura: number; comprimento: number };
+  mapa: { empresa: string; codparctransp: number }[];
+  codparcPadrao: number | null;
+};
+
 /** Como o B2B decide o frete (ver FreteConfigService na API). */
 export type ConfigFrete = {
   sankhya: boolean;
   rotaSemFormula: 'percentual' | 'valor';
   simulacaoErp: boolean;
   proprio: 'reserva' | 'sempre' | 'desligado';
+  conectores: ConfigConectorFrete[];
+  retirada: { ativo: boolean; descricao: string };
+  aCombinar: { ativo: boolean; quando: 'sem_opcao' | 'sempre'; descricao: string };
 };
+
+/** Token do conector no servidor (o valor nunca vem). */
+export type StatusConectorFrete = { id: ConectorFreteId; configurado: boolean; ambiente: 'sandbox' | 'producao' };
+
+export async function getConectoresFrete() {
+  const res = await http.get<ApiSuccess<StatusConectorFrete[]>>('/carriers/frete/conectores');
+  return unwrap(res);
+}
 
 /** Regra do frete próprio do B2B (frete_regras). */
 export type RegraFreteB2b = {
@@ -1157,8 +1184,19 @@ export type OpcaoFrete = {
   nucfr: number | null;
   prazo: string | null;
   calculo: string;
-  origem: 'sankhya' | 'sankhya_erp' | 'proprio';
+  origem: 'sankhya' | 'sankhya_erp' | 'proprio' | 'conector' | 'retirada' | 'a_combinar';
   regra_id?: number;
+  conector?: ConectorFreteId;
+  servico?: string;
+};
+
+export type CotacaoConectorFrete = {
+  servico_id: number;
+  servico: string;
+  empresa: string;
+  valor: number | null;
+  prazo_dias: number | null;
+  erro: string | null;
 };
 
 export type SimulacaoFrete = {
@@ -1167,6 +1205,14 @@ export type SimulacaoFrete = {
   sankhya_erp: { usado: boolean; ok: boolean; erro: string | null; opcoes: OpcaoFrete[] } | null;
   sankhya: { usado: boolean; opcoes: OpcaoFrete[]; avisos: string[] } | null;
   proprio: { usado: boolean; opcoes: OpcaoFrete[] } | null;
+  volumes: { peso: number; sem_peso: number[]; produtos: number } | null;
+  conectores: {
+    id: ConectorFreteId;
+    usado: boolean;
+    erro: string | null;
+    cotacoes: CotacaoConectorFrete[];
+    opcoes: OpcaoFrete[];
+  }[];
   opcoes: OpcaoFrete[];
 };
 
@@ -1174,6 +1220,8 @@ export type SimularFrete = {
   codparc: number;
   total: number;
   peso?: number;
+  /** `codprod:qtd[:codvol]` separados por vírgula. */
+  itens?: string;
   codcid?: number;
   nunota?: number;
 };
@@ -1183,7 +1231,7 @@ export async function getConfigFrete() {
   return unwrap(res);
 }
 
-export async function salvarConfigFrete(c: ConfigFrete) {
+export async function salvarConfigFrete(c: Partial<ConfigFrete>) {
   const res = await http.put<ApiSuccess<ConfigFrete>>('/carriers/frete/config', c);
   return unwrap(res);
 }

@@ -11,6 +11,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  NotEquals,
 } from 'class-validator';
 
 export class CreateOrcamentoItemDto {
@@ -67,7 +68,9 @@ export class CreateOrcamentoDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'Transportadora inválida' })
-  @Min(1, { message: 'Transportadora inválida' })
+  // -1 retirar no local, -2 frete a combinar (opções de /carriers/opcoes).
+  @Min(-2, { message: 'Transportadora inválida' })
+  @NotEquals(0, { message: 'Transportadora inválida' })
   codparctransp?: number;
 
   @IsOptional()
@@ -77,8 +80,9 @@ export class CreateOrcamentoDto {
   codcontato_entrega?: number;
 
   @IsOptional()
-  @IsIn(['C', 'F', 'S', 'R'], { message: 'Tipo de frete inválido' })
-  ciffob?: 'C' | 'F' | 'S' | 'R';
+  // D = retirar no local (por conta do destinatário); A = frete a combinar.
+  @IsIn(['C', 'F', 'S', 'R', 'D', 'A'], { message: 'Tipo de frete inválido' })
+  ciffob?: 'C' | 'F' | 'S' | 'R' | 'D' | 'A';
 
   @IsOptional()
   @Type(() => Number)

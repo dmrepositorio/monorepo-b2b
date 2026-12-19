@@ -1,9 +1,14 @@
 import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 import { empresaPadraoErp } from '../erp/erp-config.store';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
 import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
 import { FreteErpService, FreteSimuladoErp } from '../erp-gateway/frete-erp.service';
-import { CONFIG_FRETE_PADRAO, ConfigFrete, FreteConfigService } from './frete-config.service';
+import { ConectorId, CotacaoConector, NOME_CONECTOR, transportadoraDoServico } from './conectores-frete';
+import { ConectoresFreteService } from './conectores-frete.service';
+import { CONFIG_FRETE_PADRAO, ConfigConector, ConfigFrete, FreteConfigService } from './frete-config.service';
+import { ItemFrete, VolumesPedido, volumesDoPedido } from './frete-volumes';
+import { CODPARC_A_COMBINAR, CODPARC_RETIRADA } from './opcoes-especiais';
 import { FreteProprio, fretesProprios, prazoDias } from './frete-proprio';
 import { FreteRegrasService } from './frete-regras.service';
 import {
@@ -43,9 +48,24 @@ export type OpcaoFreteB2b = {
   origem: OrigemFrete;
   /** Regra do frete próprio usada (frete_regras.id). */
   regra_id?: number;
+  /** Conector que cotou (Melhor Envio, SuperFrete) e o serviço. */
+  conector?: ConectorId;
+  servico?: string;
 };
 
-export type OrigemFrete = 'sankhya' | 'sankhya_erp' | 'proprio';
+export type OrigemFrete = 'sankhya' | 'sankhya_erp' | 'proprio' | 'conector' | 'retirada' | 'a_combinar';
+
+export { CODPARC_A_COMBINAR, CODPARC_RETIRADA } from './opcoes-especiais';
+
+export type ResultadoConectorFrete = {
+  id: ConectorId;
+  usado: boolean;
+  erro: string | null;
+  cotacoes: CotacaoConector[];
+  opcoes: OpcaoFreteB2b[];
+};
+
+type OptsFrete = { codemp?: number; peso?: number; nunota?: number; itens?: ItemFrete[] };
 
 /** Detalhe do cálculo para o simulador do painel. */
 export type SimulacaoFrete = {
@@ -54,6 +74,9 @@ export type SimulacaoFrete = {
   sankhya_erp: { usado: boolean; ok: boolean; erro: string | null; opcoes: OpcaoFreteB2b[] } | null;
   sankhya: { usado: boolean; opcoes: OpcaoFreteB2b[]; avisos: string[] } | null;
   proprio: { usado: boolean; opcoes: OpcaoFreteB2b[] } | null;
+  /** Peso e volumes tirados dos itens do carrinho (cadastro do ERP). */
+  volumes: { peso: number; sem_peso: number[]; produtos: number } | null;
+  conectores: ResultadoConectorFrete[];
   opcoes: OpcaoFreteB2b[];
 };
 
@@ -93,6 +116,8 @@ export class FreteService {
     @Optional() private readonly config?: FreteConfigService,
     @Optional() private readonly regras?: FreteRegrasService,
     @Optional() private readonly comercial?: ComercialErpService,
+    @Optional() private readonly conectores?: ConectoresFreteService,
+    @Optional() private readonly catalogo?: CatalogoErpService,
   ) {}
 
   /**
@@ -114,7 +139,7 @@ export class FreteService {
     codparc: number,
     total: number,
     codcid?: number,
-    opts: { codemp?: number; peso?: number; nunota?: number } = {},
+    opts: OptsFrete = {},
   ): Promise<OpcaoFreteB2b[]> {
     return (await this.calcular(codparc, total, codcid, opts)).opcoes;
   }
@@ -124,7 +149,7 @@ export class FreteService {
     codparc: number,
     total: number,
     codcid?: number,
-    opts: { codemp?: number; peso?: number; nunota?: number } = {},
+    opts: OptsFrete = {},
   ): Promise<SimulacaoFrete> {
     const config = (await this.config?.ler()) ?? { ...CONFIG_FRETE_PADRAO };
     const res: SimulacaoFrete = {
@@ -133,6 +158,8 @@ export class FreteService {
       sankhya_erp: null,
       sankhya: null,
       proprio: null,
+      volumes: null,
+      conectores: [],
       opcoes: [],
     };
     const local = await this.entrega.ufDoParceiro(codparc);
@@ -157,7 +184,19 @@ export class FreteService {
     res.destino = { ...destino, cep };
     const preferencial = cadastro?.codparctransp ?? null;
     const vlrnota = Number.isFinite(total) && total > 0 ? total : 0;
-    const peso = opts.peso && opts.peso > 0 ? opts.peso : 0;
+    const ativos = config.conectores.filter((c) => c.ativo);
+    // Itens do carrinho: peso para as fórmulas e volumes para os conectores.
+    let vol: VolumesPedido | null = null;
+    if (opts.itens?.length && this.catalogo && (ativos.length || !(opts.peso && opts.peso > 0))) {
+      const codprods = [...new Set(opts.itens.map((i) => i.codprod))];
+      const [medidas, unidades] = await Promise.all([
+        this.catalogo.medidas(codprods),
+        opts.itens.some((i) => i.codvol) ? this.catalogo.unidades(codprods) : Promise.resolve([]),
+      ]);
+      vol = volumesDoPedido(opts.itens, medidas, unidades, vlrnota, ativos[0]?.caixa ?? { altura: 10, largura: 15, comprimento: 20 });
+      res.volumes = { peso: vol.peso, sem_peso: vol.semPeso, produtos: vol.volumes.length };
+    }
+    const peso = opts.peso && opts.peso > 0 ? opts.peso : (vol?.peso ?? 0);
 
     // 1. Simulador do Sankhya (pedido já no ERP, do mesmo cliente).
     if (config.simulacaoErp && opts.nunota) {
@@ -227,7 +266,130 @@ export class FreteService {
       res.proprio = { usado: opcoes.length > 0, opcoes };
       res.opcoes = [...res.opcoes, ...opcoes].sort((a, b) => a.vlrfrete - b.vlrfrete || a.codparc - b.codparc);
     }
+
+    // 4. Conectores (Melhor Envio, SuperFrete): pacotes, junto com o resto.
+    if (ativos.length && this.conectores) {
+      const ativasErp = this.comercial ? await this.comercial.transportadoras() : null;
+      const nomes = ativasErp ? new Map(ativasErp.map((t) => [t.codparc, t.nomeparc])) : null;
+      res.conectores = await Promise.all(
+        ativos.map((c) => this.porConector(c, cep, vol, peso, nomes, preferencial)),
+      );
+      const jaTem = new Set(res.opcoes.map((o) => o.codparc));
+      // Mesma transportadora em dois conectores: fica a mais barata.
+      const melhores = new Map<number, OpcaoFreteB2b>();
+      for (const o of res.conectores.flatMap((r) => r.opcoes)) {
+        if (jaTem.has(o.codparc)) continue;
+        const atual = melhores.get(o.codparc);
+        if (!atual || o.vlrfrete < atual.vlrfrete) melhores.set(o.codparc, o);
+      }
+      for (const r of res.conectores) {
+        r.usado = r.opcoes.some((o) => melhores.get(o.codparc) === o);
+      }
+      res.opcoes = [...res.opcoes, ...melhores.values()].sort(
+        (a, b) => a.vlrfrete - b.vlrfrete || a.codparc - b.codparc,
+      );
+    }
+
+    // 5. Sem transportadora: retirar no local e frete a combinar, no fim.
+    const comTransporte = res.opcoes.length > 0;
+    if (config.retirada.ativo) {
+      res.opcoes.push(this.opcaoEspecial('retirada', config.retirada.descricao));
+    }
+    if (config.aCombinar.ativo && (config.aCombinar.quando === 'sempre' || !comTransporte)) {
+      res.opcoes.push(this.opcaoEspecial('a_combinar', config.aCombinar.descricao));
+    }
     return res;
+  }
+
+  private async porConector(
+    c: ConfigConector,
+    cep: string | null,
+    vol: VolumesPedido | null,
+    peso: number,
+    nomes: Map<number, string> | null,
+    preferencial: number | null,
+  ): Promise<ResultadoConectorFrete> {
+    const r: ResultadoConectorFrete = { id: c.id, usado: false, erro: null, cotacoes: [], opcoes: [] };
+    const nome = NOME_CONECTOR[c.id];
+    if (!cep) r.erro = 'O cliente não tem CEP de entrega no cadastro.';
+    else if (!vol) r.erro = 'O pedido não trouxe os itens (peso e medidas).';
+    else if (vol.semPeso.length) r.erro = `Produto sem peso bruto no cadastro: ${vol.semPeso.join(', ')}.`;
+    else if (!vol.volumes.length) r.erro = 'Nenhum item com peso.';
+    else if (peso > c.pesoMax) r.erro = `Pedido de ${peso} kg passa do limite de ${c.pesoMax} kg.`;
+    if (r.erro || !vol || !cep) return r;
+
+    const cotado = await this.conectores!.cotar(c.id, {
+      cepOrigem: c.cepOrigem,
+      cepDestino: cep,
+      volumes: vol.volumes,
+      servicos: c.servicos,
+    });
+    if (!cotado.ok) {
+      r.erro = cotado.erro;
+      return r;
+    }
+    r.cotacoes = cotado.cotacoes;
+    const porTransp = new Map<number, OpcaoFreteB2b>();
+    for (const q of cotado.cotacoes) {
+      if (q.valor == null) continue;
+      const codparc = transportadoraDoServico(q.empresa, c.mapa, c.codparcPadrao);
+      // Sem transportadora no ERP (ou inativa) o pedido não teria quem levar.
+      if (!codparc || (nomes && !nomes.has(codparc))) continue;
+      const valor = Math.round(q.valor * (1 + c.ajustePct / 100) * 100) / 100;
+      const dias = q.prazo_dias != null ? q.prazo_dias + c.prazoExtra : null;
+      const prazo = dias != null ? prazoDias(dias) : null;
+      const opcao: OpcaoFreteB2b = {
+        codparc,
+        nome: (nomes?.get(codparc) ?? q.empresa).trim(),
+        descricao: `${q.servico}${prazo ? ` · Prazo: ${prazo}` : ''}`,
+        tipo: q.servico || null,
+        vlrfrete: valor,
+        cif_fob: 'F',
+        minimo_cif: 0,
+        padrao: preferencial === codparc,
+        nucfr: null,
+        prazo,
+        calculo:
+          `${nome}, ${q.servico}: ${q.valor}` +
+          (c.ajustePct ? ` ${c.ajustePct > 0 ? '+' : '−'} ${Math.abs(c.ajustePct)}% = ${valor}` : '') +
+          (c.prazoExtra ? `; prazo ${q.prazo_dias} + ${c.prazoExtra} dia(s)` : ''),
+        origem: 'conector',
+        conector: c.id,
+        servico: q.servico,
+      };
+      const atual = porTransp.get(codparc);
+      if (!atual || opcao.vlrfrete < atual.vlrfrete) porTransp.set(codparc, opcao);
+    }
+    r.opcoes = [...porTransp.values()];
+    if (!r.opcoes.length && !r.erro) {
+      r.erro = cotado.cotacoes.length
+        ? 'Nenhum serviço com preço ligado a uma transportadora ativa do ERP.'
+        : 'Nenhum serviço atende este envio.';
+    }
+    return r;
+  }
+
+  private opcaoEspecial(tipo: 'retirada' | 'a_combinar', descricao: string): OpcaoFreteB2b {
+    const retirada = tipo === 'retirada';
+    return {
+      codparc: retirada ? CODPARC_RETIRADA : CODPARC_A_COMBINAR,
+      nome: retirada ? 'Retirar no local' : 'Frete a combinar',
+      descricao:
+        descricao.trim() ||
+        (retirada
+          ? 'Você busca a mercadoria, sem custo de frete.'
+          : 'O frete é combinado com a empresa antes da confirmação do pedido.'),
+      tipo: null,
+      vlrfrete: 0,
+      // 'D' = por conta do destinatário (modFrete 4 na NF-e).
+      cif_fob: retirada ? 'D' : 'A',
+      minimo_cif: 0,
+      padrao: false,
+      nucfr: null,
+      prazo: null,
+      calculo: retirada ? 'retirada pelo cliente, sem frete' : 'frete a combinar, sem valor no pedido',
+      origem: tipo,
+    };
   }
 
   private opcaoErp(f: FreteSimuladoErp, preferencial: number | null): OpcaoFreteB2b {

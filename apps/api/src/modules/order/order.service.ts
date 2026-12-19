@@ -1,3 +1,4 @@
+import { CODPARC_A_COMBINAR, CODPARC_RETIRADA } from '../carrier/opcoes-especiais';
 import {
   BadRequestException,
   ConflictException,
@@ -732,10 +733,7 @@ export class OrderService {
       codtipvenda: Number(dto.codtipvenda),
       observacao: this.observacao(dto, uuid, principal?.nunota ?? null),
       tipfrete: dto.tipfrete ?? null,
-      // Frete informado é o que o cliente paga (o app mostrou e somou no total).
-      cif_fob: dto.vlrfrete && dto.vlrfrete > 0 ? 'F' : null,
-      vlrfrete: dto.vlrfrete ?? null,
-      codparctransp: dto.codparctransp ?? null,
+      ...this.freteDoPedido(dto),
       entrega,
       itens: itens.map(({ item, valorUnitario, desconto }, i) => {
         const codlocal = item.codlocal ?? simulados[i].codlocal;
@@ -783,11 +781,34 @@ export class OrderService {
    * do B2B (origem e uuid), o complemento e o "aguarda complemento" — o que
    * antes ia nos campos AD_* e a empresa precisa ver ao confirmar.
    */
+  /**
+   * Frete do cabeçalho. Retirar no local: sem transportadora e sem frete,
+   * CIF_FOB 'D' (por conta do destinatário, modFrete 4 na NF-e). Frete a
+   * combinar: sem transportadora e sem valor; a empresa fecha no ERP antes de
+   * confirmar (a observação avisa). Senão, o frete informado é o que o
+   * cliente paga (o app mostrou e somou no total).
+   */
+  private freteDoPedido(dto: CreateOrderDto) {
+    if (dto.codparctransp === CODPARC_RETIRADA) {
+      return { cif_fob: 'D', vlrfrete: null, codparctransp: null };
+    }
+    if (dto.codparctransp === CODPARC_A_COMBINAR) {
+      return { cif_fob: null, vlrfrete: null, codparctransp: null };
+    }
+    return {
+      cif_fob: dto.vlrfrete && dto.vlrfrete > 0 ? 'F' : null,
+      vlrfrete: dto.vlrfrete ?? null,
+      codparctransp: dto.codparctransp ?? null,
+    };
+  }
+
   private observacao(dto: CreateOrderDto, uuid: string, principal: number | null) {
     const partes = [
       `${marcaB2b(uuid)} ${dto.origem === 'empresa' ? 'cliente' : 'vendedor'}`,
       principal ? `Complemento do pedido ${principal}` : null,
       dto.aguarda_complemento ? 'Aguarda complemento' : null,
+      dto.codparctransp === CODPARC_RETIRADA ? 'Retirar no local' : null,
+      dto.codparctransp === CODPARC_A_COMBINAR ? 'Frete a combinar' : null,
     ].filter(Boolean);
     const texto = dto.observacao?.trim();
     const linha = `[${partes.join(' · ')}]`;

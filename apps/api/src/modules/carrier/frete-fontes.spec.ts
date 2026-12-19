@@ -142,6 +142,7 @@ describe('configuração do frete', () => {
     expect(lerConfigFrete(null)).toEqual(CONFIG_FRETE_PADRAO);
     expect(lerConfigFrete('{x')).toEqual(CONFIG_FRETE_PADRAO);
     expect(lerConfigFrete('{"sankhya":false,"proprio":"sempre","simulacaoErp":true,"rotaSemFormula":"valor"}')).toEqual({
+      ...CONFIG_FRETE_PADRAO,
       sankhya: false,
       proprio: 'sempre',
       simulacaoErp: true,
@@ -153,7 +154,7 @@ describe('configuração do frete', () => {
     const prisma = { settings: { findUnique: jest.fn(async () => null), upsert: jest.fn(async () => undefined) } };
     const svc = new FreteConfigService(prisma as any);
     await expect(svc.salvar({ ...CONFIG_FRETE_PADRAO, sankhya: false, proprio: 'desligado' })).rejects.toThrow(
-      'Ligue o frete do Sankhya ou o frete próprio',
+      'Ligue ao menos uma forma de frete',
     );
     await svc.salvar({ ...CONFIG_FRETE_PADRAO, simulacaoErp: true });
     expect(prisma.settings.upsert).toHaveBeenCalledWith(

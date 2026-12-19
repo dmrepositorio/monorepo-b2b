@@ -648,6 +648,21 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
       });
     });
 
+    it('retirar no local (-1): sem transportadora nem frete, CIF_FOB D e aviso na observação', async () => {
+      await postOrder(payloadBase({ uuid: UUID, codparctransp: -1, vlrfrete: 30 })).expect(200);
+      expect(erp.chamadas.incluir[0]).toMatchObject({ cif_fob: 'D', vlrfrete: null, codparctransp: null });
+      expect(erp.chamadas.incluir[0].observacao).toContain('Retirar no local');
+    });
+
+    it('frete a combinar (-2): sem transportadora nem valor, aviso na observação; 0 e -3 são recusados (412, validação)', async () => {
+      await postOrder(payloadBase({ uuid: UUID, codparctransp: -2 })).expect(200);
+      expect(erp.chamadas.incluir[0]).toMatchObject({ cif_fob: null, vlrfrete: null, codparctransp: null });
+      expect(erp.chamadas.incluir[0].observacao).toContain('Frete a combinar');
+
+      await postOrder(payloadBase({ uuid: '0b0e3a52-8c1f-4d8e-9b55-2f6a7c1d9e09', codparctransp: 0 })).expect(412);
+      await postOrder(payloadBase({ uuid: '0b0e3a52-8c1f-4d8e-9b55-2f6a7c1d9e08', codparctransp: -3 })).expect(412);
+    });
+
     it('cliente (origem empresa) não ajusta preço: 403 sem gravar no ERP', async () => {
       await expect(
         orderService.create(

@@ -1,7 +1,19 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -12,10 +24,14 @@ import {
   Max,
   MaxLength,
   Min,
+  IsObject,
 } from 'class-validator';
+import { CONECTORES } from './conectores-frete';
+import { ConectoresFreteService } from './conectores-frete.service';
+import { ItemFrete, lerItensFrete } from './frete-volumes';
 import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
 import { FreteService } from './frete.service';
-import { FreteConfigService } from './frete-config.service';
+import { ConfigFrete, FreteConfigService } from './frete-config.service';
 import { FreteRegrasService } from './frete-regras.service';
 import {
   RequirePermission,
@@ -74,6 +90,16 @@ class OpcoesFreteDto {
   peso?: number;
 
   /**
+   * Itens do carrinho, `codprod:qtd[:codvol]` separados por vírgula: o peso
+   * das fórmulas (quando `peso` não vem) e os volumes dos conectores
+   * (Melhor Envio, SuperFrete). Peso e medidas saem do cadastro do ERP.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  itens?: string;
+
+  /**
    * Pedido já gravado no ERP: com a simulação do Sankhya ligada no painel, o
    * frete vem do simulador do próprio ERP (pela API Gateway).
    */
@@ -116,6 +142,7 @@ export class CarrierController {
       codemp: query.codemp,
       peso: query.peso,
       nunota: query.nunota,
+      itens: itensDoFrete(query.itens),
     });
   }
 
@@ -147,6 +174,12 @@ export class FreteErpController {
 const MAX_VALOR = 999_999_999_999;
 const CEP = /^\d{5}-?\d{3}$/;
 
+function itensDoFrete(texto?: string): ItemFrete[] {
+  const itens = lerItensFrete(texto);
+  if (!itens) throw new BadRequestException('Itens inválidos: use codprod:quantidade[:unidade], até 200.');
+  return itens;
+}
+
 class ConfigFreteDto {
   @IsBoolean()
   sankhya!: boolean;
@@ -159,6 +192,19 @@ class ConfigFreteDto {
 
   @IsIn(['reserva', 'sempre', 'desligado'], { message: 'Frete próprio: reserva, sempre ou desligado' })
   proprio!: 'reserva' | 'sempre' | 'desligado';
+
+  /** Conectores, retirada e a combinar: saneados em lerConfigFrete. */
+  @IsOptional()
+  @IsArray()
+  conectores?: unknown[];
+
+  @IsOptional()
+  @IsObject()
+  retirada?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  aCombinar?: Record<string, unknown>;
 }
 
 const valor = (campo: string) => [
@@ -237,7 +283,14 @@ export class FreteAdminController {
     private readonly frete: FreteService,
     private readonly config: FreteConfigService,
     private readonly regras: FreteRegrasService,
+    private readonly conectores: ConectoresFreteService,
   ) {}
+
+  @Get('conectores')
+  @ApiOperation({ summary: 'Conectores de frete: token configurado no servidor e ambiente.' })
+  statusConectores() {
+    return CONECTORES.map((id) => this.conectores.status(id));
+  }
 
   @Get('config')
   @ApiOperation({ summary: 'Configuração do frete (fontes e ordem).' })
@@ -248,7 +301,7 @@ export class FreteAdminController {
   @Put('config')
   @ApiOperation({ summary: 'Troca a configuração do frete.' })
   salvarConfig(@Body() body: ConfigFreteDto) {
-    return this.config.salvar(body);
+    return this.config.salvar(body as unknown as Partial<ConfigFrete>);
   }
 
   @Get('regras')
@@ -286,6 +339,7 @@ export class FreteAdminController {
       codemp: body.codemp,
       peso: body.peso,
       nunota: body.nunota,
+      itens: itensDoFrete(body.itens),
     });
   }
 }

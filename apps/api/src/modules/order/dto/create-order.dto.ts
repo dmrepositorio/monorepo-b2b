@@ -14,6 +14,7 @@ import {
   Min,
   ValidateIf,
   ValidateNested,
+  NotEquals,
 } from 'class-validator';
 
 /** UUID RFC 4122 (versões 1 a 5, variante 8/9/a/b). */
@@ -187,12 +188,15 @@ export class CreateOrderDto {
 
   /**
    * Transportadora escolhida pelo cliente (CODPARC com TRANSPORTADORA = 'S').
-   * Sem ela vale a que o ERP tira do cadastro do cliente.
+   * Sem ela vale a que o ERP tira do cadastro do cliente. As opções sem
+   * transportadora de `/carriers/opcoes` vêm com código negativo: -1 retirar
+   * no local, -2 frete a combinar (CODPARC_RETIRADA/CODPARC_A_COMBINAR).
    */
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'Transportadora inválida' })
-  @Min(1, { message: 'Transportadora inválida' })
+  @Min(-2, { message: 'Transportadora inválida' })
+  @NotEquals(0, { message: 'Transportadora inválida' })
   codparctransp?: number;
 
   /**

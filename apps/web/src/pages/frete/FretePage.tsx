@@ -6,12 +6,16 @@ import {
   buscarCep,
   buscarTransportadoras,
   criarRegraFreteB2b,
+  getConectoresFrete,
   getConfigFrete,
   listRegrasFreteB2b,
   removerRegraFreteB2b,
   salvarConfigFrete,
   simularFrete,
+  type ConfigConectorFrete,
+  type ConectorFreteId,
   type ConfigFrete,
+  type StatusConectorFrete,
   type EnderecoCep,
   type OpcaoFrete,
   type RegraFreteB2b,
@@ -30,7 +34,18 @@ const ORIGEM: Record<OpcaoFrete['origem'], string> = {
   sankhya: 'Tabela do Sankhya',
   sankhya_erp: 'Simulador do Sankhya',
   proprio: 'Frete próprio',
+  conector: 'Conector',
+  retirada: 'Retirar no local',
+  a_combinar: 'A combinar',
 };
+
+const NOME_CONECTOR: Record<ConectorFreteId, string> = {
+  melhor_envio: 'Melhor Envio',
+  superfrete: 'SuperFrete',
+};
+
+/** Empresas que os conectores devolvem; cada uma vira uma transportadora do ERP. */
+const EMPRESAS_CONECTOR = ['Correios', 'Jadlog', 'Loggi', 'J&T'];
 
 /**
  * Painel » Frete: de onde vem o frete do app e da loja (Sankhya, simulador do
@@ -52,6 +67,8 @@ export default function FretePage() {
         <p className="muted">
           O frete vem primeiro do Sankhya (tabelas para cálculo de frete). Quando o Sankhya não tem
           rota para o cliente, entra o frete próprio do B2B, cadastrado aqui por transportadora.
+          Pacotes leves podem ser cotados pelo Melhor Envio ou SuperFrete, e o cliente pode retirar
+          no local ou deixar o frete a combinar.
         </p>
       </header>
       <div className="admin-layout">
@@ -84,6 +101,7 @@ export default function FretePage() {
 function CartaoConfig() {
   const qc = useQueryClient();
   const atual = useQuery({ queryKey: ['frete-config'], queryFn: getConfigFrete });
+  const status = useQuery({ queryKey: ['frete-conectores'], queryFn: getConectoresFrete });
   const [form, setForm] = useState<ConfigFrete | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   useEffect(() => {
@@ -121,6 +139,8 @@ function CartaoConfig() {
         <li>Simulador do Sankhya, se ligado e o pedido já estiver no ERP.</li>
         <li>Tabelas para cálculo de frete do Sankhya, calculadas no B2B.</li>
         <li>Frete próprio do B2B, conforme a opção abaixo.</li>
+        <li>Conectores de pacote (Melhor Envio, SuperFrete), para as transportadoras que faltaram.</li>
+        <li>Retirar no local e frete a combinar, no fim da lista.</li>
       </ol>
 
       <fieldset>
@@ -187,6 +207,74 @@ function CartaoConfig() {
         ))}
       </fieldset>
 
+      <fieldset style={{ marginTop: 12 }}>
+        <legend>Sem transportadora</legend>
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={form.retirada.ativo}
+            onChange={(e) => muda('retirada', { ...form.retirada, ativo: e.target.checked })}
+          />
+          Oferecer "Retirar no local" (sem frete; o cliente busca a mercadoria)
+        </label>
+        <label style={{ display: 'block', margin: '4px 0 0 24px' }}>
+          Texto para o cliente
+          <input
+            value={form.retirada.descricao}
+            maxLength={200}
+            disabled={!form.retirada.ativo}
+            onChange={(e) => muda('retirada', { ...form.retirada, descricao: e.target.value })}
+            placeholder="Ex.: Rua A, 100 — seg. a sex., 8h às 17h"
+          />
+        </label>
+        <label className="inline-check" style={{ marginTop: 12 }}>
+          <input
+            type="checkbox"
+            checked={form.aCombinar.ativo}
+            onChange={(e) => muda('aCombinar', { ...form.aCombinar, ativo: e.target.checked })}
+          />
+          Oferecer "Frete a combinar" (o pedido vai sem frete e a empresa fecha antes de confirmar)
+        </label>
+        <div style={{ margin: '4px 0 0 24px' }}>
+          {(
+            [
+              ['sem_opcao', 'Só quando não houver outra opção de entrega (recomendado)'],
+              ['sempre', 'Sempre, no fim da lista'],
+            ] as const
+          ).map(([v, t]) => (
+            <label key={v} className="inline-check" style={{ display: 'block' }}>
+              <input
+                type="radio"
+                name="aCombinar"
+                checked={form.aCombinar.quando === v}
+                disabled={!form.aCombinar.ativo}
+                onChange={() => muda('aCombinar', { ...form.aCombinar, quando: v })}
+              />
+              {t}
+            </label>
+          ))}
+          <label style={{ display: 'block' }}>
+            Texto para o cliente
+            <input
+              value={form.aCombinar.descricao}
+              maxLength={200}
+              disabled={!form.aCombinar.ativo}
+              onChange={(e) => muda('aCombinar', { ...form.aCombinar, descricao: e.target.value })}
+              placeholder="Ex.: O vendedor entra em contato com o valor do frete."
+            />
+          </label>
+        </div>
+      </fieldset>
+
+      {form.conectores.map((c, i) => (
+        <CamposConector
+          key={c.id}
+          c={c}
+          status={status.data?.find((x) => x.id === c.id) ?? null}
+          onChange={(novo) => muda('conectores', form.conectores.map((x, j) => (j === i ? novo : x)))}
+        />
+      ))}
+
       {salvar.error ? (
         <p className="error" role="alert">
           {apiErrorMessage(salvar.error, 'Não foi possível salvar')}
@@ -197,6 +285,111 @@ function CartaoConfig() {
         {salvar.isPending ? 'Salvando…' : 'Salvar'}
       </button>
     </form>
+  );
+}
+
+/** Um conector de pacotes: token no servidor, origem, ajuste e transportadoras do ERP. */
+function CamposConector({
+  c,
+  status,
+  onChange,
+}: {
+  c: ConfigConectorFrete;
+  status: StatusConectorFrete | null;
+  onChange: (c: ConfigConectorFrete) => void;
+}) {
+  const nome = NOME_CONECTOR[c.id];
+  // Nomes das transportadoras escolhidas nesta tela (o config só guarda o código).
+  const [nomes, setNomes] = useState<Record<number, string>>({});
+  const muda = <K extends keyof ConfigConectorFrete>(k: K, v: ConfigConectorFrete[K]) => onChange({ ...c, [k]: v });
+  const numeroOu = (v: string, padrao: number) => {
+    const n = numero(v);
+    return n == null || Number.isNaN(n) ? padrao : n;
+  };
+  const transp = (codparc: number | null) =>
+    codparc ? { codparc, nome: nomes[codparc] ?? `Transportadora ${codparc}` } : null;
+  const escolher = (empresa: string | null) => (t: { codparc: number; nome: string } | null) => {
+    if (t) setNomes((n) => ({ ...n, [t.codparc]: t.nome }));
+    if (empresa == null) return muda('codparcPadrao', t?.codparc ?? null);
+    const resto = c.mapa.filter((m) => m.empresa !== empresa);
+    muda('mapa', t ? [...resto, { empresa, codparctransp: t.codparc }] : resto);
+  };
+  const id = `conector-${c.id}`;
+
+  return (
+    <fieldset style={{ marginTop: 12 }} aria-labelledby={`${id}-titulo`}>
+      <legend id={`${id}-titulo`}>{nome} (pacotes até {num(c.pesoMax)} kg)</legend>
+      <p className="muted" style={{ marginTop: 0 }}>
+        {status == null
+          ? 'Verificando o token…'
+          : status.configurado
+            ? `Token configurado no servidor · ambiente: ${status.ambiente === 'producao' ? 'produção' : 'sandbox (teste)'}.`
+            : `Sem token no servidor: peça ao suporte para configurar o token do ${nome}.`}
+      </p>
+      <label className="inline-check">
+        <input type="checkbox" checked={c.ativo} onChange={(e) => muda('ativo', e.target.checked)} />
+        Cotar pelo {nome}
+      </label>
+      <div className="form-grid" style={{ marginTop: 8 }}>
+        <label>
+          CEP de origem
+          <input inputMode="numeric" value={cepFmt(c.cepOrigem)} maxLength={9}
+            onChange={(e) => muda('cepOrigem', e.target.value.replace(/\D/g, '').slice(0, 8))} />
+        </label>
+        <label>
+          Serviços (códigos)
+          <input value={c.servicos} onChange={(e) => muda('servicos', e.target.value)} placeholder="Todos os da conta" />
+        </label>
+        <label>
+          Acréscimo/desconto (%)
+          <input inputMode="decimal" defaultValue={String(c.ajustePct)} onBlur={(e) => muda('ajustePct', numeroOu(e.target.value, 0))} />
+        </label>
+        <label>
+          Dias a mais no prazo
+          <input inputMode="numeric" defaultValue={String(c.prazoExtra)} onBlur={(e) => muda('prazoExtra', numeroOu(e.target.value, 0))} />
+        </label>
+        <label>
+          Peso máximo do pedido (kg)
+          <input inputMode="decimal" defaultValue={String(c.pesoMax)} onBlur={(e) => muda('pesoMax', numeroOu(e.target.value, 30))} />
+        </label>
+        <label>
+          Caixa padrão (cm): altura × largura × comprimento
+          <span style={{ display: 'flex', gap: 4 }}>
+            {(['altura', 'largura', 'comprimento'] as const).map((k) => (
+              <input key={k} aria-label={`Caixa padrão: ${k}`} inputMode="decimal" defaultValue={String(c.caixa[k])}
+                onBlur={(e) => muda('caixa', { ...c.caixa, [k]: numeroOu(e.target.value, c.caixa[k]) })} />
+            ))}
+          </span>
+        </label>
+      </div>
+      <small className="muted" style={{ display: 'block' }}>
+        A caixa padrão vale para produto sem medidas no cadastro do ERP. Produto sem peso bruto no
+        cadastro impede a cotação pelo {nome}.
+      </small>
+      <h4>Transportadora do ERP de cada empresa</h4>
+      <small className="muted" style={{ display: 'block', marginBottom: 8 }}>
+        O pedido grava a transportadora do ERP. Empresa sem transportadora (nem a padrão) não aparece
+        para o cliente.
+      </small>
+      {EMPRESAS_CONECTOR.map((empresa) => (
+        <div key={empresa} style={{ marginBottom: 8 }}>
+          <strong>{empresa}</strong>
+          <EscolherTransportadora
+            rotulo={`Transportadora do ERP para ${empresa}`}
+            valor={transp(c.mapa.find((m) => m.empresa === empresa)?.codparctransp ?? null)}
+            onChange={escolher(empresa)}
+          />
+        </div>
+      ))}
+      <div>
+        <strong>Outras empresas</strong>
+        <EscolherTransportadora
+          rotulo="Transportadora padrão do ERP"
+          valor={transp(c.codparcPadrao)}
+          onChange={escolher(null)}
+        />
+      </div>
+    </fieldset>
   );
 }
 
@@ -368,6 +561,76 @@ function numero(texto: string): number | null {
 const texto = (v: number | null | undefined) => (v == null ? '' : String(v));
 const textoNaoZero = (v: number | null | undefined) => (v ? String(v) : '');
 
+/** Transportadora ativa do ERP, por busca (nome, razão social ou CNPJ). */
+function EscolherTransportadora({
+  valor,
+  onChange,
+  autoFocus,
+  rotulo = 'Buscar transportadora do ERP',
+}: {
+  valor: { codparc: number; nome: string } | null;
+  onChange: (t: { codparc: number; nome: string } | null) => void;
+  autoFocus?: boolean;
+  rotulo?: string;
+}) {
+  const [busca, setBusca] = useState('');
+  const termo = busca.trim();
+  const transportadoras = useQuery({
+    queryKey: ['transportadoras', termo],
+    queryFn: () => buscarTransportadoras(termo, 15),
+    enabled: termo.length >= 2,
+  });
+  if (valor) {
+    return (
+      <p style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <strong>
+          {valor.nome} ({valor.codparc})
+        </strong>
+        <button type="button" className="btn" onClick={() => onChange(null)}>
+          Trocar
+        </button>
+      </p>
+    );
+  }
+  return (
+    <>
+      <label>
+        {rotulo}
+        <input
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Nome, razão social ou CNPJ (2 letras ou mais)"
+          autoFocus={autoFocus}
+        />
+      </label>
+      {termo.length >= 2 ? (
+        <div style={{ margin: '6px 0 12px' }}>
+          {transportadoras.isLoading ? <p className="muted">Buscando…</p> : null}
+          {transportadoras.data?.length === 0 ? <p className="muted">Nenhuma transportadora ativa encontrada.</p> : null}
+          <ul className="link-list" style={{ listStyle: 'none', paddingLeft: 0 }}>
+            {(transportadoras.data ?? []).map((t) => (
+              <li key={t.codparc}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ color: 'inherit', width: '100%', justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    onChange({ codparc: t.codparc, nome: t.nomeparc });
+                    setBusca('');
+                  }}
+                >
+                  {t.nomeparc} ({t.codparc})
+                  {t.cgc_cpf ? <span className="muted"> · {t.cgc_cpf}</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function RegraModal({
   regra,
   aoFechar,
@@ -380,7 +643,6 @@ function RegraModal({
   const [transp, setTransp] = useState<{ codparc: number; nome: string } | null>(
     regra ? { codparc: regra.codparctransp, nome: regra.transportadora ?? `Parceiro ${regra.codparctransp}` } : null,
   );
-  const [busca, setBusca] = useState('');
   const [form, setForm] = useState({
     descricao: regra?.descricao ?? '',
     modalidade: regra?.modalidade ?? '',
@@ -412,13 +674,6 @@ function RegraModal({
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [aoFechar]);
-
-  const termo = busca.trim();
-  const transportadoras = useQuery({
-    queryKey: ['transportadoras', termo],
-    queryFn: () => buscarTransportadoras(termo, 15),
-    enabled: termo.length >= 2,
-  });
 
   const consultarCep = useMutation({
     mutationFn: () => buscarCep(cep),
@@ -511,54 +766,7 @@ function RegraModal({
         <h2 id="regra-titulo">{regra ? 'Editar regra de frete' : 'Nova regra de frete'}</h2>
 
         <h3>Transportadora</h3>
-        {transp ? (
-          <p style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <strong>
-              {transp.nome} ({transp.codparc})
-            </strong>
-            <button type="button" className="btn" onClick={() => setTransp(null)}>
-              Trocar
-            </button>
-          </p>
-        ) : (
-          <>
-            <label>
-              Buscar transportadora do ERP
-              <input
-                value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-                placeholder="Nome, razão social ou CNPJ (2 letras ou mais)"
-                autoFocus
-              />
-            </label>
-            {termo.length >= 2 ? (
-              <div style={{ margin: '6px 0 12px' }}>
-                {transportadoras.isLoading ? <p className="muted">Buscando…</p> : null}
-                {transportadoras.data?.length === 0 ? (
-                  <p className="muted">Nenhuma transportadora ativa encontrada.</p>
-                ) : null}
-                <ul className="link-list" style={{ listStyle: 'none', paddingLeft: 0 }}>
-                  {(transportadoras.data ?? []).map((t) => (
-                    <li key={t.codparc}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        style={{ color: 'inherit', width: '100%', justifyContent: 'flex-start' }}
-                        onClick={() => {
-                          setTransp({ codparc: t.codparc, nome: t.nomeparc });
-                          setBusca('');
-                        }}
-                      >
-                        {t.nomeparc} ({t.codparc})
-                        {t.cgc_cpf ? <span className="muted"> · {t.cgc_cpf}</span> : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </>
-        )}
+        <EscolherTransportadora valor={transp} onChange={setTransp} autoFocus />
         <div className="form-grid">
           <label>
             Modalidade
@@ -658,7 +866,7 @@ function RegraModal({
 /* ── Simulador ─────────────────────────────────────────────────────── */
 
 function Simulador() {
-  const [form, setForm] = useState({ codparc: '', total: '', peso: '', codcid: '', nunota: '' });
+  const [form, setForm] = useState({ codparc: '', total: '', peso: '', itens: '', codcid: '', nunota: '' });
   const [erro, setErro] = useState<string | null>(null);
   const sim = useMutation({
     mutationFn: simularFrete,
@@ -679,7 +887,15 @@ function Simulador() {
       const x = numero(v);
       return x == null || Number.isNaN(x) || x <= 0 ? undefined : x;
     };
-    sim.mutate({ codparc, total, peso: opc(form.peso), codcid: opc(form.codcid), nunota: opc(form.nunota) });
+    const itens = form.itens.replace(/\s+/g, '');
+    sim.mutate({
+      codparc,
+      total,
+      peso: opc(form.peso),
+      itens: itens || undefined,
+      codcid: opc(form.codcid),
+      nunota: opc(form.nunota),
+    });
   }
 
   return (
@@ -700,6 +916,10 @@ function Simulador() {
         <label>
           Peso bruto (kg)
           <input inputMode="decimal" value={form.peso} onChange={mudar('peso')} placeholder="Opcional" />
+        </label>
+        <label>
+          Itens (produto:quantidade[:unidade])
+          <input value={form.itens} onChange={mudar('itens')} placeholder="Ex.: 240:2, 315:1:CX" />
         </label>
         <label>
           Cidade de entrega (CODCID)
@@ -773,7 +993,46 @@ function ResultadoSimulacao({ r }: { r: SimulacaoFrete }) {
               : 'não usado (o Sankhya teve opção).'
             : `${r.proprio.opcoes.length} opção(ões).`}
         </li>
+        {r.config.conectores.map((c) => {
+          const res = r.conectores.find((x) => x.id === c.id);
+          return (
+            <li key={c.id}>
+              <strong>{NOME_CONECTOR[c.id]}:</strong>{' '}
+              {!c.ativo
+                ? 'desligado.'
+                : !res
+                  ? 'não consultado.'
+                  : res.erro
+                    ? res.erro
+                    : `${res.opcoes.length} opção(ões)${res.usado ? '' : ' (o Sankhya ou o outro conector já tinha a transportadora)'}.`}
+              {res?.cotacoes.length ? (
+                <ul>
+                  {res.cotacoes.map((q) => (
+                    <li key={q.servico_id} className="muted">
+                      {q.empresa} · {q.servico}: {q.valor != null ? `${moeda(q.valor)}${q.prazo_dias != null ? `, ${q.prazo_dias} dia(s)` : ''}` : q.erro}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+        <li>
+          <strong>Retirar no local:</strong> {r.config.retirada.ativo ? 'ligado.' : 'desligado.'}{' '}
+          <strong>Frete a combinar:</strong>{' '}
+          {r.config.aCombinar.ativo
+            ? r.config.aCombinar.quando === 'sempre'
+              ? 'sempre.'
+              : 'só sem outra opção.'
+            : 'desligado.'}
+        </li>
       </ul>
+      {r.volumes ? (
+        <p className="muted">
+          Itens: {r.volumes.produtos} produto(s) com peso, {num(r.volumes.peso)} kg
+          {r.volumes.sem_peso.length ? `; sem peso no cadastro: ${r.volumes.sem_peso.join(', ')}` : ''}.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -796,16 +1055,24 @@ function TabelaOpcoes({ opcoes, vazio }: { opcoes: OpcaoFrete[]; vazio: string }
           {opcoes.map((o) => (
             <tr key={`${o.origem}-${o.codparc}`}>
               <td>
-                {o.nome} ({o.codparc}){o.padrao ? <span className="muted"> · padrão</span> : null}
+                {o.nome}
+                {o.codparc > 0 ? ` (${o.codparc})` : ''}
+                {o.padrao ? <span className="muted"> · padrão</span> : null}
               </td>
               <td>
-                {o.cif_fob === 'C' ? 'Grátis (CIF)' : moeda(o.vlrfrete)}
+                {o.origem === 'retirada'
+                  ? 'Sem frete (retira)'
+                  : o.origem === 'a_combinar'
+                    ? 'A combinar'
+                    : o.cif_fob === 'C'
+                      ? 'Grátis (CIF)'
+                      : moeda(o.vlrfrete)}
                 {o.cif_fob === 'F' && o.minimo_cif > 0 ? (
                   <div className="muted">grátis a partir de {moeda(o.minimo_cif)}</div>
                 ) : null}
               </td>
               <td>{o.prazo ?? '—'}</td>
-              <td>{ORIGEM[o.origem]}</td>
+              <td>{o.conector ? `${NOME_CONECTOR[o.conector]} (${o.servico})` : ORIGEM[o.origem]}</td>
               <td>
                 <code>{o.calculo}</code>
               </td>

@@ -22,7 +22,7 @@ import { useCart } from '@/features/cart/cart-provider';
 import { CampoPrecoAjustado, acimaDoMaximo, ajustavel } from '@/features/cart/preco-ajustado';
 import { QtyStepper } from '@/components/ui/QtyStepper';
 import { SeletorUnidade } from '@/components/product/SeletorUnidade';
-import { quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
+import { itensFrete, quemPaga } from '@/app/(loja)/carrinho/_carrinho/transporte';
 import { EnderecoEntregaPicker } from '@/app/(loja)/carrinho/_carrinho/endereco-entrega';
 import {
   CampoObservacao,
@@ -107,6 +107,7 @@ export function PedidoPdv({
     setEntrega(null);
     setOpcoes([]);
   }
+  const itensDoFrete = itensFrete(cart.itens);
   useEffect(() => {
     if (!codparc || !temEndereco) return;
     let ativo = true;
@@ -114,8 +115,9 @@ export function PedidoPdv({
       setCarregandoFrete(true);
       try {
         const cid = codcidEntrega ? `&codcid=${codcidEntrega}` : '';
+        const its = itensDoFrete ? `&itens=${encodeURIComponent(itensDoFrete)}` : '';
         const lista = await apiClient<OpcaoEntrega[]>(
-          `/carriers/opcoes?codparc=${codparc}&total=${subtotal.toFixed(2)}${cid}`,
+          `/carriers/opcoes?codparc=${codparc}&total=${subtotal.toFixed(2)}${cid}${its}`,
         );
         if (!ativo) return;
         setOpcoes(lista);
@@ -131,7 +133,7 @@ export function PedidoPdv({
       ativo = false;
       clearTimeout(id);
     };
-  }, [codparc, temEndereco, codcidEntrega, subtotal]);
+  }, [codparc, temEndereco, codcidEntrega, subtotal, itensDoFrete]);
 
   const pagamento = negociacoes.find((n) => n.codtipvenda === codtipvenda) ?? null;
   // Frete só soma quando o cliente paga (FOB); CIF e retirada não.
