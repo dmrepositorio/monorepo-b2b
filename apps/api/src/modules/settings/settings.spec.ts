@@ -8,7 +8,7 @@ import { ArmazenamentoPainelService } from '../armazenamento/armazenamento-paine
 import { ErpPainelService } from '../erp/erp-painel.service';
 import { GatewayPainelService } from '../erp-gateway/gateway-painel.service';
 import { SettingsService } from './settings.service';
-import { CHAVES_DE_ARQUIVO } from './settings.catalog';
+import { CHAVES_DE_ARQUIVO, MARCA } from './settings.catalog';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
 import { NegotiationService } from '../negotiation/negotiation.service';
@@ -73,6 +73,31 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
       updated_at: updatedAt,
     },
     {
+      chave: 'marca_nome',
+      valor: 'SV Assistec',
+      object_key: null,
+      mime: null,
+      bytes: null,
+      updated_at: updatedAt,
+    },
+    {
+      chave: 'marca_cor_primaria',
+      valor: '#e8233a',
+      object_key: null,
+      mime: null,
+      bytes: null,
+      updated_at: updatedAt,
+    },
+    {
+      // Gravada por fora do painel: inválida, a loja cai no padrão.
+      chave: 'marca_cor_escura',
+      valor: 'azul',
+      object_key: null,
+      mime: null,
+      bytes: null,
+      updated_at: updatedAt,
+    },
+    {
       chave: 'openrouter_api_key',
       valor: 'sk-segredo-nao-pode-sair',
       object_key: null,
@@ -94,6 +119,8 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
         if (!chaves) return tabelaSettings;
         return tabelaSettings.filter((l) => chaves.includes(l.chave));
       }),
+      upsert: jest.fn(async () => ({})),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
     },
     users: {
       findUnique: jest.fn(async ({ where }: any) => {
@@ -157,6 +184,8 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
 
   beforeEach(() => {
     prisma.settings.findMany.mockClear();
+    prisma.settings.upsert.mockClear();
+    prisma.settings.deleteMany.mockClear();
   });
 
   const http = () => request(app.getHttpServer());
@@ -172,7 +201,9 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
       .expect(200);
 
     expect(prisma.settings.findMany).toHaveBeenCalledWith({
-      where: { chave: { in: CHAVES_DE_ARQUIVO } },
+      where: {
+        chave: { in: [...CHAVES_DE_ARQUIVO, ...MARCA.map((m) => m.chave), 'telefone'] },
+      },
     });
 
     const esperadoLogo = {
@@ -190,6 +221,14 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
         url: '/api/settings/favicon',
         mime: 'image/x-icon',
         versao: updatedAt.getTime(),
+      },
+      marca: {
+        nome: 'SV Assistec',
+        slogan: null,
+        descricao: null,
+        cor_primaria: '#E8233A',
+        cor_escura: null,
+        telefone: '0800 595 010',
       },
     });
     expect(res.body).not.toHaveProperty('contato');
@@ -219,5 +258,36 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
     expect(res.body.sociais.find((s: any) => s.chave === 'social_instagram')?.valor).toBe(
       'https://instagram.com/social',
     );
+  });
+
+  it('PATCH /settings recusa cor fora do formato sem gravar nada', async () => {
+    const res = await http()
+      .patch('/settings')
+      .set('X-API-KEY', API_KEY)
+      .set('Authorization', `Bearer ${TOKEN_ADMIN_CONFIG}`)
+      .send({ valores: { marca_nome: 'SV Assistec', marca_cor_primaria: 'vermelho' } })
+      .expect(400);
+
+    expect(res.body.message).toContain('#RRGGBB');
+    expect(prisma.settings.upsert).not.toHaveBeenCalled();
+  });
+
+  it('PATCH /settings grava nome e cor da marca; vazio apaga', async () => {
+    await http()
+      .patch('/settings')
+      .set('X-API-KEY', API_KEY)
+      .set('Authorization', `Bearer ${TOKEN_ADMIN_CONFIG}`)
+      .send({
+        valores: { marca_nome: ' SV Assistec ', marca_cor_primaria: '#E8233A', marca_slogan: '' },
+      })
+      .expect(200);
+
+    expect(prisma.settings.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { chave: 'marca_nome' }, create: { chave: 'marca_nome', valor: 'SV Assistec' } }),
+    );
+    expect(prisma.settings.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { chave: 'marca_cor_primaria' } }),
+    );
+    expect(prisma.settings.deleteMany).toHaveBeenCalledWith({ where: { chave: 'marca_slogan' } });
   });
 });

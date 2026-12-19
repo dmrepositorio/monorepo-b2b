@@ -112,9 +112,9 @@ export function ArcRevealHero({
 
   return (
     <section
-      aria-label="Entrada Social Distribuidora"
+      aria-label="Entrada"
       className={cn(
-        'relative isolate min-h-[100dvh] w-full overflow-x-hidden bg-gradient-to-br from-social-orange via-[#ff8a1f] to-[#e85d04] text-white',
+        'relative isolate min-h-[100dvh] w-full overflow-x-hidden bg-gradient-to-br from-social-orange via-social-orange-hover to-social-orange-dark text-white',
         className,
       )}
     >
@@ -159,7 +159,7 @@ export function ArcRevealHero({
               preserveAspectRatio="none"
               aria-hidden
             >
-              <motion.path d={arcPath} fill="#FF7704" />
+              <motion.path d={arcPath} fill="rgb(var(--marca-primaria, 255 119 4))" />
             </svg>
           </motion.div>
         )}

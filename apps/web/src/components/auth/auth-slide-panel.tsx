@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useMarcaPainel } from '@/lib/marca';
 
 export type AuthSlide = {
   image: string;
@@ -41,6 +42,7 @@ type Props = {
 };
 
 export function AuthSlidePanel({ slides = DEFAULT_SLIDES, className, compact = false }: Props) {
+  const marca = useMarcaPainel();
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
@@ -116,7 +118,7 @@ export function AuthSlidePanel({ slides = DEFAULT_SLIDES, className, compact = f
             </p>
             {!compact ? (
               <>
-                <p className="mt-4 text-sm font-semibold text-white">Social Distribuidora</p>
+                <p className="mt-4 text-sm font-semibold text-white">{marca.nome}</p>
                 <p className="text-xs text-white/75">Equipe comercial</p>
               </>
             ) : null}

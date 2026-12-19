@@ -4,10 +4,13 @@ module.exports = {
   theme: {
     extend: {
       colors: {
+        // Cor principal da marca (Configurações → Marca); padrão #FF7704.
+        // A variável é posta em src/lib/marca.ts.
         social: {
-          orange: '#FF7704',
-          'orange-hover': '#FF8F2A',
-          'orange-tint': '#FFF0E0',
+          orange: 'rgb(var(--marca-primaria, 255 119 4) / <alpha-value>)',
+          'orange-hover': 'color-mix(in srgb, rgb(var(--marca-primaria, 255 119 4)) 88%, white)',
+          'orange-dark': 'color-mix(in srgb, rgb(var(--marca-primaria, 255 119 4)) 88%, black)',
+          'orange-tint': 'color-mix(in srgb, rgb(var(--marca-primaria, 255 119 4)) 12%, white)',
           red: '#DF1E26',
           ink: '#111827',
         },

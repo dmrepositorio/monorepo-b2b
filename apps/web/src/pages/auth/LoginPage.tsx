@@ -8,6 +8,7 @@ import { apiErrorMessage, gatewayLogin } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 import { destinoAposLogin } from '../../components/layout/AuthGuard';
 import { cn } from '@/lib/utils';
+import { useMarcaPainel } from '@/lib/marca';
 
 const INTRO_KEY = 'social-b2b-intro-v1';
 
@@ -21,6 +22,7 @@ function formatCnpj(value: string) {
 }
 
 export default function LoginPage() {
+  const marca = useMarcaPainel();
   const [isSeller, setIsSeller] = useState(true);
   const [adminMode, setAdminMode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -91,7 +93,7 @@ export default function LoginPage() {
                 <p className="mt-1 text-sm text-slate-600">
                   {adminMode
                     ? 'Painel administrativo B2B'
-                    : 'Acesse a Força de Vendas Social Distribuidora.'}
+                    : `Acesse a Força de Vendas ${marca.nome}.`}
                 </p>
               </div>
               <button

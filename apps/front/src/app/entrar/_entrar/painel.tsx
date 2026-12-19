@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { FlagCheckered } from '@phosphor-icons/react/dist/ssr';
 import { Footer } from '@/components/layout/Footer';
+import { carregarMarca } from '@/lib/api/marca';
 
 /**
  * Chrome da área de login: fundo escuro, faixas laranja em skewX(-14deg),
@@ -8,7 +9,8 @@ import { Footer } from '@/components/layout/Footer';
  *
  * Não há foto de campanha na API — o fundo fica no token `dark-2`.
  */
-export function PainelEntrar({ children }: { children: ReactNode }) {
+export async function PainelEntrar({ children }: { children: ReactNode }) {
+  const { nome, slogan } = await carregarMarca();
   return (
     <div className="flex min-h-screen flex-col bg-dark-2">
       <div className="relative flex flex-1 items-center overflow-hidden">
@@ -26,10 +28,10 @@ export function PainelEntrar({ children }: { children: ReactNode }) {
               </span>
               <span className="leading-none">
                 <span className="block text-[20px] font-black italic uppercase tracking-[-0.01em]">
-                  Social
+                  {nome}
                 </span>
-                <span className="mt-0.5 block text-[9.5px] font-bold tracking-[0.15em] text-white/55">
-                  DISTRIBUIDORA · PEÇAS & ACESSÓRIOS
+                <span className="mt-0.5 block text-[9.5px] font-bold uppercase tracking-[0.15em] text-white/55">
+                  {slogan}
                 </span>
               </span>
             </div>

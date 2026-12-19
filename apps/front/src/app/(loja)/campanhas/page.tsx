@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { carregarMarca } from '@/lib/api/marca';
 import Link from 'next/link';
 import { apiServer } from '@/lib/api/server';
 import type { ListaProdutos, Produto, UsuarioSessao } from '@/lib/api/types';
@@ -14,11 +15,13 @@ export const dynamic = 'force-dynamic';
 const META = 200;
 const TIMEOUT_MS = 20_000;
 
-export const metadata: Metadata = {
-  title: 'Ofertas',
-  description:
-    'Produtos em promoção na Social Distribuidora. Logado, o preço da promoção do seu CNPJ.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { nome } = await carregarMarca();
+  return {
+    title: 'Ofertas',
+    description: `Produtos em promoção na ${nome}. Logado, o preço da promoção do seu CNPJ.`,
+  };
+}
 
 async function carregarOfertas(sessao: UsuarioSessao | null): Promise<Produto[]> {
   const logado = Number(sessao?.empresa?.codemp) > 0;

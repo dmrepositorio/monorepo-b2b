@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { carregarMarca } from '@/lib/api/marca';
 import Link from 'next/link';
 import { apiServer, SSR_VITRINE_TIMEOUT_MS } from '@/lib/api/server';
 import type {
@@ -25,10 +26,10 @@ import { soVitrine } from '@/lib/api/produto-vitrine';
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
+  const { descricao } = await carregarMarca();
   return {
     title: 'Peças e acessórios para o varejo',
-    description:
-      'Catálogo B2B da Social Distribuidora. Peças de linha leve, pesada e moto para o varejo.',
+    description: descricao,
   };
 }
 

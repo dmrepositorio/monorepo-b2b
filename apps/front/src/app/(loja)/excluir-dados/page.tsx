@@ -1,17 +1,21 @@
 import type { Metadata } from 'next';
+import { carregarMarca } from '@/lib/api/marca';
 import { FormExclusao } from './form-exclusao';
 
-export const metadata: Metadata = {
-  title: 'Exclusão de dados',
-  description:
-    'Peça a exclusão da sua conta e dos dados do app e da loja B2B da Social Distribuidora.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { nome } = await carregarMarca();
+  return {
+    title: 'Exclusão de dados',
+    description: `Peça a exclusão da sua conta e dos dados do app e da loja B2B da ${nome}.`,
+  };
+}
 
 /**
  * Página pública de exclusão de dados — a URL que a Google Play pede na
  * ficha do app. O pedido cai no painel admin (menu "Exclusão de dados").
  */
-export default function ExcluirDadosPage() {
+export default async function ExcluirDadosPage() {
+  const { nome } = await carregarMarca();
   return (
     <main className="container-b2b py-10 loja:py-12">
       <p className="text-[12px] font-extrabold uppercase tracking-[.14em] text-accent">
@@ -21,8 +25,8 @@ export default function ExcluirDadosPage() {
         Exclusão de dados
       </h1>
       <p className="mt-3 max-w-[68ch] text-[15px] leading-relaxed text-ink-2">
-        Vale para o app Social Distribuidora e para a loja B2B. Informe o CNPJ
-        da conta, um e-mail para contato e o nome do responsável. A Social
+        Vale para o app {nome} e para a loja B2B. Informe o CNPJ
+        da conta, um e-mail para contato e o nome do responsável. A {nome}
         confere o pedido e responde pelo e-mail informado.
       </p>
 

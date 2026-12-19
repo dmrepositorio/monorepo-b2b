@@ -446,6 +446,15 @@ export type Settings = {
   cabecalho_orcamento: ArquivoConfig;
   /** Ícone da aba do navegador. */
   favicon: ArquivoConfig;
+  /** Nome e cores da instância; nulo = padrão do código (Social). */
+  marca?: {
+    nome: string | null;
+    slogan: string | null;
+    descricao: string | null;
+    cor_primaria: string | null;
+    cor_escura: string | null;
+    telefone: string | null;
+  };
 };
 
 /** Slug de cada arquivo configurável — bate com `settings.catalog.ts` na API. */
@@ -484,6 +493,8 @@ export type SettingTexto = {
 export type SettingsTextos = {
   contato: SettingTexto[];
   sociais: SettingTexto[];
+  /** Ausente em API antiga. */
+  marca?: SettingTexto[];
 };
 
 export async function getSettingsTexts() {

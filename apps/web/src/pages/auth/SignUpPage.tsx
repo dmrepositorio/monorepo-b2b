@@ -3,7 +3,7 @@ import { SocialLogo } from '@/components/brand/social-logo';
 
 export default function SignUpPage() {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-gradient-to-br from-social-orange via-[#ff8a1f] to-[#e85d04] px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-4">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-gradient-to-br from-social-orange via-social-orange-hover to-social-orange-dark px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-4">
       <div className="w-full max-w-md rounded-[1.75rem] bg-white p-6 shadow-2xl sm:p-8">
         <SocialLogo className="mb-6" />
         <h1 className="text-2xl font-bold text-social-ink">Criar conta</h1>

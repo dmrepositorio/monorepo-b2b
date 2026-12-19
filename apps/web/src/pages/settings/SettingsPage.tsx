@@ -2100,7 +2100,7 @@ function CartaoFotosErp() {
 }
 
 /**
- * Contato e redes sociais.
+ * Marca, contato e redes sociais.
  *
  * Um formulário só, com um botão só: a API grava o lote inteiro num PATCH, e
  * um botão por campo faria dez requisições para o mesmo ato.
@@ -2124,7 +2124,11 @@ function CartaoTextos() {
   useEffect(() => {
     if (!textos.data) return;
     const inicial: Record<string, string> = {};
-    for (const c of [...textos.data.contato, ...textos.data.sociais]) {
+    for (const c of [
+      ...(textos.data.marca ?? []),
+      ...textos.data.contato,
+      ...textos.data.sociais,
+    ]) {
       inicial[c.chave] = c.valor ?? '';
     }
     setValores(inicial);
@@ -2144,6 +2148,7 @@ function CartaoTextos() {
   });
 
   function campo(c: SettingTexto) {
+    if (c.tipo === 'color') return campoCor(c);
     return (
       <label key={c.chave}>
         {c.nome}
@@ -2165,10 +2170,41 @@ function CartaoTextos() {
     );
   }
 
+  /** Cor: seletor e o código ao lado; vazio volta à cor padrão. */
+  function campoCor(c: SettingTexto) {
+    const valor = valores[c.chave] ?? '';
+    const valida = /^#[0-9a-fA-F]{6}$/.test(valor);
+    const mudar = (v: string) => setValores((s) => ({ ...s, [c.chave]: v }));
+    return (
+      <label key={c.chave}>
+        {c.nome}
+        <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input
+            type="color"
+            aria-label={`${c.nome}: seletor`}
+            value={valida ? valor : '#000000'}
+            onChange={(ev) => mudar(ev.target.value.toUpperCase())}
+            style={{ width: 44, height: 36, padding: 2 }}
+          />
+          <input
+            type="text"
+            maxLength={7}
+            placeholder="padrão"
+            value={valor}
+            onChange={(ev) => mudar(ev.target.value.trim())}
+          />
+        </span>
+        <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+          {c.ajuda} Em branco, volta à cor padrão.
+        </small>
+      </label>
+    );
+  }
+
   if (textos.isLoading) {
     return (
       <section className="card">
-        <p className="muted">Carregando contato e redes…</p>
+        <p className="muted">Carregando marca, contato e redes…</p>
       </section>
     );
   }
@@ -2181,7 +2217,18 @@ function CartaoTextos() {
         salvar.mutate();
       }}
     >
-      <h2 style={{ marginTop: 0 }}>Contato</h2>
+      {textos.data?.marca?.length ? (
+        <>
+          <h2 style={{ marginTop: 0 }}>Marca</h2>
+          <p className="muted">
+            Nome, slogan e cores da loja. O logotipo fica no quadro de imagens.
+            Em branco, vale o padrão. A loja atualiza ao recarregar a página.
+          </p>
+          <div className="form-grid">{textos.data.marca.map(campo)}</div>
+        </>
+      ) : null}
+
+      <h2 style={{ marginTop: textos.data?.marca?.length ? 24 : 0 }}>Contato</h2>
       <p className="muted">
         Aparece no rodapé do front. Campo em branco não aparece.
       </p>

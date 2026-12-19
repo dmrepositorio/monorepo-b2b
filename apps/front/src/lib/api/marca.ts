@@ -1,5 +1,6 @@
 import 'server-only';
 import { apiServer, SSR_VITRINE_TIMEOUT_MS } from './server';
+import { MARCA_PADRAO } from './marca-padrao';
 
 export type Marca = {
   /**
@@ -16,6 +17,25 @@ export type Marca = {
    * significa que nem o do rodapé nem o do cabeçalho foram enviados.
    */
   logoRodapeUrl: string | null;
+  /** Já com o padrão aplicado: nunca vazio. */
+  nome: string;
+  slogan: string;
+  descricao: string;
+  /** `#RRGGBB`. */
+  corPrimaria: string;
+  corEscura: string;
+  telefone: string;
+  /** Texto do rodapé: a descrição do painel ou o padrão. */
+  sobre: string;
+};
+
+type MarcaApi = {
+  nome: string | null;
+  slogan: string | null;
+  descricao: string | null;
+  cor_primaria: string | null;
+  cor_escura: string | null;
+  telefone?: string | null;
 };
 
 type ArquivoConfig = { url: string; versao: number } | null;
@@ -32,14 +52,35 @@ export async function carregarMarca(): Promise<Marca> {
     const dados = await apiServer<{
       logo: ArquivoConfig;
       logo_rodape_efetivo: ArquivoConfig;
+      marca?: MarcaApi;
     }>('/settings', { timeoutMs: SSR_VITRINE_TIMEOUT_MS });
+    const m = dados.marca;
 
     return {
       logoUrl: comVersao(dados.logo),
       logoRodapeUrl: comVersao(dados.logo_rodape_efetivo),
+      nome: m?.nome || MARCA_PADRAO.nome,
+      slogan: m?.slogan || MARCA_PADRAO.slogan,
+      descricao: m?.descricao || MARCA_PADRAO.descricao,
+      corPrimaria: m?.cor_primaria || MARCA_PADRAO.corPrimaria,
+      corEscura: m?.cor_escura || MARCA_PADRAO.corEscura,
+      telefone: m?.telefone || MARCA_PADRAO.telefone,
+      sobre: m?.descricao || MARCA_PADRAO.sobre,
     };
   } catch {
-    return { logoUrl: null, logoRodapeUrl: null };
+    const { nome, slogan, descricao, corPrimaria, corEscura, telefone, sobre } =
+      MARCA_PADRAO;
+    return {
+      logoUrl: null,
+      logoRodapeUrl: null,
+      nome,
+      slogan,
+      descricao,
+      corPrimaria,
+      corEscura,
+      telefone,
+      sobre,
+    };
   }
 }
 

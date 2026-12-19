@@ -8,6 +8,7 @@ import { logout } from '@/features/auth/actions';
 import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { ehVendedor } from '@/features/auth/vendedor';
+import { useMarca } from '@/features/marca/marca-provider';
 
 const LOGO_PADRAO = '/logo-social.png';
 
@@ -53,6 +54,7 @@ function paraLogin(destino: string) {
 
 export function Header() {
   const { logado, sessao } = useSession();
+  const marca = useMarca();
   const { count, hydrated, clear } = useCart();
   const pathname = usePathname();
   const router = useRouter();
@@ -105,8 +107,8 @@ export function Header() {
 
         <Link href="/" className="min-w-0 shrink">
           <img
-            src={LOGO_PADRAO}
-            alt="Social Distribuidora"
+            src={marca.logoUrl ?? LOGO_PADRAO}
+            alt={marca.nome}
             className="h-9 w-auto max-w-[120px] object-contain sm:h-10 sm:max-w-[140px] loja:h-[52px] loja:max-w-[168px]"
           />
         </Link>

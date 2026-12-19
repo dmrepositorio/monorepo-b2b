@@ -361,7 +361,7 @@ async function estoquePeloModelo(
     return {
       produtos: lista.produtos,
       aviso:
-        'Catálogo de aplicação fora. Lista o que tem o modelo no nome, no estoque da Social.',
+        'Catálogo de aplicação fora. Lista o que tem o modelo no nome, no estoque.',
       erro: null,
       titulo,
     };

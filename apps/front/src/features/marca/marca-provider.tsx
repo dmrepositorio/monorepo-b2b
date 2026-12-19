@@ -1,25 +1,34 @@
 'use client';
 
 import { createContext, useContext, type ReactNode } from 'react';
+import { MARCA_PADRAO } from '@/lib/api/marca-padrao';
 
 /**
- * Logo configurado no painel, disponível para os componentes de cliente.
+ * Logo e nome configurados no painel, disponíveis para os componentes de
+ * cliente.
  *
  * Vem do layout raiz (servidor) em vez de cada componente buscar: o logo é o
  * mesmo em toda página, e uma chamada por componente multiplicaria idas à API
  * para um dado que não muda dentro da navegação.
  */
-const MarcaContext = createContext<{ logoUrl: string | null }>({ logoUrl: null });
+type MarcaCliente = { logoUrl: string | null; nome: string };
+
+const MarcaContext = createContext<MarcaCliente>({
+  logoUrl: null,
+  nome: MARCA_PADRAO.nome,
+});
 
 export function MarcaProvider({
   logoUrl,
+  nome = MARCA_PADRAO.nome,
   children,
 }: {
   logoUrl: string | null;
+  nome?: string;
   children: ReactNode;
 }) {
   return (
-    <MarcaContext.Provider value={{ logoUrl }}>{children}</MarcaContext.Provider>
+    <MarcaContext.Provider value={{ logoUrl, nome }}>{children}</MarcaContext.Provider>
   );
 }
 

@@ -64,7 +64,7 @@ export function Dimensoes({
             key={rotulo}
             className="inline-flex items-center gap-[7px] rounded-[10px] border border-line-strong px-3 py-2 text-[12.5px] text-ink-2"
           >
-            <Icone size={15} color="#EB5A0E" />
+            <Icone size={15} color="rgb(var(--cor-primaria))" />
             {rotulo}
             {valor ? (
               <span className="font-extrabold text-ink">{valor}</span>

@@ -208,7 +208,7 @@ export function FormCliente({
                   type="checkbox"
                   checked={isento}
                   onChange={(e) => setIsento(e.target.checked)}
-                  className="h-4 w-4 accent-[#EB5A0E]"
+                  className="h-4 w-4 accent-accent"
                 />
                 Isento de inscrição estadual
               </label>

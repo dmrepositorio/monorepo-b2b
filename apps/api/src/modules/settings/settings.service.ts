@@ -15,6 +15,8 @@ import {
   CHAVES_DE_ARQUIVO,
   CHAVES_DE_TEXTO,
   CONTATO,
+  COR_HEX,
+  MARCA,
   MERCADOPAGO_CHAVES,
   MeioPagamentoMercadoPago,
   ModoMercadoPago,
@@ -176,9 +178,18 @@ export class SettingsService {
    */
   async publicas() {
     const linhas = await this.prisma.settings.findMany({
-      where: { chave: { in: CHAVES_DE_ARQUIVO } },
+      where: {
+        chave: {
+          in: [...CHAVES_DE_ARQUIVO, ...MARCA.map((m) => m.chave), 'telefone'],
+        },
+      },
     });
     const por = new Map(linhas.map((l) => [l.chave, l]));
+    const texto = (chave: string) => por.get(chave)?.valor?.trim() || null;
+    const cor = (chave: string) => {
+      const v = texto(chave);
+      return v && COR_HEX.test(v) ? v.toUpperCase() : null;
+    };
 
     const cabecalho = this.formatar(por.get('logo'), 'logo');
     const rodape = this.formatar(por.get('logo_rodape'), 'logo-rodape');
@@ -193,6 +204,16 @@ export class SettingsService {
         'cabecalho-orcamento',
       ),
       favicon: this.formatar(por.get('favicon'), 'favicon'),
+      /** Nulo = a loja usa o padrão do código. */
+      marca: {
+        nome: texto('marca_nome'),
+        slogan: texto('marca_slogan'),
+        descricao: texto('marca_descricao'),
+        cor_primaria: cor('marca_cor_primaria'),
+        cor_escura: cor('marca_cor_escura'),
+        /** Telefone de atendimento do rodapé: dado público da empresa. */
+        telefone: texto('telefone'),
+      },
     };
   }
 
@@ -206,6 +227,7 @@ export class SettingsService {
     return {
       contato: CONTATO.map((c) => ({ ...c, valor: por.get(c.chave) ?? '' })),
       sociais: SOCIAIS.map((r) => ({ ...r, valor: por.get(r.chave) ?? '' })),
+      marca: MARCA.map((m) => ({ ...m, valor: por.get(m.chave) ?? '' })),
     };
   }
 
@@ -223,6 +245,24 @@ export class SettingsService {
     const entradas = Object.entries(valores).filter(([chave]) =>
       textoExiste(chave),
     );
+
+    // Marca: confere tudo antes de gravar qualquer coisa, para um campo
+    // errado não deixar o formulário salvo pela metade.
+    for (const [chave, bruto] of entradas) {
+      const campo = MARCA.find((m) => m.chave === chave);
+      const valor = (bruto ?? '').trim();
+      if (!campo || !valor) continue;
+      if (campo.tipo === 'color' && !COR_HEX.test(valor)) {
+        throw new BadRequestException(
+          `${campo.nome}: use o formato #RRGGBB (ex.: #E8233A).`,
+        );
+      }
+      if (valor.length > campo.max) {
+        throw new BadRequestException(
+          `${campo.nome}: no máximo ${campo.max} caracteres.`,
+        );
+      }
+    }
 
     for (const [chave, bruto] of entradas) {
       const valor = (bruto ?? '').trim();

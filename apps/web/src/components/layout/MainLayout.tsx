@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getSettings, getUsoGeocoding, http } from '../../lib/api';
+import { NOME_PADRAO } from '../../lib/marca';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
 import { MENU_PAINEL, podeVer } from '../../lib/menu';
@@ -136,16 +137,17 @@ function MarcaLateral() {
   const base = (http.defaults.baseURL ?? '').replace(/\/$/, '');
   const arquivo = settings.data?.logo_rodape_efetivo ?? null;
   const slug = settings.data?.logo_rodape ? 'logo-rodape' : 'logo';
+  const nome = settings.data?.marca?.nome || NOME_PADRAO;
 
   if (!arquivo) {
     return (
       <>
-        <span className="logo-inicial">S</span>B2B Admin
+        <span className="logo-inicial">{nome.charAt(0).toUpperCase()}</span>B2B Admin
       </>
     );
   }
   return (
-    <img className="logo-imagem" src={`${base}/settings/${slug}?v=${arquivo.versao}`} alt="Social Distribuidora" />
+    <img className="logo-imagem" src={`${base}/settings/${slug}?v=${arquivo.versao}`} alt={nome} />
   );
 }
 

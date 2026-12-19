@@ -174,9 +174,9 @@ export function EtapaTransporte({
   );
 }
 
-/** C = a Social paga; F = o cliente paga; S/R = retirada, sem frete. */
+/** C = a empresa vendedora paga; F = o cliente paga; S/R = retirada, sem frete. */
 export function quemPaga(o: OpcaoEntrega): string {
-  if (o.cif_fob === 'C') return 'Frete por conta da Social (CIF)';
+  if (o.cif_fob === 'C') return 'Frete por nossa conta (CIF)';
   if (o.cif_fob === 'F') return 'Frete por sua conta (FOB)';
   return o.descricao ?? 'Sem frete';
 }

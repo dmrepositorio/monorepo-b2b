@@ -1,13 +1,17 @@
 import type { Metadata } from 'next';
+import { carregarMarca } from '@/lib/api/marca';
 import Link from 'next/link';
 
-export const metadata: Metadata = {
-  title: 'Trocas e garantia',
-  description:
-    'Como pedir troca na Social Distribuidora: o que entra, o que não entra e o passo a passo até o crédito ou a reposição.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { nome } = await carregarMarca();
+  return {
+    title: 'Trocas e garantia',
+    description: `Como pedir troca na ${nome}: o que entra, o que não entra e o passo a passo até o crédito ou a reposição.`,
+  };
+}
 
-const PASSOS = [
+/** Os passos citam a empresa e o telefone da marca configurada no painel. */
+const passos = (nome: string, telefone: string) => [
   {
     titulo: '1. Separe a nota e a peça',
     texto:
@@ -16,10 +20,10 @@ const PASSOS = [
   {
     titulo: '2. Peça o protocolo antes de enviar',
     texto:
-      'Ligue na central 0800 595 010, segunda a sexta das 8h às 18h e sábado das 8h às 12h, ou fale pelo atendimento do site. Não despache a peça por conta própria: sem protocolo a mercadoria chega sem destino e a análise não começa.',
+      `Ligue na central ${telefone}, segunda a sexta das 8h às 18h e sábado das 8h às 12h, ou fale pelo atendimento do site. Não despache a peça por conta própria: sem protocolo a mercadoria chega sem destino e a análise não começa.`,
   },
   {
-    titulo: '3. A Social confere o caso',
+    titulo: `3. A ${nome} confere o caso`,
     texto:
       'O time olha se o item saiu errado na separação, se a aplicação que você pediu não fecha com o veículo, ou se há defeito de fabricação. O prazo de cada caso sai nesse protocolo, contado do recebimento da nota. Ele não é um prazo único publicado aqui.',
   },
@@ -35,7 +39,8 @@ const PASSOS = [
   },
 ];
 
-export default function GarantiaPage() {
+export default async function GarantiaPage() {
+  const { nome, telefone } = await carregarMarca();
   return (
     <main className="container-b2b py-10 loja:py-12">
       <p className="text-[12px] font-extrabold uppercase tracking-[.14em] text-accent">
@@ -58,7 +63,7 @@ export default function GarantiaPage() {
           {[
             ['Erro nosso de separação', 'Saiu outro código, outra marca ou quantidade diferente da nota.'],
             ['Aplicação divergente', 'A peça pedida não fecha com o veículo informado, e ainda não foi instalada.'],
-            ['Defeito de fabricação', 'A peça falha sem mau uso. A garantia do fabricante segue junto; a Social abre o caminho.'],
+            ['Defeito de fabricação', `A peça falha sem mau uso. A garantia do fabricante segue junto; a ${nome} abre o caminho.`],
           ].map(([titulo, texto]) => (
             <li key={titulo} className="rounded-card border border-line bg-white p-4">
               <h3 className="text-[15px] font-extrabold text-ink">{titulo}</h3>
@@ -86,7 +91,7 @@ export default function GarantiaPage() {
           Como pedir
         </h2>
         <ol className="mt-4 space-y-4">
-          {PASSOS.map((passo) => (
+          {passos(nome, telefone).map((passo) => (
             <li key={passo.titulo} className="rounded-card border border-line p-4">
               <h3 className="text-[15px] font-extrabold text-ink">{passo.titulo}</h3>
               <p className="mt-2 text-[14px] leading-relaxed text-ink-2">{passo.texto}</p>
@@ -101,7 +106,7 @@ export default function GarantiaPage() {
         </h2>
         <div className="mt-4 grid gap-3 loja:grid-cols-2">
           <p className="rounded-card bg-warm-1 p-4 text-[14px] leading-relaxed text-ink-2">
-            Se o erro foi da Social (código, quantidade ou avaria que a gente
+            Se o erro foi da {nome} (código, quantidade ou avaria que a gente
             gerou), o frete da volta sai no protocolo, por nossa conta.
           </p>
           <p className="rounded-card bg-warm-1 p-4 text-[14px] leading-relaxed text-ink-2">

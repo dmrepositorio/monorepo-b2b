@@ -258,7 +258,7 @@ export function SearchBar({
               <CarProfile
                 size={19}
                 weight="fill"
-                color="#EB5A0E"
+                color="rgb(var(--cor-primaria))"
                 className="translate-y-[2px]"
               />
               <span className="text-[16.5px] font-extrabold text-white">
