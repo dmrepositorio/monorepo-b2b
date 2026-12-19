@@ -337,6 +337,14 @@ export class FreteAdminController {
     });
   }
 
+  @Get('origem')
+  @ApiOperation({
+    summary: 'Empresa vendedora (padrão do B2B) e o CEP do cadastro dela no ERP: origem dos conectores.',
+  })
+  origem() {
+    return this.frete.origemConectores();
+  }
+
   @Get('conectores')
   @ApiOperation({ summary: 'Conectores de frete: token configurado no servidor e ambiente.' })
   statusConectores() {

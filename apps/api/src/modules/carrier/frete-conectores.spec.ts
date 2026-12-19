@@ -184,7 +184,6 @@ describe('configuração dos conectores, retirada e a combinar', () => {
       {
         id: 'superfrete',
         ativo: true,
-        cepOrigem: '74000000',
         servicos: '1,2',
         ajustePct: 500,
         prazoExtra: 2,
@@ -215,15 +214,12 @@ describe('configuração dos conectores, retirada e a combinar', () => {
     ).resolves.toEqual(expect.objectContaining({ sankhya: false }));
   });
 
-  it('conector ligado exige CEP de origem e transportadora do ERP', async () => {
+  it('conector ligado exige transportadora do ERP (a origem é o CEP da empresa)', async () => {
     const { svc } = servico();
     const ligado = { ...conectorPadrao('melhor_envio'), ativo: true };
-    await expect(svc.salvar({ conectores: [ligado] })).rejects.toThrow('CEP de origem');
-    await expect(svc.salvar({ conectores: [{ ...ligado, cepOrigem: '74000000' }] })).rejects.toThrow(
-      'transportadora do ERP',
-    );
+    await expect(svc.salvar({ conectores: [ligado] })).rejects.toThrow('transportadora do ERP');
     await expect(
-      svc.salvar({ conectores: [{ ...ligado, cepOrigem: '74000000', codparcPadrao: 700 }] }),
+      svc.salvar({ conectores: [{ ...ligado, codparcPadrao: 700 }] }),
     ).resolves.toEqual(expect.objectContaining({ conectores: expect.any(Array) }));
   });
 
@@ -374,7 +370,6 @@ describe('frete: conectores, retirada e a combinar no cálculo', () => {
   const ME = {
     ...conectorPadrao('melhor_envio'),
     ativo: true,
-    cepOrigem: '74000000',
     ajustePct: 10,
     prazoExtra: 1,
     mapa: [
@@ -382,7 +377,7 @@ describe('frete: conectores, retirada e a combinar no cálculo', () => {
       { empresa: 'Jadlog', codparctransp: 701 },
     ],
   };
-  const SF = { ...conectorPadrao('superfrete'), ativo: true, cepOrigem: '74000000', mapa: [{ empresa: 'Correios', codparctransp: 700 }] };
+  const SF = { ...conectorPadrao('superfrete'), ativo: true, mapa: [{ empresa: 'Correios', codparctransp: 700 }] };
 
   it('peso estimado soma o acréscimo de segurança ao ajuste do conector', async () => {
     const { svc, catalogo } = montar({
@@ -407,11 +402,27 @@ describe('frete: conectores, retirada e a combinar no cálculo', () => {
     expect(correios.calculo).toContain('(5% por peso estimado)');
   });
 
+  it('origem é o CEP da empresa do pedido; empresa sem CEP não cota e diz o porquê', async () => {
+    const { svc, cotar } = montar({ sankhya: false, proprio: 'desligado', conectores: [ME] });
+    const erp = (svc as any).erp;
+    await svc.calcular(121, 100, undefined, { codemp: 3, itens: [{ codprod: 10, qtd: 1 }] });
+    expect(erp.empresaOrigem).toHaveBeenLastCalledWith(3);
+    expect(cotar).toHaveBeenLastCalledWith('melhor_envio', expect.objectContaining({ cepOrigem: '74453400' }));
+
+    cotar.mockClear();
+    erp.empresaOrigem.mockResolvedValueOnce({ codemp: 3, nome: 'FILIAL', cep: null });
+    const r = await svc.calcular(121, 100, undefined, { codemp: 3, itens: [{ codprod: 10, qtd: 1 }] });
+    expect(cotar).not.toHaveBeenCalled();
+    expect(r.conectores[0]).toEqual(
+      expect.objectContaining({ cep_origem: null, erro: 'A empresa 3 (FILIAL) não tem CEP no cadastro do Sankhya.' }),
+    );
+  });
+
   it('Melhor Envio: uma opção por transportadora do ERP, a mais barata, com ajuste e prazo extra', async () => {
     const { svc, cotar } = montar({ sankhya: false, proprio: 'desligado', conectores: [ME] });
     const r = await svc.calcular(121, 100, undefined, { itens: [{ codprod: 10, qtd: 2 }] });
     expect(cotar).toHaveBeenCalledWith('melhor_envio', {
-      cepOrigem: '74000000',
+      cepOrigem: '74453400', // CEP da empresa vendedora no ERP
       cepDestino: '75920000',
       volumes: [{ id: '10', quantidade: 2, altura: 10, largura: 15, comprimento: 20, peso: 1.5, valor: 50 }],
       servicos: '',

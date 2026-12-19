@@ -1113,7 +1113,6 @@ export type ConectorFreteId = 'melhor_envio' | 'superfrete';
 export type ConfigConectorFrete = {
   id: ConectorFreteId;
   ativo: boolean;
-  cepOrigem: string;
   servicos: string;
   ajustePct: number;
   prazoExtra: number;
@@ -1181,6 +1180,14 @@ export async function listProdutosSemPeso(f: FiltroSemPeso = {}) {
 
 /** Token do conector no servidor (o valor nunca vem). */
 export type StatusConectorFrete = { id: ConectorFreteId; configurado: boolean; ambiente: 'sandbox' | 'producao' };
+
+/** Empresa vendedora do B2B e o CEP do cadastro dela no ERP (origem dos conectores). */
+export type OrigemFrete = { codemp: number; nome: string | null; cep: string | null; encontrada: boolean };
+
+export async function getOrigemFrete() {
+  const res = await http.get<ApiSuccess<OrigemFrete>>('/carriers/frete/origem');
+  return unwrap(res);
+}
 
 export async function getConectoresFrete() {
   const res = await http.get<ApiSuccess<StatusConectorFrete[]>>('/carriers/frete/conectores');
@@ -1259,6 +1266,8 @@ export type SimulacaoFrete = {
   } | null;
   conectores: {
     id: ConectorFreteId;
+    /** CEP da empresa vendedora, de onde sai o pacote. */
+    cep_origem?: string | null;
     usado: boolean;
     erro: string | null;
     cotacoes: CotacaoConectorFrete[];

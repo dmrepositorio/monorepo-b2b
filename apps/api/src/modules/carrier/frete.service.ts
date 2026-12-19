@@ -60,6 +60,8 @@ export { CODPARC_A_COMBINAR, CODPARC_RETIRADA } from './opcoes-especiais';
 
 export type ResultadoConectorFrete = {
   id: ConectorId;
+  /** CEP da empresa vendedora (cadastro da empresa no ERP), de onde sai o pacote. */
+  cep_origem?: string | null;
   usado: boolean;
   erro: string | null;
   cotacoes: CotacaoConector[];
@@ -290,10 +292,22 @@ export class FreteService {
 
     // 4. Conectores (Melhor Envio, SuperFrete): pacotes, junto com o resto.
     if (ativos.length && this.conectores) {
+      // Origem: o CEP da empresa vendedora no cadastro do ERP.
+      const codemp = opts.codemp ?? empresaPadraoErp();
+      const empresa = await this.erp.empresaOrigem(codemp).catch((e: Error) => {
+        this.log.warn(`Frete: CEP da empresa ${codemp} não foi lido: ${e.message}`);
+        return null;
+      });
+      const origemCep = empresa?.cep ?? null;
+      const semOrigem = empresa
+        ? `A empresa ${codemp} (${empresa.nome}) não tem CEP no cadastro do Sankhya.`
+        : `A empresa ${codemp} não foi lida no Sankhya.`;
       const ativasErp = this.comercial ? await this.comercial.transportadoras() : null;
       const nomes = ativasErp ? new Map(ativasErp.map((t) => [t.codparc, t.nomeparc])) : null;
       res.conectores = await Promise.all(
-        ativos.map((c) => this.porConector(c, cep, vol, peso, nomes, preferencial, config.peso.acrescimoEstimadoPct)),
+        ativos.map((c) =>
+          this.porConector(c, origemCep, semOrigem, cep, vol, peso, nomes, preferencial, config.peso.acrescimoEstimadoPct),
+        ),
       );
       const jaTem = new Set(res.opcoes.map((o) => o.codparc));
       // Mesma transportadora em dois conectores: fica a mais barata.
@@ -322,8 +336,16 @@ export class FreteService {
     return res;
   }
 
+  /** Empresa vendedora e o CEP de origem dos conectores (painel). */
+  async origemConectores(codemp: number = empresaPadraoErp()) {
+    const e = await this.erp.empresaOrigem(codemp);
+    return { codemp, nome: e?.nome ?? null, cep: e?.cep ?? null, encontrada: !!e };
+  }
+
   private async porConector(
     c: ConfigConector,
+    origemCep: string | null,
+    semOrigem: string,
     cep: string | null,
     vol: VolumesPedido | null,
     peso: number,
@@ -331,17 +353,18 @@ export class FreteService {
     preferencial: number | null,
     acrescimoEstimado = 0,
   ): Promise<ResultadoConectorFrete> {
-    const r: ResultadoConectorFrete = { id: c.id, usado: false, erro: null, cotacoes: [], opcoes: [] };
+    const r: ResultadoConectorFrete = { id: c.id, cep_origem: origemCep, usado: false, erro: null, cotacoes: [], opcoes: [] };
     const nome = NOME_CONECTOR[c.id];
-    if (!cep) r.erro = 'O cliente não tem CEP de entrega no cadastro.';
+    if (!origemCep) r.erro = semOrigem;
+    else if (!cep) r.erro = 'O cliente não tem CEP de entrega no cadastro.';
     else if (!vol) r.erro = 'O pedido não trouxe os itens (peso e medidas).';
     else if (vol.semPeso.length) r.erro = `Produto sem peso bruto no cadastro: ${vol.semPeso.join(', ')}.`;
     else if (!vol.volumes.length) r.erro = 'Nenhum item com peso.';
     else if (peso > c.pesoMax) r.erro = `Pedido de ${peso} kg passa do limite de ${c.pesoMax} kg.`;
-    if (r.erro || !vol || !cep) return r;
+    if (r.erro || !vol || !cep || !origemCep) return r;
 
     const cotado = await this.conectores!.cotar(c.id, {
-      cepOrigem: c.cepOrigem,
+      cepOrigem: origemCep,
       cepDestino: cep,
       volumes: vol.volumes,
       servicos: c.servicos,

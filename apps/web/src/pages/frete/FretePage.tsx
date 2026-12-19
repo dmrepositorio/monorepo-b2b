@@ -8,6 +8,7 @@ import {
   criarRegraFreteB2b,
   getConectoresFrete,
   getConfigFrete,
+  getOrigemFrete,
   listProdutosSemPeso,
   listRegrasFreteB2b,
   removerRegraFreteB2b,
@@ -110,6 +111,7 @@ function CartaoConfig() {
   const qc = useQueryClient();
   const atual = useQuery({ queryKey: ['frete-config'], queryFn: getConfigFrete });
   const status = useQuery({ queryKey: ['frete-conectores'], queryFn: getConectoresFrete });
+  const origem = useQuery({ queryKey: ['frete-origem'], queryFn: getOrigemFrete });
   const [form, setForm] = useState<ConfigFrete | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   useEffect(() => {
@@ -275,6 +277,20 @@ function CartaoConfig() {
       </fieldset>
 
       <CamposPeso peso={form.peso} onChange={(p) => muda('peso', p)} />
+
+      <p className="muted" data-testid="origem-conectores">
+        <strong>Origem dos pacotes (Melhor Envio e SuperFrete):</strong>{' '}
+        {origem.isLoading
+          ? 'lendo a empresa no Sankhya…'
+          : origem.error
+            ? apiErrorMessage(origem.error, 'não foi possível ler a empresa no Sankhya')
+            : !origem.data?.encontrada
+              ? `empresa ${origem.data?.codemp} não encontrada no Sankhya.`
+              : origem.data.cep
+                ? `empresa ${origem.data.codemp} – ${origem.data.nome}, CEP ${cepFmt(origem.data.cep)}.`
+                : `a empresa ${origem.data.codemp} – ${origem.data.nome} está sem CEP no cadastro do Sankhya: os conectores não cotam até ele ser preenchido.`}{' '}
+        Vem do cadastro da empresa vendedora no Sankhya (a empresa do pedido; padrão em Configurações → ERP).
+      </p>
 
       {form.conectores.map((c, i) => (
         <CamposConector
@@ -634,11 +650,6 @@ function CamposConector({
         Cotar pelo {nome}
       </label>
       <div className="form-grid" style={{ marginTop: 8 }}>
-        <label>
-          CEP de origem
-          <input inputMode="numeric" value={cepFmt(c.cepOrigem)} maxLength={9}
-            onChange={(e) => muda('cepOrigem', e.target.value.replace(/\D/g, '').slice(0, 8))} />
-        </label>
         <label>
           Serviços (códigos)
           <input value={c.servicos} onChange={(e) => muda('servicos', e.target.value)} placeholder="Todos os da conta" />
@@ -1307,7 +1318,7 @@ function ResultadoSimulacao({ r }: { r: SimulacaoFrete }) {
                   ? 'não consultado.'
                   : res.erro
                     ? res.erro
-                    : `${res.opcoes.length} opção(ões)${res.usado ? '' : ' (o Sankhya ou o outro conector já tinha a transportadora)'}.`}
+                    : `${res.opcoes.length} opção(ões)${res.usado ? '' : ' (o Sankhya ou o outro conector já tinha a transportadora)'}${res.cep_origem ? `, saindo do CEP ${cepFmt(res.cep_origem)}` : ''}.`}
               {res?.cotacoes.length ? (
                 <ul>
                   {res.cotacoes.map((q) => (

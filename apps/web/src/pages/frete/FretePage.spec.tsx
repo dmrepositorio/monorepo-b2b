@@ -7,7 +7,6 @@ import * as api from '../../lib/api';
 const conector = (id: api.ConectorFreteId): api.ConfigConectorFrete => ({
   id,
   ativo: false,
-  cepOrigem: '',
   servicos: '',
   ajustePct: 0,
   prazoExtra: 0,
@@ -107,6 +106,7 @@ describe('FretePage', () => {
     vi.spyOn(api, 'salvarConfigFrete').mockImplementation(async (c) => c);
     vi.spyOn(api, 'listRegrasFreteB2b').mockResolvedValue([REGRA]);
     vi.spyOn(api, 'listTabelasFreteErp').mockResolvedValue({ tabelas: [] });
+    vi.spyOn(api, 'getOrigemFrete').mockResolvedValue({ codemp: 1, nome: 'SOCIAL', cep: '74453400', encontrada: true });
     vi.spyOn(api, 'getConectoresFrete').mockResolvedValue([
       { id: 'melhor_envio', configurado: true, ambiente: 'sandbox' },
       { id: 'superfrete', configurado: false, ambiente: 'sandbox' },
@@ -234,10 +234,10 @@ describe('FretePage', () => {
     ]);
     renderizar();
     expect(await screen.findByText(/Token configurado no servidor · ambiente: sandbox/)).toBeTruthy();
+    expect((await screen.findByTestId('origem-conectores')).textContent).toContain('empresa 1 – SOCIAL, CEP 74453-400');
     expect(screen.getByText(/Sem token no servidor: peça ao suporte para configurar o token do SuperFrete/)).toBeTruthy();
     const me = screen.getByRole('group', { name: /Melhor Envio/ });
     fireEvent.click(within(me).getByLabelText('Cotar pelo Melhor Envio'));
-    fireEvent.change(within(me).getByLabelText('CEP de origem'), { target: { value: '74.000-000' } });
     const ajuste = within(me).getByLabelText('Acréscimo/desconto (%)');
     fireEvent.change(ajuste, { target: { value: '10' } });
     fireEvent.blur(ajuste);
@@ -249,7 +249,6 @@ describe('FretePage', () => {
     expect(vi.mocked(api.salvarConfigFrete).mock.calls[0][0].conectores![0]).toEqual({
       ...conector('melhor_envio'),
       ativo: true,
-      cepOrigem: '74000000',
       ajustePct: 10,
       mapa: [{ empresa: 'Correios', codparctransp: 700 }],
     });

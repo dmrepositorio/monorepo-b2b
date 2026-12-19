@@ -345,6 +345,29 @@ export class FreteErpService {
   }
 
   /**
+   * Empresa vendedora: nome e CEP do cadastro (TSIEMP), origem dos
+   * conectores de pacote (Melhor Envio, SuperFrete).
+   */
+  empresaOrigem(codemp: number): Promise<{ codemp: number; nome: string; cep: string | null } | null> {
+    return this.memo(`empresa-cep:${codemp}`, async () => {
+      const l = await this.lr.primeiro({
+        entidade: 'Empresa',
+        campos: 'CODEMP,NOMEFANTASIA,RAZAOSOCIAL,CEP',
+        expressao: 'this.CODEMP = ?',
+        parametros: [{ valor: codemp, tipo: 'I' }],
+        ordem: 'this.CODEMP',
+      });
+      if (!l) return null;
+      const cep = String(l.CEP ?? '').replace(/\D/g, '');
+      return {
+        codemp: int(l.CODEMP),
+        nome: String(l.NOMEFANTASIA || l.RAZAOSOCIAL || '').trim(),
+        cep: cep.length === 8 ? cep : null,
+      };
+    });
+  }
+
+  /**
    * Destino do cliente como no ERP: a "Cód. Cidade Entrega" do complemento
    * do parceiro, senão a cidade do cadastro; e a transportadora preferencial
    * (ComplementoParc.CODPARCTRANSP).

@@ -29,7 +29,6 @@ export type ConfigConector = {
   id: ConectorId;
   ativo: boolean;
   /** CEP de onde sai a mercadoria (8 dígitos). */
-  cepOrigem: string;
   /** Códigos dos serviços ("1,2,17"); vazio = os padrão do conector. */
   servicos: string;
   /** Acréscimo (positivo) ou desconto (negativo) em % sobre a cotação. */
@@ -71,7 +70,6 @@ export type ConfigFrete = {
 export const conectorPadrao = (id: ConectorId): ConfigConector => ({
   id,
   ativo: false,
-  cepOrigem: '',
   servicos: '',
   ajustePct: 0,
   prazoExtra: 0,
@@ -133,7 +131,6 @@ function lerConector(id: ConectorId, j: unknown): ConfigConector {
   return {
     id,
     ativo: c.ativo === true,
-    cepOrigem: String(c.cepOrigem ?? '').replace(/\D/g, '').slice(0, 8),
     servicos: String(c.servicos ?? '')
       .split(',')
       .map((x) => x.trim())
@@ -220,9 +217,6 @@ export class FreteConfigService {
       );
     }
     for (const x of conectores) {
-      if (x.cepOrigem.length !== 8) {
-        throw new BadRequestException(`Informe o CEP de origem (8 dígitos) do ${x.id === 'melhor_envio' ? 'Melhor Envio' : 'SuperFrete'}.`);
-      }
       if (!x.mapa.length && !x.codparcPadrao) {
         throw new BadRequestException(
           'Ligue cada empresa do conector a uma transportadora do ERP (ou escolha a padrão): o pedido precisa dela.',

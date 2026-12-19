@@ -85,6 +85,7 @@ export function montar(opts: { preferencial?: number | null; cidadeEntrega?: num
     rotas: jest.fn(async () => ROTAS),
     rotasPara: jest.fn(async (_o: unknown, _d: unknown) => ROTAS),
     origemEmpresa: jest.fn(async () => ({ codparc: 0, codcid: GOIANIA, coduf: GO })),
+    empresaOrigem: jest.fn(async (codemp: number) => ({ codemp, nome: 'EMPRESA TESTE', cep: '74453400' })),
     destinoParceiro: jest.fn(async (codparc: number) => ({
       codparc,
       codcid: opts.cidadeEntrega ?? SANTA_HELENA,
