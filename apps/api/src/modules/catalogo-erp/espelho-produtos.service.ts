@@ -334,7 +334,9 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
       parcial && parcial.origem === origem && typeof parcial.inicio === 'string'
         ? (parcial as { origem: string; inicio: string; cursor: number })
         : null;
-    const inicio = retomar ? new Date(retomar.inicio) : new Date();
+    // TIMESTAMP(0): sem milissegundos, senão o arredondamento para baixo
+    // faz a limpeza do fim apagar as linhas recém-gravadas.
+    const inicio = semMilissegundos(retomar ? new Date(retomar.inicio) : new Date());
     let cursor = retomar ? Number(retomar.cursor) || 0 : 0;
 
     for (let n = 0; ; n++) {
@@ -521,7 +523,8 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
       iniciado_em: new Date().toISOString(),
     };
     this.statusEstoque = s;
-    const inicio = new Date();
+    // TIMESTAMP(0): ver a carga completa de produtos.
+    const inicio = semMilissegundos(new Date());
     try {
       const origem = origemGateway();
       if (!origem) throw new Error('API Gateway do Sankhya não configurada.');
@@ -640,4 +643,11 @@ export function somarEstoque(linhas: LinhaLR[]) {
     mapa.set(chave, e);
   }
   return [...mapa.values()];
+}
+
+/** Para comparar com colunas TIMESTAMP(0), que não guardam milissegundos. */
+export function semMilissegundos(d: Date): Date {
+  const r = new Date(d.getTime());
+  r.setMilliseconds(0);
+  return r;
 }
