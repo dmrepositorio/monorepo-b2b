@@ -104,14 +104,14 @@ function Secao({
 
 export default async function CampanhasPage() {
   const sessao = await getSession();
-  const ofertas = await carregarOfertas(sessao);
+  const [ofertas, { textos }] = await Promise.all([carregarOfertas(sessao), carregarMarca()]);
   const destaques = ofertas.slice(0, 12);
   const linha = ofertas.slice(12, 48);
   const grade = ofertas.slice(48);
 
   return (
     <main className="bg-white">
-      <BannerCampanha />
+      <BannerCampanha textos={textos} />
       <div className="container-b2b space-y-12 py-10 loja:space-y-14 loja:py-12">
         <header>
           <p className="text-[12px] font-extrabold uppercase tracking-[.14em] text-accent">

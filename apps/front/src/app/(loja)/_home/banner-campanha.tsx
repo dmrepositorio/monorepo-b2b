@@ -3,31 +3,22 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
+import type { TextosLoja } from '@/lib/api/textos-loja';
 
 /**
- * Campanha não tem endpoint — os slides são copy da marca, sem preço
- * nem badge de promoção inventados.
+ * Campanha não tem endpoint: os slides vêm dos textos da marca (painel ou
+ * padrão, ver `textos-loja.ts`), sem preço nem badge de promoção inventados.
  */
-const SLIDES = [
-  {
-    eyebrow: 'Catálogo B2B',
-    titulo: 'Peça hoje, receba amanhã',
-    texto: 'Linha leve, pesada e moto para abastecer o estoque do seu varejo.',
-    primaria: { href: '/busca', label: 'Ver catálogo' },
-    secundaria: { href: '/entrar', label: 'Criar conta PJ' },
-  },
-  {
-    eyebrow: 'Para o varejo',
-    titulo: 'O que falta na prateleira',
-    texto: 'Busque por código, aplicação ou descrição. O preço da sua tabela só entra depois do login.',
-    primaria: { href: '/busca', label: 'Buscar produtos' },
-    secundaria: { href: '/entrar', label: 'Entrar' },
-  },
-] as const;
 
-export function BannerCampanha() {
+export function BannerCampanha({
+  textos,
+}: {
+  textos: Pick<TextosLoja, 'slides' | 'destaques'>;
+}) {
   const [atual, setAtual] = useState(0);
+  const SLIDES = textos.slides;
   const slide = SLIDES[atual] ?? SLIDES[0];
+  if (!slide) return null;
 
   return (
     <section
@@ -64,9 +55,9 @@ export function BannerCampanha() {
           </Link>
         </div>
         <ul className="mt-4 hidden flex-wrap gap-x-6 gap-y-2 text-[12px] text-white/55 sm:mt-7 sm:flex">
-          <li>Marcas de linha</li>
-          <li>Preço na sua tabela</li>
-          <li>Entrega para oficina</li>
+          {textos.destaques.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
         </ul>
         <div className="mt-5 flex gap-2 sm:mt-8" role="tablist" aria-label="Slides da campanha">
           {SLIDES.map((s, i) => (

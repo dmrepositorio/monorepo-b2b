@@ -10,7 +10,9 @@ import { carregarMarca } from '@/lib/api/marca';
  * Não há foto de campanha na API — o fundo fica no token `dark-2`.
  */
 export async function PainelEntrar({ children }: { children: ReactNode }) {
-  const { nome, slogan } = await carregarMarca();
+  const { nome, slogan, textos } = await carregarMarca();
+  // O h1 do design quebra depois da vírgula ("Peça hoje,<br>receba amanhã").
+  const [linha1, linha2] = textos.login.titulo.split(/,\s+([\s\S]+)/);
   return (
     <div className="flex min-h-screen flex-col bg-dark-2">
       <div className="relative flex flex-1 items-center overflow-hidden">
@@ -39,13 +41,18 @@ export async function PainelEntrar({ children }: { children: ReactNode }) {
               Área do cliente PJ
             </p>
             <h1 className="mt-3 text-[36px] font-black italic uppercase leading-[1.05] tracking-[-0.01em] loja:text-[42px]">
-              Peça hoje,
-              <br />
-              receba amanhã
+              {linha2 ? (
+                <>
+                  {linha1},
+                  <br />
+                  {linha2}
+                </>
+              ) : (
+                textos.login.titulo
+              )}
             </h1>
             <p className="mt-4 max-w-[420px] text-[14px] leading-relaxed text-white/65">
-              Catálogo e pedido para oficina, autopeças e frota. O preço da
-              sua tabela só aparece depois do login.
+              {textos.login.texto}
             </p>
           </div>
 

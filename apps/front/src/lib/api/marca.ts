@@ -1,6 +1,7 @@
 import 'server-only';
 import { apiServer, SSR_VITRINE_TIMEOUT_MS } from './server';
 import { MARCA_PADRAO } from './marca-padrao';
+import { resolverTextosLoja, type TextosLoja } from './textos-loja';
 
 export type Marca = {
   /**
@@ -31,6 +32,8 @@ export type Marca = {
   telefone: string;
   /** Texto do rodapé: a descrição do painel ou o padrão. */
   sobre: string;
+  /** Textos de venda (banner, login, topo, faixa): ver `textos-loja.ts`. */
+  textos: TextosLoja;
 };
 
 export type MarcaApi = {
@@ -40,6 +43,10 @@ export type MarcaApi = {
   cor_primaria: string | null;
   cor_escura: string | null;
   telefone?: string | null;
+  chamada?: string | null;
+  chamada_texto?: string | null;
+  aviso_topo?: string | null;
+  atendimento?: string | null;
 };
 
 type ArquivoConfig = { url: string; versao: number } | null;
@@ -76,6 +83,7 @@ export async function carregarMarca(): Promise<Marca> {
       corEscura,
       telefone,
       sobre,
+      textos: resolverTextosLoja(null, null),
     };
   }
 }
@@ -93,6 +101,7 @@ export function resolverMarca(m: MarcaApi | null | undefined) {
     corEscura: m?.cor_escura || p.corEscura,
     telefone: m?.telefone || (propria ? '' : p.telefone),
     sobre: m?.descricao || (propria ? descricao : p.sobre),
+    textos: resolverTextosLoja(propria, m),
   };
 }
 

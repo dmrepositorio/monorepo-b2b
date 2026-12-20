@@ -213,6 +213,11 @@ export class SettingsService {
         cor_escura: cor('marca_cor_escura'),
         /** Telefone de atendimento do rodapé: dado público da empresa. */
         telefone: texto('telefone'),
+        /** Textos de venda; nulo = padrão do front (ver textos-loja.ts). */
+        chamada: texto('marca_chamada'),
+        chamada_texto: texto('marca_chamada_texto'),
+        aviso_topo: texto('marca_aviso_topo'),
+        atendimento: texto('marca_atendimento'),
       },
     };
   }

@@ -122,16 +122,17 @@ function Vitrine({
 
 export default async function HomePage() {
   const sessao = await getSession();
-  const [categorias, produtos] = await Promise.all([
+  const [categorias, produtos, { textos }] = await Promise.all([
     carregarCategorias(),
     carregarProdutos(sessao),
+    carregarMarca(),
   ]);
   const destaques = produtos.slice(0, 6);
   const revisao = produtos.slice(6);
 
   return (
     <main className="bg-white">
-      <BannerCampanha />
+      <BannerCampanha textos={textos} />
       <Suspense fallback={<div className="h-[239px] bg-dark" />}>
         <SearchBar variant="home" />
       </Suspense>
@@ -156,9 +157,9 @@ export default async function HomePage() {
         ) : null}
         <BannerRevisao />
         <CarrosselMarcas />
-        <FaixaConfianca />
+        <FaixaConfianca itens={textos.faixa} />
       </div>
-      <Newsletter />
+      <Newsletter texto={textos.newsletter} />
     </main>
   );
 }

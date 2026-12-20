@@ -33,4 +33,11 @@ describe('resolverMarca', () => {
     expect(m.corPrimaria).toBe('#E8233A');
     expect(m.corEscura).toBe('#1D2127');
   });
+
+  it('os textos de venda seguem o nome: neutros com nome próprio, da Social sem', () => {
+    expect(resolverMarca(vazia).textos.login.titulo).toBe('Peça hoje, receba amanhã');
+    const outra = resolverMarca({ ...vazia, nome: 'SV Assistec', chamada: 'Entrega em 24h' });
+    expect(outra.textos.slides[0]?.titulo).toBe('Entrega em 24h');
+    expect(outra.textos.avisoTopo).toBe('');
+  });
 });

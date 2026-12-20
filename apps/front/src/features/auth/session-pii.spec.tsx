@@ -131,7 +131,7 @@ describe('PII fora do HTML autenticado (B2B-22)', () => {
           <body>
             <SessionProvider initialSessao={initialSessao}>
               <CartProvider>
-                <PromoBar />
+                <PromoBar aviso="" />
                 <Header />
               </CartProvider>
             </SessionProvider>
