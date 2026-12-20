@@ -104,14 +104,14 @@ function Secao({
 
 export default async function CampanhasPage() {
   const sessao = await getSession();
-  const [ofertas, { textos }] = await Promise.all([carregarOfertas(sessao), carregarMarca()]);
+  const [ofertas, { textos, propria }] = await Promise.all([carregarOfertas(sessao), carregarMarca()]);
   const destaques = ofertas.slice(0, 12);
   const linha = ofertas.slice(12, 48);
   const grade = ofertas.slice(48);
 
   return (
     <main className="bg-white">
-      <BannerCampanha textos={textos} />
+      <BannerCampanha textos={textos} foto={!propria} />
       <div className="container-b2b space-y-12 py-10 loja:space-y-14 loja:py-12">
         <header>
           <p className="text-[12px] font-extrabold uppercase tracking-[.14em] text-accent">
@@ -138,7 +138,7 @@ export default async function CampanhasPage() {
               texto="Primeira leva das promoções, na ordem do catálogo."
               produtos={destaques}
             />
-            <BannerRevisao />
+            {propria ? null : <BannerRevisao />}
             <Secao
               id="ofertas-linha"
               titulo="Mais ofertas"

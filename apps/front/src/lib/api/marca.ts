@@ -32,6 +32,11 @@ export type Marca = {
   telefone: string;
   /** Texto do rodapé: a descrição do painel ou o padrão. */
   sobre: string;
+  /**
+   * A instância tem nome próprio no painel. Sem ele é a original (Social), que
+   * mantém logo, fotos e ícones dela; com ele, nada disso aparece.
+   */
+  propria: boolean;
   /** Textos de venda (banner, login, topo, faixa): ver `textos-loja.ts`. */
   textos: TextosLoja;
 };
@@ -83,6 +88,7 @@ export async function carregarMarca(): Promise<Marca> {
       corEscura,
       telefone,
       sobre,
+      propria: false,
       textos: resolverTextosLoja(null, null),
     };
   }
@@ -101,6 +107,7 @@ export function resolverMarca(m: MarcaApi | null | undefined) {
     corEscura: m?.cor_escura || p.corEscura,
     telefone: m?.telefone || (propria ? '' : p.telefone),
     sobre: m?.descricao || (propria ? descricao : p.sobre),
+    propria: Boolean(propria),
     textos: resolverTextosLoja(propria, m),
   };
 }

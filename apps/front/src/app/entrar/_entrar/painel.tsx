@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { FlagCheckered } from '@phosphor-icons/react/dist/ssr';
 import { Footer } from '@/components/layout/Footer';
 import { carregarMarca } from '@/lib/api/marca';
+import { InicialMarca } from '@/components/layout/LogoMarca';
 
 /**
  * Chrome da área de login: fundo escuro, faixas laranja em skewX(-14deg),
@@ -10,7 +11,7 @@ import { carregarMarca } from '@/lib/api/marca';
  * Não há foto de campanha na API — o fundo fica no token `dark-2`.
  */
 export async function PainelEntrar({ children }: { children: ReactNode }) {
-  const { nome, slogan, textos } = await carregarMarca();
+  const { nome, slogan, textos, propria } = await carregarMarca();
   // O h1 do design quebra depois da vírgula ("Peça hoje,<br>receba amanhã").
   const [linha1, linha2] = textos.login.titulo.split(/,\s+([\s\S]+)/);
   return (
@@ -25,9 +26,14 @@ export async function PainelEntrar({ children }: { children: ReactNode }) {
         <div className="relative z-10 mx-auto grid w-full max-w-container items-center gap-10 px-6 py-12 loja:grid-cols-[1fr_440px] loja:gap-16">
           <div className="text-white">
             <div className="mb-8 flex items-center gap-3">
-              <span className="flex size-[42px] items-center justify-center rounded-[10px] bg-accent">
-                <FlagCheckered size={22} weight="fill" />
-              </span>
+              {/* Bandeira quadriculada é da Social; outra empresa leva a inicial. */}
+              {propria ? (
+                <InicialMarca nome={nome} />
+              ) : (
+                <span className="flex size-[42px] items-center justify-center rounded-[10px] bg-accent">
+                  <FlagCheckered size={22} weight="fill" />
+                </span>
+              )}
               <span className="leading-none">
                 <span className="block text-[20px] font-black italic uppercase tracking-[-0.01em]">
                   {nome}

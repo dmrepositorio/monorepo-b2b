@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { LogoMarca } from '@/components/layout/LogoMarca';
 import { carregarMarca } from '@/lib/api/marca';
 import {
   Barcode,
@@ -58,7 +59,7 @@ export type FooterProps = {
 
 export async function Footer({ variant = 'full' }: FooterProps) {
   // Componente de servidor, então lê a marca direto — não precisa do provider.
-  const { logoUrl, logoRodapeUrl, nome, slogan, telefone, sobre } =
+  const { logoUrl, logoRodapeUrl, nome, slogan, telefone, sobre, propria } =
     await carregarMarca();
   const ano = new Date().getFullYear();
 
@@ -90,9 +91,10 @@ export async function Footer({ variant = 'full' }: FooterProps) {
       <div className="mx-auto grid max-w-container gap-8 px-4 pt-8 sm:grid-cols-2 sm:px-6 loja:grid-cols-[1.35fr_1fr_1.15fr_1fr_1.2fr] loja:pt-[40px]">
         <div>
           {/* Mesmo logo do cabeçalho; sem ele, a marca desenhada no design. */}
-          <img
-            src={logoUrl ?? logoRodapeUrl ?? '/logo-social.png'}
-            alt={nome}
+          <LogoMarca
+            logoUrl={logoUrl ?? logoRodapeUrl}
+            nome={nome}
+            propria={propria}
             className="h-[72px] w-auto max-w-[200px] object-contain"
           />
           <p className="mt-4 max-w-[250px] text-[13px] leading-[1.65] text-muted">

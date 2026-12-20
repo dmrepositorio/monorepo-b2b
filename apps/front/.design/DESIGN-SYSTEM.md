@@ -90,6 +90,14 @@ pílula com hover `warm-2`) · à direita: botão **olho** (alterna `blur(7px)` 
 sino com badge laranja, botão **Carrinho** laranja com contador em pílula translúcida,
 avatar redondo.
 
+> **Marca por instância.** O logo é o enviado no painel. Sem ele, a Social usa o desenho
+> acima; outra empresa usa o mesmo desenho com a **inicial do nome** no lugar da
+> `flag-checkered` (`components/layout/LogoMarca.tsx`), nunca o logo da Social. Pelo mesmo
+> motivo, fora da Social: o banner de campanha troca a foto de peças pelo gradiente
+> `#23272F → #14171C` com as duas faixas `accent` em `skewX(-14deg)` do login; o banner de
+> revisão (fotos e pílulas automotivas) não aparece; e categoria sem ícone de linha mostra
+> a inicial em `accent` no círculo, em vez do ícone de oficina.
+
 O botão do olho e o badge do carrinho só fazem sentido logado. Deslogado o header mostra
 **Entrar** no lugar do carrinho e não mostra o olho.
 

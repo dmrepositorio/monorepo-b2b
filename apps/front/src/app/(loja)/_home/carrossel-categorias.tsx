@@ -17,9 +17,14 @@ const ICONES: { teste: RegExp; src: string }[] = [
   { teste: /acess[oó]rio|oficina|ferrament/, src: '/cats/ico-cat-oficina.png' },
 ];
 
-function iconeDe(nome: string): string {
+/**
+ * Ícone da categoria pelo nome. Sem correspondência, a Social usa o de
+ * oficina; outra empresa recebe nulo e o círculo mostra a inicial.
+ */
+function iconeDe(nome: string, iconesDeLinha: boolean): string | null {
   const n = nome.toLocaleLowerCase('pt-BR');
-  return ICONES.find((i) => i.teste.test(n))?.src ?? '/cats/ico-cat-oficina.png';
+  const achado = ICONES.find((i) => i.teste.test(n))?.src;
+  return achado ?? (iconesDeLinha ? '/cats/ico-cat-oficina.png' : null);
 }
 
 function tituloCategoria(nome: string) {
@@ -37,8 +42,11 @@ function cincoDaHome(categorias: Categoria[]): Categoria[] {
 
 export function CarrosselCategorias({
   categorias,
+  iconesDeLinha = true,
 }: {
   categorias: Categoria[];
+  /** Instância da Social: categoria sem ícone próprio cai no de oficina. */
+  iconesDeLinha?: boolean;
 }) {
   const lista = cincoDaHome(categorias);
 
@@ -75,11 +83,20 @@ export function CarrosselCategorias({
               className="group flex flex-col items-center gap-2.5 text-ink transition-transform duration-[180ms] hover:-translate-y-[3px]"
             >
               <span className="flex h-24 w-24 shrink-0 items-center justify-center overflow-visible rounded-full border border-line bg-white p-5 shadow-[0_8px_24px_rgba(17,19,24,.08)] transition-all duration-[180ms] group-hover:border-accent">
-                <img
-                  src={`${iconeDe(c.nome)}?v=3`}
-                  alt=""
-                  className="max-h-full max-w-full object-contain"
-                />
+                {(() => {
+                  const icone = iconeDe(c.nome, iconesDeLinha);
+                  return icone ? (
+                    <img
+                      src={`${icone}?v=3`}
+                      alt=""
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <span aria-hidden className="text-[30px] font-black italic uppercase text-accent">
+                      {c.nome.trim().charAt(0)}
+                    </span>
+                  );
+                })()}
               </span>
               <span className="text-center text-[13px] font-bold leading-tight">
                 {tituloCategoria(c.nome)}
