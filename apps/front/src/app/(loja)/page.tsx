@@ -122,7 +122,7 @@ function Vitrine({
 
 export default async function HomePage() {
   const sessao = await getSession();
-  const [categorias, produtos, { textos }] = await Promise.all([
+  const [categorias, produtos, { textos, propria }] = await Promise.all([
     carregarCategorias(),
     carregarProdutos(sessao),
     carregarMarca(),
@@ -132,12 +132,12 @@ export default async function HomePage() {
 
   return (
     <main className="bg-white">
-      <BannerCampanha textos={textos} />
+      <BannerCampanha textos={textos} foto={!propria} />
       <Suspense fallback={<div className="h-[239px] bg-dark" />}>
         <SearchBar variant="home" />
       </Suspense>
       <div className="container-b2b space-y-12 pt-10 loja:space-y-14 loja:pt-12">
-        <CarrosselCategorias categorias={categorias} />
+        <CarrosselCategorias categorias={categorias} iconesDeLinha={!propria} />
         <Vitrine
           id="home-produtos"
           titulo="Mais procurados"
@@ -155,7 +155,8 @@ export default async function HomePage() {
             produtos={revisao}
           />
         ) : null}
-        <BannerRevisao />
+        {/* Revisão automotiva com fotos da Social: só na instância dela. */}
+        {propria ? null : <BannerRevisao />}
         <CarrosselMarcas />
         <FaixaConfianca itens={textos.faixa} />
       </div>

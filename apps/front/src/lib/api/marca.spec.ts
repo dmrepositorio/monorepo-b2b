@@ -40,4 +40,9 @@ describe('resolverMarca', () => {
     expect(outra.textos.slides[0]?.titulo).toBe('Entrega em 24h');
     expect(outra.textos.avisoTopo).toBe('');
   });
+
+  it('propria só com nome no painel: decide logo, fotos e ícones da Social', () => {
+    expect(resolverMarca(vazia).propria).toBe(false);
+    expect(resolverMarca({ ...vazia, nome: 'SV Assistec' }).propria).toBe(true);
+  });
 });

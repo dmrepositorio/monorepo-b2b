@@ -9,8 +9,7 @@ import { useSession } from '@/features/auth/session-provider';
 import { useCart } from '@/features/cart/cart-provider';
 import { ehVendedor } from '@/features/auth/vendedor';
 import { useMarca } from '@/features/marca/marca-provider';
-
-const LOGO_PADRAO = '/logo-social.png';
+import { LogoMarca } from '@/components/layout/LogoMarca';
 
 const NAV = [
   { href: '/busca', label: 'Catálogo', privado: false },
@@ -106,9 +105,10 @@ export function Header() {
         </button>
 
         <Link href="/" className="min-w-0 shrink">
-          <img
-            src={marca.logoUrl ?? LOGO_PADRAO}
-            alt={marca.nome}
+          <LogoMarca
+            logoUrl={marca.logoUrl}
+            nome={marca.nome}
+            propria={marca.propria}
             className="h-9 w-auto max-w-[120px] object-contain sm:h-10 sm:max-w-[140px] loja:h-[52px] loja:max-w-[168px]"
           />
         </Link>

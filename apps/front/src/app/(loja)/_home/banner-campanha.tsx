@@ -12,8 +12,15 @@ import type { TextosLoja } from '@/lib/api/textos-loja';
 
 export function BannerCampanha({
   textos,
+  foto,
 }: {
   textos: Pick<TextosLoja, 'slides' | 'destaques'>;
+  /**
+   * Foto de fundo (peças de linha automotiva, da Social). Falso = o fundo do
+   * design system (gradiente `#23272F → #14171C`) com as duas faixas na cor
+   * da marca, o mesmo motivo do login.
+   */
+  foto: boolean;
 }) {
   const [atual, setAtual] = useState(0);
   const SLIDES = textos.slides;
@@ -26,10 +33,20 @@ export function BannerCampanha({
       aria-label="Campanha"
       className="relative min-h-[280px] overflow-hidden bg-[#05070d] text-white sm:min-h-[360px] loja:h-[420px] loja:min-h-0"
     >
-      <div
-        className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#05070d_0%,rgba(5,7,13,.62)_30%,rgba(5,7,13,.1)_54%,transparent_70%),url('/home-hero.png')] bg-[length:auto,118%] bg-[position:center,88%_40%] bg-no-repeat"
-        aria-hidden
-      />
+      {foto ? (
+        <div
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#05070d_0%,rgba(5,7,13,.62)_30%,rgba(5,7,13,.1)_54%,transparent_70%),url('/home-hero.png')] bg-[length:auto,118%] bg-[position:center,88%_40%] bg-no-repeat"
+          aria-hidden
+        />
+      ) : (
+        <div
+          className="pointer-events-none absolute inset-0 overflow-hidden bg-[linear-gradient(90deg,#23272F,#14171C)]"
+          aria-hidden
+        >
+          <div className="absolute right-[18%] top-[-25%] h-[150%] w-[64px] origin-top bg-accent [transform:skewX(-14deg)]" />
+          <div className="absolute right-[calc(18%-28px)] top-[-25%] h-[150%] w-[16px] origin-top bg-accent/50 [transform:skewX(-14deg)]" />
+        </div>
+      )}
       <div className="container-b2b relative flex h-full flex-col justify-center py-6 sm:py-8">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55">
           {slide.eyebrow}

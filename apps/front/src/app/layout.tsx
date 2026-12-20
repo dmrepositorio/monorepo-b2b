@@ -80,7 +80,7 @@ export default async function RootLayout({
       }
     >
       <body className="min-h-screen bg-bg font-sans text-[14px] text-ink antialiased">
-        <MarcaProvider logoUrl={marca.logoUrl} nome={marca.nome}>
+        <MarcaProvider logoUrl={marca.logoUrl} nome={marca.nome} propria={marca.propria}>
           <SessionProvider initialSessao={sessaoInicial}>
             <CartProvider>{children}</CartProvider>
           </SessionProvider>
