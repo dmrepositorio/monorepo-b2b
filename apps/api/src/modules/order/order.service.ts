@@ -7,6 +7,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -23,6 +24,7 @@ import { SettingsService } from '../settings/settings.service';
 import { GatewayError } from '../erp-gateway/gateway.client';
 import { ClientesEntregaService } from '../erp-gateway/clientes-entrega.service';
 import { NegotiationService } from '../negotiation/negotiation.service';
+import { CatalogoConfigService } from '../catalogo-erp/catalogo-config.service';
 import {
   CabecalhoErp,
   chavePreco,
@@ -130,6 +132,7 @@ export class OrderService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly negociacoes: NegotiationService,
+    @Optional() private readonly catalogoConfig?: CatalogoConfigService,
   ) {}
 
   /**
@@ -626,6 +629,29 @@ export class OrderService {
   }
 
   /**
+   * Local de estoque por produto: o de maior saldo (estoque - reservado) no
+   * espelho da empresa, só entre os locais que vendem (catálogo).
+   */
+  private async localComSaldo(codemp: number, codprods: number[]): Promise<Map<number, number>> {
+    const locais = (await this.catalogoConfig?.locaisVenda()) ?? null;
+    const linhas = await this.prisma.erp_estoque.findMany({
+      where: {
+        codemp,
+        codprod: { in: codprods },
+        ...(locais ? { codlocal: { in: locais } } : {}),
+      },
+      select: { codprod: true, codlocal: true, estoque: true, reservado: true },
+    });
+    const melhor = new Map<number, { codlocal: number; saldo: number }>();
+    for (const l of linhas) {
+      const saldo = Number(l.estoque) - Number(l.reservado);
+      const atual = melhor.get(l.codprod);
+      if (!atual || saldo > atual.saldo) melhor.set(l.codprod, { codlocal: l.codlocal, saldo });
+    }
+    return new Map([...melhor].map(([codprod, v]) => [codprod, v.codlocal]));
+  }
+
+  /**
    * Monta e grava o pedido (POST, ou PUT em `alterarNo`).
    *
    * Preço: o do ERP para o cliente (preço contextualizado, na unidade
@@ -725,6 +751,15 @@ export class OrderService {
       }),
     );
 
+    // Sem local no item nem no ERP (TOP e produto sem local padrão): usa o
+    // local com mais saldo no espelho, entre os locais que vendem.
+    const semLocal = itens
+      .filter(({ item }, i) => !item.codlocal && !simulados[i].codlocal)
+      .map(({ item }) => item.codprod);
+    const localEspelho = semLocal.length
+      ? await this.localComSaldo(dto.codemp, semLocal)
+      : new Map<number, number>();
+
     const corpo: CorpoPedido = {
       data: dataBr(new Date()),
       hora: horaBr(new Date()),
@@ -736,7 +771,8 @@ export class OrderService {
       ...this.freteDoPedido(dto),
       entrega,
       itens: itens.map(({ item, valorUnitario, desconto }, i) => {
-        const codlocal = item.codlocal ?? simulados[i].codlocal;
+        const codlocal =
+          item.codlocal ?? simulados[i].codlocal ?? localEspelho.get(item.codprod) ?? null;
         if (!codlocal) {
           throw new BadRequestException(
             `O ERP não indicou o local de estoque do produto ${item.codprod}.`,

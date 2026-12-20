@@ -107,6 +107,9 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
 
   const prisma = {
     order_submissions: submissions,
+    erp_estoque: {
+      findMany: jest.fn(async () => [] as unknown[]),
+    },
     mercadopago_orders: {
       findUnique: jest.fn(async () => null),
       upsert: jest.fn(async () => ({})),
@@ -558,6 +561,28 @@ describe('POST /orders — uuid obrigatório, idempotência e rate limit (B2B-14
       const r3 = await postOrder(payloadBase({ uuid: UUID, revisao: 1 })).expect(200);
       expect(r3.body).toMatchObject({ nunota: 4006001, duplicado: true, revisao: 2 });
       expect(erp.escritas).toBe(2);
+    });
+
+    it('sem local no ERP, usa o local com mais saldo no espelho da empresa', async () => {
+      erp.localPadrao = null as unknown as number;
+      prisma.erp_estoque.findMany.mockResolvedValueOnce([
+        { codprod: 142469, codlocal: 101, estoque: 10, reservado: 8 },
+        { codprod: 142469, codlocal: 205, estoque: 50, reservado: 0 },
+      ]);
+      await postOrder(payloadBase({ uuid: UUID, revisao: 1 })).expect(200);
+      expect(prisma.erp_estoque.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ codprod: { in: [142469] } }),
+        }),
+      );
+      expect(erp.chamadas.incluir[0].itens[0]).toMatchObject({ codlocal: 205 });
+    });
+
+    it('sem local no ERP nem no espelho, recusa dizendo o produto', async () => {
+      erp.localPadrao = null as unknown as number;
+      const r = await postOrder(payloadBase({ uuid: UUID, revisao: 1 })).expect(400);
+      expect(JSON.stringify(r.body)).toContain('local de estoque do produto 142469');
+      expect(erp.chamadas.incluir).toHaveLength(0);
     });
 
     it('confirmar não chama o ERP e marca enviado_em; depois disso a revisão maior cria OUTRO pedido', async () => {
