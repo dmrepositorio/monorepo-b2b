@@ -133,6 +133,8 @@ Componente único, porque a regra é a mesma em todo lugar:
 Fundo escuro com foto e duas faixas laranja em `skewX(-14deg)`. Grid `1fr 440px`:
 à esquerda o texto de marca (eyebrow "ÁREA DO CLIENTE PJ", h1 42px/900 itálico
 "Peça hoje,<br>receba amanhã", parágrafo); à direita o card branco raio 20px.
+O h1 e o parágrafo são a chamada da marca (painel → Marca; ver `lib/api/textos-loja.ts`):
+o texto acima é o da Social, e o h1 quebra a linha depois da primeira vírgula.
 
 Card com **abas** Entrar / Criar conta (pílula `warm-2`, aba ativa branca com sombra).
 
@@ -166,6 +168,9 @@ preço 20px/800 com `/un`, e rodapé com stepper + botão "Comprar" laranja.
 Dados: categorias → `GET /api/product-groups`; produtos → `GET /api/public/products`
 (deslogado, sem preço e sem saldo) ou `GET /api/products` (logado). Banner, marcas e newsletter **não têm
 endpoint** — deixar como conteúdo estático nesta fase e marcar com um comentário.
+Os **textos** do banner, da faixa de compromissos, da newsletter e da barra do topo vêm da
+marca (`lib/api/textos-loja.ts`): sem nome no painel, a copy da Social; com nome próprio,
+os campos do painel ou um padrão neutro que não promete prazo, linha, público nem horário.
 
 ### 3. Pesquisa de Produtos (`busca/`)
 Grid `272px 1fr`. **Aside**: card Filtros (busca por palavra-chave, select de ordenação,

@@ -1,10 +1,10 @@
 import {
+  Barcode,
+  Coins,
   Headset,
   Package,
-  Receipt,
   ShieldCheck,
-  ShoppingCart,
-  Tag,
+  ShoppingCartSimple,
   Truck,
 } from '@phosphor-icons/react/dist/ssr';
 import type { ItemFaixa } from '@/lib/api/textos-loja';
@@ -14,9 +14,10 @@ const ICONES = {
   troca: Package,
   atendimento: Headset,
   linha: ShieldCheck,
-  preco: Tag,
-  pedido: ShoppingCart,
-  financeiro: Receipt,
+  // Só ícones da lista do design system (.design/DESIGN-SYSTEM.md, Ícones).
+  preco: Coins,
+  pedido: ShoppingCartSimple,
+  financeiro: Barcode,
 } as const;
 
 /** Itens vêm dos textos da marca (ver `textos-loja.ts`). */
