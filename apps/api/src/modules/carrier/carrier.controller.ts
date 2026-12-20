@@ -25,6 +25,7 @@ import {
   MaxLength,
   Min,
   IsObject,
+  ValidateNested,
 } from 'class-validator';
 import { MedidasProdutosService } from '../catalogo-erp/medidas-produtos.service';
 import { CONECTORES } from './conectores-frete';
@@ -212,6 +213,39 @@ class ProdutosSemPesoDto {
   por_pagina?: number;
 }
 
+/** Só as chaves enviadas (o class-transformer pode criar as demais como undefined). */
+const definidos = <T extends object>(o: T | undefined): Partial<T> =>
+  Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined)) as Partial<T>;
+
+class MedidasValoresDto {
+  @IsOptional() @IsNumber({}, { message: 'Peso bruto inválido' }) pesobruto?: number;
+  @IsOptional() @IsNumber({}, { message: 'Peso líquido inválido' }) pesoliq?: number;
+  @IsOptional() @IsNumber({}, { message: 'Altura inválida' }) altura?: number;
+  @IsOptional() @IsNumber({}, { message: 'Largura inválida' }) largura?: number;
+  @IsOptional() @IsNumber({}, { message: 'Espessura inválida' }) espessura?: number;
+}
+
+/** Valores que a tela mostrava (null = vazio no ERP), para não gravar por cima. */
+class MedidasAnterioresDto {
+  @IsOptional() @IsNumber() pesobruto?: number | null;
+  @IsOptional() @IsNumber() pesoliq?: number | null;
+  @IsOptional() @IsNumber() altura?: number | null;
+  @IsOptional() @IsNumber() largura?: number | null;
+  @IsOptional() @IsNumber() espessura?: number | null;
+}
+
+class GravarMedidasDto {
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MedidasValoresDto)
+  valores!: MedidasValoresDto;
+
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MedidasAnterioresDto)
+  anteriores!: MedidasAnterioresDto;
+}
+
 class ConfigFreteDto {
   @IsBoolean()
   sankhya!: boolean;
@@ -335,6 +369,23 @@ export class FreteAdminController {
       pagina: q.pagina,
       porPagina: q.por_pagina,
     });
+  }
+
+  @Put('produtos/:codprod/medidas')
+  @ApiOperation({
+    summary:
+      'Grava peso (kg) e medidas (mm) no cadastro do produto do Sankhya pela API Gateway; 409 se o produto mudou no ERP.',
+  })
+  gravarMedidas(
+    @Param('codprod', ParseIntPipe) codprod: number,
+    @Body() dto: GravarMedidasDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.medidas.gravar(
+      codprod,
+      { valores: definidos(dto.valores), anteriores: definidos(dto.anteriores) },
+      { id: usuario?.id ?? null, nome: usuario?.nome || usuario?.email || 'painel' },
+    );
   }
 
   @Get('origem')

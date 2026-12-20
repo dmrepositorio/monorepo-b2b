@@ -343,6 +343,40 @@ describe('FretePage', () => {
     );
   });
 
+  it('produtos sem peso: preencher grava no Sankhya só o que mudou, com o valor anterior', async () => {
+    vi.spyOn(api, 'listProdutosSemPeso').mockResolvedValue(SEM_PESO);
+    const gravar = vi
+      .spyOn(api, 'gravarMedidasProduto')
+      .mockResolvedValue({ alterado: true, produto: null });
+    renderizar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Produtos sem peso' }));
+    const linha = (await screen.findByText(/PARAFUSO; SEXTAVADO/)).closest('tr')!;
+    fireEvent.click(within(linha).getByRole('button', { name: 'Preencher' }));
+    const janela = await screen.findByRole('dialog');
+    fireEvent.change(within(janela).getByLabelText('Peso bruto (kg)'), { target: { value: '0,02' } });
+    fireEvent.change(within(janela).getByLabelText('Altura (mm)'), { target: { value: '8' } });
+    fireEvent.click(within(janela).getByRole('button', { name: 'Gravar no Sankhya' }));
+    await waitFor(() =>
+      expect(gravar).toHaveBeenCalledWith(240, { pesobruto: 0.02, altura: 8 }, { pesobruto: null, altura: null }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('produtos sem peso: preencher recusa valor inválido sem chamar a API', async () => {
+    vi.spyOn(api, 'listProdutosSemPeso').mockResolvedValue(SEM_PESO);
+    const gravar = vi.spyOn(api, 'gravarMedidasProduto');
+    renderizar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Produtos sem peso' }));
+    const linha = (await screen.findByText('ARRUELA')).closest('tr')!;
+    fireEvent.click(within(linha).getByRole('button', { name: 'Preencher' }));
+    const janela = await screen.findByRole('dialog');
+    fireEvent.change(within(janela).getByLabelText('Peso bruto (kg)'), { target: { value: '0' } });
+    fireEvent.click(within(janela).getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(await within(janela).findByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Peso bruto: informe um número maior que zero.')).toBeTruthy();
+    expect(gravar).not.toHaveBeenCalled();
+  });
+
   it('produtos sem peso: CSV com ; e aspas', () => {
     const csv = csvSemPeso(SEM_PESO.itens).split('\r\n');
     expect(csv[0]).toBe(

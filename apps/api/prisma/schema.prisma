@@ -833,3 +833,16 @@ model frete_regras {
 
   @@index([codparctransp], map: "frete_regras_ativas_idx")
 }
+
+/// Alterações de peso e medidas feitas pelo painel no cadastro do ERP (migração 055).
+model produto_medidas_log {
+  id        BigInt   @id @default(autoincrement())
+  codprod   Int
+  user_id   BigInt?
+  usuario   String   @db.VarChar(255)
+  antes     Json
+  depois    Json
+  criado_em DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([codprod, criado_em(sort: Desc)], map: "produto_medidas_log_codprod_idx")
+}
