@@ -98,6 +98,14 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
       updated_at: updatedAt,
     },
     {
+      chave: 'marca_chamada',
+      valor: '  Entrega em 24h na Grande SP ',
+      object_key: null,
+      mime: null,
+      bytes: null,
+      updated_at: updatedAt,
+    },
+    {
       chave: 'openrouter_api_key',
       valor: 'sk-segredo-nao-pode-sair',
       object_key: null,
@@ -229,6 +237,10 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
         cor_primaria: '#E8233A',
         cor_escura: null,
         telefone: '0800 595 010',
+        chamada: 'Entrega em 24h na Grande SP',
+        chamada_texto: null,
+        aviso_topo: null,
+        atendimento: null,
       },
     });
     expect(res.body).not.toHaveProperty('contato');

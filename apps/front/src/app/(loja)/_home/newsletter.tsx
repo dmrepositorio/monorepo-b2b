@@ -3,7 +3,7 @@
 import { FormEvent, useState } from 'react';
 import { EnvelopeSimple } from '@phosphor-icons/react';
 
-export function Newsletter() {
+export function Newsletter({ texto }: { texto: string }) {
   const [email, setEmail] = useState('');
   const [aviso, setAviso] = useState<string | null>(null);
 
@@ -27,7 +27,7 @@ export function Newsletter() {
             Fique por dentro
           </h2>
           <p className="mt-2 max-w-md text-[14px] font-normal text-white/70">
-            Novidades de linha e disponibilidade para o estoque do seu varejo.
+            {texto}
           </p>
         </div>
 

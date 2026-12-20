@@ -135,6 +135,35 @@ export const MARCA = [
     max: 7,
     ajuda: 'Cabeçalho, barra de busca e rodapé da loja.',
   },
+  {
+    chave: 'marca_chamada',
+    nome: 'Chamada principal',
+    tipo: 'text',
+    max: 60,
+    ajuda:
+      'Título grande do banner da home e da tela de login. Prometa só o que a empresa cumpre (ex.: prazo de entrega).',
+  },
+  {
+    chave: 'marca_chamada_texto',
+    nome: 'Texto da chamada',
+    tipo: 'text',
+    max: 160,
+    ajuda: 'Uma ou duas frases embaixo da chamada: o que vende e para quem.',
+  },
+  {
+    chave: 'marca_aviso_topo',
+    nome: 'Aviso do topo',
+    tipo: 'text',
+    max: 80,
+    ajuda: 'Frase da barra fina no alto da loja (ex.: região de entrega). Em branco, a barra mostra só os links.',
+  },
+  {
+    chave: 'marca_atendimento',
+    nome: 'Horário de atendimento',
+    tipo: 'text',
+    max: 60,
+    ajuda: 'Aparece na faixa da home (ex.: Seg–sex 8h–18h). Em branco, o item some.',
+  },
 ] as const;
 
 export type ChaveDeMarca = (typeof MARCA)[number]['chave'];
