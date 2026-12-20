@@ -1,8 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CatalogoErpService, MedidasProdutoErp, idsValidos } from './catalogo-erp.service';
 import { normalizar } from './normalizar';
+import { DatasetSaveService } from '../erp-gateway/dataset-save.service';
 
 export type FiltroSemPeso = 'sem_peso' | 'sem_medidas';
 
@@ -35,6 +43,42 @@ export type ResumoSemPeso = {
 
 const dec = (v: Prisma.Decimal | null): number | null => (v == null ? null : Number(v));
 
+/** Campos que o painel grava no cadastro do produto (TGFPRO). */
+export const CAMPOS_MEDIDA = ['pesobruto', 'pesoliq', 'altura', 'largura', 'espessura'] as const;
+export type CampoMedida = (typeof CAMPOS_MEDIDA)[number];
+export type ValoresMedida = Partial<Record<CampoMedida, number | null>>;
+
+const COLUNA_ERP: Record<CampoMedida, string> = {
+  pesobruto: 'PESOBRUTO',
+  pesoliq: 'PESOLIQ',
+  altura: 'ALTURA',
+  largura: 'LARGURA',
+  espessura: 'ESPESSURA',
+};
+
+/** Peso em kg; medidas em mm, como no cadastro do ERP. */
+const LIMITE: Record<CampoMedida, number> = {
+  pesobruto: 50_000,
+  pesoliq: 50_000,
+  altura: 100_000,
+  largura: 100_000,
+  espessura: 100_000,
+};
+
+const NOME: Record<CampoMedida, string> = {
+  pesobruto: 'Peso bruto',
+  pesoliq: 'Peso líquido',
+  altura: 'Altura',
+  largura: 'Largura',
+  espessura: 'Espessura',
+};
+
+/** Mesma precisão da coluna do espelho (4 casas). */
+const igual = (a: number | null | undefined, b: number | null | undefined) =>
+  Math.round((a ?? 0) * 10_000) === Math.round((b ?? 0) * 10_000);
+
+export type QuemGrava = { id: number | null; nome: string };
+
 /**
  * Peso e medidas dos produtos para o frete, e a lista "Produtos sem peso"
  * do painel. Lê do espelho (`erp_produtos`, migração 054); o que não está
@@ -47,7 +91,90 @@ export class MedidasProdutosService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly erp: CatalogoErpService,
+    private readonly ds?: DatasetSaveService,
   ) {}
+
+  /**
+   * Grava peso e medidas no cadastro do produto do ERP (DatasetSP.save) e
+   * atualiza o espelho na hora. O ERP continua dono do dado: se o produto
+   * mudou no ERP desde que a tela leu (`anteriores`), recusa com 409 e os
+   * valores atuais, sem gravar por cima. Cada alteração fica registrada.
+   */
+  async gravar(
+    codprod: number,
+    p: { valores: ValoresMedida; anteriores: ValoresMedida },
+    quem: QuemGrava,
+  ) {
+    if (!Number.isInteger(codprod) || codprod <= 0) {
+      throw new BadRequestException('Produto inválido.');
+    }
+    if (!this.ds?.disponivel) {
+      throw new BadRequestException('API Gateway do Sankhya não configurada.');
+    }
+    const campos = CAMPOS_MEDIDA.filter((c) => p.valores?.[c] !== undefined);
+    if (!campos.length) throw new BadRequestException('Informe ao menos um valor.');
+    for (const c of campos) {
+      const v = p.valores[c];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > LIMITE[c]) {
+        throw new BadRequestException(
+          `${NOME[c]}: informe um número maior que zero e até ${LIMITE[c].toLocaleString('pt-BR')}.`,
+        );
+      }
+      if (!p.anteriores || !(c in p.anteriores)) {
+        throw new BadRequestException(`${NOME[c]}: falta o valor que a tela mostrava.`);
+      }
+    }
+
+    const [atual] = await this.erp.medidas([codprod]);
+    if (!atual) throw new NotFoundException(`Produto ${codprod} não existe no ERP.`);
+
+    const mudaram = campos.filter((c) => !igual(p.anteriores[c], atual[c]));
+    if (mudaram.length) {
+      // O espelho estava velho: atualiza para a tela mostrar o que está no ERP.
+      await this.atualizarEspelho(codprod, atual);
+      throw new ConflictException({
+        message:
+          `O produto ${codprod} foi alterado no Sankhya depois que a tela foi aberta` +
+          `. Agora no Sankhya: ${mudaram
+            .map((c) => `${NOME[c]} ${atual[c] == null ? 'vazio' : String(atual[c]).replace('.', ',')}`)
+            .join(', ')}. Feche e abra o produto de novo para conferir.`,
+        atual,
+      });
+    }
+
+    const finais = { ...atual, ...p.valores };
+    if (finais.pesoliq != null && finais.pesobruto != null && finais.pesoliq > finais.pesobruto) {
+      throw new BadRequestException('Peso líquido não pode ser maior que o peso bruto.');
+    }
+
+    const alterar = campos.filter((c) => !igual(p.valores[c], atual[c]));
+    if (!alterar.length) return { alterado: false, produto: atual };
+
+    await this.ds.alterar(
+      'Produto',
+      { CODPROD: codprod },
+      Object.fromEntries(alterar.map((c) => [COLUNA_ERP[c], String(p.valores[c])])),
+    );
+
+    const [depois] = await this.erp.medidas([codprod]);
+    const divergem = alterar.filter((c) => !igual(depois?.[c], p.valores[c]));
+    const antes = Object.fromEntries(alterar.map((c) => [c, atual[c] ?? null]));
+    const gravado = Object.fromEntries(alterar.map((c) => [c, depois?.[c] ?? null]));
+    await this.prisma.produto_medidas_log.create({
+      data: { codprod, user_id: quem.id ?? null, usuario: quem.nome, antes, depois: gravado },
+    });
+    if (depois) await this.atualizarEspelho(codprod, depois);
+    if (divergem.length) {
+      this.log.error(
+        `Produto ${codprod}: o ERP gravou ${JSON.stringify(gravado)}, pedido ${JSON.stringify(p.valores)}`,
+      );
+      throw new BadGatewayException(
+        `O Sankhya gravou um valor diferente do enviado em ${divergem.map((c) => NOME[c]).join(', ')}. Confira o cadastro.`,
+      );
+    }
+    this.log.log(`Produto ${codprod}: ${JSON.stringify(antes)} -> ${JSON.stringify(gravado)} por ${quem.nome}`);
+    return { alterado: true, produto: depois };
+  }
 
   async medidas(codprods: number[]): Promise<MedidasProdutoErp[]> {
     const ids = idsValidos(codprods);
@@ -77,6 +204,20 @@ export class MedidasProdutosService {
     const faltam = ids.filter((c) => !achados.has(c));
     if (faltam.length) res.push(...(await this.erp.medidas(faltam)));
     return res;
+  }
+
+  private async atualizarEspelho(codprod: number, m: MedidasProdutoErp) {
+    await this.prisma.erp_produtos.updateMany({
+      where: { codprod },
+      data: {
+        pesobruto: m.pesobruto,
+        pesoliq: m.pesoliq,
+        altura: m.altura,
+        largura: m.largura,
+        espessura: m.espessura,
+        medidas_lidas: true,
+      },
+    });
   }
 
   /** Página da tela "Produtos sem peso", com os totais. */

@@ -10,6 +10,8 @@ import {
   getConfigFrete,
   getOrigemFrete,
   listProdutosSemPeso,
+  gravarMedidasProduto,
+  type CampoMedida,
   listRegrasFreteB2b,
   removerRegraFreteB2b,
   salvarConfigFrete,
@@ -26,6 +28,15 @@ import {
   type SimulacaoFrete,
 } from '../../lib/api';
 import FreteSankhyaPage from './FreteSankhyaPage';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { toast } from '@/components/ui/sonner';
 
 type Aba = 'config' | 'regras' | 'simulador' | 'sem-peso' | 'sankhya';
 
@@ -445,6 +456,125 @@ export function csvSemPeso(itens: ProdutoSemPeso[]): string {
   return [cab.join(';'), ...linhas].join('\r\n');
 }
 
+const CAMPOS_EDICAO: { campo: CampoMedida; rotulo: string; unidade: string }[] = [
+  { campo: 'pesobruto', rotulo: 'Peso bruto', unidade: 'kg' },
+  { campo: 'pesoliq', rotulo: 'Peso líquido', unidade: 'kg' },
+  { campo: 'altura', rotulo: 'Altura', unidade: 'mm' },
+  { campo: 'largura', rotulo: 'Largura', unidade: 'mm' },
+  { campo: 'espessura', rotulo: 'Espessura (comprimento)', unidade: 'mm' },
+];
+
+const textoNumero = (v: number | null) => (v == null ? '' : String(v).replace('.', ','));
+
+/** Janela que grava peso e medidas no cadastro do produto do Sankhya. */
+export function EditarMedidas({
+  produto,
+  onFechar,
+}: {
+  produto: ProdutoSemPeso | null;
+  onFechar: () => void;
+}) {
+  const qc = useQueryClient();
+  const [textos, setTextos] = useState<Record<CampoMedida, string>>({
+    pesobruto: '',
+    pesoliq: '',
+    altura: '',
+    largura: '',
+    espessura: '',
+  });
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!produto) return;
+    setErro(null);
+    setTextos({
+      pesobruto: textoNumero(produto.pesobruto),
+      pesoliq: textoNumero(produto.pesoliq),
+      altura: textoNumero(produto.altura),
+      largura: textoNumero(produto.largura),
+      espessura: textoNumero(produto.espessura),
+    });
+  }, [produto]);
+
+  const salvar = useMutation({
+    mutationFn: () => {
+      const p = produto!;
+      const valores: Partial<Record<CampoMedida, number>> = {};
+      const anteriores: Partial<Record<CampoMedida, number | null>> = {};
+      for (const { campo, rotulo } of CAMPOS_EDICAO) {
+        const t = textos[campo].trim();
+        if (t === textoNumero(p[campo])) continue;
+        const n = numero(t);
+        if (!t || n == null || Number.isNaN(n) || n <= 0) {
+          throw new Error(`${rotulo}: informe um número maior que zero.`);
+        }
+        valores[campo] = n;
+        anteriores[campo] = p[campo];
+      }
+      if (!Object.keys(valores).length) throw new Error('Nada mudou.');
+      return gravarMedidasProduto(p.codprod, valores, anteriores);
+    },
+    onSuccess: () => {
+      toast.success(`Produto ${produto!.codprod} atualizado no Sankhya.`);
+      void qc.invalidateQueries({ queryKey: ['frete-sem-peso'] });
+      onFechar();
+    },
+    onError: (e) => {
+      setErro(e instanceof Error && !('response' in e) ? e.message : apiErrorMessage(e, 'Não foi possível gravar'));
+      void qc.invalidateQueries({ queryKey: ['frete-sem-peso'] });
+    },
+  });
+
+  function enviar(e: FormEvent) {
+    e.preventDefault();
+    setErro(null);
+    salvar.mutate();
+  }
+
+  return (
+    <Dialog open={!!produto} onOpenChange={(aberto) => (!aberto ? onFechar() : undefined)}>
+      <DialogContent>
+        <form onSubmit={enviar}>
+          <DialogHeader>
+            <DialogTitle>
+              Produto {produto?.codprod}
+            </DialogTitle>
+            <DialogDescription>
+              {produto?.descrprod ?? ''} — grava no cadastro do produto no Sankhya. Peso em kg,
+              medidas em mm.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            {CAMPOS_EDICAO.map(({ campo, rotulo, unidade }) => (
+              <label key={campo}>
+                {rotulo} ({unidade})
+                <input
+                  inputMode="decimal"
+                  value={textos[campo]}
+                  onChange={(e) => setTextos({ ...textos, [campo]: e.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+          {erro ? (
+            <p className="error" role="alert">
+              {erro}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <button type="button" className="btn" onClick={onFechar} disabled={salvar.isPending}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+              {salvar.isPending ? 'Gravando…' : 'Gravar no Sankhya'}
+            </button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ProdutosSemPeso() {
   const [filtro, setFiltro] = useState<'sem_peso' | 'sem_medidas'>('sem_peso');
   const [busca, setBusca] = useState('');
@@ -452,6 +582,7 @@ function ProdutosSemPeso() {
   const [pagina, setPagina] = useState(1);
   const [exportando, setExportando] = useState(false);
   const [erroCsv, setErroCsv] = useState<string | null>(null);
+  const [editando, setEditando] = useState<ProdutoSemPeso | null>(null);
   const g = numero(grupo);
   const params = {
     filtro,
@@ -486,11 +617,13 @@ function ProdutosSemPeso() {
 
   return (
     <section className="card">
+      <EditarMedidas produto={editando} onFechar={() => setEditando(null)} />
       <h2>Produtos sem peso</h2>
       <p className="muted" style={{ marginTop: 0 }}>
         Produtos ativos de revenda sem peso bruto no cadastro do Sankhya, ou com peso mas sem
-        altura, largura e espessura. O cadastro é corrigido no Sankhya; o B2B atualiza na próxima
-        sincronização do catálogo (alterações a cada 15 minutos).
+        altura, largura e espessura. Em "Preencher", o B2B grava direto no cadastro do produto no
+        Sankhya. O que for corrigido no próprio Sankhya chega aqui na próxima sincronização do
+        catálogo (a cada 15 minutos).
       </p>
       {r ? (
         <p>
@@ -566,6 +699,7 @@ function ProdutosSemPeso() {
                 <th>Altura</th>
                 <th>Largura</th>
                 <th>Espessura</th>
+                <th aria-label="Ações" />
               </tr>
             </thead>
             <tbody>
@@ -584,6 +718,11 @@ function ProdutosSemPeso() {
                   <td>{mm(p.altura)}</td>
                   <td>{mm(p.largura)}</td>
                   <td>{mm(p.espessura)}</td>
+                  <td>
+                    <button type="button" className="btn" onClick={() => setEditando(p)}>
+                      Preencher
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>

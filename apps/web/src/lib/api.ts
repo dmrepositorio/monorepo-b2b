@@ -1189,6 +1189,26 @@ export async function listProdutosSemPeso(f: FiltroSemPeso = {}) {
   return unwrap(res);
 }
 
+export type CampoMedida = 'pesobruto' | 'pesoliq' | 'altura' | 'largura' | 'espessura';
+export type ValoresMedida = Partial<Record<CampoMedida, number | null>>;
+
+/**
+ * Grava peso (kg) e medidas (mm) no cadastro do produto do Sankhya.
+ * `anteriores` são os valores que a tela mostrava: se o ERP mudou, a API
+ * recusa (409) sem gravar por cima.
+ */
+export async function gravarMedidasProduto(
+  codprod: number,
+  valores: ValoresMedida,
+  anteriores: ValoresMedida,
+) {
+  const res = await http.put<ApiSuccess<{ alterado: boolean; produto: ProdutoSemPeso | null }>>(
+    `/carriers/frete/produtos/${codprod}/medidas`,
+    { valores, anteriores },
+  );
+  return unwrap(res);
+}
+
 /** Token do conector no servidor (o valor nunca vem). */
 export type StatusConectorFrete = { id: ConectorFreteId; configurado: boolean; ambiente: 'sandbox' | 'producao' };
 
