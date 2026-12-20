@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import 'reflect-metadata';
 import {
   ArgumentsHost,
@@ -18,6 +19,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import * as Sentry from '@sentry/node';
 import { HttpExceptionFilter } from './http-exception.filter';
+import { GatewayError } from '../../modules/erp-gateway/gateway.client';
 
 jest.mock('@sentry/node', () => ({
   captureException: jest.fn(),
@@ -29,11 +31,20 @@ import { PublicCatalogController } from '../../modules/public-catalog/public-cat
 import { PublicCatalogService } from '../../modules/public-catalog/public-catalog.service';
 import { ProductService } from '../../modules/product/product.service';
 import { ProductImageService } from '../../modules/product-image/product-image.service';
-import { SankhyaRepository } from '../../modules/sankhya/sankhya.repository';
-import { SankhyaService } from '../../modules/sankhya/sankhya.service';
+import { BuscaProdutosService } from '../../modules/catalogo-erp/busca-produtos.service';
+import { CatalogoConfigService } from '../../modules/catalogo-erp/catalogo-config.service';
+import { CatalogoErpService } from '../../modules/catalogo-erp/catalogo-erp.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  _reiniciarGatewayParaTeste,
+  definirGateway,
+} from '../../modules/erp-gateway/gateway-config.store';
 import { UserPayloadBuilder } from '../../modules/auth/user-payload.builder';
 import { AcessoService } from '../auth/acesso.service';
 import { TokenService } from '../auth/token.service';
+import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.service';
+import { ClientesEntregaService } from '../../modules/erp-gateway/clientes-entrega.service';
+import { ClientesGravacaoService } from '../../modules/erp-gateway/clientes-gravacao.service';
 
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -318,20 +329,93 @@ describe('HttpExceptionFilter (B2B-18)', () => {
   });
 });
 
+describe('HttpExceptionFilter: GatewayError (falha da API Gateway do ERP)', () => {
+  let filter: HttpExceptionFilter;
+  let errorSpy: jest.SpyInstance;
+  const sentrySpy = Sentry.captureException as jest.Mock;
+
+  beforeEach(() => {
+    filter = new HttpExceptionFilter();
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    sentrySpy.mockClear();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  // Detalhe técnico típico do Sankhya: nunca pode chegar ao app.
+  const DETALHE = 'ORA-00942: tabela ou view não existe em br.com.sankhya.CRUDServiceProvider';
+
+  it.each([
+    [
+      'sem resposta (status 0)',
+      new GatewayError(0, 'SEM_RESPOSTA', null, `Gateway não respondeu: timeout ${DETALHE}`),
+      HttpStatus.GATEWAY_TIMEOUT,
+      'O ERP demorou demais para responder. Tente de novo.',
+    ],
+    [
+      'SEM_RESPOSTA com outro status',
+      new GatewayError(408, 'SEM_RESPOSTA', DETALHE, 'x'),
+      HttpStatus.GATEWAY_TIMEOUT,
+      'O ERP demorou demais para responder. Tente de novo.',
+    ],
+    [
+      'não configurado',
+      new GatewayError(0, 'NAO_CONFIGURADO', null, 'API Gateway do Sankhya não configurada.'),
+      HttpStatus.SERVICE_UNAVAILABLE,
+      'A integração com o ERP não está configurada.',
+    ],
+    [
+      '429 do Gateway',
+      new GatewayError(429, 'TOO_MANY_REQUESTS', DETALHE, 'Gateway 429: rate limit'),
+      HttpStatus.SERVICE_UNAVAILABLE,
+      'O ERP está ocupado agora. Tente de novo em instantes.',
+    ],
+    [
+      '400 do Gateway',
+      new GatewayError(400, 'BAD_REQUEST', DETALHE, `Gateway 400: ${DETALHE}`),
+      HttpStatus.BAD_GATEWAY,
+      'O ERP recusou ou falhou: tente de novo',
+    ],
+    [
+      '500 do Gateway',
+      new GatewayError(500, null, DETALHE, `Gateway 500: ${DETALHE}`),
+      HttpStatus.BAD_GATEWAY,
+      'O ERP recusou ou falhou: tente de novo',
+    ],
+    [
+      'serviço recusado (BoletoSP)',
+      new GatewayError(200, 'BOLETO_SP', DETALHE, 'BoletoSP: sem chave do arquivo'),
+      HttpStatus.BAD_GATEWAY,
+      'O ERP recusou ou falhou: tente de novo',
+    ],
+  ])('%s: status e texto fixos, detalhe só no log', (_nome, erro, esperado, texto) => {
+    const { host, status, json } = criarHost();
+
+    filter.catch(erro, host);
+
+    expect(status).toHaveBeenCalledWith(esperado);
+    const body = json.mock.calls[0][0];
+    expect(body).toEqual({ status: 'exception', trace_id: expect.stringMatching(UUID_V4), show: true, error: texto });
+    expect(JSON.stringify(body)).not.toMatch(/ORA-|Oracle|Sankhya|CRUDServiceProvider|Gateway/i);
+
+    // O detalhe original vai para o log e o Sentry com o mesmo trace_id.
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls[0][0]).toContain(`-> ${esperado} trace=${body.trace_id}`);
+    expect(errorSpy.mock.calls[0][1]).toContain(erro.message);
+    expect(sentrySpy).toHaveBeenCalledWith(erro, expect.objectContaining({ tags: expect.objectContaining({ trace_id: body.trace_id }) }));
+  });
+});
+
 describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18)', () => {
   let app: INestApplication;
-  const sqls: string[] = [];
+  /** Consultas ao espelho no Postgres: o texto SQL e os parâmetros separados. */
+  const consultas: { sql: string; valores: unknown[] }[] = [];
 
-  const sankhya = {
-    query: jest.fn(async (sql: string) => {
-      sqls.push(sql);
+  const prisma = {
+    $queryRaw: jest.fn(async (partes: TemplateStringsArray, ...valores: unknown[]) => {
+      const q = Prisma.sql(partes, ...valores);
+      consultas.push({ sql: q.sql, valores: q.values });
       return [];
     }),
-    queryFirst: jest.fn(async (sql: string) => {
-      sqls.push(sql);
-      return null;
-    }),
-    lookupCep: jest.fn(async () => []),
   };
 
   const productImages = {
@@ -340,18 +424,37 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
   };
 
   beforeAll(async () => {
+    // O espelho é por origem (Gateway em uso): sem credenciais a busca nem consulta.
+    definirGateway({ ambiente: 'sandbox', clientId: 'teste', clientSecret: 's', xToken: 't' });
     const modulo = await Test.createTestingModule({
       controllers: [PublicCatalogController, CustomerController],
       providers: [
         PublicCatalogService,
         ProductService,
         CustomerService,
-        SankhyaRepository,
+        BuscaProdutosService,
         UserPayloadBuilder,
-        { provide: SankhyaService, useValue: sankhya },
+        { provide: PrismaService, useValue: prisma },
+        { provide: CatalogoErpService, useValue: { similaresDe: jest.fn(async () => []) } },
+        { provide: CatalogoConfigService, useValue: { locaisVenda: jest.fn(async () => null) } },
         { provide: ProductImageService, useValue: productImages },
         { provide: AcessoService, useValue: {} },
         { provide: TokenService, useValue: {} },
+        { provide: ClientesErpService, useValue: {} },
+        { provide: ClientesEntregaService, useValue: {} },
+        {
+          // CEP real do serviço: nenhum cliente do ERP no CEP e o ViaCEP diz "erro".
+          provide: ClientesGravacaoService,
+          useFactory: () => {
+            const g = new ClientesGravacaoService(
+              {} as any,
+              { primeiro: async () => null } as any,
+              {} as any,
+            );
+            g.fetch = async () => new Response(JSON.stringify({ erro: true }), { status: 200 });
+            return g;
+          },
+        },
       ],
     }).compile();
 
@@ -367,23 +470,13 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
 
   afterAll(async () => {
     await app.close();
+    _reiniciarGatewayParaTeste();
   });
 
   beforeEach(() => {
-    sqls.length = 0;
+    consultas.length = 0;
     (app.get(PublicCatalogService) as any).cache.clear();
-    sankhya.query.mockReset();
-    sankhya.query.mockImplementation(async (sql: string) => {
-      sqls.push(sql);
-      return [];
-    });
-    sankhya.queryFirst.mockReset();
-    sankhya.queryFirst.mockImplementation(async (sql: string) => {
-      sqls.push(sql);
-      return null;
-    });
-    sankhya.lookupCep.mockReset();
-    sankhya.lookupCep.mockResolvedValue([]);
+    prisma.$queryRaw.mockClear();
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     (Sentry.captureException as jest.Mock).mockClear();
   });
@@ -392,23 +485,26 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
     jest.restoreAllMocks();
   });
 
-  it('GET /api/public/products?search=x-- neutraliza "--" no SQL gerado e não dispara erro ORA', async () => {
+  it('GET /api/public/products?search=x-- manda o termo só como parâmetro, nunca no texto do SQL', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/public/products?search=x--')
       .expect(200);
 
     expect(res.body.status).toBe('success');
-    expect(sqls.length).toBeGreaterThan(0);
-    for (const sql of sqls) {
+    expect(consultas.length).toBeGreaterThan(0);
+    for (const { sql } of consultas) {
+      expect(sql).not.toMatch(/x--/i);
       expect(sql).not.toMatch(/'[^']*--[^']*'/);
       expect(sql).not.toMatch(/'[^']*\/\*[^']*'/);
     }
+    // O termo chega ao banco como valor ligado ($n).
+    expect(consultas.some((c) => c.valores.some((v) => String(v).includes('X')))).toBe(true);
     expect(JSON.stringify(res.body)).not.toMatch(/ORA-|Oracle/i);
   });
 
   it('GET /api/public/products?search=x-- não vaza ORA-01756 se o ERP ainda assim retornar erro Oracle', async () => {
     const errorSpy = jest.spyOn(Logger.prototype, 'error');
-    sankhya.query.mockRejectedValueOnce(
+    prisma.$queryRaw.mockRejectedValueOnce(
       new InternalServerErrorException(
         'ORA-01756: string entre aspas nao finalizada adequadamente',
       ),
@@ -431,9 +527,22 @@ describe('Rotas públicas /api/public/products e /api/customers/cep/:cep (B2B-18
     );
   });
 
-  it('GET /api/customers/cep/00000000 (inexistente) retorna 404 com texto neutro sem mencionar Sankhya', async () => {
+  it('GET /api/customers/cep/00000000 (só zeros) retorna 400 sem consultar', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/customers/cep/00000000')
+      .expect(400);
+
+    expect(res.body).toEqual({
+      status: 'bad_request',
+      trace_id: expect.stringMatching(UUID_V4),
+      show: true,
+      error: 'CEP inválido',
+    });
+  });
+
+  it('GET /api/customers/cep/99999999 (inexistente) retorna 404 com texto neutro sem mencionar Sankhya', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/customers/cep/99999999')
       .expect(404);
 
     expect(res.body).toEqual({

@@ -62,7 +62,7 @@ export class LoadRecordsService {
       { path: '', fieldset: { list: c.campos } },
       ...Object.entries(c.ligadas ?? {}).map(([path, list]) => ({ path, fieldset: { list } })),
     ];
-    const r = await this.gateway.consultar<RespostaLR>(SERVICO, {
+    const r = await this.gateway.servico<RespostaLR>(SERVICO, {
       serviceName: 'CRUDServiceProvider.loadRecords',
       requestBody: {
         dataSet: {

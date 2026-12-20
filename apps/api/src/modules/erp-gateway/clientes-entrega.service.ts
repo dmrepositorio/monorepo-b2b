@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { EnderecoEntrega } from '../sankhya/sankhya.repository';
+import type { EnderecoEntrega } from './tipos-erp';
 import { DatasetSaveService } from './dataset-save.service';
 import { LinhaLR, LoadRecordsService } from './load-records.service';
 

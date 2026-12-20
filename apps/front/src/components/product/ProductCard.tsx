@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useMarca } from '@/features/marca/marca-provider';
 import Link from 'next/link';
 import { Heart } from '@phosphor-icons/react';
 import { cn } from '@/lib/cn';
@@ -30,6 +31,7 @@ export function ProductCard({ produto, className }: ProductCardProps) {
   const qty = qtyLocal;
   const [similares, setSimilares] = useState(false);
   const marca = produto.marca?.trim();
+  const { nome: nomeLoja } = useMarca();
   const unidade = produto.unidade?.trim();
   const ref = produto.referencia?.trim();
 
@@ -56,7 +58,7 @@ export function ProductCard({ produto, className }: ProductCardProps) {
           className="h-[220px] bg-white"
         />
         <p className="mt-4 text-[13px] font-semibold tracking-tight text-ink">
-          {marca || 'Social Distribuidora'}
+          {marca || nomeLoja}
         </p>
         <div className="mt-1 min-h-[28px]">
           {temSessao && produto.preco != null ? (

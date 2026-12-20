@@ -13,7 +13,7 @@ apps/
   front/   # Next.js — loja B2B/B2C (e-commerce)
   web/     # Vite + React — painel admin
 packages/  # libs compartilhadas (futuro)
-scripts/   # deploy Dokploy, proxy reverso, túnel Sankhya (só dev local)
+scripts/   # deploy Dokploy, proxy reverso
 docker/
 docker-compose.dokploy.yml   # produção hel1 (api + front + web)
 Dockerfile          # API
@@ -76,8 +76,7 @@ export DOKPLOY_B2B_SSH_HOST=root@95.216.159.146   # se não tiver alias SSH
 
 - **Compose:** `docker-compose.dokploy.yml` — build `api`, `front`, `web`
 - **HTTPS:** Cloudflare → `wms-homolog` → Traefik hel1 (`scripts/b2b-hel1-traefik-dynamic.yml`)
-- **Sankhya homolog:** `API_SANKHYA_URL=http://31.97.240.214:8380/mge/service.sbr` (Hostinger, **mesmo padrão WMS**). O script de deploy força isso; **não** usar túnel Mac em homolog.
-- **Sankhya dev local (opcional):** `./scripts/b2b-sankhya-mac-tunnel.sh -d` (VPN + Mac)
+- **Sankhya:** só pela API Gateway (OAuth). Credenciais e nota modelo no painel (Configurações → Integrações → API Gateway); empresa padrão no mesmo cartão ou em `EMPRESA_PADRAO_CODEMP`.
 
 ## Painel admin (`apps/web`)
 

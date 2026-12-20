@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProductService } from '../product/product.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
 import { ItemPedido, OpenRouterClient } from './openrouter.client';
 import { LINHAS_MAXIMAS } from './planilha';
 
@@ -82,7 +82,7 @@ export class OrcamentoAgenteService implements OnApplicationBootstrap {
   constructor(
     private readonly modelo: OpenRouterClient,
     private readonly produtos: ProductService,
-    private readonly repo: SankhyaRepository,
+    private readonly erp: ComercialErpService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -373,7 +373,7 @@ export class OrcamentoAgenteService implements OnApplicationBootstrap {
         }
       }
 
-      const inativos = codigo ? await this.repo.inativosComCodigo(codigo) : [];
+      const inativos = codigo ? await this.erp.inativosComCodigo(codigo) : [];
       return {
         ...item,
         situacao: 'nao_encontrado',
@@ -431,7 +431,7 @@ export class OrcamentoAgenteService implements OnApplicationBootstrap {
 
     // Busca por código traz os similares junto; se só um bate exato, é ele.
     if (porCodigo) {
-      const exatos = await this.repo.codigosExatos(
+      const exatos = await this.erp.codigosExatos(
         termo,
         lista.map((p) => p.codprod),
       );

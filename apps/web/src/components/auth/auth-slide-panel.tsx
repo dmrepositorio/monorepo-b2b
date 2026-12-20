@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useMarcaPainel } from '@/lib/marca';
 
 export type AuthSlide = {
   image: string;
@@ -21,7 +22,7 @@ const DEFAULT_SLIDES: AuthSlide[] = [
     image:
       'https://images.unsplash.com/photo-1625047509248-ec889cbff17f?auto=format&fit=crop&w=1200&q=80',
     title: 'Força de Vendas',
-    subtitle: 'Pedidos, carteira e visitas num só lugar — feito para o vendedor Social.',
+    subtitle: 'Pedidos, carteira e visitas num só lugar — feito para o vendedor.',
     pills: ['Carteira', 'Visitas'],
   },
   {
@@ -41,6 +42,7 @@ type Props = {
 };
 
 export function AuthSlidePanel({ slides = DEFAULT_SLIDES, className, compact = false }: Props) {
+  const marca = useMarcaPainel();
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
@@ -116,7 +118,7 @@ export function AuthSlidePanel({ slides = DEFAULT_SLIDES, className, compact = f
             </p>
             {!compact ? (
               <>
-                <p className="mt-4 text-sm font-semibold text-white">Social Distribuidora</p>
+                <p className="mt-4 text-sm font-semibold text-white">{marca.nome}</p>
                 <p className="text-xs text-white/75">Equipe comercial</p>
               </>
             ) : null}

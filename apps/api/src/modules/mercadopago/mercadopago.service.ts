@@ -14,7 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AcessoService } from '../../common/auth/acesso.service';
 import type { Sessao } from '../../common/auth/session.decorator';
 import { isCnpj, onlyDigits } from '../../common/utils/documento.util';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { SettingsService } from '../settings/settings.service';
 import type { MeioPagamentoMercadoPago } from '../settings/settings.catalog';
 import { OrderService } from '../order/order.service';
@@ -32,8 +32,6 @@ const EMAIL_BASICO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UF_VALIDA = /^[A-Z]{2}$/;
 const STATUS_ESTORNO = new Set(['refunded', 'charged_back']);
 
-/** TOP usada para pedidos feitos diretamente pela empresa (B2B CNPJ; nunca 1008). */
-const TOP_EMPRESA = 1000;
 
 /** F2: Status de `mercadopago_orders` que barram nova tentativa de cobrança. */
 const STATUS_ORDER_BLOQUEIA_NOVO_PAGAMENTO = new Set([
@@ -71,7 +69,7 @@ export class MercadoPagoService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly repo: SankhyaRepository,
+    private readonly clientes: ClientesErpService,
     private readonly settings: SettingsService,
     private readonly orderService: OrderService,
     private readonly acesso: AcessoService,
@@ -255,23 +253,20 @@ export class MercadoPagoService {
       }
       valor = Math.round(Number(pedidoTeste.valor ?? 0) * 100) / 100;
     } else {
-      const pedido = await this.repo.findPedidoByNunota(dto.nunota);
+      const pedido = await this.orderService.resumoPagamento(dto.nunota);
       if (!pedido) {
         throw new NotFoundException('Pedido não encontrado.');
       }
       if (Number(pedido.codparc) !== codparc) {
         throw new ForbiddenException('Este pedido não é seu.');
       }
-      if (pedido.ad_offline !== 'S') {
+      if (!pedido.aguardando) {
         throw new ConflictException(
           'Este pedido já foi confirmado e não aceita novo pagamento.',
         );
       }
-      // F3: valida CODTIPVENDA do ERP == setting daquele meio e TOP do cliente (nunca 1008).
-      if (
-        Number(pedido.codtipvenda) !== codtipvendaEsperado ||
-        Number(pedido.codtipoper) !== TOP_EMPRESA
-      ) {
+      // F3: valida CODTIPVENDA do ERP == setting daquele meio.
+      if (Number(pedido.codtipvenda) !== codtipvendaEsperado) {
         throw new ConflictException('pedido não aceita este pagamento');
       }
       valor = Math.round(Number(pedido.vlrnota ?? 0) * 100) / 100;
@@ -631,9 +626,9 @@ export class MercadoPagoService {
    * F6: Rotina protegida de admin para reprocessar SOMENTE a confirmação no ERP
    * de pedido preso em `confirmando_erp` ou `erro_confirmacao_erp`.
    *
-   * Antes de chamar `CACSP.confirmarNota`, `OrderService.confirmarPagamentoOnline`
-   * lê `STATUSNOTA` e `AD_OFFLINE` no ERP para nunca confirmar duas vezes uma
-   * nota já confirmada (ex.: quando só o `saveRecord` do `AD_OFFLINE` falhou).
+   * O B2B não confirma a nota no ERP (a confirmação é da empresa, no ERP):
+   * `OrderService.confirmarPagamentoOnline` lê o cabeçalho pela API Gateway e
+   * só marca o pedido como enviado no B2B, uma vez.
    */
   async reprocessarConfirmacaoErp(nunota: number) {
     if (nunota < 0) {
@@ -951,7 +946,7 @@ export class MercadoPagoService {
               ? (await this.prisma.mercadopago_test_orders.findUnique({
                   where: { nunota: nunotaRef },
                 })) !== null
-              : (await this.repo.findPedidoByNunota(nunotaRef)) !== null;
+              : (await this.orderService.resumoPagamento(nunotaRef)) !== null;
 
           if (!existePedido) {
             this.logger.error(
@@ -1451,7 +1446,7 @@ export class MercadoPagoService {
       return teste ? Number(teste.valor) : null;
     }
 
-    const pedido = await this.repo.findPedidoByNunota(nunota);
+    const pedido = await this.orderService.resumoPagamento(nunota);
     if (!pedido) return null;
     return Number(pedido.vlrnota ?? 0);
   }
@@ -1715,7 +1710,7 @@ export class MercadoPagoService {
     usuario: Sessao,
     metodo: MeioPagamentoMercadoPago,
   ): Promise<MercadoPagoPayerPayload> {
-    const cliente = await this.repo.findClienteOrcamento(codparc);
+    const cliente = await this.clientes.porCodigo(codparc);
 
     const cnpj = onlyDigits(cliente?.cgc_cpf ?? usuario.documento ?? '');
     const razaoSocial = (

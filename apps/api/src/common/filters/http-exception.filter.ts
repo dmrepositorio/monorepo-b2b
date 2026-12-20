@@ -10,6 +10,7 @@ import type { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/node';
 import { THROTTLE_ERROR_MESSAGE } from '../throttle/client-ip-throttler.guard';
+import { GatewayError } from '../../modules/erp-gateway/gateway.client';
 
 type ApiErrorResponse = {
   status:
@@ -77,6 +78,36 @@ function contemErroBanco(value: unknown): boolean {
 
 function contemDetalheTecnico(value: unknown): boolean {
   return casaPadroes(value, PADROES_DETALHE_TECNICO);
+}
+
+/**
+ * Falha da API Gateway do ERP que escapou do serviço: vira um status HTTP que
+ * diz ao app o que aconteceu, com texto fixo. O detalhe do Gateway (código,
+ * mensagem do Sankhya) fica só no log, pelo trace_id.
+ */
+function respostaGateway(e: GatewayError): { httpStatus: number; error: string } {
+  if (e.codigo === 'NAO_CONFIGURADO') {
+    return {
+      httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+      error: 'A integração com o ERP não está configurada.',
+    };
+  }
+  if (e.status === 0 || e.codigo === 'SEM_RESPOSTA') {
+    return {
+      httpStatus: HttpStatus.GATEWAY_TIMEOUT,
+      error: 'O ERP demorou demais para responder. Tente de novo.',
+    };
+  }
+  if (e.status === HttpStatus.TOO_MANY_REQUESTS) {
+    return {
+      httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+      error: 'O ERP está ocupado agora. Tente de novo em instantes.',
+    };
+  }
+  return {
+    httpStatus: HttpStatus.BAD_GATEWAY,
+    error: 'O ERP recusou ou falhou: tente de novo',
+  };
 }
 
 function extractError(exception: unknown): {
@@ -151,7 +182,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? HttpStatus.PRECONDITION_FAILED
         : statusCode;
 
-    if (detalheTecnico) {
+    if (exception instanceof GatewayError) {
+      const g = respostaGateway(exception);
+      httpStatus = g.httpStatus;
+      payload = {
+        status: 'exception',
+        trace_id: traceId,
+        show: true,
+        error: g.error,
+      };
+    } else if (detalheTecnico) {
       if (statusCode === HttpStatus.UNAUTHORIZED) {
         payload = {
           status: 'unauthorized',

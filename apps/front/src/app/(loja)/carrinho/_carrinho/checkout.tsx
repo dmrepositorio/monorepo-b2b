@@ -36,7 +36,7 @@ import {
 } from '@/lib/mercadopago/sdk';
 import { StepperCheckout, type EtapaCheckout } from './stepper';
 import { EtapaItens } from './itens';
-import { EtapaTransporte } from './transporte';
+import { EtapaTransporte, itensFrete } from './transporte';
 import { EnderecoEntregaPicker } from './endereco-entrega';
 import { CamposComplemento, CampoObservacao, enderecoDoPrincipal } from './complemento';
 import { EtapaPagamento, meiosOnlineDisponiveis } from './pagamento';
@@ -1441,6 +1441,7 @@ export function Checkout({ filial: filialInicial }: { filial: string | null }) {
                   }
                   exigeEscolha={!principal && endereco?.codcontato != null}
                   total={cart.subtotal}
+                  itens={itensFrete(cart.itens)}
                   valor={entrega}
                   onChange={setEntrega}
                 />

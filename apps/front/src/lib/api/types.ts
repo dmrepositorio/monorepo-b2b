@@ -493,8 +493,11 @@ export type MetaVendedor = {
   venda_mes?: number;
   pedidos_faturar?: number;
   devolucao_mes?: number;
-  /** "Donos MC" do ERP: excedente líquido acumulado no mês. */
-  excedente_mes?: number;
+  /**
+   * "Donos MC" do ERP da Social (excedente líquido do mês). Null pela API
+   * Gateway, que não tem o dado: a linha some.
+   */
+  excedente_mes?: number | null;
   datamov?: string | null;
   atualizado_em?: string | null;
   /** Pedidos digitados em qualquer status (o ERP só conta o liberado). */

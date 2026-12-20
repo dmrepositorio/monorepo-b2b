@@ -19,7 +19,7 @@ import {
   UsuarioLogado,
 } from './session.decorator';
 import { AcessoService } from './acesso.service';
-import { SankhyaService } from '../../modules/sankhya/sankhya.service';
+import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.service';
 
 const API_KEY = 'chave-teste-sessao';
 
@@ -351,8 +351,12 @@ describe('SessionGuard, derivarSessao, @UsuarioLogado e revogação no logout', 
   });
 
   it('AcessoService falha fechado para papel desconhecido em vendedor, cliente e pedido', async () => {
-    const sankhya = { queryFirst: jest.fn(async () => null) };
-    const acesso = new AcessoService(sankhya as unknown as SankhyaService);
+    const clientesErp = {
+      daCarteira: jest.fn(async () => true),
+      endereco: jest.fn(async () => null),
+      pedido: jest.fn(async () => null),
+    };
+    const acesso = new AcessoService(clientesErp as unknown as ClientesErpService);
     const sessaoDesconhecida: Sessao = {
       id: 99,
       sid: 'sid-desconhecida',
@@ -374,6 +378,7 @@ describe('SessionGuard, derivarSessao, @UsuarioLogado e revogação no logout', 
     expect(() => acesso.exigirPodeAjustarPreco(sessaoDesconhecida)).toThrow();
     await expect(acesso.exigirCliente(sessaoDesconhecida, 1001)).rejects.toThrow();
     await expect(acesso.exigirPedido(sessaoDesconhecida, 88001)).rejects.toThrow();
-    expect(sankhya.queryFirst).not.toHaveBeenCalled();
+    expect(clientesErp.daCarteira).not.toHaveBeenCalled();
+    expect(clientesErp.pedido).not.toHaveBeenCalled();
   });
 });

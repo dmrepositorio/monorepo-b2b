@@ -89,8 +89,14 @@ export class ClientesGravacaoService {
    * em uso no ERP) e, se não houver, o ViaCEP (nomes e IBGE).
    */
   async endereco(cep: string): Promise<EnderecoCep> {
-    const d = cep.replace(/\D/g, '');
-    if (d.length !== 8) throw new BadRequestException('CEP deve ter 8 dígitos');
+    const bruto = String(cep ?? '').trim();
+    const d = bruto.replace(/\D/g, '');
+    // Só dígitos, ponto, traço e espaço; 8 dígitos e não todos zero. Inválido
+    // nem chega ao ERP nem ao ViaCEP.
+    if (/[^\d.\-\s]/.test(bruto) || d.length !== 8) {
+      throw new BadRequestException('CEP deve ter 8 dígitos');
+    }
+    if (/^0{8}$/.test(d)) throw new BadRequestException('CEP inválido');
 
     const l = await this.lr.primeiro({
       entidade: 'Parceiro',

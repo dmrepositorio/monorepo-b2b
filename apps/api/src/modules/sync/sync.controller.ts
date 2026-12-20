@@ -106,7 +106,7 @@ export class SyncController {
   @Get('frete')
   @ApiOperation({
     summary:
-      'Tabela de frete próprio (AD_TABFRT): faixa de valor da nota por cidade.',
+      'Faixas de frete por cidade para o app offline, derivadas das rotas das tabelas de cálculo de frete do Sankhya.',
   })
   async frete() {
     return this.syncService.frete();

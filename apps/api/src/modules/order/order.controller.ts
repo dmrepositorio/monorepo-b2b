@@ -57,7 +57,7 @@ class ListOrdersDto {
   @Max(200)
   limit?: number;
 
-  /** Só os rascunhos que ainda não foram enviados (AD_OFFLINE = 'S'). */
+  /** Só os pedidos gravados no ERP e ainda alteráveis no B2B (envio não encerrado, a confirmar). */
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
@@ -132,7 +132,7 @@ export class OrderController {
   // e o vendedor reenviava — duplicando o pedido.
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Sobe o rascunho para o ERP (CACSP): TOP 1008 do vendedor, 1000 do cliente (CNPJ).',
+    summary: 'Grava o pedido no ERP pela API Gateway (REST): entra "a confirmar"; quem confirma é a empresa.',
   })
   async create(@Body() body: CreateOrderDto, @UsuarioLogado() usuario: Sessao) {
     // Pagamento online é exclusivo de empresa logada com CNPJ válido (D3/D4).
@@ -223,7 +223,7 @@ export class OrderController {
 
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Delete(':nunota')
-  @ApiOperation({ summary: 'Descarta o rascunho. Recusa pedido já enviado.' })
+  @ApiOperation({ summary: 'Sempre 409: pedido já gravado no ERP só a empresa cancela.' })
   async descartar(
     @Param('nunota', ParseIntPipe) nunota: number,
     @UsuarioLogado() usuario: Sessao,
@@ -237,7 +237,7 @@ export class OrderController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Envia o pedido. TOP 1008 (vendedor) fica só incluído, sem confirmar; TOP 1000 (CNPJ) confirma a nota no ERP.',
+      'Encerra a edição no B2B. Não chama o ERP: o pedido segue "a confirmar" até a empresa confirmar.',
   })
   async confirmar(
     @Param('nunota', ParseIntPipe) nunota: number,
@@ -250,7 +250,7 @@ export class OrderController {
   @RequirePermission(PERMISSOES.PEDIDOS_CRIAR)
   @Post(':nunota/pix')
   @ApiOperation({
-    summary: 'Gera (ou devolve a vigente) a cobrança Pix. Na TOP 1008 só sai após confirmar: antes disso devolve situacao aguardando_confirmacao.',
+    summary: 'Sempre 409: Pix pelo ERP não existe na API Gateway (o Pix é pelo Mercado Pago).',
   })
   async gerarPix(
     @Param('nunota', ParseIntPipe) nunota: number,
@@ -262,7 +262,7 @@ export class OrderController {
 
   @RequirePermission(PERMISSOES.PEDIDOS_VER)
   @Get(':nunota/pix')
-  @ApiOperation({ summary: 'Situação da cobrança Pix do pedido.' })
+  @ApiOperation({ summary: 'Sempre 404: sem Pix pelo ERP.' })
   async consultarPix(
     @Param('nunota', ParseIntPipe) nunota: number,
     @UsuarioLogado() usuario: Sessao,

@@ -1,11 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService, sqlInt } from '../../modules/sankhya/sankhya.service';
-import {
-  daCarteira,
-  ParceiroEndereco,
-  sqlEnderecoParceiro,
-} from '../../modules/sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../../modules/erp-gateway/tipos-erp';
 import { isCnpj, onlyDigits } from '../utils/documento.util';
 import type { OrigemPedido, Sessao } from './session.decorator';
 import { empresaPadraoErp } from '../../modules/erp/erp-config.store';
@@ -20,7 +15,9 @@ import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.servi
  * dado de outra pessoa.
  *
  *  - vendedor: o vendedor é o fixado no login; clientes são os da carteira
- *    (TGFPAR.CODVEND) e pedidos os dele (TGFCAB.CODVEND);
+ *    (CODVEND ou CODASSESSOR do parceiro, ou a base inteira para quem "vê
+ *    todos") e pedidos os dele (TGFCAB.CODVEND). Tudo lido pela API Gateway
+ *    ({@link ClientesErpService});
  *  - empresa: só o próprio CODPARC;
  *  - admin/gestor: back office, enxergam tudo (não fazem pedido).
  *
@@ -31,9 +28,8 @@ import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.servi
 @Injectable()
 export class AcessoService {
   constructor(
-    private readonly sankhya: SankhyaService,
+    private readonly clientesErp: ClientesErpService,
     @Optional() private readonly prisma?: PrismaService,
-    @Optional() private readonly clientesErp?: ClientesErpService,
   ) {}
 
   /** Admin e gestor trabalham pelo painel e enxergam todos. */
@@ -193,19 +189,7 @@ export class AcessoService {
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
     const meu = usuario.codvendSessao;
-    // Com a API Gateway configurada, a carteira é lida por ela (loadRecords).
-    const gw = meu && this.clientesErp?.emUso() ? this.clientesErp : null;
-    if (gw) {
-      if (await gw.daCarteira(Number(codparc), meu!)) return;
-      throw new ForbiddenException('Este cliente não está na sua carteira.');
-    }
-    const parceiro = meu
-      ? await this.sankhya.queryFirst<{ codparc: number }>(
-          `select p.codparc from tgfpar p
-            where p.codparc = ${sqlInt(codparc)} and ${daCarteira('p', meu)}`,
-        )
-      : null;
-    if (!parceiro) {
+    if (!meu || !(await this.clientesErp.daCarteira(Number(codparc), meu))) {
       throw new ForbiddenException('Este cliente não está na sua carteira.');
     }
   }
@@ -235,16 +219,9 @@ export class AcessoService {
 
     // Cliente inexistente responde igual a cliente de outro vendedor: não
     // dizer o que existe na base de quem não tem acesso.
+    // A posse e o endereço saem da mesma leitura.
     const meu = usuario.codvendSessao;
-    // Com a API Gateway, a posse e o endereço saem da mesma leitura.
-    const gw = meu && this.clientesErp?.emUso() ? this.clientesErp : null;
-    const parceiro = !meu
-      ? null
-      : gw
-        ? await gw.endereco(Number(codparc), meu)
-        : await this.sankhya.queryFirst<ParceiroEndereco>(
-            sqlEnderecoParceiro(codparc, daCarteira('p', meu)),
-          );
+    const parceiro = meu ? await this.clientesErp.endereco(Number(codparc), meu) : null;
     if (!parceiro) {
       throw new ForbiddenException('Este cliente não está na sua carteira.');
     }
@@ -295,20 +272,7 @@ export class AcessoService {
 
     const escrita = opcoes?.escrita ?? false;
     const meu = usuario.codvendSessao;
-    const gw = this.clientesErp?.emUso() ? this.clientesErp : null;
-    const pedido = gw
-      ? await this.pedidoGateway(gw, usuario, nunota, escrita)
-      : await this.sankhya.queryFirst<{
-      codvend: number;
-      codparc: number;
-      da_carteira: number;
-    }>(
-      `select c.codvend, c.codparc,
-              case when ${usuario.perfil === 'vendedor' && meu ? daCarteira('p', meu) : '1 = 0'} then 1 else 0 end as da_carteira
-         from tgfcab c
-         left join tgfpar p on p.codparc = c.codparc
-        where c.nunota = ${sqlInt(nunota)} and c.tipmov = 'P'`,
-    );
+    const pedido = await this.pedidoGateway(usuario, nunota, escrita);
 
     let dono = false;
     if (usuario.perfil === 'empresa') {
@@ -325,16 +289,16 @@ export class AcessoService {
   }
 
   /**
-   * O pedido lido pela API Gateway, no formato da consulta antiga. A carteira
-   * só é conferida para vendedor, e na leitura do pedido que ele mesmo
-   * vendeu ela nem é precisa.
+   * O pedido (TIPMOV 'P') lido pela API Gateway. A carteira só é conferida
+   * para vendedor, e na leitura do pedido que ele mesmo vendeu ela nem é
+   * precisa.
    */
   private async pedidoGateway(
-    gw: ClientesErpService,
     usuario: Sessao,
     nunota: number,
     escrita: boolean,
   ): Promise<{ codvend: number; codparc: number; da_carteira: number } | null> {
+    const gw = this.clientesErp;
     const p = await gw.pedido(Number(nunota));
     if (!p) return null;
     const meu = usuario.codvendSessao;

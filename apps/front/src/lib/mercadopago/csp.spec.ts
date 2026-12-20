@@ -60,13 +60,14 @@ describe('next.config.ts — CSP Report-Only com Mercado Pago (item 7)', () => {
       ]),
     );
 
-    // img-src: http2.mlstatic.com e data:
-    expect(diretivas['img-src']).toEqual(
-      expect.arrayContaining([
-        "'self'",
-        'data:',
-        'https://http2.mlstatic.com',
-      ]),
-    );
+    // img-src: self, data: e as imagens do Mercado Pago (http2.mlstatic.com).
+    // Desde as integrações configuráveis (cb01f79) a loja aceita qualquer
+    // https: (o host das fotos é do painel), que já cobre o mlstatic; sem
+    // o https: genérico, o domínio tem de estar escrito.
+    const img = diretivas['img-src'];
+    expect(img).toEqual(expect.arrayContaining(["'self'", 'data:']));
+    expect(img.includes('https:') || img.includes('https://http2.mlstatic.com')).toBe(true);
+    expect(img).not.toContain('http:');
+    expect(img).not.toContain('*');
   });
 });

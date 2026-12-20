@@ -3,6 +3,12 @@
 @tailwind utilities;
 
 @layer base {
+  /* Padrão (Social); o layout troca pela marca do painel. Canais "R G B". */
+  :root {
+    --cor-primaria: 235 90 14;
+    --cor-escura: 29 33 39;
+  }
+
   html,
   body {
     min-height: 100%;

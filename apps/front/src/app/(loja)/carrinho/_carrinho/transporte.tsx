@@ -13,12 +13,27 @@ import { cn } from '@/lib/cn';
  * transportadoras, sem saber se atendiam a cidade, e um CIF/FOB escolhido à
  * mão que o ERP recalculava de qualquer jeito.
  */
+/**
+ * Itens do carrinho no formato de `/carriers/opcoes` (`codprod:qtd[:codvol]`):
+ * a API tira peso e medidas do cadastro, para os conectores de pacote
+ * (Melhor Envio, SuperFrete) e para fórmulas que usam o peso.
+ */
+export function itensFrete(
+  itens: { codprod: number; quantidade: number; unidade?: string | null; unidades?: unknown }[],
+): string {
+  return itens
+    .filter((i) => i.quantidade > 0)
+    .map((i) => `${i.codprod}:${i.quantidade}${i.unidades && i.unidade ? `:${i.unidade}` : ''}`)
+    .join(',');
+}
+
 export function EtapaTransporte({
   codparc,
   codcid,
   bloqueio,
   exigeEscolha,
   total,
+  itens,
   valor,
   onChange,
 }: {
@@ -30,6 +45,8 @@ export function EtapaTransporte({
   /** Endereço salvo: a API exige transportadora, não vale a do cadastro. */
   exigeEscolha?: boolean;
   total: number;
+  /** Itens do carrinho (`itensFrete`), para o frete por peso e medidas. */
+  itens?: string;
   /** Nula = a do cadastro do cliente, que o ERP preenche sozinho. */
   valor: OpcaoEntrega | null;
   onChange: (opcao: OpcaoEntrega | null) => void;
@@ -44,8 +61,9 @@ export function EtapaTransporte({
     const id = setTimeout(async () => {
       try {
         const cid = codcid ? `&codcid=${codcid}` : '';
+        const its = itens ? `&itens=${encodeURIComponent(itens)}` : '';
         const lista = await apiClient<OpcaoEntrega[]>(
-          `/carriers/opcoes?codparc=${codparc}&total=${total.toFixed(2)}${cid}`,
+          `/carriers/opcoes?codparc=${codparc}&total=${total.toFixed(2)}${cid}${its}`,
         );
         if (!ativo) return;
         setOpcoes(lista);
@@ -67,7 +85,7 @@ export function EtapaTransporte({
     };
     // `valor`/`onChange` ficam fora: escolher uma opção não deve recarregar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codparc, codcid, bloqueio, total]);
+  }, [codparc, codcid, bloqueio, total, itens]);
 
   if (bloqueio) {
     return (
@@ -156,9 +174,9 @@ export function EtapaTransporte({
   );
 }
 
-/** C = a Social paga; F = o cliente paga; S/R = retirada, sem frete. */
+/** C = a empresa vendedora paga; F = o cliente paga; S/R = retirada, sem frete. */
 export function quemPaga(o: OpcaoEntrega): string {
-  if (o.cif_fob === 'C') return 'Frete por conta da Social (CIF)';
+  if (o.cif_fob === 'C') return 'Frete por nossa conta (CIF)';
   if (o.cif_fob === 'F') return 'Frete por sua conta (FOB)';
   return o.descricao ?? 'Sem frete';
 }

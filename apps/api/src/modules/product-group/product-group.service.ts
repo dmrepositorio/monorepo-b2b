@@ -1,5 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GrupoProduto, SankhyaRepository } from '../sankhya/sankhya.repository';
+import {
+  CatalogoErpService,
+  GrupoProdutoErp as GrupoProduto,
+} from '../catalogo-erp/catalogo-erp.service';
 
 type ListaGrupos = { grau: number; categorias: Categoria[] };
 type Categoria = { nome: string; codigos: number[]; codigo: number };
@@ -40,7 +43,7 @@ export class ProductGroupService {
   private readonly TTL = 12 * 60 * 60 * 1000;
   private readonly MAX_CHAVES = 200;
 
-  constructor(private readonly repo: SankhyaRepository) {}
+  constructor(private readonly erp: CatalogoErpService) {}
 
   async list(params: {
     grau?: number;
@@ -74,7 +77,7 @@ export class ProductGroupService {
     filtro: { grau: number; codgrupai?: number; somenteCatalogo?: boolean },
   ): Promise<ListaGrupos> {
     try {
-      const grupos = await this.repo.listarGruposProduto(filtro);
+      const grupos = await this.erp.grupos(filtro);
       const valor = { grau: filtro.grau, categorias: this.agrupar(grupos) };
       this.guardar(chave, valor);
       return valor;

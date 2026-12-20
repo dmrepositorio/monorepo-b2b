@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { carregarMarca } from '@/lib/api/marca';
 import Link from 'next/link';
 import { apiServer, SSR_VITRINE_TIMEOUT_MS } from '@/lib/api/server';
 import type {
@@ -25,10 +26,10 @@ import { soVitrine } from '@/lib/api/produto-vitrine';
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
+  const { descricao } = await carregarMarca();
   return {
     title: 'Peças e acessórios para o varejo',
-    description:
-      'Catálogo B2B da Social Distribuidora. Peças de linha leve, pesada e moto para o varejo.',
+    description: descricao,
   };
 }
 
@@ -121,21 +122,22 @@ function Vitrine({
 
 export default async function HomePage() {
   const sessao = await getSession();
-  const [categorias, produtos] = await Promise.all([
+  const [categorias, produtos, { textos, propria }] = await Promise.all([
     carregarCategorias(),
     carregarProdutos(sessao),
+    carregarMarca(),
   ]);
   const destaques = produtos.slice(0, 6);
   const revisao = produtos.slice(6);
 
   return (
     <main className="bg-white">
-      <BannerCampanha />
+      <BannerCampanha textos={textos} foto={!propria} />
       <Suspense fallback={<div className="h-[239px] bg-dark" />}>
         <SearchBar variant="home" />
       </Suspense>
       <div className="container-b2b space-y-12 pt-10 loja:space-y-14 loja:pt-12">
-        <CarrosselCategorias categorias={categorias} />
+        <CarrosselCategorias categorias={categorias} iconesDeLinha={!propria} />
         <Vitrine
           id="home-produtos"
           titulo="Mais procurados"
@@ -153,11 +155,12 @@ export default async function HomePage() {
             produtos={revisao}
           />
         ) : null}
-        <BannerRevisao />
+        {/* Revisão automotiva com fotos da Social: só na instância dela. */}
+        {propria ? null : <BannerRevisao />}
         <CarrosselMarcas />
-        <FaixaConfianca />
+        <FaixaConfianca itens={textos.faixa} />
       </div>
-      <Newsletter />
+      <Newsletter texto={textos.newsletter} />
     </main>
   );
 }

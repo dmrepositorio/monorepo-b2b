@@ -1,4 +1,4 @@
-import { UnidadeVendaRow } from '../sankhya/sankhya.repository';
+import type { UnidadeVendaRow } from '../catalogo-erp/catalogo-erp.service';
 
 /**
  * Unidade em que o cliente pode comprar o produto.

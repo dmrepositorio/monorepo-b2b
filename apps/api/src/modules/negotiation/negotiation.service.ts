@@ -1,91 +1,100 @@
-import { Injectable } from '@nestjs/common';
-import { NegociacaoRow, SankhyaRepository } from '../sankhya/sankhya.repository';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  ComercialErpService,
+  NegociacaoErp,
+} from '../erp-gateway/comercial-erp.service';
+import { LoadRecordsService } from '../erp-gateway/load-records.service';
+import { negociacaoAutorizada } from './grupo-autorizacao';
+
+/** Negociação vigente do ERP (TipoNegociacao), com grupo, desconto e teto padrão. */
+export type NegociacaoAtiva = NegociacaoErp;
 
 @Injectable()
 export class NegotiationService {
-  constructor(private readonly repo: SankhyaRepository) {}
+  constructor(
+    private readonly erp: ComercialErpService,
+    private readonly lr: LoadRecordsService,
+  ) {}
 
   /**
-   * Todas as negociações ativas do ERP, com as que o vendedor mais usa no topo.
+   * Negociações ativas do ERP (TipoNegociacao, versão vigente). Com `codparc`,
+   * só as que o grupo de autorização do parceiro permite, como o ERP confere
+   * ao gravar o pedido.
    *
-   * A lista inteira porque o cliente B2B escolhe a forma de pagamento como
-   * escolheria no ERP — cortar nas mais usadas escondia, por exemplo, o Pix
-   * recém-criado. As do vendedor continuam primeiro para não obrigar quem
-   * usa sempre a mesma a procurar entre 500.
+   * `codvend` fica na assinatura pelo contrato da rota, mas não ordena mais:
+   * a contagem das mais usadas pelo vendedor varria a TGFCAB e, pela API
+   * Gateway, leva de 12 s a 24 s (ou estoura a memória do ERP) na fila única
+   * do loadRecords. `do_vendedor` vem sempre false.
    *
-   * `pix` diz ao front que o pedido precisa de cobrança Pix antes de
-   * confirmar (regra 209 do ERP).
+   * `pix` vem sempre false: o Pix pelo ERP (regra 209 da Social) não existe
+   * na API Gateway; o Pix é pelo Mercado Pago.
    */
-  async list(codvend?: number) {
-    const [doVendedor, ativas, pix, tolerancia] = await Promise.all([
-      codvend ? this.repo.findNegociacoes(codvend, 20) : Promise.resolve([]),
-      this.repo.findNegociacoesAtivas(),
-      this.repo.findNegociacoesPix(),
-      this.repo.findToleranciaDesconto(),
+  async list(_codvend?: number, codparc?: number) {
+    const [ativas, grupo] = await Promise.all([
+      this.erp.negociacoesVigentes(),
+      codparc ? this.grupoDoParceiro(codparc) : Promise.resolve(undefined),
     ]);
+    return ativas
+      .filter((n) => !/bom\s*dia/i.test(n.descricao))
+      .filter((n) => grupo === undefined || negociacaoAutorizada(grupo, n.grupoautor))
+      .map((n) => formatar(n));
+  }
 
-    const ehPix = new Set(pix);
-    // As de "Bom dia" não são oferecidas no pedido, nem no site nem no app.
-    const ativasPorCodigo = new Map(
-      ativas
-        .filter((n) => !/bom\s*dia/i.test(n.descricao ?? ''))
-        .map((n) => [Number(n.codtipvenda), n]),
-    );
+  /** Negociações ativas indexadas por `CODTIPVENDA` (mesma fonte do `GET /negotiations`). */
+  async findAtivasPorCodigo(): Promise<Map<number, NegociacaoAtiva>> {
+    const ativas = await this.erp.negociacoesVigentes();
+    return new Map(ativas.map((n) => [n.codtipvenda, n]));
+  }
 
-    const saida: ReturnType<typeof formatar>[] = [];
-
-    // Mais usada pelo vendedor só entra se ainda estiver ativa no ERP.
-    for (const n of doVendedor) {
-      const codigo = Number(n.codtipvenda);
-      const ativa = ativasPorCodigo.get(codigo);
-      if (!ativa) continue;
-      saida.push(formatar(ativa, true, ehPix.has(codigo), tolerancia));
-      ativasPorCodigo.delete(codigo);
-    }
-
-    for (const [codigo, ativa] of ativasPorCodigo) {
-      saida.push(formatar(ativa, false, ehPix.has(codigo), tolerancia));
-    }
-
-    return saida;
+  /** GRUPOAUTOR do parceiro (TGFPAR, aba Crédito); null quando vazio. */
+  async grupoDoParceiro(codparc: number): Promise<string | null> {
+    const l = await this.lr.primeiro({
+      entidade: 'Parceiro',
+      campos: 'CODPARC,GRUPOAUTOR',
+      expressao: 'this.CODPARC = ?',
+      parametros: [{ valor: codparc, tipo: 'I' }],
+      ordem: 'this.CODPARC',
+    });
+    return l?.GRUPOAUTOR?.trim() ? l.GRUPOAUTOR : null;
   }
 
   /**
-   * Negociações ativas no ERP indexadas por `CODTIPVENDA` (mesma fonte do
-   * `GET /negotiations`: `TGFTPV.ATIVO = 'S'` na versão mais recente).
+   * 400 se a negociação ativa tem grupo de autorização que o parceiro não
+   * tem: o ERP recusaria o pedido (CORE_E01861). Negociação fora da lista
+   * de ativas fica para o ERP decidir.
    */
-  async findAtivasPorCodigo(): Promise<Map<number, NegociacaoRow>> {
-    const ativas = await this.repo.findNegociacoesAtivas();
-    return new Map(ativas.map((n) => [Number(n.codtipvenda), n]));
+  async exigirAutorizada(codparc: number, codtipvenda: number): Promise<void> {
+    const ativas = await this.findAtivasPorCodigo();
+    const n = ativas.get(codtipvenda);
+    if (!n?.grupoautor) return;
+    const grupo = await this.grupoDoParceiro(codparc);
+    if (!negociacaoAutorizada(grupo, n.grupoautor)) {
+      throw new BadRequestException(
+        `Negociação ${codtipvenda} não autorizada para este cliente (grupo de autorização).`,
+      );
+    }
   }
 }
 
-function formatar(
-  n: NegociacaoRow,
-  doVendedor: boolean,
-  pix: boolean,
-  tolerancia: number,
-) {
-  const taxa = Number(n.taxajuro ?? 0);
-
+function formatar(n: NegociacaoAtiva) {
+  const taxa = n.taxajuro;
   return {
-    codtipvenda: Number(n.codtipvenda),
-    descricao: n.descricao?.trim() ?? '',
-    do_vendedor: doVendedor,
-    pix,
+    codtipvenda: n.codtipvenda,
+    descricao: n.descricao,
+    do_vendedor: false,
+    pix: false,
     /**
      * Juro que o ERP soma ao preço de tabela do item nesta negociação (taxa
-     * única incluída no preço — a 343 tem 3%). O preço do catálogo é o de
-     * tabela; o pedido sai com ele × (1 + juro/100).
+     * única incluída no preço). O preço do catálogo é o de tabela; o pedido
+     * sai com ele × (1 + juro/100).
      */
     juro_no_preco: n.tiptaxa === 'U' && n.tipjuro === 'I' ? taxa : 0,
     /**
-     * Desconto por item até onde o ERP aceita sem liberação: a taxa da
-     * negociação mais a tolerância do evento 25. Acima disso o pedido sobe e
-     * cai na liberação do ERP.
+     * Desconto por item até onde o B2B aceita: o "% Desconto máximo"
+     * (DESCMAX) da negociação; sem ele, a taxa da negociação no ERP.
      */
-    desconto_maximo: Math.round((taxa + tolerancia) * 100) / 100,
-    /** Teto do total do pedido quando o vendedor aumenta preço (AD_VLRMAXVENDA). */
-    valor_maximo: Number(n.vlrmaxvenda ?? 0) || null,
+    desconto_maximo: Math.round((n.descmax ?? taxa) * 100) / 100,
+    /** Teto do total do pedido: "Valor máximo p/ venda" (VENDAMAX) da negociação. */
+    valor_maximo: n.vendamax,
   };
 }

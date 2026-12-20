@@ -23,9 +23,10 @@ import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
-import { SankhyaService } from '../sankhya/sankhya.service';
+import { fakeCatalogo } from '../product/testing/fake-catalogo';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
+import { fakeClientesErp } from '../order/testing/fake-pedido-erp';
 
 const API_KEY = 'chave-de-teste-b2b-24';
 const CHAVES_SALDO = new Set([
@@ -402,10 +403,6 @@ describe('B2B-24 — Rotas públicas sem saldo (HTTP/Supertest) e regressão aut
     promocoes: jest.fn(),
   };
 
-  const sankhya = {
-    queryFirst: jest.fn(),
-  };
-
   const tokens = {
     renovar: jest.fn(async (token: string) => {
       if (token !== TOKEN_VALIDO) return null;
@@ -451,8 +448,8 @@ describe('B2B-24 — Rotas públicas sem saldo (HTTP/Supertest) e regressão aut
       providers: [
         PublicCatalogService,
         AcessoService,
+        { provide: ClientesErpService, useValue: fakeClientesErp({}) },
         { provide: ProductService, useValue: productService },
-        { provide: SankhyaService, useValue: sankhya },
         { provide: TokenService, useValue: tokens },
         { provide: PrismaService, useValue: prisma },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
@@ -871,59 +868,16 @@ describe('B2B-36 — PublicCatalogService.search: cache curto, semSaldo e timeou
     expect(productService.search).toHaveBeenCalledTimes(203);
   });
 
-  it('integração com ProductService + SankhyaRepository: catálogo público omite TGFEST/TGFLOC/SNK_PRECO do SQL e autenticado preserva', async () => {
-    const sqls: string[] = [];
-    const sankhya = {
-      query: jest.fn(async (sql: string) => {
-        sqls.push(sql);
-        if (sql.includes('from TGFVOA')) {
-          return [
-            {
-              codprod: 1,
-              codvol: 'UN',
-              descrvol: 'UNIDADE',
-              fator: 1,
-              multipvlr: 1,
-            },
-          ];
-        }
-        return [
-          {
-            codprod: 1,
-            descrprod: 'FILTRO PUBLICO',
-            referencia: 'FP-1',
-            marca: 'MARCA',
-            codvol: 'UN',
-            agrupmin: 1,
-            impoe_agrup: 'N',
-            disponivel: null,
-            preco: null,
-            preco_promo: null,
-          },
-        ];
-      }),
-      queryFirst: jest.fn(async () => ({ codtab: 0 })),
-    };
-    const imagens = {
-      capas: jest.fn(async () => new Map([[1, 'https://cdn.local/1.png']])),
-      galeria: jest.fn(async () => []),
-    };
-
-    const repo = new SankhyaRepository(sankhya as unknown as SankhyaService);
-    const productSvc = new ProductService(
-      repo,
-      imagens as unknown as ProductImageService,
-    );
+  it('integração com ProductService: catálogo público não consulta preço nem saldo no ERP e autenticado consulta', async () => {
+    const { erp, servico: productSvc, imagens } = fakeCatalogo();
+    imagens.capas.mockResolvedValue(new Map([[1, 'https://cdn.local/1.png']]));
     const publicSvc = new PublicCatalogService(productSvc);
 
     const resPublico = await publicSvc.search({ codemp: 1, limit: 40 });
-    const sqlBuscaPublica = sqls[0];
 
-    expect(sqlBuscaPublica).not.toMatch(/\bTGFEST\b/i);
-    expect(sqlBuscaPublica).not.toMatch(/\bTGFLOC\b/i);
-    expect(sqlBuscaPublica).not.toMatch(/\bTSIEMP\b/i);
-    expect(sqlBuscaPublica).not.toMatch(/\bSNK_PRECO\b/i);
-    expect(sqlBuscaPublica).not.toMatch(/\bFC_GET_VLR_PROMO\b/i);
+    expect(erp.codtabDoCliente).not.toHaveBeenCalled();
+    expect(erp.precosDoCliente).not.toHaveBeenCalled();
+    expect(erp.disponivel).not.toHaveBeenCalled();
     expect(coletarChavesProibidas(resPublico, CHAVES_PROIBIDAS)).toEqual([]);
     expect(resPublico.produtos[0].unidades).toEqual([
       {
@@ -936,13 +890,11 @@ describe('B2B-36 — PublicCatalogService.search: cache curto, semSaldo e timeou
       },
     ]);
 
-    // Regressão: busca autenticada continua consultando TGFEST/TGFLOC e SNK_PRECO.
-    sqls.length = 0;
-    await productSvc.search({ codemp: 1, limit: 40 });
-    const sqlBuscaAutenticada = sqls[0];
-    expect(sqlBuscaAutenticada).toMatch(/\bTGFEST\b/i);
-    expect(sqlBuscaAutenticada).toMatch(/\bTGFLOC\b/i);
-    expect(sqlBuscaAutenticada).toMatch(/\bSNK_PRECO\b/i);
+    // Regressão: busca autenticada continua lendo preço e saldo ao vivo.
+    const resAutenticado = await productSvc.search({ codemp: 1, limit: 40 });
+    expect(erp.precosDoCliente).toHaveBeenCalledWith(0, [1]);
+    expect(erp.disponivel).toHaveBeenCalledWith([1], 1, null);
+    expect(resAutenticado.produtos[0]).toMatchObject({ preco: 10, disponivel: 5 });
   });
 });
 
@@ -1315,88 +1267,31 @@ describe('B2B-40 — PublicCatalogService.findOne: semSaldo, cache por (codprod,
     expect(productService.findOne).toHaveBeenCalledTimes(1_003);
   });
 
-  it('integração com ProductService + SankhyaRepository: catálogo público não chama findEstoquePorLocal e omite estoque/preço no SQL; autenticado preserva tudo', async () => {
-    const sqlsDetalhe: string[] = [];
-    const sankhya = {
-      queryFirst: jest.fn(async (sql: string) => {
-        if (sql.includes('from TGFPAR')) {
-          return { codtab: 3 };
-        }
-        sqlsDetalhe.push(sql);
-        return {
-          codprod: 1,
-          descrprod: 'FILTRO DETALHE',
-          referencia: 'FD-1',
-          marca: 'MARCA',
-          codvol: 'UN',
-          agrupmin: 1,
-          impoe_agrup: 'N',
-          disponivel: sql.includes('TGFEST') ? 24 : null,
-          preco: sql.includes('SNK_PRECO') ? 89.9 : null,
-          preco_promo: null,
-          altura: 95,
-          largura: 76,
-          espessura: 76,
-          pesobruto: 0.42,
-          pesoliq: 0.38,
-          compldesc: 'APLICACAO',
-          ncm: '84212300',
-          caracteristicas: 'ELEMENTO',
-          codgrupoprod: 10,
-          descrgrupoprod: 'FILTROS',
-        };
-      }),
-      query: jest.fn(async (sql: string) => {
-        if (sql.includes('from TGFVOA')) {
-          return [
-            {
-              codprod: 1,
-              codvol: 'UN',
-              descrvol: 'UNIDADE',
-              fator: 1,
-              multipvlr: 1,
-            },
-          ];
-        }
-        if (sql.includes('from TGFEST')) {
-          return [
-            {
-              codemp: 1,
-              nomeempresa: 'MATRIZ DEMO',
-              codlocal: 100,
-              descrlocal: 'EXPEDICAO',
-              estoque: 30,
-              reservado: 6,
-              disponivel: 24,
-              dh_alteracao: '10/01/2026 10:00:00',
-            },
-          ];
-        }
-        return [];
-      }),
-    };
-    const imagens = {
-      capas: jest.fn(async () => new Map()),
-      galeria: jest.fn(async () => ['https://cdn.local/1.png']),
-    };
-
-    const repo = new SankhyaRepository(sankhya as unknown as SankhyaService);
-    const spyEstoquePorLocal = jest.spyOn(repo, 'findEstoquePorLocal');
-    const productSvc = new ProductService(
-      repo,
-      imagens as unknown as ProductImageService,
-    );
+  it('integração com ProductService: catálogo público não lê estoque por local nem preço; autenticado lê tudo', async () => {
+    const { erp, servico: productSvc, imagens } = fakeCatalogo();
+    imagens.galeria.mockResolvedValue(['https://cdn.local/1.png']);
+    erp.codtabDoCliente.mockResolvedValue(3);
+    erp.precosDoCliente.mockImplementation(async () => new Map([[1, 89.9]]));
+    erp.disponivel.mockImplementation(async () => new Map([[1, 24]]));
+    erp.estoquePorLocal.mockResolvedValue([
+      {
+        codemp: 1,
+        nomeempresa: 'MATRIZ DEMO',
+        codlocal: 100,
+        descrlocal: 'EXPEDICAO',
+        estoque: 30,
+        reservado: 6,
+        disponivel: 24,
+      },
+    ]);
     const publicSvc = new PublicCatalogService(productSvc);
 
-    // Público: NÃO chama findEstoquePorLocal e omite TGFEST/TGFLOC/TSIEMP/SNK_PRECO do SQL.
+    // Público: sem estoque por local, sem saldo e sem preço.
     const resPublico = await publicSvc.findOne({ codprod: 1, codemp: 1 });
-    expect(spyEstoquePorLocal).not.toHaveBeenCalled();
-    expect(sqlsDetalhe).toHaveLength(1);
-    expect(sqlsDetalhe[0]).not.toMatch(/\bTGFEST\b/i);
-    expect(sqlsDetalhe[0]).not.toMatch(/\bTGFLOC\b/i);
-    expect(sqlsDetalhe[0]).not.toMatch(/\bTSIEMP\b/i);
-    expect(sqlsDetalhe[0]).not.toMatch(/\bSNK_PRECO\b/i);
-    expect(sqlsDetalhe[0]).not.toMatch(/\bFC_GET_VLR_PROMO\b/i);
+    expect(erp.estoquePorLocal).not.toHaveBeenCalled();
+    expect(erp.disponivel).not.toHaveBeenCalled();
+    expect(erp.precosDoCliente).not.toHaveBeenCalled();
+    expect(erp.codtabDoCliente).not.toHaveBeenCalled();
     expect(coletarChavesProibidas(resPublico, CHAVES_PROIBIDAS)).toEqual([]);
     expect(resPublico).toMatchObject({
       codprod: 1,
@@ -1405,19 +1300,15 @@ describe('B2B-40 — PublicCatalogService.findOne: semSaldo, cache por (codprod,
       ncm: '84212300',
     });
 
-    // Regressão autenticada: CONTINUA chamando findEstoquePorLocal e devolvendo saldo + estoque_por_local.
-    sqlsDetalhe.length = 0;
+    // Regressão autenticada: saldo, preço da tabela do cliente e estoque por local.
     const resAutenticado = await productSvc.findOne({
       codprod: 1,
       codemp: 1,
       codparc: 5001,
     });
-    expect(spyEstoquePorLocal).toHaveBeenCalledTimes(1);
-    expect(spyEstoquePorLocal).toHaveBeenCalledWith(1, 1);
-    expect(sqlsDetalhe).toHaveLength(1);
-    expect(sqlsDetalhe[0]).toMatch(/\bTGFEST\b/i);
-    expect(sqlsDetalhe[0]).toMatch(/\bTGFLOC\b/i);
-    expect(sqlsDetalhe[0]).toMatch(/\bSNK_PRECO\b/i);
+    expect(erp.codtabDoCliente).toHaveBeenCalledWith(5001);
+    expect(erp.precosDoCliente).toHaveBeenCalledWith(3, [1]);
+    expect(erp.estoquePorLocal).toHaveBeenCalledWith(1, 1, null);
     expect(resAutenticado.disponivel).toBe(24);
     expect(resAutenticado.preco).toBe(89.9);
     expect(resAutenticado.unidades[0].disponivel).toBe(24);
@@ -1430,7 +1321,7 @@ describe('B2B-40 — PublicCatalogService.findOne: semSaldo, cache por (codprod,
         estoque: 30,
         reservado: 6,
         disponivel: 24,
-        atualizado_em: '10/01/2026 10:00:00',
+        atualizado_em: null,
       },
     ]);
   });

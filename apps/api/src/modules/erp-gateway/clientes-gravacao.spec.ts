@@ -103,6 +103,26 @@ describe('ClientesGravacaoService.endereco', () => {
     await expect(svc.endereco('123')).rejects.toThrow(BadRequestException);
     expect(lr.primeiro).not.toHaveBeenCalled();
   });
+
+  it.each(['00000000', '00000-000', '00.000-000'])(
+    'CEP só de zeros (%s): 400 sem consultar o ERP nem o ViaCEP',
+    async (cep) => {
+      const { svc, lr } = montar();
+      await expect(svc.endereco(cep)).rejects.toThrow(BadRequestException);
+      expect(lr.primeiro).not.toHaveBeenCalled();
+      expect(svc.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['7498984a0', '74989-840x', '', '   ', '749898400'])(
+    'CEP inválido (%p): 400 sem consultar',
+    async (cep) => {
+      const { svc, lr } = montar();
+      await expect(svc.endereco(cep)).rejects.toThrow(BadRequestException);
+      expect(lr.primeiro).not.toHaveBeenCalled();
+      expect(svc.fetch).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('ClientesGravacaoService.incluir', () => {

@@ -18,6 +18,9 @@ import SettingsPage from './pages/settings/SettingsPage';
 import ExclusaoDadosPage from './pages/exclusao/ExclusaoDadosPage';
 import PaginasPage from './pages/paginas/PaginasPage';
 import PaginaEditorPage from './pages/paginas/PaginaEditorPage';
+import FretePage from './pages/frete/FretePage';
+import MetasPage from './pages/metas/MetasPage';
+import CatalogoErpPage from './pages/catalogo-erp/CatalogoErpPage';
 
 // Tipo explícito: o inferido aponta para dentro do .pnpm e o tsc recusa (TS2742).
 export const router: ReturnType<typeof createBrowserRouter> = createBrowserRouter([
@@ -65,6 +68,14 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
             element: (
               <ExigePermissao permissao="admin.usuarios.ver">
                 <VendedoresPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'metas',
+            element: (
+              <ExigePermissao permissao="admin.usuarios.ver">
+                <MetasPage />
               </ExigePermissao>
             ),
           },
@@ -129,6 +140,23 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
             element: (
               <ExigePermissao permissao="admin.paginas.gerenciar">
                 <PaginaEditorPage />
+              </ExigePermissao>
+            ),
+          },
+          {
+            path: 'frete',
+            element: (
+              <ExigePermissao permissao="admin.config.gerenciar">
+                <FretePage />
+              </ExigePermissao>
+            ),
+          },
+          { path: 'frete-sankhya', element: <Navigate to="/frete" replace /> },
+          {
+            path: 'catalogo-erp',
+            element: (
+              <ExigePermissao permissao="admin.catalogo.gerenciar">
+                <CatalogoErpPage />
               </ExigePermissao>
             ),
           },

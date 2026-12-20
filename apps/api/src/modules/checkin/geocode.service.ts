@@ -1,14 +1,11 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from './checkin.store';
 import axios, { AxiosInstance } from 'axios';
 import { PrismaService } from '../../prisma/prisma.service';
 import { consultarGoogleGeocoding } from '../../common/utils/google-geocoding.util';
 import { SettingsService } from '../settings/settings.service';
-import {
-  ParceiroEndereco,
-  SankhyaRepository,
-} from '../sankhya/sankhya.repository';
+import type { ParceiroEndereco } from '../erp-gateway/tipos-erp';
 
 /** Precisão que vale como "porta": telhado, trecho numerado ou a própria rua. */
 const PRECISAO_GOOGLE = new Set([
@@ -60,11 +57,10 @@ export class GeocodeService {
   private readonly apiBrasil: AxiosInstance;
 
   constructor(
-    private readonly repo: SankhyaRepository,
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly checkins: CheckinStore,
-    @Optional() private readonly clientesErp?: ClientesErpService,
+    private readonly clientesErp: ClientesErpService,
   ) {
     this.apiBrasil = axios.create({
       baseURL: process.env.APIBRASIL_URL ?? '',
@@ -83,9 +79,7 @@ export class GeocodeService {
     const [parceiro, dasVisitas] = await Promise.all([
       parceiroJaLido !== undefined
         ? Promise.resolve(parceiroJaLido)
-        : this.clientesErp?.emUso()
-          ? this.clientesErp.endereco(codparc)
-          : this.repo.findEnderecoByCodparc(codparc),
+        : this.clientesErp.endereco(codparc),
       this.dasVisitas(codparc),
     ]);
     if (!parceiro) return null;

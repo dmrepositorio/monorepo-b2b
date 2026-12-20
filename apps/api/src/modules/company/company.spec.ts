@@ -5,7 +5,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { CompanyController } from './company.controller';
 import { CompanyService } from './company.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ComercialErpService } from '../erp-gateway/comercial-erp.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { SessionGuard } from '../../common/auth/session.guard';
@@ -15,7 +15,7 @@ import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap
 
 /**
  * Controle de acesso de GET /companies (B2B-17), com ApiKeyGuard e SessionGuard
- * globais de verdade e SankhyaRepository/Prisma/TokenService mocados.
+ * globais de verdade e ComercialErpService/Prisma/TokenService mocados.
  */
 const API_KEY = 'chave-de-teste';
 const TOKEN_VALIDO = 'token-sessao-ativa';
@@ -40,7 +40,7 @@ describe('GET /companies (B2B-17)', () => {
   let app: INestApplication;
 
   const repo = {
-    listarEmpresas: jest.fn(async () => EMPRESAS_MOCK),
+    empresas: jest.fn(async () => EMPRESAS_MOCK),
   };
 
   const usuarios: Record<string, { id: bigint; released: boolean }> = {
@@ -80,7 +80,7 @@ describe('GET /companies (B2B-17)', () => {
       controllers: [CompanyController],
       providers: [
         CompanyService,
-        { provide: SankhyaRepository, useValue: repo },
+        { provide: ComercialErpService, useValue: repo },
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: tokens },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
@@ -99,7 +99,7 @@ describe('GET /companies (B2B-17)', () => {
   });
 
   beforeEach(() => {
-    repo.listarEmpresas.mockClear();
+    repo.empresas.mockClear();
   });
 
   const http = () => request(app.getHttpServer());
@@ -109,7 +109,7 @@ describe('GET /companies (B2B-17)', () => {
 
     expect(res.body.status).toBe('unauthorized');
     expect(res.body.error).toBe('X-API-KEY não encontrado.');
-    expect(repo.listarEmpresas).not.toHaveBeenCalled();
+    expect(repo.empresas).not.toHaveBeenCalled();
   });
 
   it('com X-API-KEY e sem sessão responde 401 e não expõe CNPJ, razao_social nem codemp', async () => {
@@ -124,7 +124,7 @@ describe('GET /companies (B2B-17)', () => {
     expect(texto).not.toContain('01784496000102');
     expect(texto).not.toContain('razao_social');
     expect(texto).not.toContain('codemp');
-    expect(repo.listarEmpresas).not.toHaveBeenCalled();
+    expect(repo.empresas).not.toHaveBeenCalled();
   });
 
   it('com X-API-KEY e token inválido/expirado responde 401', async () => {
@@ -134,7 +134,7 @@ describe('GET /companies (B2B-17)', () => {
       .set('Authorization', 'Bearer token-invalido')
       .expect(401);
 
-    expect(repo.listarEmpresas).not.toHaveBeenCalled();
+    expect(repo.empresas).not.toHaveBeenCalled();
   });
 
   it('com X-API-KEY e conta bloqueada responde 403', async () => {
@@ -144,7 +144,7 @@ describe('GET /companies (B2B-17)', () => {
       .set('Authorization', `Bearer ${TOKEN_BLOQUEADO}`)
       .expect(403);
 
-    expect(repo.listarEmpresas).not.toHaveBeenCalled();
+    expect(repo.empresas).not.toHaveBeenCalled();
   });
 
   it('com X-API-KEY e sessão válida responde 200 com a lista de empresas', async () => {
@@ -154,7 +154,7 @@ describe('GET /companies (B2B-17)', () => {
       .set('Authorization', `Bearer ${TOKEN_VALIDO}`)
       .expect(200);
 
-    expect(repo.listarEmpresas).toHaveBeenCalledTimes(1);
+    expect(repo.empresas).toHaveBeenCalledTimes(1);
     expect(res.body).toEqual({
       status: 'success',
       data: {

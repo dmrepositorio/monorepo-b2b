@@ -6,15 +6,17 @@ import { Footer } from '@/components/layout/Footer';
 import { HelpFab } from '@/components/layout/HelpFab';
 import { BarraPedido } from '@/components/layout/BarraPedido';
 import { PopupLoja } from '@/components/layout/PopupLoja';
+import { carregarMarca } from '@/lib/api/marca';
 
-export default function LojaLayout({
+export default async function LojaLayout({
   children,
 }: {
   children: ReactNode;
 }) {
+  const { textos } = await carregarMarca();
   return (
     <div className="flex min-h-screen flex-col bg-white">
-      <PromoBar />
+      <PromoBar aviso={textos.avisoTopo} />
       <Header />
       <Suspense fallback={<div className="h-[62px] bg-dark loja:h-[70px]" />}>
         <SearchBarSlot />

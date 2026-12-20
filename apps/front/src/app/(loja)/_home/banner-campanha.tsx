@@ -3,31 +3,29 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
+import type { TextosLoja } from '@/lib/api/textos-loja';
 
 /**
- * Campanha não tem endpoint — os slides são copy da marca, sem preço
- * nem badge de promoção inventados.
+ * Campanha não tem endpoint: os slides vêm dos textos da marca (painel ou
+ * padrão, ver `textos-loja.ts`), sem preço nem badge de promoção inventados.
  */
-const SLIDES = [
-  {
-    eyebrow: 'Catálogo B2B',
-    titulo: 'Peça hoje, receba amanhã',
-    texto: 'Linha leve, pesada e moto para abastecer o estoque do seu varejo.',
-    primaria: { href: '/busca', label: 'Ver catálogo' },
-    secundaria: { href: '/entrar', label: 'Criar conta PJ' },
-  },
-  {
-    eyebrow: 'Para o varejo',
-    titulo: 'O que falta na prateleira',
-    texto: 'Busque por código, aplicação ou descrição. O preço da sua tabela só entra depois do login.',
-    primaria: { href: '/busca', label: 'Buscar produtos' },
-    secundaria: { href: '/entrar', label: 'Entrar' },
-  },
-] as const;
 
-export function BannerCampanha() {
+export function BannerCampanha({
+  textos,
+  foto,
+}: {
+  textos: Pick<TextosLoja, 'slides' | 'destaques'>;
+  /**
+   * Foto de fundo (peças de linha automotiva, da Social). Falso = o fundo do
+   * design system (gradiente `#23272F → #14171C`) com as duas faixas na cor
+   * da marca, o mesmo motivo do login.
+   */
+  foto: boolean;
+}) {
   const [atual, setAtual] = useState(0);
+  const SLIDES = textos.slides;
   const slide = SLIDES[atual] ?? SLIDES[0];
+  if (!slide) return null;
 
   return (
     <section
@@ -35,10 +33,20 @@ export function BannerCampanha() {
       aria-label="Campanha"
       className="relative min-h-[280px] overflow-hidden bg-[#05070d] text-white sm:min-h-[360px] loja:h-[420px] loja:min-h-0"
     >
-      <div
-        className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#05070d_0%,rgba(5,7,13,.62)_30%,rgba(5,7,13,.1)_54%,transparent_70%),url('/home-hero.png')] bg-[length:auto,118%] bg-[position:center,88%_40%] bg-no-repeat"
-        aria-hidden
-      />
+      {foto ? (
+        <div
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#05070d_0%,rgba(5,7,13,.62)_30%,rgba(5,7,13,.1)_54%,transparent_70%),url('/home-hero.png')] bg-[length:auto,118%] bg-[position:center,88%_40%] bg-no-repeat"
+          aria-hidden
+        />
+      ) : (
+        <div
+          className="pointer-events-none absolute inset-0 overflow-hidden bg-[linear-gradient(90deg,#23272F,#14171C)]"
+          aria-hidden
+        >
+          <div className="absolute right-[18%] top-[-25%] h-[150%] w-[64px] origin-top bg-accent [transform:skewX(-14deg)]" />
+          <div className="absolute right-[calc(18%-28px)] top-[-25%] h-[150%] w-[16px] origin-top bg-accent/50 [transform:skewX(-14deg)]" />
+        </div>
+      )}
       <div className="container-b2b relative flex h-full flex-col justify-center py-6 sm:py-8">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55">
           {slide.eyebrow}
@@ -64,9 +72,9 @@ export function BannerCampanha() {
           </Link>
         </div>
         <ul className="mt-4 hidden flex-wrap gap-x-6 gap-y-2 text-[12px] text-white/55 sm:mt-7 sm:flex">
-          <li>Marcas de linha</li>
-          <li>Preço na sua tabela</li>
-          <li>Entrega para oficina</li>
+          {textos.destaques.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
         </ul>
         <div className="mt-5 flex gap-2 sm:mt-8" role="tablist" aria-label="Slides da campanha">
           {SLIDES.map((s, i) => (

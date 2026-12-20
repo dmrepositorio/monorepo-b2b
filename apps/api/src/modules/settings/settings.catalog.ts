@@ -92,11 +92,91 @@ export const SOCIAIS = [
 
 export type ChaveSocial = (typeof SOCIAIS)[number]['chave'];
 
+/* ── Marca ────────────────────────────────────────────────────────────── */
+
+/**
+ * Identidade da instância: cada empresa roda o seu B2B, então nome, slogan e
+ * cores vêm do painel. Vazio = padrão do código (a marca da Social), para a
+ * instância que nunca configurou continuar igual.
+ */
+export const MARCA = [
+  {
+    chave: 'marca_nome',
+    nome: 'Nome da empresa',
+    tipo: 'text',
+    max: 80,
+    ajuda: 'Vai no título das páginas, no rodapé e nos textos da loja.',
+  },
+  {
+    chave: 'marca_slogan',
+    nome: 'Slogan',
+    tipo: 'text',
+    max: 80,
+    ajuda: 'Linha curta ao lado do nome no rodapé (ex.: Peças & Acessórios).',
+  },
+  {
+    chave: 'marca_descricao',
+    nome: 'Descrição da loja',
+    tipo: 'text',
+    max: 200,
+    ajuda: 'Resumo que o Google e os links compartilhados mostram.',
+  },
+  {
+    chave: 'marca_cor_primaria',
+    nome: 'Cor principal',
+    tipo: 'color',
+    max: 7,
+    ajuda: 'Botões, preços e destaques da loja.',
+  },
+  {
+    chave: 'marca_cor_escura',
+    nome: 'Cor escura',
+    tipo: 'color',
+    max: 7,
+    ajuda: 'Cabeçalho, barra de busca e rodapé da loja.',
+  },
+  {
+    chave: 'marca_chamada',
+    nome: 'Chamada principal',
+    tipo: 'text',
+    max: 60,
+    ajuda:
+      'Título grande do banner da home e da tela de login. Prometa só o que a empresa cumpre (ex.: prazo de entrega).',
+  },
+  {
+    chave: 'marca_chamada_texto',
+    nome: 'Texto da chamada',
+    tipo: 'text',
+    max: 160,
+    ajuda: 'Uma ou duas frases embaixo da chamada: o que vende e para quem.',
+  },
+  {
+    chave: 'marca_aviso_topo',
+    nome: 'Aviso do topo',
+    tipo: 'text',
+    max: 80,
+    ajuda: 'Frase da barra fina no alto da loja (ex.: região de entrega). Em branco, a barra mostra só os links.',
+  },
+  {
+    chave: 'marca_atendimento',
+    nome: 'Horário de atendimento',
+    tipo: 'text',
+    max: 60,
+    ajuda: 'Aparece na faixa da home (ex.: Seg–sex 8h–18h). Em branco, o item some.',
+  },
+] as const;
+
+export type ChaveDeMarca = (typeof MARCA)[number]['chave'];
+
+/** Cor aceita: `#RRGGBB`. */
+export const COR_HEX = /^#[0-9a-fA-F]{6}$/;
+
 /* ── Tudo que é texto ─────────────────────────────────────────────────── */
 
 export const CHAVES_DE_TEXTO: string[] = [
   ...CONTATO.map((c) => c.chave),
   ...SOCIAIS.map((s) => s.chave),
+  ...MARCA.map((m) => m.chave),
 ];
 
 export function textoExiste(chave: string): boolean {

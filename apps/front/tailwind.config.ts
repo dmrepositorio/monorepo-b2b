@@ -18,12 +18,14 @@ const config: Config = {
     },
     extend: {
       colors: {
+        // Cor principal da marca (painel → Marca); padrão #EB5A0E. As
+        // variações saem dela: com o laranja padrão dão os mesmos tons de antes.
         accent: {
-          DEFAULT: '#EB5A0E',
-          // brightness(.94) sobre #EB5A0E — o hover do botão preenchido.
-          hover: '#DD550D',
-          soft: '#FDF0E7',
-          ink: '#C24A08',
+          DEFAULT: 'rgb(var(--cor-primaria) / <alpha-value>)',
+          // brightness(.94) — o hover do botão preenchido.
+          hover: 'color-mix(in srgb, rgb(var(--cor-primaria)) 94%, black)',
+          soft: 'color-mix(in srgb, rgb(var(--cor-primaria)) 10%, white)',
+          ink: 'color-mix(in srgb, rgb(var(--cor-primaria)) 82%, black)',
         },
         bg: '#F2F1ED',
         card: '#FFFFFF',
@@ -42,10 +44,11 @@ const config: Config = {
           3: '#948E82',
         },
         disabled: '#C9C4BA',
+        // Cor escura da marca (cabeçalho e rodapé); padrão #1D2127.
         dark: {
-          DEFAULT: '#1D2127',
-          2: '#14171C',
-          3: '#15181D',
+          DEFAULT: 'rgb(var(--cor-escura) / <alpha-value>)',
+          2: 'color-mix(in srgb, rgb(var(--cor-escura)) 70%, black)',
+          3: 'color-mix(in srgb, rgb(var(--cor-escura)) 73%, black)',
         },
         success: {
           DEFAULT: '#0F8A4D',
@@ -83,8 +86,8 @@ const config: Config = {
       },
       boxShadow: {
         card: '0 14px 30px rgba(23,26,30,0.08)',
-        accent: '0 8px 18px rgba(235,90,14,0.3)',
-        'accent-sm': '0 6px 14px rgba(235,90,14,0.25)',
+        accent: '0 8px 18px rgb(var(--cor-primaria) / 0.3)',
+        'accent-sm': '0 6px 14px rgb(var(--cor-primaria) / 0.25)',
         fab: '0 12px 26px rgba(37,211,102,0.4)',
         float: '0 10px 24px rgba(23,26,30,0.12)',
       },

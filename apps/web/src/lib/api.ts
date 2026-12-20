@@ -446,6 +446,15 @@ export type Settings = {
   cabecalho_orcamento: ArquivoConfig;
   /** Ícone da aba do navegador. */
   favicon: ArquivoConfig;
+  /** Nome e cores da instância; nulo = padrão do código (Social). */
+  marca?: {
+    nome: string | null;
+    slogan: string | null;
+    descricao: string | null;
+    cor_primaria: string | null;
+    cor_escura: string | null;
+    telefone: string | null;
+  };
 };
 
 /** Slug de cada arquivo configurável — bate com `settings.catalog.ts` na API. */
@@ -484,6 +493,8 @@ export type SettingTexto = {
 export type SettingsTextos = {
   contato: SettingTexto[];
   sociais: SettingTexto[];
+  /** Ausente em API antiga. */
+  marca?: SettingTexto[];
 };
 
 export async function getSettingsTexts() {
@@ -591,29 +602,19 @@ export async function testSmtp(email: string, servidor: ServidorSmtp = 'principa
   return unwrap(res);
 }
 
-/** Integração com o ERP (Sankhya) e empresa padrão. */
+/**
+ * Empresa padrão do ERP. A conexão é a da API Gateway (`/settings/erp/gateway`);
+ * a conexão antiga (URL, usuário e senha) saiu.
+ */
 export type ErpConfig = {
-  origem: 'painel' | 'env' | null;
-  url: string | null;
-  usuario: string | null;
-  senha_configurada: boolean;
-  /** Null quando vem do .env, que não diz qual é. */
-  ambiente: 'homologacao' | 'producao' | null;
-  codemp: number;
-  codemp_origem: 'painel' | 'env' | 'padrao';
-  /** O ERP recusou o usuário técnico e a API parou de tentar. */
-  login_suspenso: boolean;
+  codemp: number | null;
 };
 
 export type SalvarErp = {
-  url?: string;
-  usuario?: string;
-  senha?: string;
-  ambiente?: 'homologacao' | 'producao';
-  confirmar?: string;
-  codemp?: number | null;
+  codemp: number | null;
 };
 
+/** Resultado do teste de conexão (API Gateway). */
 export type TesteErp = {
   ok: boolean;
   empresa: { codemp: number; nome: string | null } | null;
@@ -625,14 +626,8 @@ export async function getErpConfig() {
   return unwrap(res);
 }
 
-/** Conexão nova: a API faz um login de teste antes de gravar. */
 export async function saveErpConfig(dados: SalvarErp) {
   const res = await http.patch<ApiSuccess<ErpConfig>>('/settings/erp', dados);
-  return unwrap(res);
-}
-
-export async function testErp() {
-  const res = await http.post<ApiSuccess<TesteErp>>('/settings/erp/teste');
   return unwrap(res);
 }
 
@@ -1080,5 +1075,347 @@ export async function desativarVendedor(codvend: number) {
 
 export async function reativarVendedor(codvend: number) {
   const res = await http.post<ApiSuccess<AcessoVendedor>>(`/vendedores/${codvend}/reativar`);
+  return unwrap(res);
+}
+
+/* ── Frete (Sankhya) ───────────────────────────────────────────────── */
+
+/** Rota de uma tabela de cálculo de frete do Sankhya (TGFRCF), só leitura. */
+export type RotaFreteErp = {
+  codevento: number;
+  evento: string | null;
+  codcidorig: number | null;
+  cidade_origem: string | null;
+  uforig: number | null;
+  codciddest: number | null;
+  cidade_destino: string | null;
+  ufdest: number | null;
+  codregdest: number | null;
+  codparcdest: number | null;
+  obrigatorio: boolean;
+  valor: number | null;
+  percentual: number;
+  vlrmin: number;
+  formula: string | null;
+  prazo: string | null;
+  via: string | null;
+};
+
+/** Tabela para cálculo de frete do Sankhya (TGFCFR), com transportadoras e rotas. */
+export type TabelaFreteErp = {
+  nucfr: number;
+  descricao: string;
+  observacao: string | null;
+  transportadoras: { codparc: number; nome: string | null; ativo: boolean }[];
+  regioes: { codreg: number; nome: string | null; cidades: number[] }[];
+  rotas: RotaFreteErp[];
+};
+
+export async function listTabelasFreteErp() {
+  const res = await http.get<ApiSuccess<{ tabelas: TabelaFreteErp[] }>>('/carriers/tabelas-erp');
+  return unwrap(res);
+}
+
+/* ── Frete: configuração, frete próprio e simulador ─────────────────── */
+
+export type ConectorFreteId = 'melhor_envio' | 'superfrete';
+
+/** Conector de cotação de pacotes (Melhor Envio, SuperFrete). */
+export type ConfigConectorFrete = {
+  id: ConectorFreteId;
+  ativo: boolean;
+  servicos: string;
+  ajustePct: number;
+  prazoExtra: number;
+  pesoMax: number;
+  caixa: { altura: number; largura: number; comprimento: number };
+  mapa: { empresa: string; codparctransp: number }[];
+  codparcPadrao: number | null;
+};
+
+/** Como o B2B decide o frete (ver FreteConfigService na API). */
+export type ConfigFrete = {
+  sankhya: boolean;
+  rotaSemFormula: 'percentual' | 'valor';
+  simulacaoErp: boolean;
+  proprio: 'reserva' | 'sempre' | 'desligado';
+  conectores: ConfigConectorFrete[];
+  retirada: { ativo: boolean; descricao: string };
+  aCombinar: { ativo: boolean; quando: 'sem_opcao' | 'sempre'; descricao: string };
+  /** Produto sem peso bruto: líquido, senão o do grupo, senão o padrão (kg por unidade). */
+  peso: {
+    porGrupo: { codgrupoprod: number; peso: number }[];
+    padrao: number | null;
+    acrescimoEstimadoPct: number;
+  };
+};
+
+/** Produto do espelho sem peso bruto (ou com medidas incompletas) no cadastro do ERP. */
+export type ProdutoSemPeso = {
+  codprod: number;
+  descrprod: string | null;
+  referencia: string | null;
+  marca: string | null;
+  codgrupoprod: number | null;
+  grupo: string | null;
+  pesobruto: number | null;
+  pesoliq: number | null;
+  altura: number | null;
+  largura: number | null;
+  espessura: number | null;
+};
+
+export type ResumoSemPeso = {
+  lidos: number;
+  pendentes: number;
+  sem_peso: number;
+  sem_medidas: number;
+  total: number;
+  pagina: number;
+  por_pagina: number;
+  itens: ProdutoSemPeso[];
+};
+
+export type FiltroSemPeso = {
+  filtro?: 'sem_peso' | 'sem_medidas';
+  grupo?: number;
+  busca?: string;
+  pagina?: number;
+  por_pagina?: number;
+};
+
+export async function listProdutosSemPeso(f: FiltroSemPeso = {}) {
+  const res = await http.get<ApiSuccess<ResumoSemPeso>>('/carriers/frete/produtos-sem-peso', { params: f });
+  return unwrap(res);
+}
+
+/** Token do conector no servidor (o valor nunca vem). */
+export type StatusConectorFrete = { id: ConectorFreteId; configurado: boolean; ambiente: 'sandbox' | 'producao' };
+
+/** Empresa vendedora do B2B e o CEP do cadastro dela no ERP (origem dos conectores). */
+export type OrigemFrete = { codemp: number; nome: string | null; cep: string | null; encontrada: boolean };
+
+export async function getOrigemFrete() {
+  const res = await http.get<ApiSuccess<OrigemFrete>>('/carriers/frete/origem');
+  return unwrap(res);
+}
+
+export async function getConectoresFrete() {
+  const res = await http.get<ApiSuccess<StatusConectorFrete[]>>('/carriers/frete/conectores');
+  return unwrap(res);
+}
+
+/** Regra do frete próprio do B2B (frete_regras). */
+export type RegraFreteB2b = {
+  id: number;
+  codparctransp: number;
+  transportadora: string | null;
+  descricao: string | null;
+  modalidade: string | null;
+  coduf: number | null;
+  codcid: number | null;
+  cep_ini: string | null;
+  cep_fim: string | null;
+  valor_min: number;
+  valor_max: number | null;
+  peso_min: number;
+  peso_max: number | null;
+  valor_fixo: number;
+  percentual: number;
+  valor_kg: number;
+  pedagio_100kg: number;
+  minimo: number;
+  gratis_acima: number | null;
+  prazo_dias: number | null;
+  prioridade: number;
+  padrao: boolean;
+  ativo: boolean;
+};
+
+export type SalvarRegraFreteB2b = Omit<RegraFreteB2b, 'id' | 'transportadora'>;
+
+/** Opção de entrega de `/carriers/opcoes` e do simulador. */
+export type OpcaoFrete = {
+  codparc: number;
+  nome: string;
+  descricao: string | null;
+  tipo: string | null;
+  vlrfrete: number;
+  cif_fob: string;
+  minimo_cif: number;
+  padrao: boolean;
+  nucfr: number | null;
+  prazo: string | null;
+  calculo: string;
+  origem: 'sankhya' | 'sankhya_erp' | 'proprio' | 'conector' | 'retirada' | 'a_combinar';
+  regra_id?: number;
+  conector?: ConectorFreteId;
+  servico?: string;
+};
+
+export type CotacaoConectorFrete = {
+  servico_id: number;
+  servico: string;
+  empresa: string;
+  valor: number | null;
+  prazo_dias: number | null;
+  erro: string | null;
+};
+
+export type SimulacaoFrete = {
+  config: ConfigFrete;
+  destino: { codparc: number; codcid: number; coduf: number; cep: string | null } | null;
+  sankhya_erp: { usado: boolean; ok: boolean; erro: string | null; opcoes: OpcaoFrete[] } | null;
+  sankhya: { usado: boolean; opcoes: OpcaoFrete[]; avisos: string[] } | null;
+  proprio: { usado: boolean; opcoes: OpcaoFrete[] } | null;
+  volumes: {
+    peso: number;
+    sem_peso: number[];
+    produtos: number;
+    /** Produtos sem peso bruto, com o peso estimado e de onde veio. */
+    estimados?: { codprod: number; fonte: 'liquido' | 'grupo' | 'padrao'; peso: number }[];
+  } | null;
+  conectores: {
+    id: ConectorFreteId;
+    /** CEP da empresa vendedora, de onde sai o pacote. */
+    cep_origem?: string | null;
+    usado: boolean;
+    erro: string | null;
+    cotacoes: CotacaoConectorFrete[];
+    opcoes: OpcaoFrete[];
+  }[];
+  opcoes: OpcaoFrete[];
+};
+
+export type SimularFrete = {
+  codparc: number;
+  total: number;
+  peso?: number;
+  /** `codprod:qtd[:codvol]` separados por vírgula. */
+  itens?: string;
+  codcid?: number;
+  nunota?: number;
+};
+
+export async function getConfigFrete() {
+  const res = await http.get<ApiSuccess<ConfigFrete>>('/carriers/frete/config');
+  return unwrap(res);
+}
+
+export async function salvarConfigFrete(c: Partial<ConfigFrete>) {
+  const res = await http.put<ApiSuccess<ConfigFrete>>('/carriers/frete/config', c);
+  return unwrap(res);
+}
+
+export async function listRegrasFreteB2b() {
+  const res = await http.get<ApiSuccess<RegraFreteB2b[]>>('/carriers/frete/regras');
+  return unwrap(res);
+}
+
+export async function criarRegraFreteB2b(r: SalvarRegraFreteB2b) {
+  const res = await http.post<ApiSuccess<RegraFreteB2b>>('/carriers/frete/regras', r);
+  return unwrap(res);
+}
+
+export async function alterarRegraFreteB2b(id: number, r: SalvarRegraFreteB2b) {
+  const res = await http.put<ApiSuccess<RegraFreteB2b>>(`/carriers/frete/regras/${id}`, r);
+  return unwrap(res);
+}
+
+export async function removerRegraFreteB2b(id: number) {
+  const res = await http.delete<ApiSuccess<{ removida: boolean; id: number }>>(`/carriers/frete/regras/${id}`);
+  return unwrap(res);
+}
+
+export async function simularFrete(p: SimularFrete) {
+  const res = await http.post<ApiSuccess<SimulacaoFrete>>('/carriers/frete/simular', p);
+  return unwrap(res);
+}
+
+export type Transportadora = {
+  codparc: number;
+  nomeparc: string;
+  razaosocial: string | null;
+  cgc_cpf: string | null;
+};
+
+/** Endereço do CEP com as chaves do ERP (codcid null quando o ERP não conhece o CEP). */
+export type EnderecoCep = {
+  cep: string;
+  codend: number | null;
+  codbai: number | null;
+  codcid: number | null;
+  logradouro: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+export async function buscarTransportadoras(search: string, limit = 20) {
+  const res = await http.get<ApiSuccess<Transportadora[]>>('/carriers', {
+    params: { search, limit },
+  });
+  return unwrap(res);
+}
+
+export async function buscarCep(cep: string) {
+  const res = await http.get<ApiSuccess<EnderecoCep>>(
+    `/customers/cep/${encodeURIComponent(cep.replace(/\D/g, ''))}`,
+  );
+  return unwrap(res);
+}
+
+/* ── Metas dos vendedores (TGFMET do Sankhya, somente leitura) ─────── */
+
+/** Meta do vendedor no mês: soma do PREVREC da TGFMET. O cadastro é no ERP. */
+export type MetaVendedor = { codvend: number; mes: string; valor: number };
+
+export async function listMetas(params: { mes: string }) {
+  const res = await http.get<ApiSuccess<MetaVendedor[]>>('/dashboard/metas', { params });
+  return unwrap(res);
+}
+
+/* ── Catálogo do ERP: espelho de produtos e locais de venda ────────── */
+
+export type StatusEspelho = {
+  rodando: boolean;
+  tipo: 'completa' | 'alteracoes' | null;
+  iniciado_em: string | null;
+  terminado_em: string | null;
+  lidos: number;
+  gravados: number;
+  removidos: number;
+  erro: string | null;
+};
+
+export type EspelhoProdutos = {
+  configurado: boolean;
+  produtos: number;
+  estoque: number;
+  ultima_completa: string | null;
+  ultimo_estoque: string | null;
+  ultima: StatusEspelho | null;
+  ultima_estoque: StatusEspelho | null;
+};
+
+export type LocaisVenda = { todos: boolean; locais: number[] };
+
+export async function getEspelhoProdutos() {
+  const res = await http.get<ApiSuccess<EspelhoProdutos>>('/erp/catalogo/espelho');
+  return unwrap(res);
+}
+
+export async function sincronizarEspelho(opcoes: { completa?: boolean; estoque?: boolean } = {}) {
+  const res = await http.post<ApiSuccess<EspelhoProdutos>>('/erp/catalogo/espelho', opcoes);
+  return unwrap(res);
+}
+
+export async function getLocaisVenda() {
+  const res = await http.get<ApiSuccess<LocaisVenda>>('/erp/catalogo/locais-venda');
+  return unwrap(res);
+}
+
+export async function salvarLocaisVenda(locais: number[]) {
+  const res = await http.put<ApiSuccess<LocaisVenda>>('/erp/catalogo/locais-venda', { locais });
   return unwrap(res);
 }

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { LogoMarca } from '@/components/layout/LogoMarca';
 import { carregarMarca } from '@/lib/api/marca';
 import {
   Barcode,
@@ -58,14 +59,17 @@ export type FooterProps = {
 
 export async function Footer({ variant = 'full' }: FooterProps) {
   // Componente de servidor, então lê a marca direto — não precisa do provider.
-  const { logoUrl, logoRodapeUrl } = await carregarMarca();
+  const { logoUrl, logoRodapeUrl, nome, slogan, telefone, sobre, propria } =
+    await carregarMarca();
+  const ano = new Date().getFullYear();
 
   if (variant === 'short') {
     return (
       <footer className="border-t border-white/[.08] bg-dark-3">
         <div className="mx-auto flex max-w-container flex-col items-center justify-between gap-4 px-6 py-4 loja:flex-row">
           <span className="text-[12px] text-[#6E747E]">
-            © 2026 Social Distribuidora — Peças &amp; Acessórios
+            © {ano} {nome}
+            {slogan ? ` — ${slogan}` : ''}
           </span>
           <div className="flex items-center gap-4">
             <span className="inline-flex items-center gap-1.5 text-[12px] text-[#8B929C]">
@@ -87,14 +91,14 @@ export async function Footer({ variant = 'full' }: FooterProps) {
       <div className="mx-auto grid max-w-container gap-8 px-4 pt-8 sm:grid-cols-2 sm:px-6 loja:grid-cols-[1.35fr_1fr_1.15fr_1fr_1.2fr] loja:pt-[40px]">
         <div>
           {/* Mesmo logo do cabeçalho; sem ele, a marca desenhada no design. */}
-          <img
-            src={logoUrl ?? logoRodapeUrl ?? '/logo-social.png'}
-            alt="Social Distribuidora"
+          <LogoMarca
+            logoUrl={logoUrl ?? logoRodapeUrl}
+            nome={nome}
+            propria={propria}
             className="h-[72px] w-auto max-w-[200px] object-contain"
           />
           <p className="mt-4 max-w-[250px] text-[13px] leading-[1.65] text-muted">
-            Distribuidora de autopeças com entrega ágil para oficinas, frotas e
-            varejo em todo o Brasil.
+            {sobre}
           </p>
         </div>
 
@@ -125,6 +129,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
               Sábado · 08h às 12h
             </span>
           </div>
+          {telefone ? (
           <div className="mt-4 flex items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-accent">
               <Phone size={17} weight="fill" color="#FFFFFF" />
@@ -134,10 +139,11 @@ export async function Footer({ variant = 'full' }: FooterProps) {
                 Central de atendimento
               </span>
               <span className="block text-[15.5px] font-extrabold tracking-[.02em] text-ink">
-                0800 595 010
+                {telefone}
               </span>
             </span>
           </div>
+          ) : null}
         </div>
 
         <div>
@@ -176,8 +182,8 @@ export async function Footer({ variant = 'full' }: FooterProps) {
 
       <div className="mx-auto mt-11 flex max-w-container flex-col items-center justify-between gap-5 border-t border-line px-6 py-[18px] loja:flex-row">
         <span className="text-[12.5px] text-muted">
-          © 2026 Social Distribuidora — Peças &amp; Acessórios · CNPJ
-          00.000.000/0001-00
+          © {ano} {nome}
+          {slogan ? ` — ${slogan}` : ''}
         </span>
         <div className="flex gap-2">
           {REDES.map(({ nome, Icone }) => (

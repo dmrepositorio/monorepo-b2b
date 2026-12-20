@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useMarca } from '@/features/marca/marca-provider';
 import { useRouter } from 'next/navigation';
 import {
   ArrowCounterClockwise,
@@ -54,6 +55,7 @@ export function CardCompra({
     setQtyLocal(minimo(produtoNaUnidade(produtoBase, novo).agrupamento_minimo));
   }
   const marca = produto.marca?.trim();
+  const { nome: nomeLoja } = useMarca();
   const texto = complemento?.trim();
 
   async function comprar() {
@@ -68,7 +70,7 @@ export function CardCompra({
   return (
     <section>
       <p className="text-[13px] font-semibold text-ink-2">
-        {marca || 'Social Distribuidora'}
+        {marca || nomeLoja}
       </p>
       <h1 className="mt-1 break-words text-[22px] font-extrabold leading-tight tracking-tight text-ink sm:text-[28px]">
         {produto.descrprod ?? `Produto ${produto.codprod}`}

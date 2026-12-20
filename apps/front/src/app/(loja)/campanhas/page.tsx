@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { carregarMarca } from '@/lib/api/marca';
 import Link from 'next/link';
 import { apiServer } from '@/lib/api/server';
 import type { ListaProdutos, Produto, UsuarioSessao } from '@/lib/api/types';
@@ -14,11 +15,13 @@ export const dynamic = 'force-dynamic';
 const META = 200;
 const TIMEOUT_MS = 20_000;
 
-export const metadata: Metadata = {
-  title: 'Ofertas',
-  description:
-    'Produtos em promoção na Social Distribuidora. Logado, o preço da promoção do seu CNPJ.',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { nome } = await carregarMarca();
+  return {
+    title: 'Ofertas',
+    description: `Produtos em promoção na ${nome}. Logado, o preço da promoção do seu CNPJ.`,
+  };
+}
 
 async function carregarOfertas(sessao: UsuarioSessao | null): Promise<Produto[]> {
   const logado = Number(sessao?.empresa?.codemp) > 0;
@@ -101,14 +104,14 @@ function Secao({
 
 export default async function CampanhasPage() {
   const sessao = await getSession();
-  const ofertas = await carregarOfertas(sessao);
+  const [ofertas, { textos, propria }] = await Promise.all([carregarOfertas(sessao), carregarMarca()]);
   const destaques = ofertas.slice(0, 12);
   const linha = ofertas.slice(12, 48);
   const grade = ofertas.slice(48);
 
   return (
     <main className="bg-white">
-      <BannerCampanha />
+      <BannerCampanha textos={textos} foto={!propria} />
       <div className="container-b2b space-y-12 py-10 loja:space-y-14 loja:py-12">
         <header>
           <p className="text-[12px] font-extrabold uppercase tracking-[.14em] text-accent">
@@ -135,7 +138,7 @@ export default async function CampanhasPage() {
               texto="Primeira leva das promoções, na ordem do catálogo."
               produtos={destaques}
             />
-            <BannerRevisao />
+            {propria ? null : <BannerRevisao />}
             <Secao
               id="ofertas-linha"
               titulo="Mais ofertas"

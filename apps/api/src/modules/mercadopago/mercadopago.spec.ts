@@ -17,8 +17,7 @@ import { AcessoService } from '../../common/auth/acesso.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { ResponseWrapInterceptor } from '../../common/interceptors/response-wrap.interceptor';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SankhyaService } from '../sankhya/sankhya.service';
-import { SankhyaRepository } from '../sankhya/sankhya.repository';
+import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { SettingsService } from '../settings/settings.service';
 import { MERCADOPAGO_CHAVES } from '../settings/settings.catalog';
 import { OrderService } from '../order/order.service';
@@ -204,12 +203,12 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
     consultarPagamento: jest.Mock;
     buscarPagamentosPorReferencia: jest.Mock;
   };
-  let orderService: { confirmarPagamentoOnline: jest.Mock };
-  let repo: {
-    findPedidoByNunota: jest.Mock;
-    findClienteOrcamento: jest.Mock;
+  let orderService: { confirmarPagamentoOnline: jest.Mock; resumoPagamento: jest.Mock };
+  let clientes: {
+    porCodigo: jest.Mock;
+    pedido: jest.Mock;
+    daCarteira: jest.Mock;
   };
-  let sankhya: { queryFirst: jest.Mock };
   let prismaMock: any;
 
   // Banco em memória simulado para Prisma
@@ -362,7 +361,6 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
     const p = pedidosErp.get(3369100);
     if (p) {
       p.codtipvenda = codtip;
-      p.codtipoper = 1000;
     }
 
     mpOrders.set(3369100, {
@@ -427,9 +425,9 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       codparc: 1001,
       codvend: 5,
       vlrnota: 459.9,
-      ad_offline: 'S',
+      // Ainda editável no B2B (order_submissions.enviado_em nulo).
+      enviado: false,
       statusnota: 'A',
-      codtipoper: 1000,
       codtipvenda: 502,
     });
     pedidosErp.set(3369200, {
@@ -437,9 +435,9 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       codparc: 2002,
       codvend: 5,
       vlrnota: 999.0,
-      ad_offline: 'S',
+      // Ainda editável no B2B (order_submissions.enviado_em nulo).
+      enviado: false,
       statusnota: 'A',
-      codtipoper: 1000,
       codtipvenda: 502,
     });
 
@@ -451,6 +449,7 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       cgc_cpf: CNPJ_EMPRESA_A,
       email: 'financeiro@alfa.com.br',
       emailnfe: 'nfe@alfa.com.br',
+      // Gateway (ClientesErpService.porCodigo): NOMEEND e o TIPO do endereço.
       tipo_logradouro: 'AV',
       logradouro: 'GOIAS',
       numend: '1500',
@@ -466,7 +465,6 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       cgc_cpf: CNPJ_EMPRESA_TESTE,
       email: 'piloto@empresateste.com.br',
       emailnfe: 'nfe@empresateste.com.br',
-      tipo_logradouro: 'RUA',
       logradouro: 'PILOTO',
       numend: '100',
       bairro: 'SETOR SUL',
@@ -647,33 +645,34 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       renovar: jest.fn(async (token: string) => tokensSessao[token] ?? null),
     };
 
-    sankhya = {
-      queryFirst: jest.fn(async (sql: string) => {
-        const match = sql.match(/where c\.nunota = (-?\d+)/i);
-        if (!match) return null;
-        const p = pedidosErp.get(Number(match[1]));
-        if (!p) return null;
-        return { codvend: p.codvend, codparc: p.codparc, da_carteira: 1 };
+    // Pagador e posse (AcessoService) pela API Gateway: o pedido sai do ERP
+    // simulado em `pedidosErp`, com o cliente sempre na carteira.
+    clientes = {
+      porCodigo: jest.fn(async (codparc: number) => clientesErp.get(codparc) ?? null),
+      pedido: jest.fn(async (nunota: number) => {
+        const p = pedidosErp.get(nunota);
+        return p ? { codvend: p.codvend, codparc: p.codparc } : null;
       }),
-    };
-
-    repo = {
-      findPedidoByNunota: jest.fn(
-        async (nunota: number) => pedidosErp.get(nunota) ?? null,
-      ),
-      findClienteOrcamento: jest.fn(
-        async (codparc: number) => clientesErp.get(codparc) ?? null,
-      ),
+      daCarteira: jest.fn(async () => true),
     };
 
     orderService = {
       confirmarPagamentoOnline: jest.fn(async (nunota: number) => {
         const p = pedidosErp.get(nunota);
-        if (p) {
-          p.ad_offline = null;
-          p.statusnota = 'L';
-        }
-        return { nunota, ja_confirmado: false, pedido: p };
+        const ja = !!p?.enviado;
+        if (p) p.enviado = true;
+        return { nunota, ja_confirmado: ja, pedido: p };
+      }),
+      // Como o OrderService.resumoPagamento: aguardando = não enviado, 'A' e sem DTFATUR.
+      resumoPagamento: jest.fn(async (nunota: number) => {
+        const p = pedidosErp.get(nunota);
+        if (!p) return null;
+        return {
+          codparc: p.codparc,
+          codtipvenda: p.codtipvenda,
+          vlrnota: p.vlrnota,
+          aguardando: !p.enviado && p.statusnota === 'A' && !p.dtfatur,
+        };
       }),
     };
 
@@ -692,8 +691,7 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
         PciCardDataGuard,
         { provide: PrismaService, useValue: prismaMock },
         { provide: TokenService, useValue: tokenServiceMock },
-        { provide: SankhyaService, useValue: sankhya },
-        { provide: SankhyaRepository, useValue: repo },
+        { provide: ClientesErpService, useValue: clientes },
         { provide: OrderService, useValue: orderService },
         { provide: MercadoPagoClient, useValue: mpClient },
         { provide: APP_GUARD, useClass: ApiKeyGuard },
@@ -949,13 +947,13 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       });
 
       // Outra empresa não consegue consultar nunota negativo (403, sem consultar ERP!)
-      sankhya.queryFirst.mockClear();
+      clientes.pedido.mockClear();
       await request(app.getHttpServer())
         .get('/api/payments/mercadopago/orders/-1')
         .set('X-API-KEY', API_KEY_TESTE)
         .set('Authorization', 'Bearer token-empresa-a')
         .expect(403);
-      expect(sankhya.queryFirst).not.toHaveBeenCalled();
+      expect(clientes.pedido).not.toHaveBeenCalled();
 
       // Empresa de teste paga com cartão aprovado no sandbox -> usa TESTE_ACCESS_TOKEN e NUNCA chama ERP!
       mpClient.criarPagamento.mockResolvedValueOnce({
@@ -996,7 +994,7 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
       expect(mpOrders.get(-1).status).toBe('confirmado_teste');
       expect(mpOrders.get(-1).confirmado_erp_em).toBeNull();
       expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
-      expect(repo.findPedidoByNunota).not.toHaveBeenCalled();
+      expect(orderService.resumoPagamento).not.toHaveBeenCalled();
 
       // Consulta do pedido negativo pelo dono devolve teste: true e pedido_confirmado: true
       const consulta = await request(app.getHttpServer())
@@ -1087,7 +1085,7 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
         teste: true,
       });
       expect(orderService.confirmarPagamentoOnline).not.toHaveBeenCalled();
-      expect(repo.findPedidoByNunota).not.toHaveBeenCalled();
+      expect(orderService.resumoPagamento).not.toHaveBeenCalled();
       expect(mpOrders.get(3369100).status).toBe('aguardando_pagamento');
       expect(mpPayments.size).toBe(0);
       expect(mpWebhookEvents.get('notif:notif-teste-prod-a:payment:880001')).toMatchObject({
@@ -1817,16 +1815,28 @@ describe('MercadoPagoModule — fluxos HTTP completos com mock (B2B-10 — Rodad
         .expect(409);
       expect(rCodtip.body.error).toBe('pedido não aceita este pagamento');
 
-      // 4) TOP 1008 (rascunho do vendedor) -> 409
-      habilitarRamoProducaoParaTeste('pix');
-      pedidosErp.get(3369100).codtipoper = 1008;
-      const rTop = await request(app.getHttpServer())
-        .post('/api/payments/mercadopago')
-        .set('X-API-KEY', API_KEY_TESTE)
-        .set('Authorization', 'Bearer token-empresa-a')
-        .send({ nunota: 3369100, metodo: 'pix' })
-        .expect(409);
-      expect(rTop.body.error).toBe('pedido não aceita este pagamento');
+      // 4) Pedido não aguarda mais pagamento (enviado no B2B, confirmado ou
+      // faturado no ERP) -> 409. (A trava por TOP 1000/1008 deixou de existir:
+      // o pedido pela API Gateway usa uma TOP só, a da nota modelo.)
+      for (const mudar of [
+        (p: any) => (p.enviado = true),
+        (p: any) => (p.statusnota = 'L'),
+        (p: any) => (p.dtfatur = '17/12/2026'),
+      ]) {
+        habilitarRamoProducaoParaTeste('pix');
+        const p = pedidosErp.get(3369100);
+        Object.assign(p, { codtipvenda: 502, enviado: false, statusnota: 'A', dtfatur: null });
+        mudar(p);
+        const rEncerrado = await request(app.getHttpServer())
+          .post('/api/payments/mercadopago')
+          .set('X-API-KEY', API_KEY_TESTE)
+          .set('Authorization', 'Bearer token-empresa-a')
+          .send({ nunota: 3369100, metodo: 'pix' })
+          .expect(409);
+        expect(rEncerrado.body.error).toBe(
+          'Este pedido já foi confirmado e não aceita novo pagamento.',
+        );
+      }
 
       expect(mpClient.criarPagamento).not.toHaveBeenCalled();
     });

@@ -3,22 +3,11 @@ import { DashboardService } from '../../modules/dashboard/dashboard.service';
 import { AcessoService } from './acesso.service';
 
 /**
- * Posse de pedido e de cliente, e checkups pendentes, com a API Gateway:
- * nada pode ir ao SQL antigo (DbExplorer).
+ * Posse de pedido e de cliente, e checkups pendentes, só pela API Gateway
+ * (o AcessoService não tem mais o SQL antigo).
  */
 const vendedor = (codvend: number) => ({ perfil: 'vendedor', codvendSessao: codvend }) as any;
 const empresa = (codparc: number) => ({ perfil: 'empresa', codparc }) as any;
-
-function sankhyaProibido() {
-  return {
-    queryFirst: jest.fn(async () => {
-      throw new Error('SQL antigo não deveria ser usado');
-    }),
-    query: jest.fn(async () => {
-      throw new Error('SQL antigo não deveria ser usado');
-    }),
-  };
-}
 
 function fakeGw(opcoes: {
   pedido?: { codvend: number | null; codparc: number | null } | null;
@@ -26,7 +15,6 @@ function fakeGw(opcoes: {
 }) {
   const carteira = new Set(opcoes.carteira ?? []);
   return {
-    emUso: () => true,
     pedido: jest.fn(async () => opcoes.pedido ?? null),
     daCarteira: jest.fn(async (codparc: number) => carteira.has(codparc)),
     endereco: jest.fn(async (codparc: number, codvend?: number) =>
@@ -39,7 +27,39 @@ function fakeGw(opcoes: {
 
 describe('AcessoService com a API Gateway', () => {
   const montar = (gw: ReturnType<typeof fakeGw>) =>
-    new AcessoService(sankhyaProibido() as any, undefined, gw as any);
+    new AcessoService(gw as any);
+
+  it('cliente: vendedor só usa cliente da carteira; inexistente responde igual', async () => {
+    const gw = fakeGw({ carteira: [172] });
+    const acesso = montar(gw);
+    await expect(acesso.cliente(vendedor(9), 172)).resolves.toBe(172);
+    expect(gw.daCarteira).toHaveBeenCalledWith(172, 9);
+    await expect(acesso.cliente(vendedor(9), 500)).rejects.toThrow(
+      'Este cliente não está na sua carteira.',
+    );
+    await expect(acesso.clienteOpcional(vendedor(9), 500)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('vendedor sem código na sessão não usa cliente nenhum, sem ir ao ERP', async () => {
+    const gw = fakeGw({ carteira: [172] });
+    const semCodigo = { perfil: 'vendedor' } as any;
+    await expect(montar(gw).exigirCliente(semCodigo, 172)).rejects.toThrow(ForbiddenException);
+    await expect(montar(gw).exigirClienteComEndereco(semCodigo, 172)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(gw.daCarteira).not.toHaveBeenCalled();
+    expect(gw.endereco).not.toHaveBeenCalled();
+  });
+
+  it('back office não confere carteira; empresa só a própria conta', async () => {
+    const gw = fakeGw({});
+    const acesso = montar(gw);
+    await expect(acesso.exigirCliente({ perfil: 'admin' } as any, 1)).resolves.toBeUndefined();
+    await expect(acesso.exigirCliente(empresa(172), 172)).resolves.toBeUndefined();
+    await expect(acesso.exigirCliente(empresa(172), 173)).rejects.toThrow(ForbiddenException);
+    await expect(acesso.cliente(empresa(172), 999)).resolves.toBe(172);
+    expect(gw.daCarteira).not.toHaveBeenCalled();
+  });
 
   it('vendedor lê o pedido que vendeu sem conferir a carteira', async () => {
     const gw = fakeGw({ pedido: { codvend: 9, codparc: 172 } });
@@ -94,8 +114,7 @@ describe('Checkups pendentes com a API Gateway', () => {
     for (let i = 0; i < carteira.length; i += 50) paginas.push(carteira.slice(i, i + 50));
     let lidas = 0;
     const gw = {
-      emUso: () => true,
-      async *carteiraAtiva() {
+        async *carteiraAtiva() {
         for (const p of paginas) {
           lidas++;
           yield p.map((codparc) => ({ codparc, nomeparc: `CLIENTE ${codparc}` }));
@@ -106,19 +125,17 @@ describe('Checkups pendentes com a API Gateway', () => {
     const checkins = {
       ultimoPorCliente: jest.fn(async () => new Map(visitados.map((c) => [c, antigo]))),
     };
-    const repo = { findCarteiraAtiva: jest.fn() };
-    const svc = new DashboardService(repo as any, {} as any, checkins as any, gw as any);
-    return { svc, repo, lidas: () => lidas };
+    const svc = new DashboardService({} as any, checkins as any, gw as any, {} as any);
+    return { svc, lidas: () => lidas };
   }
 
   it('para de ler quando já tem 10 nunca visitados', async () => {
     const carteira = Array.from({ length: 500 }, (_, i) => i + 1);
-    const { svc, repo, lidas } = montar(carteira, []);
+    const { svc, lidas } = montar(carteira, []);
     const r = await (svc as any).checkupsPendentes(9);
     expect(r).toHaveLength(10);
     expect(r[0].codparc).toBe(1);
     expect(lidas()).toBe(1);
-    expect(repo.findCarteiraAtiva).not.toHaveBeenCalled();
   });
 
   it('lê a carteira inteira quando faltam nunca visitados, e completa com os mais antigos', async () => {

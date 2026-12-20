@@ -1,58 +1,70 @@
 import { Injectable } from '@nestjs/common';
-import {
-  EstoqueCarga,
-  ProdutoCarga,
-  SankhyaRepository,
-} from '../sankhya/sankhya.repository';
+import { BuscaProdutosService, ProdutoEspelho } from '../catalogo-erp/busca-produtos.service';
+import { CatalogoConfigService } from '../catalogo-erp/catalogo-config.service';
+import { CatalogoErpService } from '../catalogo-erp/catalogo-erp.service';
 import { unidadesPorProduto } from '../product/unidades';
+import { FreteService } from '../carrier/frete.service';
+
+const FUSO_ERP = process.env.GATEWAY_FUSO || 'America/Sao_Paulo';
 
 /**
- * Carga do catálogo para o app trabalhar offline.
+ * `YYYY-MM-DD HH:MM:SS` na hora de Brasília (o formato que o app manda) para
+ * o instante certo.
+ */
+export function instanteDe(desde: string, fuso = FUSO_ERP): Date {
+  const [d, h] = desde.split(' ');
+  const comoUtc = new Date(`${d}T${h}Z`);
+  // Diferença do fuso naquele instante (Brasília não tem mais horário de verão,
+  // mas o cálculo não depende disso).
+  const local = new Date(comoUtc.toLocaleString('en-US', { timeZone: fuso }));
+  const utc = new Date(comoUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
+  return new Date(comoUtc.getTime() + (utc.getTime() - local.getTime()));
+}
+
+/**
+ * Carga do catálogo para o app trabalhar offline. O app chama em laço até
+ * `proximo` vir nulo.
  *
- * Paginado porque o `DbExplorerSP.executeQuery` corta em **5.000 linhas por
- * chamada** — medido: pedindo 10.000 e 50.000 vieram 5.000 nas duas. O app
- * chama em laço até `proximo` vir nulo.
+ * Tudo pela API Gateway: produtos e saldo saem do espelho no Postgres
+ * (`erp_produtos` e `erp_estoque`, ver EspelhoProdutosService), porque pelo
+ * loadRecords (50 linhas por chamada) a carga não caberia numa requisição.
+ * As unidades alternativas da página vêm ao vivo do ERP, e as tabelas de
+ * preço também (são poucas dezenas).
  *
- * Sem espelho no servidor de propósito. Cheguei a propor um, e a medição
- * derrubou: a carga inteira custa ~80s (35 páginas de produto a ~2s, 43 de
- * estoque a ~186ms), uma vez por vendedor por dia. Guardar uma cópia no
- * Postgres só para repassar seria peça a mais sem problema que resolvesse.
- *
- * O preço vai como **base + percentual**: `SNK_PRECO(23,X)/SNK_PRECO(0,X)` deu
- * 0,97 constante e a tabela 23 tem `PERCENTUAL = -3`. Então o app guarda um
- * preço por produto e uma tabelinha de percentuais, e multiplica — em vez de
- * preço x produto x tabela.
+ * O preço vai como **base + percentual**: o app guarda o preço da tabela 0
+ * por produto e o percentual de cada tabela, e multiplica.
  */
 @Injectable()
 export class SyncService {
-  constructor(private readonly repo: SankhyaRepository) {}
+  constructor(
+    private readonly busca: BuscaProdutosService,
+    private readonly erp: CatalogoErpService,
+    private readonly config: CatalogoConfigService,
+    private readonly fretes: FreteService,
+  ) {}
 
-  async produtos(params: {
-    depoisDe?: number;
-    desde?: string;
-    limit?: number;
-  }) {
+  async produtos(params: { depoisDe?: number; desde?: string; limit?: number }) {
     const limit = Math.min(params.limit ?? 5000, 5000);
 
-    const itens = await this.repo.syncProdutos({
+    const itens = await this.busca.paginaCarga({
       depoisDe: params.depoisDe,
-      desde: params.desde,
+      // `desde` compara com a hora em que o espelho viu a mudança.
+      desde: params.desde ? instanteDe(params.desde) : undefined,
       limit,
     });
 
     const formatados = itens.map((p) => this.formatProduto(p));
 
-    // Unidades da página numa consulta só, pela faixa de CODPROD (a página
-    // vem ordenada por ele). O preço e o saldo de cada unidade o app calcula:
-    // preço = base × percentual × fator × multiplicador.
+    // Unidades alternativas da página numa leitura só, pela faixa de CODPROD
+    // (a página vem ordenada por ele). O preço e o saldo de cada unidade o
+    // app calcula: preço = base × percentual × fator × multiplicador.
     const codprods = formatados.map((p) => p.codprod);
-    const agrupamento = new Map(
-      formatados.map((p) => [p.codprod, p.agrupamento_minimo]),
-    );
+    const agrupamento = new Map(formatados.map((p) => [p.codprod, p.agrupamento_minimo]));
+    const padrao = new Map(formatados.map((p) => [p.codprod, p.unidade]));
     const unidades = codprods.length
       ? unidadesPorProduto(
           [
-            // A padrão de cada produto, que a consulta por faixa não traz.
+            // A padrão de cada produto, que a leitura por faixa não traz.
             ...formatados.map((p) => ({
               codprod: p.codprod,
               codvol: p.unidade,
@@ -60,10 +72,11 @@ export class SyncService {
               fator: 1,
               multipvlr: 1,
             })),
-            ...(await this.repo.findUnidadesVenda({
-              de: Math.min(...codprods),
-              ate: Math.max(...codprods),
-            })),
+            ...(await this.erp.alternativasPorFaixa(
+              Math.min(...codprods),
+              Math.max(...codprods),
+              (c) => padrao.get(c) ?? null,
+            )),
           ],
           (c) => agrupamento.get(c) ?? null,
         )
@@ -74,7 +87,7 @@ export class SyncService {
         ...p,
         unidades: unidades.get(p.codprod) ?? [],
       })),
-      proximo: this.cursor(itens, limit, (p) => Number(p.codprod)),
+      proximo: itens.length === limit ? Number(itens[itens.length - 1].codprod) : null,
     };
   }
 
@@ -85,65 +98,59 @@ export class SyncService {
     limit?: number;
   }) {
     const limit = Math.min(params.limit ?? 5000, 5000);
+    const [codemps, locais] = await Promise.all([
+      this.erp.empresasDoGrupo(params.codemp),
+      this.config.locaisVenda(),
+    ]);
 
-    const itens = await this.repo.syncEstoque({ ...params, limit });
+    const itens = await this.busca.paginaEstoque({
+      codemps,
+      locais,
+      depoisDeProd: params.depoisDeProd,
+      depoisDeLocal: params.depoisDeLocal,
+      limit,
+    });
 
     const ultimo = itens.length === limit ? itens[itens.length - 1] : null;
 
     return {
-      itens: itens.map((e) => this.formatEstoque(e)),
-      // Cursor composto: a PK é (CODPROD, CODLOCAL), e paginar só por produto
-      // perderia locais de um produto que tem vários.
+      itens: itens.map((e) => ({
+        codprod: Number(e.codprod),
+        codlocal: Number(e.codlocal),
+        estoque: Number(e.estoque ?? 0),
+        reservado: Number(e.reservado ?? 0),
+      })),
+      // Cursor composto: paginar só por produto perderia locais.
       proximo: ultimo
         ? { codprod: Number(ultimo.codprod), codlocal: Number(ultimo.codlocal) }
         : null,
     };
   }
 
-  /**
-   * Percentual por tabela de preço. Cabe numa resposta só — são poucas dezenas
-   * de tabelas em uso, não as 2.268 cadastradas.
-   */
+  /** Percentual da vigência atual de cada tabela usada por cliente ativo. */
   async tabelas() {
-    const itens = await this.repo.syncTabelasPreco();
+    const itens = await this.erp.tabelasVigentes();
 
     return {
       itens: itens.map((t) => ({
         codtab: Number(t.codtab),
-        // Nulo = tabela não derivável por percentual. O app não consegue
-        // calcular o preço desses clientes offline e precisa perguntar online.
+        // Nulo = tabela não derivável por percentual: o app pergunta online.
         percentual: t.percentual === null ? null : Number(t.percentual),
       })),
     };
   }
 
   /**
-   * Tabela de frete da frota própria: faixa de valor da nota por cidade.
-   *
-   * Vai inteira, sem paginar — medido: 11 faixas em 5 cidades. `vlrminnf` é o
-   * mínimo da nota para a tabela valer, e repete em todas as linhas porque
-   * mora no cabeçalho (`AD_TABFRT`).
+   * Faixas de frete por cidade para o app calcular offline. Vinham das
+   * tabelas AD_TABFRT/AD_TABFRTCID da Social; agora saem das rotas das
+   * "Tabelas para cálculo de frete" do Sankhya (as mesmas de
+   * /carriers/opcoes). Ver FreteService.faixasOffline.
    */
   async frete() {
-    const itens = await this.repo.syncFrete();
-
-    return {
-      minimo_nota: itens.length ? Number(itens[0].vlrminnf ?? 0) : 0,
-      itens: itens.map((f) => ({
-        codcid: Number(f.codcid),
-        valor_de: Number(f.vlrini ?? 0),
-        valor_ate: Number(f.vlrfin ?? 0),
-        frete: Number(f.vlrfrete ?? 0),
-      })),
-    };
+    return this.fretes.faixasOffline();
   }
 
-  /** Página cheia significa que provavelmente há mais; página curta é o fim. */
-  private cursor<T>(itens: T[], limit: number, chave: (i: T) => number) {
-    return itens.length === limit ? chave(itens[itens.length - 1]) : null;
-  }
-
-  private formatProduto(p: ProdutoCarga) {
+  private formatProduto(p: ProdutoEspelho) {
     const agrupamento = Number(p.agrupmin ?? 1);
 
     return {
@@ -155,18 +162,8 @@ export class SyncService {
       // Preço da tabela base (CODTAB 0). O do cliente sai daqui vezes o
       // percentual da tabela dele.
       preco_base: Number(p.preco_base ?? 0) || null,
-      agrupamento_minimo:
-        p.impoe_agrup === 'S' && agrupamento > 1 ? agrupamento : null,
+      agrupamento_minimo: p.impoe_agrup === 'S' && agrupamento > 1 ? agrupamento : null,
       codigos: p.codigos?.trim() || null,
-    };
-  }
-
-  private formatEstoque(e: EstoqueCarga) {
-    return {
-      codprod: Number(e.codprod),
-      codlocal: Number(e.codlocal),
-      estoque: Number(e.estoque ?? 0),
-      reservado: Number(e.reservado ?? 0),
     };
   }
 }

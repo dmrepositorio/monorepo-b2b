@@ -2,14 +2,15 @@ import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { SocialLogo } from '@/components/brand/social-logo';
-import { ArcRevealHero } from '@/components/ui/arc-reveal-hero';
-import { AuthSlidePanel } from '@/components/auth/auth-slide-panel';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { apiErrorMessage, gatewayLogin } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 import { destinoAposLogin } from '../../components/layout/AuthGuard';
-import { cn } from '@/lib/utils';
-
-const INTRO_KEY = 'social-b2b-intro-v1';
+import { useMarcaPainel } from '@/lib/marca';
 
 function formatCnpj(value: string) {
   const digits = value.replace(/\D/g, '').slice(0, 14);
@@ -21,6 +22,7 @@ function formatCnpj(value: string) {
 }
 
 export default function LoginPage() {
+  const marca = useMarcaPainel();
   const [isSeller, setIsSeller] = useState(true);
   const [adminMode, setAdminMode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -75,136 +77,129 @@ export default function LoginPage() {
   };
 
   return (
-    <ArcRevealHero storageKey={INTRO_KEY}>
-      <div className="flex min-h-[100dvh] items-center justify-center px-3 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4 lg:p-8">
-        <div className="w-full max-w-md overflow-hidden rounded-[1.75rem] bg-white shadow-2xl lg:max-w-6xl lg:grid lg:min-h-[min(720px,92vh)] lg:max-w-none lg:grid-cols-2 lg:rounded-[2rem]">
-          <div className="lg:hidden">
-            <AuthSlidePanel compact />
-          </div>
-
-          <div className="flex flex-col justify-center p-5 sm:p-8 lg:p-12">
-            <SocialLogo className="mb-6 lg:mb-8" />
-
-            <div className="mb-6 flex items-center justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-bold text-social-ink sm:text-3xl">Entrar</h1>
-                <p className="mt-1 text-sm text-slate-600">
-                  {adminMode
-                    ? 'Painel administrativo B2B'
-                    : 'Acesse a Força de Vendas Social Distribuidora.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminMode((v) => !v);
-                  setError('');
-                  setInfo('');
-                }}
-                className="shrink-0 text-xs font-medium text-social-orange underline-offset-2 hover:underline"
-              >
-                {adminMode ? 'Voltar ao app' : 'Painel admin'}
-              </button>
-            </div>
-
-            <form id="login-form" className="space-y-4" onSubmit={onSubmit}>
-              {adminMode ? (
-                <label className="block text-sm font-semibold text-social-ink">
-                  E-mail
-                  <input
-                    name="email"
-                    type="email"
-                    autoComplete="username"
-                    required
-                    className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none ring-social-orange/30 focus:ring-2"
-                  />
-                </label>
-              ) : (
-                <>
-                  <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-4 py-3">
-                    <input
-                      type="checkbox"
-                      checked={isSeller}
-                      onChange={(e) => setIsSeller(e.target.checked)}
-                      className="h-4 w-4 accent-social-orange"
-                    />
-                    <span className="text-sm font-semibold text-social-ink">Sou Vendedor(a)</span>
-                  </label>
-
-                  <label className="block text-sm font-semibold text-social-ink">
-                    {isSeller ? 'Usuário' : 'CNPJ'}
-                    <input
-                      key={isSeller ? 'seller' : 'company'}
-                      name={isSeller ? 'username' : 'cgc_cpf'}
-                      type={isSeller ? 'text' : 'text'}
-                      inputMode={isSeller ? 'text' : 'numeric'}
-                      autoComplete="username"
-                      required
-                      placeholder={isSeller ? 'Usuário' : '00.000.000/0000-00'}
-                      onChange={
-                        isSeller
-                          ? undefined
-                          : (e) => {
-                              e.target.value = formatCnpj(e.target.value);
-                            }
-                      }
-                      className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none ring-social-orange/30 focus:ring-2"
-                    />
-                  </label>
-                </>
-              )}
-
-              <label className="block text-sm font-semibold text-social-ink">
-                Senha
-                <div className="relative mt-2">
-                  <input
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    required
-                    placeholder="Senha"
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 pr-11 text-sm outline-none ring-social-orange/30 focus:ring-2"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
-                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+    <div className="grid min-h-svh bg-background text-foreground lg:grid-cols-2">
+      <div className="flex flex-col gap-4 p-6 md:p-10">
+        <div className="flex justify-center md:justify-start">
+          <SocialLogo variant="horizontal" className="h-10 w-auto" />
+        </div>
+        <div className="flex flex-1 items-center justify-center">
+          <Card className="w-full max-w-sm">
+            <CardHeader className="space-y-1">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <CardTitle className="text-2xl">Entrar</CardTitle>
+                  <CardDescription className="mt-1.5">
+                    {adminMode
+                      ? 'Painel administrativo B2B'
+                      : `Acesse a Força de Vendas ${marca.nome}.`}
+                  </CardDescription>
                 </div>
-              </label>
-
-              {error ? <p className="text-sm text-red-600">{error}</p> : null}
-              {info ? <p className="text-sm text-emerald-700">{info}</p> : null}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className={cn(
-                  'w-full rounded-xl bg-social-orange px-4 py-3 text-sm font-semibold text-white transition hover:bg-social-orange-hover disabled:opacity-60',
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto shrink-0 p-0"
+                  onClick={() => {
+                    setAdminMode((v) => !v);
+                    setError('');
+                    setInfo('');
+                  }}
+                >
+                  {adminMode ? 'Voltar ao app' : 'Painel admin'}
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <form id="login-form" className="grid gap-4" onSubmit={onSubmit}>
+                {adminMode ? (
+                  <div className="grid gap-2">
+                    <Label htmlFor="email">E-mail</Label>
+                    <Input id="email" name="email" type="email" autoComplete="username" required />
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <Switch id="vendedor" checked={isSeller} onCheckedChange={setIsSeller} />
+                      <Label htmlFor="vendedor">Sou Vendedor(a)</Label>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="usuario">{isSeller ? 'Usuário' : 'CNPJ'}</Label>
+                      <Input
+                        id="usuario"
+                        key={isSeller ? 'seller' : 'company'}
+                        name={isSeller ? 'username' : 'cgc_cpf'}
+                        inputMode={isSeller ? 'text' : 'numeric'}
+                        autoComplete="username"
+                        required
+                        placeholder={isSeller ? 'Usuário' : '00.000.000/0000-00'}
+                        onChange={
+                          isSeller
+                            ? undefined
+                            : (e) => {
+                                e.target.value = formatCnpj(e.target.value);
+                              }
+                        }
+                      />
+                    </div>
+                  </>
                 )}
-              >
-                {loading ? 'Entrando…' : 'Entrar'}
-              </button>
-            </form>
 
-            {!adminMode ? (
-              <p className="mt-6 text-sm text-slate-600">
-                Não possui conta?{' '}
-                <Link to="/cadastro" className="font-semibold text-social-orange hover:underline">
-                  Cadastre-se
-                </Link>
-              </p>
-            ) : null}
-          </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="senha">Senha</Label>
+                  <div className="relative">
+                    <Input
+                      id="senha"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      required
+                      placeholder="Senha"
+                      className="pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
 
-          <div className="hidden p-4 lg:block lg:p-6">
-            <AuthSlidePanel className="h-full min-h-[640px]" />
-          </div>
+                {error ? <p className="text-sm text-destructive">{error}</p> : null}
+                {info ? <p className="text-sm text-success">{info}</p> : null}
+
+                <Button type="submit" disabled={loading} className="w-full">
+                  {loading ? 'Entrando…' : 'Entrar'}
+                </Button>
+              </form>
+
+              {!adminMode ? (
+                <p className="mt-6 text-center text-sm text-muted-foreground">
+                  Não possui conta?{' '}
+                  <Link to="/cadastro" className="font-medium text-primary underline-offset-4 hover:underline">
+                    Cadastre-se
+                  </Link>
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
         </div>
       </div>
-    </ArcRevealHero>
+
+      <div className="relative hidden overflow-hidden bg-[var(--sidebar)] lg:flex lg:flex-col lg:justify-end lg:p-12">
+        <div aria-hidden className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,var(--primary-soft),transparent_60%)]" />
+        <div className="relative max-w-md">
+          <p className="text-sm font-medium text-primary">{marca.nome}</p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-tight">
+            Pedidos, carteira e visitas num só lugar.
+          </h2>
+          <p className="mt-3 text-muted-foreground">
+            Catálogo, preços e estoque direto do ERP, para a equipe comercial e para os clientes.
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }

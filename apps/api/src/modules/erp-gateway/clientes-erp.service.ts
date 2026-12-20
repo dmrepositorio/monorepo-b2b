@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { Parceiro, ParceiroEndereco } from '../sankhya/sankhya.repository';
+import type { Parceiro, ParceiroEndereco } from './tipos-erp';
 import {
   ConsultaLR,
   LinhaLR,
@@ -26,6 +26,8 @@ export type FiltroClientes = {
 /** Cliente com os nomes do endereço (tela de detalhe). */
 export type ClienteErp = Parceiro & {
   logradouro: string | null;
+  /** Tipo do logradouro (TSIEND.TIPO: AV, R...). */
+  tipo_logradouro?: string | null;
   bairro: string | null;
   cidade: string | null;
   uf: string | null;
@@ -39,7 +41,7 @@ const MAX_LIMITE = 5000;
 /** Quanto tempo vale o "é promotor" lido do ERP. */
 const CACHE_PROMOTOR_MS = 5 * 60_000;
 
-const CAMPOS = [
+export const CAMPOS = [
   'CODPARC',
   'NOMEPARC',
   'RAZAOSOCIAL',
@@ -129,11 +131,6 @@ export class ClientesErpService {
     private readonly lr: LoadRecordsService,
   ) {}
 
-  /** Com a API Gateway configurada, os clientes vêm por aqui; sem ela, pelo caminho antigo. */
-  emUso(): boolean {
-    return this.lr.disponivel;
-  }
-
   /**
    * Página de clientes. `total` é exato quando a lista acaba nesta página;
    * se há mais, é um a mais que o lido (o serviço não conta), e
@@ -165,7 +162,7 @@ export class ClientesErpService {
         Cidade: 'NOMECID,CODMUNFIS',
         'Cidade.UnidadeFederativa': 'UF',
         Bairro: 'NOMEBAI',
-        Endereco: 'NOMEEND',
+        Endereco: 'NOMEEND,TIPO',
       },
       expressao: `this.CODPARC = ? AND this.ATIVO = 'S'`,
       parametros: [{ valor: codparc, tipo: 'I' }],
@@ -175,6 +172,7 @@ export class ClientesErpService {
     return {
       ...paraParceiro(l),
       logradouro: l.Endereco_NOMEEND ?? null,
+      tipo_logradouro: l.Endereco_TIPO?.trim() || null,
       bairro: l.Bairro_NOMEBAI ?? null,
       cidade: l.Cidade_NOMECID ?? null,
       uf: l.Cidade_UnidadeFederativa_UF ?? null,
