@@ -90,7 +90,9 @@ function textosSocial(p: TextosPainel): TextosLoja {
 }
 
 function textosNeutros(nome: string, p: TextosPainel): TextosLoja {
-  const titulo = p.chamada || 'Seu pedido de reposição, a qualquer hora';
+  // Duas linhas no banner, como "Peça hoje, receba amanhã": com três, o
+  // banner de 420px espremia o texto de baixo.
+  const titulo = p.chamada || 'Reposição, a qualquer hora';
   const texto =
     p.chamada_texto ||
     'Busque pelo código ou pela descrição e veja o preço da sua tabela.';
