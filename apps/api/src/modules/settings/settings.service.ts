@@ -132,7 +132,12 @@ export type ConfigSmtp = {
 };
 
 export type ConfigMercadoPago = {
+  /** Vale para pagar: ligado no painel e liberado na licença. */
   ativo: boolean;
+  /** O que está gravado no painel, sem a licença (o formulário reenvia isto). */
+  ativo_painel: boolean;
+  /** Recurso `pagamento_online` liberado na licença. */
+  liberado_licenca: boolean;
   modo: ModoMercadoPago;
   cnpj_teste: string | null;
   teste_access_token: string | null;
@@ -681,9 +686,10 @@ export class SettingsService {
     };
 
     // Ligado no painel e liberado na licença: sem o recurso, o meio some.
-    const ativo =
-      doPainel(MERCADOPAGO_CHAVES.ativo) === 'S' &&
-      (!this.licenca || (await this.licenca.ligado(RECURSOS.PAGAMENTO_ONLINE)));
+    const ativo_painel = doPainel(MERCADOPAGO_CHAVES.ativo) === 'S';
+    const liberado_licenca =
+      !this.licenca || (await this.licenca.ligado(RECURSOS.PAGAMENTO_ONLINE));
+    const ativo = ativo_painel && liberado_licenca;
     const modoBruto = doPainel(MERCADOPAGO_CHAVES.modo);
     const modo: ModoMercadoPago = modoBruto === 'producao' ? 'producao' : 'teste';
 
@@ -748,6 +754,8 @@ export class SettingsService {
 
     return {
       ativo,
+      ativo_painel,
+      liberado_licenca,
       modo,
       cnpj_teste,
       teste_access_token,
@@ -774,7 +782,10 @@ export class SettingsService {
   async mercadoPago() {
     const c = await this.credenciaisMercadoPago();
     return {
-      ativo: c.ativo,
+      // O valor gravado: devolver o efetivo faria o formulário regravar
+      // "desligado" quando só a licença está cortada.
+      ativo: c.ativo_painel,
+      liberado_licenca: c.liberado_licenca,
       modo: c.modo,
       cnpj_teste: c.cnpj_teste,
       teste_access_token_configurado: c.teste_access_token !== null,

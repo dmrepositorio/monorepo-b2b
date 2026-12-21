@@ -9,6 +9,8 @@ import { TokenService } from '../auth/token.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PERMISSOES } from '../../modules/admin/permissions.catalog';
 import { LicencaController } from '../../modules/admin/licenca.controller';
+import { AdminUserController } from '../../modules/admin/admin.controller';
+import { AdminUserService } from '../../modules/admin/admin-user.service';
 import { LICENCA_CHAVE, LicencaService, lerDesligados } from './licenca.service';
 import { ExigeRecurso } from './recurso.decorator';
 import { CATALOGO_RECURSOS, RECURSOS, TODOS_RECURSOS } from './recursos.catalog';
@@ -41,7 +43,7 @@ class RotasController {
   @Get('eu')
   @Autenticado()
   eu(@UsuarioLogado() u: Sessao) {
-    return { perfil: u.perfil };
+    return { perfil: u.perfil, origemPedido: u.origemPedido };
   }
 }
 
@@ -65,13 +67,23 @@ describe('Licenciamento por recurso', () => {
     '1': usuario(1, 'admin', []),
     '2': usuario(2, 'vendedor', [PERMISSOES.AGENDA_VER, PERMISSOES.PEDIDOS_VER]),
     '3': usuario(3, 'empresa', [PERMISSOES.PEDIDOS_VER]),
-    '4': usuario(4, 'gestor', [PERMISSOES.PEDIDOS_VER]),
+    '4': {
+      ...usuario(4, 'gestor', [PERMISSOES.PEDIDOS_VER, PERMISSOES.ADMIN_USUARIOS_GERENCIAR]),
+      user_integrations: [{ type: 'vendor', seller_code: 9, erp_sync_id: null }],
+    },
   };
   const tokens: Record<string, any> = {
     admin: { sid: 's1', userId: BigInt(1), codvend: null },
     vendedor: { sid: 's2', userId: BigInt(2), codvend: 7 },
     empresa: { sid: 's3', userId: BigInt(3), codvend: null },
-    gestor: { sid: 's4', userId: BigInt(4), codvend: null },
+    gestor: { sid: 's4', userId: BigInt(4), codvend: 9 },
+  };
+
+  const contas = {
+    porId: jest.fn(async (id: number) => ({ id, perfil: id === 1 ? 'admin' : 'vendedor' })),
+    atualizar: jest.fn(async (id: number) => ({ id })),
+    criar: jest.fn(async () => ({ id: 9 })),
+    definirPermissoes: jest.fn(async (id: number) => ({ id })),
   };
 
   const prisma = {
@@ -88,11 +100,12 @@ describe('Licenciamento por recurso', () => {
 
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({
-      controllers: [RotasController, LicencaController],
+      controllers: [RotasController, LicencaController, AdminUserController],
       providers: [
         { provide: PrismaService, useValue: prisma },
         { provide: TokenService, useValue: { renovar: async (t: string) => tokens[t] ?? null } },
         LicencaService,
+        { provide: AdminUserService, useValue: contas },
         { provide: APP_GUARD, useClass: SessionGuard },
       ],
     }).compile();
@@ -183,5 +196,38 @@ describe('Licenciamento por recurso', () => {
     const vistas = CATALOGO_RECURSOS.flatMap((r) => r.permissoes ?? []);
     expect(new Set(vistas).size).toBe(vistas.length);
     expect(new Set(TODOS_RECURSOS).size).toBe(TODOS_RECURSOS.length);
+  });
+
+  it('quem gerencia usuários não promove a admin nem altera conta de admin', async () => {
+    const srv = app.getHttpServer();
+    await request(srv).patch('/admin/users/4').set('Authorization', 'Bearer gestor').send({ role: 'admin' }).expect(403);
+    await request(srv).post('/admin/users').set('Authorization', 'Bearer gestor')
+      .send({ name: 'X', email: 'x@x.com', password: 'Senha!12345', role: 'admin' }).expect((r) => expect([400, 403]).toContain(r.status));
+    await request(srv).patch('/admin/users/1').set('Authorization', 'Bearer gestor').send({ name: 'Outro' }).expect(403);
+    await request(srv).put('/admin/users/1/permissions').set('Authorization', 'Bearer gestor').send({ permissoes: [] }).expect(403);
+    expect(contas.atualizar).not.toHaveBeenCalled();
+    expect(contas.definirPermissoes).not.toHaveBeenCalled();
+    // Conta comum continua editável por quem gerencia usuários.
+    await request(srv).patch('/admin/users/2').set('Authorization', 'Bearer gestor').send({ name: 'Vend' }).expect(200);
+  });
+
+  it('sem acesso do vendedor, gestor com vínculo segue no painel mas não vende como vendedor', async () => {
+    expect((await get('/t/eu', 'gestor').expect(200)).body.origemPedido).toBe('vendedor');
+    desligar(RECURSOS.ACESSO_VENDEDOR);
+    (licenca as any).cache = null;
+    const res = await get('/t/eu', 'gestor').expect(200);
+    expect(res.body.origemPedido).toBeNull();
+  });
+
+  it('gravação durante uma leitura não deixa o valor antigo no cache', async () => {
+    let soltar!: () => void;
+    prisma.settings.findUnique.mockImplementationOnce(
+      () => new Promise((ok) => (soltar = () => ok(null as any))),
+    );
+    const leitura = licenca.desligados();
+    await licenca.salvar([RECURSOS.METAS]);
+    soltar();
+    await leitura;
+    expect(await licenca.ligado(RECURSOS.METAS)).toBe(false);
   });
 });

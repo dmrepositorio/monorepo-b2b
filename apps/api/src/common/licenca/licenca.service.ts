@@ -19,15 +19,20 @@ export const MENSAGEM_RECURSO =
 @Injectable()
 export class LicencaService {
   private cache: { desligados: Set<Recurso>; vence: number } | null = null;
+  /** Sobe a cada gravação: leitura iniciada antes não regrava cache velho. */
+  private geracao = 0;
   agora = () => Date.now();
 
   constructor(private readonly prisma: PrismaService) {}
 
   async desligados(): Promise<Set<Recurso>> {
     if (this.cache && this.cache.vence > this.agora()) return this.cache.desligados;
+    const geracao = this.geracao;
     const linha = await this.prisma.settings.findUnique({ where: { chave: LICENCA_CHAVE } });
     const desligados = new Set(lerDesligados(linha?.valor ?? null));
-    this.cache = { desligados, vence: this.agora() + VALIDADE_MS };
+    if (geracao === this.geracao) {
+      this.cache = { desligados, vence: this.agora() + VALIDADE_MS };
+    }
     return desligados;
   }
 
@@ -72,6 +77,7 @@ export class LicencaService {
       create: { chave: LICENCA_CHAVE, valor },
       update: { valor, updated_at: new Date() },
     });
+    this.geracao++;
     this.cache = null;
     return this.ver();
   }

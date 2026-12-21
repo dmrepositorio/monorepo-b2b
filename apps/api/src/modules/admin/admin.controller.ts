@@ -11,6 +11,7 @@ import {
   Put,
   Query,
   Res,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -93,7 +94,8 @@ export class AdminUserController {
   @ApiOperation({
     summary: 'Cria conta com perfil, senha e permissões (ou as do perfil).',
   })
-  async criar(@Body() dto: CreateAdminUserDto) {
+  async criar(@Body() dto: CreateAdminUserDto, @UsuarioLogado() ator: Sessao) {
+    if (dto.role === 'admin') exigirAdmin(ator);
     return this.usuarios.criar(dto);
   }
 
@@ -103,7 +105,13 @@ export class AdminUserController {
   async atualizar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateAdminUserDto,
+    @UsuarioLogado() ator: Sessao,
   ) {
+    // O perfil admin é do fornecedor (licença): quem gerencia usuários no
+    // cliente não promove ninguém a admin nem mexe na conta de um admin.
+    if (dto.role === 'admin' || (await this.usuarios.porId(id)).perfil === 'admin') {
+      exigirAdmin(ator);
+    }
     return this.usuarios.atualizar(id, dto);
   }
 
@@ -115,7 +123,9 @@ export class AdminUserController {
   async permissoes(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: SetPermissionsDto,
+    @UsuarioLogado() ator: Sessao,
   ) {
+    if ((await this.usuarios.porId(id)).perfil === 'admin') exigirAdmin(ator);
     return this.usuarios.definirPermissoes(id, dto.permissoes);
   }
 }
@@ -247,5 +257,11 @@ export class AdminPanelController {
   @ApiOperation({ summary: 'Uma ficha com as fotos.' })
   async ficha(@Param('id', ParseIntPipe) id: number) {
     return this.painel.ficha(id);
+  }
+}
+
+function exigirAdmin(ator: Sessao | undefined) {
+  if (ator?.perfil !== 'admin') {
+    throw new ForbiddenException('Só um administrador cria ou altera conta de administrador.');
   }
 }

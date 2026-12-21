@@ -22,6 +22,7 @@ import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog'
 import { LicencaService, MENSAGEM_RECURSO } from '../licenca/licenca.service';
 import { RECURSOS_KEY } from '../licenca/recurso.decorator';
 import {
+  RECURSOS,
   recursoDaPermissao,
   recursosDoPerfil,
   type Recurso,
@@ -173,6 +174,13 @@ export class SessionGuard implements CanActivate {
       return r !== null && desligados.has(r);
     };
     sessao.permissoes = sessao.permissoes.filter((p) => !doRecursoDesligado(p));
+    // Admin ou gestor com vínculo de vendedor continua no painel, mas não
+    // vende como vendedor sem o recurso: perde a origem do pedido e o ajuste
+    // de preço.
+    if (desligados.has(RECURSOS.ACESSO_VENDEDOR) && sessao.origemPedido === 'vendedor') {
+      sessao.origemPedido = null;
+      sessao.podeAjustarPreco = false;
+    }
     if (
       exigidas.some(doRecursoDesligado) ||
       (qualquer.length && qualquer.every(doRecursoDesligado))

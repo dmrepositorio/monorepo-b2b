@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Optional, Query } from '@nestjs/common';
 import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { Allow, IsInt, IsOptional, Min } from 'class-validator';
@@ -12,6 +12,7 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
 import { RECURSOS } from '../../common/licenca/recursos.catalog';
+import { LicencaService } from '../../common/licenca/licenca.service';
 
 class MetaDto {
   @Type(() => Number)
@@ -52,6 +53,7 @@ export class DashboardController {
   constructor(
     private readonly dashboardService: DashboardService,
     private readonly acesso: AcessoService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   @Get('company')
@@ -89,9 +91,11 @@ export class DashboardController {
     @Query() query: SellerDashboardDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
+    const semMeta = this.licenca ? !(await this.licenca.ligado(RECURSOS.METAS)) : false;
     return this.dashboardService.resumoVendedor(
       this.acesso.vendedor(usuario, query.seller_id),
       query.mes,
+      { semMeta },
     );
   }
 }
