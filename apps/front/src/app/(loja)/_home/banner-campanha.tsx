@@ -51,10 +51,10 @@ export function BannerCampanha({
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55">
           {slide.eyebrow}
         </p>
-        <h1 className="mt-2 max-w-[420px] text-[24px] font-extrabold leading-[1.1] tracking-[-0.03em] sm:mt-3 sm:text-[32px] loja:text-[44px]">
+        <h1 className="mt-2 max-w-[420px] shrink-0 text-[24px] font-extrabold leading-[1.1] tracking-[-0.03em] sm:mt-3 sm:text-[32px] loja:text-[44px]">
           {slide.titulo}
         </h1>
-        <p className="mt-3 line-clamp-2 max-w-[340px] text-[14px] leading-relaxed text-white/70 sm:text-[15px]">
+        <p className="mt-3 line-clamp-2 max-w-[340px] shrink-0 text-[14px] leading-relaxed text-white/70 sm:text-[15px]">
           {slide.texto}
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-3 sm:mt-6">
