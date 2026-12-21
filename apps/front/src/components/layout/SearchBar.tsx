@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { CarProfile, MagnifyingGlass, Rows } from '@phosphor-icons/react';
 import { useSession } from '@/features/auth/session-provider';
+import { useMarca } from '@/features/marca/marca-provider';
 import { useBuscaStore } from '@/features/busca/busca.store';
 import { InputSelect } from '@/components/ui/InputSelect';
 import { MONTADORAS, modelosDaMontadora } from '@/lib/veiculos';
@@ -22,6 +23,11 @@ import { CaixaSugestoes } from './CaixaSugestoes';
  *                título branco de 16.5px/800 e subtítulo cinza de 12.5px, e um
  *                filete vertical translúcido como coluna do meio;
  *  • `default` — uma linha só, padding 18px 24px, sem títulos.
+ *
+ * Busca por veículo e placa (montadora, modelo, placa) só existe na loja da
+ * Social, que vende autopeças. Outra empresa com nome próprio no painel vê só
+ * a busca de produtos: em loja de outro ramo, "montadora" e "Gol G5" não
+ * fazem sentido.
  *
  * Deslogado, some **apenas o campo da placa** (e o "OU" que o antecede): a
  * consulta de placa é paga por chamada, então é benefício de cliente. O resto
@@ -46,6 +52,9 @@ export function SearchBar({
   const router = useRouter();
   const params = useSearchParams();
   const { logado } = useSession();
+  const { propria } = useMarca();
+  // Montadora, modelo e placa são do catálogo de autopeças da Social.
+  const porVeiculo = !propria;
   const modo = variant ?? (pathname === '/' ? 'home' : 'default');
 
   const [query, setQuery] = useState(defaultQuery ?? params.get('q') ?? '');
@@ -160,7 +169,7 @@ export function SearchBar({
           setAberto(true);
         }}
         placeholder={
-          modo === 'home'
+          modo === 'home' && porVeiculo
             ? 'Ex.: amortecedor dianteiro Gol G5'
             : 'Buscar por nome, marca, código ou fabricante'
         }
@@ -232,6 +241,27 @@ export function SearchBar({
     </>
   );
 
+  if (modo === 'home' && !porVeiculo) {
+    return (
+      <div className="bg-dark">
+        <div className="mx-auto max-w-container px-4 py-4 loja:px-6 loja:py-[22px]">
+          <div className="flex items-baseline gap-3">
+            <span className="text-[16.5px] font-extrabold text-white">
+              Buscar produtos
+            </span>
+            <span className="hidden text-[12.5px] text-[#8B929C] sm:inline">
+              nome, marca, código ou fabricante
+            </span>
+          </div>
+          <div className="mt-3 flex gap-2.5">
+            {campoBusca}
+            {buscaMassiva}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (modo === 'home') {
     return (
       <div className="bg-dark">
@@ -301,17 +331,21 @@ export function SearchBar({
           {campoBusca}
           {buscaMassiva}
         </div>
-        <span className="hidden w-px self-stretch bg-white/[.12] loja:mx-3 loja:block" />
-        <div className="flex flex-wrap items-center gap-3">
-          {logado ? (
-            <PlateSearch
-              value={placa}
-              onChange={setPlaca}
-              onSubmit={buscarPlaca}
-            />
-          ) : null}
-          {selects}
-        </div>
+        {porVeiculo ? (
+          <>
+            <span className="hidden w-px self-stretch bg-white/[.12] loja:mx-3 loja:block" />
+            <div className="flex flex-wrap items-center gap-3">
+              {logado ? (
+                <PlateSearch
+                  value={placa}
+                  onChange={setPlaca}
+                  onSubmit={buscarPlaca}
+                />
+              ) : null}
+              {selects}
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );
