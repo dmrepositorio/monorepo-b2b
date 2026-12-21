@@ -93,7 +93,7 @@ function textosNeutros(nome: string, p: TextosPainel): TextosLoja {
   const titulo = p.chamada || 'Seu pedido de reposição, a qualquer hora';
   const texto =
     p.chamada_texto ||
-    `Busque pelo código ou pela descrição, veja o preço da sua tabela e envie o pedido para a ${nome}.`;
+    'Busque pelo código ou pela descrição e veja o preço da sua tabela.';
   const faixa: ItemFaixa[] = [
     { icone: 'preco', titulo: 'Preço da sua tabela', texto: 'Aparece depois do login' },
     { icone: 'pedido', titulo: 'Pedido online', texto: 'Monte e envie quando quiser' },
