@@ -18,6 +18,8 @@ export class FotosErpDto {
 }
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 @ApiTags('product-images')
 @ApiBearerAuth()
@@ -51,12 +53,14 @@ export class ProductImageController {
   }
 
   @Patch('erp')
+  @ExigeRecurso(RECURSOS.FOTOS_SYNC)
   @ApiOperation({ summary: 'Liga ou desliga a cópia das fotos do ERP.' })
   async salvarErp(@Body() dto: FotosErpDto) {
     return this.erpFotos.definirAtivo(dto.ativo);
   }
 
   @Post('erp/sync')
+  @ExigeRecurso(RECURSOS.FOTOS_SYNC)
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Copia agora, em segundo plano, as fotos do ERP.' })
   async copiarErp() {

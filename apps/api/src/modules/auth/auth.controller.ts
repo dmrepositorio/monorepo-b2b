@@ -9,6 +9,7 @@ import {
   Post,
   Query,
   Req,
+  Optional,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -28,6 +29,8 @@ import {
   getLoginThrottleTtlMs,
 } from '../../common/throttle/throttle-config.util';
 import { resolveClientIp } from '../../common/throttle/client-ip.util';
+import { LicencaService } from '../../common/licenca/licenca.service';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 @ApiTags('auth')
 @Controller('gateway')
@@ -35,6 +38,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly tokens: TokenService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   // 200, não o 201 padrão do Nest: é o que a API antiga devolvia.
@@ -59,6 +63,10 @@ export class AuthController {
     @Body() body: LoginBodyDto,
   ) {
     const clientIp = resolveClientIp(req);
+    // O tipo de login diz qual acesso a instância precisa ter liberado.
+    await this.licenca?.exigir(
+      query.type === LoginType.SELLER ? RECURSOS.ACESSO_VENDEDOR : RECURSOS.ACESSO_CLIENTE,
+    );
 
     if (query.type === LoginType.SELLER) {
       if (!body.username?.trim()) {

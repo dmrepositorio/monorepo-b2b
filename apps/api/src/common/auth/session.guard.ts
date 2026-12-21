@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -18,6 +19,13 @@ import {
   Sessao,
 } from './session.decorator';
 import type { Perfil, Permissao } from '../../modules/admin/permissions.catalog';
+import { LicencaService, MENSAGEM_RECURSO } from '../licenca/licenca.service';
+import { RECURSOS_KEY } from '../licenca/recurso.decorator';
+import {
+  recursoDaPermissao,
+  recursosDoPerfil,
+  type Recurso,
+} from '../licenca/recursos.catalog';
 
 type UsuarioBancoSessao = {
   id: bigint | number;
@@ -113,6 +121,7 @@ export class SessionGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly tokens: TokenService,
     private readonly prisma: PrismaService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -127,6 +136,15 @@ export class SessionGuard implements CanActivate {
       ) ?? [];
     const exigeSessao =
       this.reflector.getAllAndOverride<boolean>(AUTENTICADO_KEY, alvos) ?? false;
+
+    // Recurso da rota vale antes de tudo, inclusive no login e na rota
+    // pública: é a instância que não tem aquilo, não quem está chamando.
+    const recursosRota =
+      this.reflector.getAllAndOverride<Recurso[]>(RECURSOS_KEY, alvos) ?? [];
+    const desligados = this.licenca ? await this.licenca.desligados() : new Set<Recurso>();
+    if (recursosRota.some((r) => desligados.has(r))) {
+      throw new ForbiddenException(MENSAGEM_RECURSO);
+    }
 
     if (this.reflector.getAllAndOverride<boolean>(IGNORA_SESSAO_KEY, alvos)) {
       return true;
@@ -143,6 +161,24 @@ export class SessionGuard implements CanActivate {
     }
 
     const sessao = await this.carregarSessao(token);
+
+    // Conta de perfil sem recurso (vendedor ou empresa) não usa a sessão.
+    if (recursosDoPerfil(sessao.perfil).some((r) => desligados.has(r))) {
+      throw new ForbiddenException(MENSAGEM_RECURSO);
+    }
+    // Permissão de recurso desligado some da sessão, e a rota que exige
+    // só ela responde 403 até para o admin.
+    const doRecursoDesligado = (p: Permissao) => {
+      const r = recursoDaPermissao(p);
+      return r !== null && desligados.has(r);
+    };
+    sessao.permissoes = sessao.permissoes.filter((p) => !doRecursoDesligado(p));
+    if (
+      exigidas.some(doRecursoDesligado) ||
+      (qualquer.length && qualquer.every(doRecursoDesligado))
+    ) {
+      throw new ForbiddenException(MENSAGEM_RECURSO);
+    }
 
     (req as any).usuario = sessao;
 

@@ -4,6 +4,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ArmazenamentoConfigService } from '../armazenamento/armazenamento-config.service';
@@ -11,6 +12,8 @@ import { GatewayClient } from '../erp-gateway/gateway.client';
 import { LoadRecordsService } from '../erp-gateway/load-records.service';
 import { origemGateway } from '../erp-gateway/vendedores-gateway.service';
 import { dataHoraErp } from '../catalogo-erp/espelho-produtos.service';
+import { LicencaService } from '../../common/licenca/licenca.service';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 export const FOTOS_ERP = {
   /** 'true' liga a cópia. */
@@ -129,6 +132,7 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     private readonly gateway: GatewayClient,
     private readonly lr: LoadRecordsService,
     private readonly armazenamento: ArmazenamentoConfigService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   /** Com PRODUTO_IMG_SYNC_MIN, roda a cada N minutos se a cópia estiver ligada. */
@@ -153,6 +157,8 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
   }
 
   async ativo(): Promise<boolean> {
+    // Sem o recurso liberado, a cópia não roda nem com a chave ligada.
+    if (this.licenca && !(await this.licenca.ligado(RECURSOS.FOTOS_SYNC))) return false;
     const l = await this.prisma.settings.findUnique({
       where: { chave: FOTOS_ERP.ativo },
     });

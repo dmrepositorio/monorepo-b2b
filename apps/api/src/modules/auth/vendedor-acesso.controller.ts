@@ -19,6 +19,8 @@ import {
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { VendedorAcessoService } from './vendedor-acesso.service';
 import { ConviteDto, DefinirSenhaDto, EsqueciSenhaDto } from './dto/acesso.dto';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 /** Painel: convite, desativação e situação do acesso dos vendedores. */
 @ApiTags('auth')
@@ -35,6 +37,7 @@ export class VendedorAcessoAdminController {
   }
 
   @Post(':codvend/convite')
+  @ExigeRecurso(RECURSOS.ACESSO_VENDEDOR)
   @HttpCode(HttpStatus.OK)
   @RequirePermission(PERMISSOES.ADMIN_USUARIOS_GERENCIAR)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
@@ -71,6 +74,7 @@ export class VendedorAcessoController {
   constructor(private readonly acesso: VendedorAcessoService) {}
 
   @Get('acesso/:token')
+  @ExigeRecurso(RECURSOS.ACESSO_VENDEDOR)
   @IgnoraSessao()
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({ summary: 'De quem é o link de acesso e para quê.' })
@@ -79,6 +83,7 @@ export class VendedorAcessoController {
   }
 
   @Post('acesso/:token')
+  @ExigeRecurso(RECURSOS.ACESSO_VENDEDOR)
   @HttpCode(HttpStatus.OK)
   @IgnoraSessao()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })

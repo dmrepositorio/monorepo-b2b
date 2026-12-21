@@ -52,9 +52,10 @@ export function SearchBar({
   const router = useRouter();
   const params = useSearchParams();
   const { logado } = useSession();
-  const { propria } = useMarca();
-  // Montadora, modelo e placa são do catálogo de autopeças da Social.
-  const porVeiculo = !propria;
+  const { propria, recursos } = useMarca();
+  // Montadora, modelo e placa são do catálogo de autopeças da Social, e
+  // dependem do recurso liberado na licença.
+  const porVeiculo = !propria && recursos.busca_veiculo !== false;
   const modo = variant ?? (pathname === '/' ? 'home' : 'default');
 
   const [query, setQuery] = useState(defaultQuery ?? params.get('q') ?? '');

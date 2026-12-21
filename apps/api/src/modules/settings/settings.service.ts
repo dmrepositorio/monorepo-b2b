@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -24,6 +25,8 @@ import {
   textoExiste,
 } from './settings.catalog';
 import type { SalvarMercadoPagoDto } from './settings.dto';
+import { LicencaService } from '../../common/licenca/licenca.service';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 /** Formatos aceitos. SVG entra porque logo é arte vetorial; ICO, pelo favicon. */
 const MIMES = new Map([
@@ -164,6 +167,7 @@ export class SettingsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly negotiations: NegotiationService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   /**
@@ -219,6 +223,8 @@ export class SettingsService {
         aviso_topo: texto('marca_aviso_topo'),
         atendimento: texto('marca_atendimento'),
       },
+      /** Recursos liberados na instância: a loja e o painel escondem o resto. */
+      recursos: this.licenca ? await this.licenca.mapa() : null,
     };
   }
 
@@ -674,7 +680,10 @@ export class SettingsService {
       return Number.isInteger(n) && n >= 1 ? n : null;
     };
 
-    const ativo = doPainel(MERCADOPAGO_CHAVES.ativo) === 'S';
+    // Ligado no painel e liberado na licença: sem o recurso, o meio some.
+    const ativo =
+      doPainel(MERCADOPAGO_CHAVES.ativo) === 'S' &&
+      (!this.licenca || (await this.licenca.ligado(RECURSOS.PAGAMENTO_ONLINE)));
     const modoBruto = doPainel(MERCADOPAGO_CHAVES.modo);
     const modo: ModoMercadoPago = modoBruto === 'producao' ? 'producao' : 'teste';
 

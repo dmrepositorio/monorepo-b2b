@@ -10,6 +10,8 @@ import {
 } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { AcessoService } from '../../common/auth/acesso.service';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 class MetaDto {
   @Type(() => Number)
@@ -61,6 +63,7 @@ export class DashboardController {
   }
 
   @Get('metas')
+  @ExigeRecurso(RECURSOS.METAS)
   @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
   @ApiOperation({
     summary:
@@ -71,6 +74,7 @@ export class DashboardController {
   }
 
   @Get('goal')
+  @ExigeRecurso(RECURSOS.METAS)
   @ApiOperation({ summary: 'Meta (TGFMET do Sankhya) e realizado do mês (vendas no ERP).' })
   async goal(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
     return this.dashboardService.metaDoMes(this.acesso.vendedor(usuario, query.seller_id));

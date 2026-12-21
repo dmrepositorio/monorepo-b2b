@@ -5,7 +5,7 @@ import { getSettings, getUsoGeocoding, http } from '../../lib/api';
 import { NOME_PADRAO, useMarcaPainel } from '../../lib/marca';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
-import { MENU_PAINEL, podeVer } from '../../lib/menu';
+import { MENU_PAINEL, podeVer, recursoLigado } from '../../lib/menu';
 import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -21,7 +21,10 @@ export function MainLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [tema, setTema] = useState<Tema>(temaAtual);
-  const links = MENU_PAINEL.filter((l) => podeVer(user, l.permissao));
+  const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
+  const links = MENU_PAINEL.filter(
+    (l) => podeVer(user, l.permissao) && recursoLigado(settings.data?.recursos, l.recurso),
+  );
   useMarcaPainel(); // aplica a cor da marca no tema
 
   const atual = links.find((l) => (l.end ? pathname === l.to : pathname.startsWith(l.to)));

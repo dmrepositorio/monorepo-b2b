@@ -12,6 +12,8 @@ import {
 import { CatalogService } from './catalog.service';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 class PartsByVehicleDto {
   @IsString()
@@ -41,6 +43,7 @@ class PartsByVehicleDto {
 }
 
 @ApiTags('catalog')
+@ExigeRecurso(RECURSOS.BUSCA_VEICULO)
 @RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('catalog')
 export class CatalogController {

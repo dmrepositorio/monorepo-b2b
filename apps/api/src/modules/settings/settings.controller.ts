@@ -12,6 +12,7 @@ import {
   Res,
   UploadedFile,
   UseInterceptors,
+  Optional,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -43,6 +44,9 @@ import {
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { LicencaService } from '../../common/licenca/licenca.service';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
 
 /**
  * Configurações da vitrine.
@@ -63,6 +67,7 @@ export class SettingsController {
     private readonly armazenamento: ArmazenamentoPainelService,
     private readonly erp: ErpPainelService,
     private readonly gateway: GatewayPainelService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   @Get()
@@ -84,7 +89,14 @@ export class SettingsController {
   @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
   @ApiOperation({ summary: 'Grava contato e redes sociais de uma vez.' })
   async salvarTextos(@Body() body: SalvarTextosDto) {
-    return this.settingsService.salvarTextos(body.valores);
+    // Sem personalização, os campos de marca do formulário são ignorados; o
+    // resto (contato, redes) continua salvando.
+    const valores = (!this.licenca || (await this.licenca.ligado(RECURSOS.PERSONALIZACAO)))
+      ? body.valores
+      : Object.fromEntries(
+          Object.entries(body.valores).filter(([chave]) => !chave.startsWith('marca_')),
+        );
+    return this.settingsService.salvarTextos(valores);
   }
 
   // Antes de `:slug`, senão `agente` cai na rota de arquivo.
@@ -326,6 +338,7 @@ export class SettingsController {
   }
 
   @Put(':slug')
+  @ExigeRecurso(RECURSOS.PERSONALIZACAO)
   @ApiBearerAuth()
   @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
   @UseInterceptors(FileInterceptor('arquivo'))
@@ -339,6 +352,7 @@ export class SettingsController {
   }
 
   @Delete(':slug')
+  @ExigeRecurso(RECURSOS.PERSONALIZACAO)
   @ApiBearerAuth()
   @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
   @ApiOperation({ summary: 'Remove o arquivo e volta ao padrão.' })

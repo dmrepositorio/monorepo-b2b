@@ -29,19 +29,33 @@ type ItemMenu = {
   icone: LucideIcon;
   end?: boolean;
   permissao?: string;
+  /** Recurso da licença; desligado, o item some para todos, até o admin. */
+  recurso?: string;
 };
 
 export const MENU_PAINEL: ItemMenu[] = [
   { to: '/painel', label: 'Início', icone: Home, end: true },
   { to: '/usuarios', label: 'Usuários', icone: Users, permissao: 'admin.usuarios.ver' },
   { to: '/vendedores', label: 'Vendedores', icone: UserRound, permissao: 'admin.usuarios.ver' },
-  { to: '/metas', label: 'Metas', icone: Target, permissao: 'admin.usuarios.ver' },
-  { to: '/checkins', label: 'Check-ins', icone: LogIn, permissao: 'admin.checkins.ver' },
-  { to: '/checkouts', label: 'Checkout', icone: LogOut, permissao: 'admin.checkins.ver' },
-  { to: '/fichas', label: 'Fichas de visita', icone: ClipboardList, permissao: 'admin.fichas.ver' },
-  { to: '/banners', label: 'Banners', icone: Image, permissao: 'admin.banners.gerenciar' },
+  { to: '/metas', label: 'Metas', icone: Target, permissao: 'admin.usuarios.ver', recurso: 'metas' },
+  { to: '/checkins', label: 'Check-ins', icone: LogIn, permissao: 'admin.checkins.ver', recurso: 'forca_campo' },
+  { to: '/checkouts', label: 'Checkout', icone: LogOut, permissao: 'admin.checkins.ver', recurso: 'forca_campo' },
+  {
+    to: '/fichas',
+    label: 'Fichas de visita',
+    icone: ClipboardList,
+    permissao: 'admin.fichas.ver',
+    recurso: 'forca_campo',
+  },
+  { to: '/banners', label: 'Banners', icone: Image, permissao: 'admin.banners.gerenciar', recurso: 'personalizacao' },
   { to: '/mailing', label: 'Mailing', icone: Mail, permissao: 'admin.mailing.ver' },
-  { to: '/paginas', label: 'Páginas', icone: FileText, permissao: 'admin.paginas.gerenciar' },
+  {
+    to: '/paginas',
+    label: 'Páginas',
+    icone: FileText,
+    permissao: 'admin.paginas.gerenciar',
+    recurso: 'personalizacao',
+  },
   { to: '/frete', label: 'Frete', icone: Truck, permissao: 'admin.config.gerenciar' },
   {
     to: '/catalogo-erp',
@@ -70,4 +84,12 @@ export function podeVer(
   if (!permissao) return true;
   if (!user) return false;
   return user.perfil === 'admin' || user.permissoes.includes(permissao);
+}
+
+/**
+ * Recurso liberado na instância (`GET /settings` → `recursos`). Sem a
+ * informação (API antiga), trata como ligado: a API corta de todo jeito.
+ */
+export function recursoLigado(recursos: Record<string, boolean> | null | undefined, recurso?: string) {
+  return !recurso || recursos?.[recurso] !== false;
 }

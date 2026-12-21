@@ -25,6 +25,8 @@ import {
   trechosDaRota,
 } from './calculo-frete';
 import { FormulaNaoSuportada } from './formula-frete';
+import { LicencaService } from '../../common/licenca/licenca.service';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 /** Opção de entrega de `/carriers/opcoes` (formato do app; campos novos no fim). */
 export type OpcaoFreteB2b = {
@@ -128,6 +130,7 @@ export class FreteService {
     @Optional() private readonly conectores?: ConectoresFreteService,
     @Optional() private readonly catalogo?: CatalogoErpService,
     @Optional() private readonly medidasProdutos?: MedidasProdutosService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   /**
@@ -194,7 +197,10 @@ export class FreteService {
     res.destino = { ...destino, cep };
     const preferencial = cadastro?.codparctransp ?? null;
     const vlrnota = Number.isFinite(total) && total > 0 ? total : 0;
-    const ativos = config.conectores.filter((c) => c.ativo);
+    // Conector só cota com o recurso liberado para a instância.
+    const conectoresLiberados =
+      !this.licenca || (await this.licenca.ligado(RECURSOS.FRETE_CONECTORES));
+    const ativos = conectoresLiberados ? config.conectores.filter((c) => c.ativo) : [];
     // Itens do carrinho: peso para as fórmulas e volumes para os conectores.
     let vol: VolumesPedido | null = null;
     if (opts.itens?.length && this.catalogo && (ativos.length || !(opts.peso && opts.peso > 0))) {
