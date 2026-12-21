@@ -31,7 +31,8 @@ describe('resolverTextosLoja', () => {
       expect(texto).not.toContain(daSocial);
     }
     expect(t.avisoTopo).toBe('');
-    expect(t.slides[0]?.texto).toContain('SV Assistec');
+    // Cabe nas 2 linhas do banner (line-clamp-2): o texto longo saía cortado.
+    expect(t.slides[0]?.texto).toBe('Busque pelo código ou pela descrição e veja o preço da sua tabela.');
     expect(t.newsletter).toBe('Novidades do catálogo da SV Assistec.');
     // Horário é promessa da empresa: sem ele, o item some.
     expect(t.faixa.map((f) => f.icone)).not.toContain('atendimento');
