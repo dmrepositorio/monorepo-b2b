@@ -53,7 +53,7 @@ export function produtoDetalhe(over: Partial<ProdutoDetalheErp> = {}): ProdutoDe
  * Dublês das leituras do catálogo (ERP pela API Gateway e espelho no
  * Postgres). Cada método é um jest.fn com um padrão simples, trocável no teste.
  */
-export function fakeCatalogo() {
+export function fakeCatalogo(grupos?: unknown) {
   const erp = {
     codtabDoCliente: jest.fn(async (_codparc?: number) => 0),
     precosDoCliente: jest.fn(
@@ -102,6 +102,7 @@ export function fakeCatalogo() {
     busca as unknown as BuscaProdutosService,
     config as unknown as CatalogoConfigService,
     imagens as unknown as ProductImageService,
+    grupos as never,
   );
   return { erp, busca, config, imagens, servico };
 }

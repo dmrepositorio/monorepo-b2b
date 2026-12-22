@@ -21,6 +21,8 @@ export type ProdutoEspelho = {
 export type FiltroBusca = {
   grupoDe?: number;
   grupoAte?: number;
+  /** Grupos exatos (subárvore resolvida pela árvore); tem precedência sobre a faixa. */
+  grupoEm?: number[];
   depoisDe?: number;
 };
 
@@ -143,6 +145,16 @@ export class BuscaProdutosService {
   }
 
   /** Estes produtos (ativos de revenda), na ordem da descrição. */
+  /** Grupos que têm produto no espelho (para a lista de categorias). */
+  async gruposComProduto(): Promise<number[]> {
+    const origem = this.origem();
+    if (!origem) return [];
+    const linhas = await this.prisma.$queryRaw<{ codgrupoprod: number }[]>`
+      SELECT DISTINCT codgrupoprod FROM erp_produtos
+       WHERE origem = ${origem} AND codgrupoprod IS NOT NULL`;
+    return linhas.map((l) => Number(l.codgrupoprod));
+  }
+
   async porCodprods(codprods: number[], limit = 100): Promise<ProdutoEspelho[]> {
     const origem = this.origem();
     const ids = [...new Set(codprods)].filter((n) => Number.isInteger(n) && n > 0 && n <= MAX_INT);
@@ -243,6 +255,11 @@ export class BuscaProdutosService {
   }
 
   private grupo(f: FiltroBusca) {
+    if (f.grupoEm) {
+      return f.grupoEm.length
+        ? Prisma.sql`AND codgrupoprod IN (${Prisma.join(f.grupoEm)})`
+        : Prisma.sql`AND FALSE`;
+    }
     return f.grupoDe && f.grupoAte
       ? Prisma.sql`AND codgrupoprod BETWEEN ${f.grupoDe} AND ${f.grupoAte}`
       : Prisma.empty;

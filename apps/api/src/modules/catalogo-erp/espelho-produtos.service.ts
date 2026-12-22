@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   OnModuleDestroy,
+  Optional,
   OnModuleInit,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -11,6 +12,7 @@ import { configGateway } from '../erp-gateway/gateway-config.store';
 import { LinhaLR, LoadRecordsService } from '../erp-gateway/load-records.service';
 import { origemGateway } from '../erp-gateway/vendedores-gateway.service';
 import { CatalogoErpService, idsValidos } from './catalogo-erp.service';
+import { GruposLiberadosService } from './grupos-liberados.service';
 import { limparCodigo, normalizar } from './normalizar';
 
 export const ESPELHO_PRODUTOS = {
@@ -188,11 +190,43 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
   private status: StatusEspelho = { ...VAZIO };
   private statusEstoque: StatusEspelho = { ...VAZIO };
 
+  /** Grupos permitidos nesta execução; null = sem lista de grupos liberados. */
+  private permitidos: Set<number> | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly lr: LoadRecordsService,
     private readonly erp: CatalogoErpService,
+    @Optional() private readonly grupos?: GruposLiberadosService,
   ) {}
+
+  /** Ativo de revenda e, havendo lista, de um grupo liberado. */
+  private entra = (l: LinhaLR) =>
+    ativoRevenda(l) && (!this.permitidos || this.permitidos.has(Number(l.CODGRUPOPROD)));
+
+  /**
+   * A lista de grupos mudou: tira já quem saiu e roda a carga completa em
+   * segundo plano para trazer quem entrou.
+   */
+  async aplicarGruposLiberados() {
+    this.grupos?.limpar();
+    const permitidos = (await this.grupos?.permitidos()) ?? null;
+    let removidos = 0;
+    if (permitidos) {
+      removidos = await this.prisma.$executeRaw`
+        DELETE FROM erp_produtos
+         WHERE codgrupoprod IS NULL OR NOT (codgrupoprod = ANY(${[...permitidos]}::int[]))`;
+    }
+    // Uma carga já rodando usa a lista antiga: a nova completa vem depois dela.
+    if (configGateway()) {
+      const antes = this.execucao ?? Promise.resolve(null);
+      void antes
+        .catch(() => null)
+        .then(() => this.sincronizar(true))
+        .catch(() => undefined);
+    }
+    return { removidos: Number(removidos) };
+  }
 
   onModuleInit(): void {
     const agendar = (env: string, padrao: number, f: () => Promise<unknown>, nome: string) => {
@@ -286,6 +320,7 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
     try {
       const origem = origemGateway();
       if (!origem) throw new Error('API Gateway do Sankhya não configurada.');
+      this.permitidos = (await this.grupos?.permitidos()) ?? null;
       const marco = forcarCompleta ? null : await this.marcoValido(origem);
       if (marco) {
         s.tipo = 'alteracoes';
@@ -431,7 +466,7 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
   /** Grava os ativos de revenda e tira do espelho quem deixou de ser. */
   private async gravarAlterados(origem: string, linhas: LinhaLR[], s: StatusEspelho) {
     await this.gravarPagina(origem, linhas, s);
-    const fora = linhas.filter((l) => !ativoRevenda(l)).map((l) => Number(l.CODPROD));
+    const fora = linhas.filter((l) => !this.entra(l)).map((l) => Number(l.CODPROD));
     if (fora.length) {
       const r = await this.prisma.erp_produtos.deleteMany({ where: { codprod: { in: fora } } });
       s.removidos += r.count;
@@ -441,7 +476,7 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
   /** Grava os ativos de revenda de uma página, com códigos e preço base. */
   private async gravarPagina(origem: string, linhas: LinhaLR[], s: StatusEspelho) {
     s.lidos += linhas.length;
-    const ativos = linhas.filter(ativoRevenda);
+    const ativos = linhas.filter(this.entra);
     if (!ativos.length) return;
     const ids = idsValidos(ativos.map((l) => Number(l.CODPROD)));
     const [codigos, precos] = [await this.codigosDe(ids), await this.erp.precosDaTabela(0, ids)];

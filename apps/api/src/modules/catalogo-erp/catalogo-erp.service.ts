@@ -549,6 +549,20 @@ export class CatalogoErpService {
     return linhas.map(paraGrupo);
   }
 
+  /** Árvore inteira de grupos ativos (para a subárvore dos grupos liberados). */
+  async arvoreGrupos(): Promise<GrupoProdutoErp[]> {
+    const linhas = await this.todas(
+      {
+        entidade: 'GrupoProduto',
+        campos: 'CODGRUPOPROD,DESCRGRUPOPROD,CODGRUPAI,GRAU,ANALITICO',
+        expressao: `NVL(this.ATIVO, 'S') = 'S'`,
+        ordem: 'this.CODGRUPOPROD',
+      },
+      400,
+    );
+    return linhas.map(paraGrupo);
+  }
+
   async grupo(codgrupoprod: number): Promise<GrupoProdutoErp | null> {
     const l = await this.lr.primeiro({
       entidade: 'GrupoProduto',

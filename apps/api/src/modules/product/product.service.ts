@@ -1,7 +1,8 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ProductImageService } from '../product-image/product-image.service';
 import { BuscaProdutosService, ProdutoEspelho } from '../catalogo-erp/busca-produtos.service';
 import { CatalogoConfigService } from '../catalogo-erp/catalogo-config.service';
+import { GruposLiberadosService } from '../catalogo-erp/grupos-liberados.service';
 import {
   CatalogoErpService,
   EstoqueLocalErp,
@@ -79,6 +80,7 @@ export class ProductService {
     private readonly busca: BuscaProdutosService,
     private readonly config: CatalogoConfigService,
     private readonly imagens: ProductImageService,
+    @Optional() private readonly grupos?: GruposLiberadosService,
   ) {}
 
   /**
@@ -111,10 +113,16 @@ export class ProductService {
     const codtab = params.semPreco ? null : await this.codtabDoCliente(params.codparc);
     const limit = params.limit ?? 40;
 
-    const faixa = params.codgrupoprod ? await this.faixaDoGrupo(params.codgrupoprod) : null;
+    // Com grupos liberados, a categoria vira a subárvore dela (pela árvore,
+    // não pela máscara); sem lista, a faixa posicional de sempre.
+    const grupoEm = params.codgrupoprod
+      ? ((await this.grupos?.subarvore(params.codgrupoprod)) ?? undefined)
+      : undefined;
+    const faixa =
+      params.codgrupoprod && !grupoEm ? await this.faixaDoGrupo(params.codgrupoprod) : null;
     // Categoria que não existe no ERP não filtra por nada: lista vazia.
     const produtos =
-      params.codgrupoprod && !faixa
+      params.codgrupoprod && !faixa && !grupoEm?.length
         ? []
         : // Promoção não tem fonte no ERP padrão sem o contextualizado (ver
           // o comentário da classe): a página de ofertas fica vazia.
@@ -123,6 +131,7 @@ export class ProductService {
           : await this.buscar(params.termo, {
               grupoDe: faixa?.de,
               grupoAte: faixa?.ate,
+              grupoEm,
               depoisDe: params.depoisDe,
               limit,
               estrito: params.estrito,
@@ -168,12 +177,13 @@ export class ProductService {
     o: {
       grupoDe?: number;
       grupoAte?: number;
+      grupoEm?: number[];
       depoisDe?: number;
       limit: number;
       estrito?: boolean;
     },
   ): Promise<ProdutoEspelho[]> {
-    const filtro = { grupoDe: o.grupoDe, grupoAte: o.grupoAte, depoisDe: o.depoisDe };
+    const filtro = { grupoDe: o.grupoDe, grupoAte: o.grupoAte, grupoEm: o.grupoEm, depoisDe: o.depoisDe };
     const t = termo?.trim() ?? '';
     if (!t) return this.busca.vitrine(filtro, o.limit);
 
@@ -221,6 +231,11 @@ export class ProductService {
 
     const produto = await this.erp.detalhe(params.codprod);
     if (!produto) throw new NotFoundException('Produto não encontrado');
+    // Produto de grupo fora da lista liberada não existe para a loja.
+    const permitidos = await this.grupos?.permitidos();
+    if (permitidos && !permitidos.has(Number(produto.codgrupoprod))) {
+      throw new NotFoundException('Produto não encontrado');
+    }
 
     const [base] = await this.comPrecoESaldo([produto], {
       codtab,

@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BuscaProdutosService } from '../catalogo-erp/busca-produtos.service';
+import { comAncestrais, GruposLiberadosService } from '../catalogo-erp/grupos-liberados.service';
 import {
   CatalogoErpService,
   GrupoProdutoErp as GrupoProduto,
@@ -43,7 +45,11 @@ export class ProductGroupService {
   private readonly TTL = 12 * 60 * 60 * 1000;
   private readonly MAX_CHAVES = 200;
 
-  constructor(private readonly erp: CatalogoErpService) {}
+  constructor(
+    private readonly erp: CatalogoErpService,
+    @Optional() private readonly liberados?: GruposLiberadosService,
+    @Optional() private readonly busca?: BuscaProdutosService,
+  ) {}
 
   async list(params: {
     grau?: number;
@@ -51,7 +57,10 @@ export class ProductGroupService {
     somenteCatalogo?: boolean;
   }): Promise<ListaGrupos> {
     const grau = params.grau ?? 2;
-    const chave = `${grau}|${params.codgrupai ?? ''}|${params.somenteCatalogo ?? ''}`;
+    // A lista de grupos liberados entra na chave: mudou a lista, muda o cache.
+    const lista =
+      params.somenteCatalogo === false ? null : ((await this.liberados?.liberados()) ?? null);
+    const chave = `${grau}|${params.codgrupai ?? ''}|${params.somenteCatalogo ?? ''}|${lista?.join(',') ?? ''}`;
 
     const guardado = this.cache.get(chave);
     if (guardado && Date.now() - guardado.at < this.TTL) return guardado.valor;
@@ -77,7 +86,10 @@ export class ProductGroupService {
     filtro: { grau: number; codgrupai?: number; somenteCatalogo?: boolean },
   ): Promise<ListaGrupos> {
     try {
-      const grupos = await this.erp.grupos(filtro);
+      const grupos =
+        filtro.somenteCatalogo !== false && this.liberados && (await this.liberados.liberados())
+          ? await this.gruposLiberados(filtro)
+          : await this.erp.grupos(filtro);
       const valor = { grau: filtro.grau, categorias: this.agrupar(grupos) };
       this.guardar(chave, valor);
       return valor;
@@ -89,6 +101,28 @@ export class ProductGroupService {
       );
       return vencido.valor;
     }
+  }
+
+  /**
+   * Com grupos liberados: os nós do grau pedido dentro da lista (com a
+   * subárvore) que têm produto no espelho, embaixo deles ou neles mesmos.
+   * Sai da árvore, não da regra `LINHA %` nem da máscara do código.
+   */
+  private async gruposLiberados(filtro: { grau: number; codgrupai?: number }) {
+    const liberados = this.liberados as GruposLiberadosService;
+    const [permitidos, nos, comProduto] = await Promise.all([
+      liberados.permitidos(),
+      liberados.arvore(),
+      this.busca?.gruposComProduto() ?? Promise.resolve([]),
+    ]);
+    const temProduto = comAncestrais(nos, comProduto);
+    return nos.filter(
+      (n) =>
+        n.grau === filtro.grau &&
+        (filtro.codgrupai === undefined || n.codgrupai === filtro.codgrupai) &&
+        !!permitidos?.has(n.codgrupoprod) &&
+        temProduto.has(n.codgrupoprod),
+    );
   }
 
   /** Reinsere no fim (ordem de inserção do Map) e corta a mais antiga. */
