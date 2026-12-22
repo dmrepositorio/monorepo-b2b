@@ -3,8 +3,11 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PlateService } from './plate.service';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 @ApiTags('plate')
+@ExigeRecurso(RECURSOS.BUSCA_VEICULO)
 @RequirePermission(PERMISSOES.CATALOGO_VER)
 @Controller('plate')
 export class PlateController {

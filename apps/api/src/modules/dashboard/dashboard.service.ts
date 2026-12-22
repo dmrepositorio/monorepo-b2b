@@ -122,25 +122,30 @@ export class DashboardService {
    * exatamente como hoje. Quando `mes` aponta para um dos 11 meses anteriores,
    * filtra meta e visitas exclusivamente para aquele mês fechado.
    */
-  async resumoVendedor(codvend: number, mes?: unknown) {
+  async resumoVendedor(codvend: number, mes?: unknown, opcoes: { semMeta?: boolean } = {}) {
     const periodo = this.resolverPeriodo(mes);
+    // Sem o recurso de metas, nem consulta a TGFMET: a home segue sem a meta.
+    const meta = (p?: PeriodoMes) =>
+      opcoes.semMeta
+        ? Promise.resolve({ tem_meta: false, meta_mes: null, realizado_mes: null })
+        : this.metaDoMes(codvend, p);
 
     if (periodo) {
-      const [meta, visitasAgendadas] = await Promise.all([
-        this.metaDoMes(codvend, periodo),
+      const [metaMes, visitasAgendadas] = await Promise.all([
+        meta(periodo),
         this.contarVisitasNoMes(codvend, periodo),
       ]);
 
       return {
         visitas_agendadas: visitasAgendadas,
-        meta,
+        meta: metaMes,
         checkups_pendentes: [] as DashboardPendencia[],
         followups_pendentes: [] as DashboardPendencia[],
       };
     }
 
-    const [meta, visitasAgendadas, checkups, followups] = await Promise.all([
-      this.metaDoMes(codvend),
+    const [metaMes, visitasAgendadas, checkups, followups] = await Promise.all([
+      meta(),
       this.contarVisitas(codvend),
       this.checkupsPendentes(codvend),
       this.followupsPendentes(codvend),
@@ -148,7 +153,7 @@ export class DashboardService {
 
     return {
       visitas_agendadas: visitasAgendadas,
-      meta,
+      meta: metaMes,
       checkups_pendentes: checkups,
       followups_pendentes: followups,
     };

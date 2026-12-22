@@ -19,9 +19,18 @@ vi.mock('./use-sugestoes', () => ({
 
 afterEach(cleanup);
 
-function renderizar(propria: boolean, variant: 'home' | 'default') {
+function renderizar(
+  propria: boolean,
+  variant: 'home' | 'default',
+  recursos: Record<string, boolean> = {},
+) {
   return render(
-    <MarcaProvider logoUrl={null} nome={propria ? 'SV Assistec' : 'Social'} propria={propria}>
+    <MarcaProvider
+      logoUrl={null}
+      nome={propria ? 'SV Assistec' : 'Social'}
+      propria={propria}
+      recursos={recursos}
+    >
       <SearchBar variant={variant} />
     </MarcaProvider>,
   );
@@ -43,4 +52,10 @@ describe('SearchBar: busca por veículo só na loja da Social', () => {
       expect(container.innerHTML).not.toContain('Gol G5');
     });
   }
+
+  it('Social com o recurso de busca por veículo desligado vê só a busca de produtos', () => {
+    const { container } = renderizar(false, 'home', { busca_veiculo: false });
+    expect(screen.queryByLabelText('Buscar pelo veículo')).toBeNull();
+    expect(container.innerHTML).not.toContain('Montadora');
+  });
 });

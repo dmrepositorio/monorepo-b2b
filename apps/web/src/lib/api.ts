@@ -446,6 +446,8 @@ export type Settings = {
   cabecalho_orcamento: ArquivoConfig;
   /** Ícone da aba do navegador. */
   favicon: ArquivoConfig;
+  /** Recursos liberados na licença da instância; nulo = todos ligados. */
+  recursos?: Record<string, boolean> | null;
   /** Nome e cores da instância; nulo = padrão do código (Social). */
   marca?: {
     nome: string | null;

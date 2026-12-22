@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { TokenService } from './token.service';
 import { SessionGuard } from './session.guard';
 import { AcessoService } from './acesso.service';
+import { LicencaService } from '../licenca/licenca.service';
 
 /**
  * Sessão por token opaco e autorização por objeto.
@@ -13,7 +14,7 @@ import { AcessoService } from './acesso.service';
  */
 @Global()
 @Module({
-  providers: [TokenService, SessionGuard, AcessoService],
-  exports: [TokenService, SessionGuard, AcessoService],
+  providers: [TokenService, SessionGuard, AcessoService, LicencaService],
+  exports: [TokenService, SessionGuard, AcessoService, LicencaService],
 })
 export class SessionModule {}

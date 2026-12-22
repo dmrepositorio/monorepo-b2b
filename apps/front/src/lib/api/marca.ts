@@ -39,6 +39,11 @@ export type Marca = {
   propria: boolean;
   /** Textos de venda (banner, login, topo, faixa): ver `textos-loja.ts`. */
   textos: TextosLoja;
+  /**
+   * Recursos liberados na licença da instância. Ausente = ligado: a API corta
+   * de todo jeito, a loja só evita mostrar o que daria erro.
+   */
+  recursos: Record<string, boolean>;
 };
 
 export type MarcaApi = {
@@ -69,11 +74,13 @@ export async function carregarMarca(): Promise<Marca> {
       logo: ArquivoConfig;
       logo_rodape_efetivo: ArquivoConfig;
       marca?: MarcaApi;
+      recursos?: Record<string, boolean> | null;
     }>('/settings', { timeoutMs: SSR_VITRINE_TIMEOUT_MS });
     return {
       logoUrl: comVersao(dados.logo),
       logoRodapeUrl: comVersao(dados.logo_rodape_efetivo),
       ...resolverMarca(dados.marca),
+      recursos: dados.recursos ?? {},
     };
   } catch {
     const { nome, slogan, descricao, corPrimaria, corEscura, telefone, sobre } =
@@ -90,6 +97,7 @@ export async function carregarMarca(): Promise<Marca> {
       sobre,
       propria: false,
       textos: resolverTextosLoja(null, null),
+      recursos: {},
     };
   }
 }

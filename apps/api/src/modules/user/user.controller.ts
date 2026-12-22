@@ -28,6 +28,8 @@ import {
   getUserRegenerateThrottleLimit,
   getUserRegenerateThrottleTtlMs,
 } from '../../common/throttle/throttle-config.util';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 @ApiTags('user')
 @Controller('user')
@@ -57,6 +59,7 @@ export class UserController {
   // 200, não o 201 padrão do Nest: é o que a API antiga devolvia (e o app exige 200/230).
   // Limite por IP para conter varredura de CNPJs no cadastro anônimo (B2B-16).
   @Post()
+  @ExigeRecurso(RECURSOS.ACESSO_CLIENTE)
   @HttpCode(HttpStatus.OK)
   @Throttle({
     default: {
@@ -79,6 +82,7 @@ export class UserController {
   // A API antiga não tinha throttle aqui: o código tem só 10^6 combinações
   // e /verify permitia força bruta ilimitada.
   @Put('verify')
+  @ExigeRecurso(RECURSOS.ACESSO_CLIENTE)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Confirma o e-mail com o código de 6 dígitos.' })
   async verify(@Body() dto: VerifyCodeDto) {

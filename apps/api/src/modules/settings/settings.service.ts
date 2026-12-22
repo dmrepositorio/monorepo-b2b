@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -24,6 +25,8 @@ import {
   textoExiste,
 } from './settings.catalog';
 import type { SalvarMercadoPagoDto } from './settings.dto';
+import { LicencaService } from '../../common/licenca/licenca.service';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 /** Formatos aceitos. SVG entra porque logo é arte vetorial; ICO, pelo favicon. */
 const MIMES = new Map([
@@ -129,7 +132,12 @@ export type ConfigSmtp = {
 };
 
 export type ConfigMercadoPago = {
+  /** Vale para pagar: ligado no painel e liberado na licença. */
   ativo: boolean;
+  /** O que está gravado no painel, sem a licença (o formulário reenvia isto). */
+  ativo_painel: boolean;
+  /** Recurso `pagamento_online` liberado na licença. */
+  liberado_licenca: boolean;
   modo: ModoMercadoPago;
   cnpj_teste: string | null;
   teste_access_token: string | null;
@@ -164,6 +172,7 @@ export class SettingsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly negotiations: NegotiationService,
+    @Optional() private readonly licenca?: LicencaService,
   ) {}
 
   /**
@@ -219,6 +228,8 @@ export class SettingsService {
         aviso_topo: texto('marca_aviso_topo'),
         atendimento: texto('marca_atendimento'),
       },
+      /** Recursos liberados na instância: a loja e o painel escondem o resto. */
+      recursos: this.licenca ? await this.licenca.mapa() : null,
     };
   }
 
@@ -674,7 +685,11 @@ export class SettingsService {
       return Number.isInteger(n) && n >= 1 ? n : null;
     };
 
-    const ativo = doPainel(MERCADOPAGO_CHAVES.ativo) === 'S';
+    // Ligado no painel e liberado na licença: sem o recurso, o meio some.
+    const ativo_painel = doPainel(MERCADOPAGO_CHAVES.ativo) === 'S';
+    const liberado_licenca =
+      !this.licenca || (await this.licenca.ligado(RECURSOS.PAGAMENTO_ONLINE));
+    const ativo = ativo_painel && liberado_licenca;
     const modoBruto = doPainel(MERCADOPAGO_CHAVES.modo);
     const modo: ModoMercadoPago = modoBruto === 'producao' ? 'producao' : 'teste';
 
@@ -739,6 +754,8 @@ export class SettingsService {
 
     return {
       ativo,
+      ativo_painel,
+      liberado_licenca,
       modo,
       cnpj_teste,
       teste_access_token,
@@ -765,7 +782,10 @@ export class SettingsService {
   async mercadoPago() {
     const c = await this.credenciaisMercadoPago();
     return {
-      ativo: c.ativo,
+      // O valor gravado: devolver o efetivo faria o formulário regravar
+      // "desligado" quando só a licença está cortada.
+      ativo: c.ativo_painel,
+      liberado_licenca: c.liberado_licenca,
       modo: c.modo,
       cnpj_teste: c.cnpj_teste,
       teste_access_token_configurado: c.teste_access_token !== null,

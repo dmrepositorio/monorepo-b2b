@@ -12,6 +12,8 @@ import {
   MinLength,
 } from 'class-validator';
 import { PublicCatalogService } from './public-catalog.service';
+import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
+import { RECURSOS } from '../../common/licenca/recursos.catalog';
 
 class PublicSearchDto {
   @IsOptional()
@@ -69,6 +71,7 @@ class PublicDetailDto {
  * preço nem saldo de estoque.
  */
 @ApiTags('public-catalog')
+@ExigeRecurso(RECURSOS.CATALOGO_PUBLICO)
 @Controller('public/products')
 export class PublicCatalogController {
   constructor(private readonly publicCatalogService: PublicCatalogService) {}

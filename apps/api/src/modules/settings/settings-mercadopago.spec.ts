@@ -192,6 +192,7 @@ describe('SettingsService — Mercado Pago (B2B-10)', () => {
 
     expect(respostaAdmin).toEqual({
       ativo: true,
+      liberado_licenca: true,
       modo: 'teste',
       cnpj_teste: CNPJ_TESTE_DIGITOS,
       teste_access_token_configurado: true,
@@ -433,5 +434,15 @@ describe('SettingsService — Mercado Pago (B2B-10)', () => {
     expect(codigos.has(101)).toBe(true);
     expect(codigos.has(102)).toBe(true);
     expect(codigos.has(103)).toBe(false);
+  });
+
+  it('licença sem pagamento online: o meio fica indisponível, mas o painel vê o que está gravado', async () => {
+    const { service } = criarBancoSettings({ [MERCADOPAGO_CHAVES.ativo]: 'S' });
+    (service as any).licenca = { ligado: async () => false };
+    expect((await service.credenciaisMercadoPago()).ativo).toBe(false);
+    const painel = await service.mercadoPago();
+    // O formulário reenvia `ativo`: devolver o efetivo apagaria a chave gravada.
+    expect(painel.ativo).toBe(true);
+    expect(painel.liberado_licenca).toBe(false);
   });
 });

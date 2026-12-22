@@ -11,27 +11,38 @@ import { MARCA_PADRAO } from '@/lib/api/marca-padrao';
  * mesmo em toda página, e uma chamada por componente multiplicaria idas à API
  * para um dado que não muda dentro da navegação.
  */
-type MarcaCliente = { logoUrl: string | null; nome: string; propria: boolean };
+type MarcaCliente = {
+  logoUrl: string | null;
+  nome: string;
+  propria: boolean;
+  /** Recursos da licença; ausente = ligado. */
+  recursos: Record<string, boolean>;
+};
 
 const MarcaContext = createContext<MarcaCliente>({
   logoUrl: null,
   nome: MARCA_PADRAO.nome,
   propria: false,
+  recursos: {},
 });
 
 export function MarcaProvider({
   logoUrl,
   nome = MARCA_PADRAO.nome,
   propria = false,
+  recursos = {},
   children,
 }: {
   logoUrl: string | null;
   nome?: string;
   propria?: boolean;
+  recursos?: Record<string, boolean>;
   children: ReactNode;
 }) {
   return (
-    <MarcaContext.Provider value={{ logoUrl, nome, propria }}>{children}</MarcaContext.Provider>
+    <MarcaContext.Provider value={{ logoUrl, nome, propria, recursos }}>
+      {children}
+    </MarcaContext.Provider>
   );
 }
 

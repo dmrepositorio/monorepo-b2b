@@ -242,6 +242,8 @@ describe('GET /settings e GET /settings/textos (B2B-17)', () => {
         aviso_topo: null,
         atendimento: null,
       },
+      // Sem o serviço de licença no módulo de teste: a loja trata nulo como tudo ligado.
+      recursos: null,
     });
     expect(res.body).not.toHaveProperty('contato');
     expect(res.body).not.toHaveProperty('social');

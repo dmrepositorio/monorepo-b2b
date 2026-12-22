@@ -11,6 +11,7 @@ import {
   AdminUserController,
 } from './admin.controller';
 import { AdminUserService } from './admin-user.service';
+import { LicencaController } from './licenca.controller';
 import {
   AdminPanelService,
   STORAGE_CHECKIN,
@@ -19,7 +20,7 @@ import {
 
 @Module({
   imports: [PrismaModule, SettingsModule],
-  controllers: [AdminAuthController, AdminUserController, AdminPanelController],
+  controllers: [AdminAuthController, AdminUserController, AdminPanelController, LicencaController],
   providers: [
     AdminUserService,
     AdminPanelService,
