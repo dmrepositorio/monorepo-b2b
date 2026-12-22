@@ -5,6 +5,7 @@ import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { CatalogoConfigService } from './catalogo-config.service';
 import { EspelhoProdutosService } from './espelho-produtos.service';
+import { GruposLiberadosService } from './grupos-liberados.service';
 
 export class SincronizarEspelhoDto {
   /** true força a carga completa dos produtos. */
@@ -27,6 +28,15 @@ export class LocaisVendaDto {
   locais!: number[];
 }
 
+export class GruposLiberadosDto {
+  /** CODGRUPOPROD liberados (cada um com a subárvore). Vazio = regra antiga. */
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsInt({ each: true, message: 'Use códigos de grupo inteiros' })
+  @Min(1, { each: true, message: 'Use códigos de grupo inteiros' })
+  grupos!: number[];
+}
+
 /**
  * Espelho de produtos e saldo (API Gateway) e as configurações do catálogo
  * que o ERP padrão não tem (locais de venda). O frete da carga offline sai
@@ -39,6 +49,7 @@ export class CatalogoErpController {
   constructor(
     private readonly espelho: EspelhoProdutosService,
     private readonly config: CatalogoConfigService,
+    private readonly grupos: GruposLiberadosService,
   ) {}
 
   @Get('espelho')
@@ -68,5 +79,23 @@ export class CatalogoErpController {
   @ApiOperation({ summary: 'Define os locais de venda; lista vazia volta para todos.' })
   async salvarLocais(@Body() body: LocaisVendaDto) {
     return this.config.salvarLocaisVenda(body.locais);
+  }
+
+  @Get('grupos-liberados')
+  @RequirePermission(PERMISSOES.ADMIN_CATALOGO_GERENCIAR)
+  @ApiOperation({ summary: 'Grupos de produto que a loja mostra (todos: true = regra antiga).' })
+  async gruposLiberados() {
+    return this.grupos.ver();
+  }
+
+  @Put('grupos-liberados')
+  @RequirePermission(PERMISSOES.ADMIN_CATALOGO_GERENCIAR)
+  @ApiOperation({
+    summary: 'Define os grupos liberados (cada um com a subárvore); lista vazia volta à regra antiga. Reaplica no espelho.',
+  })
+  async salvarGruposLiberados(@Body() body: GruposLiberadosDto) {
+    await this.config.salvarGruposLiberados(body.grupos);
+    const { removidos } = await this.espelho.aplicarGruposLiberados();
+    return { ...(await this.grupos.ver()), removidos };
   }
 }

@@ -4,6 +4,7 @@ import { CatalogoConfigService } from './catalogo-config.service';
 import { CatalogoErpController } from './catalogo-erp.controller';
 import { CatalogoErpService } from './catalogo-erp.service';
 import { EspelhoProdutosService } from './espelho-produtos.service';
+import { GruposLiberadosService } from './grupos-liberados.service';
 import { MedidasProdutosService } from './medidas-produtos.service';
 
 /**
@@ -20,6 +21,7 @@ import { MedidasProdutosService } from './medidas-produtos.service';
     BuscaProdutosService,
     EspelhoProdutosService,
     MedidasProdutosService,
+    GruposLiberadosService,
   ],
   exports: [
     CatalogoErpService,
@@ -27,6 +29,7 @@ import { MedidasProdutosService } from './medidas-produtos.service';
     BuscaProdutosService,
     EspelhoProdutosService,
     MedidasProdutosService,
+    GruposLiberadosService,
   ],
 })
 export class CatalogoErpModule {}
