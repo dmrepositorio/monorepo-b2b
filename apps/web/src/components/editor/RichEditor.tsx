@@ -43,6 +43,10 @@ export function RichEditor({ valor, onChange }: { valor: string; onChange: (html
       TableKit.configure({ table: { resizable: true } }),
     ],
     content: valor,
+    // Cria o editor só depois de a tela montar. Criado durante o desenho, o
+    // TipTap o destrói 1 ms depois se a montagem atrasar, e ela atrasa: a tela
+    // vem por lazy/Suspense (router.tsx).
+    immediatelyRender: false,
     shouldRerenderOnTransaction: true,
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
   });
