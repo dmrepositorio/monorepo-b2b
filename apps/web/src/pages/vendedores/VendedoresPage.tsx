@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiErrorMessage,
@@ -16,6 +16,14 @@ import {
   type SituacaoVendedor,
   type VendedorErp,
 } from '../../lib/api';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { podeVer } from '../../lib/menu';
 import { useAuthStore } from '../../store/auth.store';
 
@@ -412,12 +420,6 @@ function ConviteModal({
   );
   const [erro, setErro] = useState<string | null>(null);
 
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && aoFechar();
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [aoFechar]);
-
   const enviar = useMutation({
     mutationFn: () => convidarVendedor(vendedor.codvend, email.trim()),
     onMutate: () => setErro(null),
@@ -431,40 +433,42 @@ function ConviteModal({
   }
 
   return (
-    <div className="modal-fundo" onClick={aoFechar}>
-      <form
-        className="modal-caixa"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="convite-titulo"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={onSubmit}
-      >
-        <h2 id="convite-titulo">Convidar {vendedor.nome}</h2>
-        <p className="modal-texto">
-          O vendedor recebe um link por e-mail para criar a senha. Depois, entra no app e na loja
-          com este e-mail. O link vale por 7 dias e um convite novo invalida o anterior.
-        </p>
-        <label>
-          E-mail
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            autoFocus
-          />
-        </label>
-        {erro ? <p className="error">{erro}</p> : null}
-        <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="btn" onClick={aoFechar}>
-            Cancelar
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={enviar.isPending || !email.trim()}>
-            {enviar.isPending ? 'Enviando…' : 'Enviar convite'}
-          </button>
-        </div>
-      </form>
-    </div>
+    <Dialog open onOpenChange={(aberto) => (!aberto ? aoFechar() : undefined)}>
+      <DialogContent>
+        <form className="grid gap-4" onSubmit={onSubmit}>
+          <DialogHeader>
+            <DialogTitle>Convidar {vendedor.nome}</DialogTitle>
+            <DialogDescription>
+              O vendedor recebe um link por e-mail para criar a senha. Depois, entra no app e na loja
+              com este e-mail. O link vale por 7 dias e um convite novo invalida o anterior.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="form-grid">
+            <label>
+              E-mail
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </label>
+          </div>
+          {erro ? (
+            <p className="error" role="alert">
+              {erro}
+            </p>
+          ) : null}
+          <DialogFooter className="gap-2">
+            <button type="button" className="btn" onClick={aoFechar}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={enviar.isPending || !email.trim()}>
+              {enviar.isPending ? 'Enviando…' : 'Enviar convite'}
+            </button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

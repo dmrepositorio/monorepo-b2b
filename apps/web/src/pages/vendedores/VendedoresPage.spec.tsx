@@ -107,4 +107,17 @@ describe('VendedoresPage', () => {
     renderizar();
     expect(await screen.findByText(/Configure a API Gateway do Sankhya/)).toBeTruthy();
   });
+
+  it('convite: abre em janela, fecha no Esc e devolve o foco', async () => {
+    renderizar();
+    await screen.findByText('VEND9');
+    const botao = (await screen.findAllByRole('button', { name: 'Convidar' }))[0];
+    botao.focus();
+    fireEvent.click(botao);
+    const janela = await screen.findByRole('dialog', { name: 'Convidar VEND9' });
+    expect(janela.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(janela, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(botao));
+  });
 });

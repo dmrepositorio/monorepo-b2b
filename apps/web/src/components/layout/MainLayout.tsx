@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getSettings, getUsoGeocoding, http } from '../../lib/api';
@@ -6,7 +7,7 @@ import { NOME_PADRAO, useMarcaPainel } from '../../lib/marca';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
 import { MENU_PAINEL, podeVer, recursoLigado } from '../../lib/menu';
-import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
+import { ChevronRight, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -17,8 +18,6 @@ import { cn } from '@/lib/utils';
  */
 export function MainLayout() {
   const user = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const [tema, setTema] = useState<Tema>(temaAtual);
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
@@ -37,11 +36,54 @@ export function MainLayout() {
 
   return (
     <div className="grid min-h-screen bg-background text-foreground md:grid-cols-[256px_minmax(0,1fr)]">
-      <aside className="flex flex-col border-b bg-[var(--sidebar)] text-[var(--sidebar-text)] md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-b-0 md:border-r">
+      <aside className="hidden flex-col border-r bg-[var(--sidebar)] text-[var(--sidebar-text)] md:sticky md:top-0 md:flex md:h-screen md:overflow-y-auto">
+        <Navegacao tema={tema} links={links} />
+      </aside>
+
+      <div className="min-w-0">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b bg-background/90 px-4 md:px-6 backdrop-blur">
+          <div className="flex min-w-0 items-center gap-2">
+            <MenuCelular tema={tema} links={links} />
+            <nav aria-label="Caminho" className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="text-muted-foreground">B2B Admin</span>
+              <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+              <strong className="font-medium">{atual?.label ?? 'Painel'}</strong>
+            </nav>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={tema === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'}
+            title={tema === 'dark' ? 'Tema claro' : 'Tema escuro'}
+            onClick={trocarTema}
+          >
+            {tema === 'dark' ? <Sun /> : <Moon />}
+          </Button>
+        </header>
+        <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
+          <AvisoCotaGeocoding />
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+type Links = typeof MENU_PAINEL;
+
+/** Logo, telas e perfil: na barra lateral e, no celular, na gaveta. */
+function Navegacao({ tema, links, aoNavegar }: { tema: Tema; links: Links; aoNavegar?: () => void }) {
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const navigate = useNavigate();
+  return (
+    <>
         <NavLink
           className="flex min-h-[56px] items-center gap-2.5 px-5 pt-4 pb-3 text-[15px] font-semibold tracking-tight text-[var(--sidebar-strong)] no-underline"
           to="/painel"
           aria-label="Início"
+          onClick={aoNavegar}
         >
           <MarcaLateral tema={tema} />
         </NavLink>
@@ -53,6 +95,7 @@ export function MainLayout() {
               key={l.to}
               to={l.to}
               end={l.end}
+              onClick={aoNavegar}
               className={({ isActive }) =>
                 cn(
                   'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm no-underline transition-colors',
@@ -94,32 +137,45 @@ export function MainLayout() {
             <LogOut />
           </Button>
         </div>
-      </aside>
+    </>
+  );
+}
 
-      <div className="min-w-0">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b bg-background/90 px-6 backdrop-blur">
-          <nav aria-label="Caminho" className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">B2B Admin</span>
-            <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
-            <strong className="font-medium">{atual?.label ?? 'Painel'}</strong>
-          </nav>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={tema === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'}
-            title={tema === 'dark' ? 'Tema claro' : 'Tema escuro'}
-            onClick={trocarTema}
-          >
-            {tema === 'dark' ? <Sun /> : <Moon />}
-          </Button>
-        </header>
-        <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
-          <AvisoCotaGeocoding />
-          <Outlet />
-        </main>
-      </div>
-    </div>
+/** Abaixo de 768 px a navegação fica atrás de um botão, em gaveta. */
+function MenuCelular({ tema, links }: { tema: Tema; links: Links }) {
+  const [aberto, setAberto] = useState(false);
+
+  // Girar o tablet com a gaveta aberta mostraria os dois menus.
+  useEffect(() => {
+    const largo = window.matchMedia('(min-width: 768px)');
+    const fechar = () => largo.matches && setAberto(false);
+    largo.addEventListener('change', fechar);
+    return () => largo.removeEventListener('change', fechar);
+  }, []);
+
+  return (
+    <DialogPrimitive.Root open={aberto} onOpenChange={setAberto}>
+      <DialogPrimitive.Trigger asChild>
+        <Button type="button" variant="ghost" size="icon" className="size-11 md:hidden" aria-label="Abrir menu">
+          <Menu />
+        </Button>
+      </DialogPrimitive.Trigger>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none" />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className="fixed inset-y-0 left-0 z-50 flex w-[min(288px,85vw)] flex-col overflow-y-auto border-r bg-[var(--sidebar)] text-[var(--sidebar-text)] shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left motion-reduce:animate-none"
+        >
+          <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
+          <Navegacao tema={tema} links={links} aoNavegar={() => setAberto(false)} />
+          <DialogPrimitive.Close asChild>
+            <Button type="button" variant="ghost" size="icon" className="absolute right-2 top-2 size-11" aria-label="Fechar menu">
+              <X />
+            </Button>
+          </DialogPrimitive.Close>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }
 

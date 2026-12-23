@@ -7,6 +7,7 @@ import {
   exportCheckinsExcel,
   listCheckins,
 } from '../../lib/api';
+import { TextoModal } from '@/components/ui/texto-modal';
 
 const POR_PAGINA = 50;
 
@@ -274,34 +275,8 @@ export default function CheckinsPage() {
       </nav>
 
       {justificativa !== null ? (
-        <JustificativaModal texto={justificativa} aoFechar={() => setJustificativa(null)} />
+        <TextoModal titulo="Justificativa" texto={justificativa} aoFechar={() => setJustificativa(null)} />
       ) : null}
-    </div>
-  );
-}
-
-function JustificativaModal({ texto, aoFechar }: { texto: string; aoFechar: () => void }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && aoFechar();
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [aoFechar]);
-
-  return (
-    <div className="modal-fundo" onClick={aoFechar}>
-      <div
-        className="modal-caixa"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="justificativa-titulo"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id="justificativa-titulo">Justificativa</h2>
-        <p className="modal-texto">{texto}</p>
-        <button type="button" className="btn" onClick={aoFechar} autoFocus>
-          Fechar
-        </button>
-      </div>
     </div>
   );
 }

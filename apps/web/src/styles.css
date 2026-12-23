@@ -13,11 +13,13 @@
   --surface: #ffffff;
   --surface-2: #f4f4f5;
   --text: #09090b;
-  --muted: #71717a;
+  --muted: #6b6b74;
   --border: #e4e4e7;
-  --primary: #c8102e;
-  --primary-dark: #a00d25;
-  --primary-soft: #fdecef;
+  /* --marca-*: cor da instância, posta por src/lib/marca.ts já no tom que dá
+     contraste em cada tema; sem marca, vale o vermelho padrão. */
+  --primary: var(--marca-claro, #c8102e);
+  --primary-dark: color-mix(in srgb, var(--primary) 85%, black);
+  --primary-soft: var(--marca-suave, #fdecef);
   --primary-ink: #ffffff;
   --danger: #dc2626;
   --success: #15803d;
@@ -72,9 +74,9 @@ html[data-theme='dark'] {
   --text: #fafafa;
   --muted: #a1a1aa;
   --border: #27272a;
-  --primary: #f0566b;
-  --primary-dark: #f47b8c;
-  --primary-soft: rgb(240 86 107 / 16%);
+  --primary: var(--marca-escuro, #f0566b);
+  --primary-dark: color-mix(in srgb, var(--primary) 85%, white);
+  --primary-soft: var(--marca-suave, rgb(240 86 107 / 16%));
   --primary-ink: #111111;
   --danger: #f2646b;
   --success: #34c27c;
@@ -515,6 +517,8 @@ input,
 select,
 textarea {
   min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
   padding: 6px 12px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) - 2px);
@@ -540,6 +544,7 @@ textarea:focus {
 
 input[type='checkbox'],
 input[type='radio'] {
+  flex: none;
   padding: 0;
   accent-color: var(--primary);
 }
@@ -547,6 +552,25 @@ input[type='radio'] {
 input[type='checkbox']:focus,
 input[type='radio']:focus {
   box-shadow: none;
+}
+
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible,
+.th-ordenar:focus-visible,
+.justificativa-celula:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+/* O padrão do navegador (min-content) impede o bloco de caber no celular. */
+fieldset {
+  min-width: 0;
+}
+
+/* Opções de escolha: uma por linha. */
+.opcoes {
+  display: grid;
+  justify-items: start;
 }
 
 /* Rótulo em cima do campo: pequeno, em negrito, apagado — o do 00board. */
@@ -557,6 +581,8 @@ input[type='radio']:focus {
   gap: 8px;
   /* Sem isto, o campo estica até a altura do vizinho que tem ajuda embaixo. */
   align-content: start;
+  /* Campos lado a lado dentro do rótulo encolhem em vez de estourar a tela. */
+  grid-template-columns: minmax(0, 1fr);
   color: var(--text);
   font-size: 14px;
   font-weight: 500;
@@ -652,7 +678,7 @@ input[type='radio']:focus {
   margin-right: auto;
   border-color: transparent;
   background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 80%, var(--text));
 }
 
 .btn-danger:hover {
@@ -915,6 +941,15 @@ tbody tr:hover td {
   border-color: rgba(255, 255, 255, 0.14);
 }
 
+/* O fundo da prévia não muda com o tema; o texto dela também não. */
+.imagem-previa-claro span {
+  color: #52525b;
+}
+
+.imagem-previa-escuro span {
+  color: #a1a1aa;
+}
+
 .imagem-acoes {
   display: grid;
   gap: 5px;
@@ -981,32 +1016,6 @@ tbody tr:hover td {
 
 .justificativa-celula:hover {
   text-decoration: underline;
-}
-
-.modal-fundo {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgb(0 0 0 / 55%);
-}
-
-.modal-caixa {
-  width: min(520px, 100%);
-  max-height: 80vh;
-  overflow: auto;
-  padding: 20px 22px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--surface);
-  color: var(--text);
-}
-
-.modal-caixa h2 {
-  margin: 0 0 10px;
-  font-size: 16px;
 }
 
 .modal-texto {
