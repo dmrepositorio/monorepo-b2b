@@ -11,6 +11,7 @@ import {
 } from '../../lib/api';
 import { RichEditor } from '../../components/editor/RichEditor';
 import { urlDaLoja } from './loja';
+import { confirmar } from '@/lib/dialogos';
 
 /** "Política de Trocas" -> "politica-de-trocas". */
 function slugDe(texto: string) {
@@ -146,8 +147,14 @@ export default function PaginaEditorPage() {
               type="button"
               className="btn btn-danger"
               disabled={remover.isPending}
-              onClick={() => {
-                if (confirm(`Apagar a página "${titulo}"? O endereço /${slug} deixa de existir.`)) remover.mutate();
+              onClick={async () => {
+                const sim = await confirmar({
+                  titulo: `Apagar a página "${titulo}"?`,
+                  descricao: `O endereço /${slug} deixa de existir. Não dá para desfazer.`,
+                  acao: 'Apagar',
+                  perigo: true,
+                });
+                if (sim) remover.mutate();
               }}
             >
               Apagar

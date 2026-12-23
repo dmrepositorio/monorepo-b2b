@@ -10,6 +10,7 @@ import {
   updateBanner,
   type Banner,
 } from '../../lib/api';
+import { confirmar } from '@/lib/dialogos';
 
 /**
  * Cadastro dos banners da vitrine.
@@ -207,8 +208,15 @@ export default function BannersPage() {
                 type="button"
                 className="btn btn-danger"
                 disabled={apagar.isPending}
-                onClick={() => {
-                  if (confirm('Apagar este banner? A arte sai do bucket também.')) {
+                onClick={async () => {
+                  if (
+                    await confirmar({
+                      titulo: 'Apagar este banner?',
+                      descricao: 'A imagem também é apagada do armazenamento. Não dá para desfazer.',
+                      acao: 'Apagar',
+                      perigo: true,
+                    })
+                  ) {
                     apagar.mutate(b.id);
                   }
                 }}

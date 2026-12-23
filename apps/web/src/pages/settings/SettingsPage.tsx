@@ -50,6 +50,7 @@ import {
   somenteDigitosCnpj,
   validarCnpj,
 } from '../../lib/cnpj';
+import { confirmar } from '@/lib/dialogos';
 
 /**
  * Configurações da vitrine.
@@ -2319,8 +2320,9 @@ function LinhaImagem({
               type="button"
               className="btn btn-danger"
               disabled={ocupado}
-              onClick={() => {
-                if (confirm(`Remover ${titulo.toLowerCase()}?`)) onRemover();
+              onClick={async () => {
+                const sim = await confirmar({ titulo: `Remover ${titulo.toLowerCase()}?`, acao: 'Remover', perigo: true });
+                if (sim) onRemover();
               }}
             >
               Remover

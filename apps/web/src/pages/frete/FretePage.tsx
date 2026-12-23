@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/sonner';
+import { confirmar } from '@/lib/dialogos';
 
 type Aba = 'config' | 'regras' | 'simulador' | 'sem-peso' | 'sankhya';
 
@@ -975,8 +976,14 @@ function RegrasProprias() {
                       type="button"
                       className="btn"
                       disabled={remover.isPending}
-                      onClick={() => {
-                        if (window.confirm('Remover esta regra de frete?')) remover.mutate(r.id);
+                      onClick={async () => {
+                        const sim = await confirmar({
+                          titulo: 'Remover esta regra de frete?',
+                          descricao: `${r.transportadora ?? `Parceiro ${r.codparctransp}`}, ${destinoTexto(r)}`,
+                          acao: 'Remover',
+                          perigo: true,
+                        });
+                        if (sim) remover.mutate(r.id);
                       }}
                     >
                       Remover
