@@ -21,7 +21,7 @@ export default function PaginasPage() {
       </header>
 
       {paginas.isLoading ? <p className="muted">Carregando…</p> : null}
-      {paginas.error ? <p className="error">{apiErrorMessage(paginas.error)}</p> : null}
+      {paginas.error ? <p className="error" role="alert">{apiErrorMessage(paginas.error)}</p> : null}
       {paginas.data && lista.length === 0 ? <p className="card muted">Nenhuma página criada.</p> : null}
 
       {lista.length > 0 ? (

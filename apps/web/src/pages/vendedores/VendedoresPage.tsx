@@ -182,7 +182,7 @@ export default function VendedoresPage() {
           )}
         </div>
       ) : null}
-      {erro ? <p className="error">{erro}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
       {aviso ? <p className="status-ok">{aviso}</p> : null}
 
       <div className="toolbar card">
@@ -210,7 +210,7 @@ export default function VendedoresPage() {
       </div>
 
       {lista.isLoading ? <p className="muted">Carregando…</p> : null}
-      {lista.error ? <p className="error">Não foi possível carregar os vendedores.</p> : null}
+      {lista.error ? <p className="error" role="alert">Não foi possível carregar os vendedores.</p> : null}
 
       <div className="table-wrap">
         <table>

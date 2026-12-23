@@ -131,7 +131,7 @@ export default function BannersPage() {
       ) : null}
 
       {erro ? (
-        <p className="card" style={{ color: '#E0343C' }}>
+        <p className="card error" role="alert">
           {erro}
         </p>
       ) : null}

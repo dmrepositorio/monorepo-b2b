@@ -79,13 +79,13 @@ function CartaoEspelho() {
       <h2 style={{ marginTop: 0 }}>Espelho de produtos e saldo</h2>
       {espelho.isLoading ? <p className="muted">Carregando…</p> : null}
       {espelho.error ? (
-        <p className="error">
+        <p className="error" role="alert">
           Não foi possível carregar o estado do espelho:{' '}
           {apiErrorMessage(espelho.error, 'erro inesperado')}
         </p>
       ) : null}
       {d && !d.configurado ? (
-        <p className="error">
+        <p className="error" role="alert">
           A API Gateway do Sankhya não está configurada. Configure em Configurações → Integrações.
         </p>
       ) : null}
@@ -217,7 +217,7 @@ function CartaoLocaisVenda() {
         é contar todos.
       </p>
       {config.error ? (
-        <p className="error">
+        <p className="error" role="alert">
           Não foi possível carregar os locais: {apiErrorMessage(config.error, 'erro inesperado')}
         </p>
       ) : null}

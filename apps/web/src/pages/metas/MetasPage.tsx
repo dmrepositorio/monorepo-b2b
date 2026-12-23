@@ -92,7 +92,7 @@ export default function MetasPage() {
         ) : null}
       </div>
 
-      {!mesValido ? <p className="error">Escolha um mês.</p> : null}
+      {!mesValido ? <p className="error" role="alert">Escolha um mês.</p> : null}
       {metas.isLoading ? <p className="muted">Carregando…</p> : null}
       {vendedores.error ? (
         <p className="muted">
@@ -100,7 +100,7 @@ export default function MetasPage() {
         </p>
       ) : null}
       {metas.error ? (
-        <p className="error">
+        <p className="error" role="alert">
           Não foi possível carregar as metas: {apiErrorMessage(metas.error, 'erro inesperado')}
         </p>
       ) : null}

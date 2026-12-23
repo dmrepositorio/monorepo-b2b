@@ -120,7 +120,7 @@ export default function UserNewPage() {
           <p className="muted">Perfil admin tem acesso total — sem permissões granulares.</p>
         )}
 
-        {error ? <p className="error">{error}</p> : null}
+        {error ? <p className="error" role="alert">{error}</p> : null}
 
         <div className="form-actions">
           <Link className="btn" to="/usuarios">

@@ -76,11 +76,11 @@ export default function UserDetailPage() {
   };
 
   if (!Number.isFinite(userId) || userId <= 0) {
-    return <p className="error">ID inválido.</p>;
+    return <p className="error" role="alert">ID inválido.</p>;
   }
 
   if (isLoading) return <p className="muted">Carregando…</p>;
-  if (error || !user) return <p className="error">Usuário não encontrado.</p>;
+  if (error || !user) return <p className="error" role="alert">Usuário não encontrado.</p>;
 
   const isAdmin = user.perfil === 'admin';
 
@@ -178,7 +178,7 @@ export default function UserDetailPage() {
             </div>
           </dl>
 
-          {accountError ? <p className="error">{accountError}</p> : null}
+          {accountError ? <p className="error" role="alert">{accountError}</p> : null}
 
           <div className="form-actions">
             <button
@@ -228,7 +228,7 @@ export default function UserDetailPage() {
             </>
           )}
 
-          {permError ? <p className="error">{permError}</p> : null}
+          {permError ? <p className="error" role="alert">{permError}</p> : null}
 
           {!isAdmin ? (
             <div className="form-actions">

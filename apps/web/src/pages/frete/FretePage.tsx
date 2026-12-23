@@ -140,7 +140,7 @@ function CartaoConfig() {
 
   if (atual.isLoading || !form) {
     return atual.error ? (
-      <p className="error">{apiErrorMessage(atual.error, 'Não foi possível ler a configuração do frete')}</p>
+      <p className="error" role="alert">{apiErrorMessage(atual.error, 'Não foi possível ler a configuração do frete')}</p>
     ) : (
       <p className="muted">Carregando…</p>
     );
@@ -156,7 +156,7 @@ function CartaoConfig() {
       }}
     >
       <h2>Como o frete é calculado</h2>
-      <ol className="muted" style={{ marginTop: 0 }}>
+      <ol className="muted">
         <li>Simulador do Sankhya, se ligado e o pedido já estiver no ERP.</li>
         <li>Tabelas para cálculo de frete do Sankhya, calculadas no B2B.</li>
         <li>Frete próprio do B2B, conforme a opção abaixo.</li>
@@ -240,7 +240,7 @@ function CartaoConfig() {
           />
           Oferecer "Retirar no local" (sem frete; o cliente busca a mercadoria)
         </label>
-        <label style={{ display: 'block', margin: '4px 0 0 24px' }}>
+        <label className="campo" style={{ margin: '4px 0 0 24px' }}>
           Texto para o cliente
           <input
             value={form.retirada.descricao}
@@ -276,7 +276,7 @@ function CartaoConfig() {
               {t}
             </label>
           ))}
-          <label style={{ display: 'block' }}>
+          <label className="campo">
             Texto para o cliente
             <input
               value={form.aCombinar.descricao}
@@ -923,11 +923,11 @@ function RegrasProprias() {
           entrega. Cadastre ao menos uma regra para a UF.
         </div>
       ) : null}
-      {remover.error ? <p className="error">{apiErrorMessage(remover.error, 'Não foi possível remover')}</p> : null}
+      {remover.error ? <p className="error" role="alert">{apiErrorMessage(remover.error, 'Não foi possível remover')}</p> : null}
       {aviso ? <p className="status-ok">{aviso}</p> : null}
       {regras.isLoading ? <p className="muted">Carregando…</p> : null}
       {regras.error ? (
-        <p className="error">{apiErrorMessage(regras.error, 'Não foi possível carregar as regras')}</p>
+        <p className="error" role="alert">{apiErrorMessage(regras.error, 'Não foi possível carregar as regras')}</p>
       ) : null}
 
       {regras.data ? (
@@ -1395,7 +1395,7 @@ function Simulador() {
 }
 
 function ResultadoSimulacao({ r }: { r: SimulacaoFrete }) {
-  if (!r.destino) return <p className="error">Cliente sem cidade no ERP: não há frete.</p>;
+  if (!r.destino) return <p className="error" role="alert">Cliente sem cidade no ERP: não há frete.</p>;
   return (
     <div style={{ marginTop: 16 }}>
       <p className="muted">

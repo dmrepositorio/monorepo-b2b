@@ -110,6 +110,41 @@ p {
   margin-top: 0;
 }
 
+/* ── Texto corrido ─────────────────────────────────────────────────────
+   O reset do Tailwind tira margens e marcadores. Aqui eles voltam nas telas,
+   com :where() para qualquer classe continuar valendo mais. */
+
+:where(.page) p {
+  margin-bottom: 12px;
+}
+
+p:where(.page-header *, .card > :last-child) {
+  margin-bottom: 0;
+}
+
+:where(.page) ol,
+:where(.page) ul:not([class]) {
+  margin: 0 0 16px;
+  padding-left: 1.4rem;
+  list-style: disc;
+}
+
+:where(.page) ol {
+  list-style: decimal;
+}
+
+:where(.page, [role='dialog']) h3,
+:where(.page, [role='dialog']) h4,
+:where(.page) legend {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:where(.page) fieldset {
+  margin-bottom: 20px;
+}
+
 /* ── Casca: barra lateral + barra superior ─────────────────────────── */
 
 .app-shell {
@@ -573,6 +608,13 @@ fieldset {
   justify-items: start;
 }
 
+.campo {
+  display: grid;
+  gap: 6px;
+  width: min(480px, 100%);
+  font-weight: 500;
+}
+
 /* Rótulo em cima do campo: pequeno, em negrito, apagado — o do 00board. */
 .form-grid label,
 .toolbar label,
@@ -747,6 +789,10 @@ tbody tr:hover td {
 .link-list {
   margin: 0;
   padding-left: 1.1rem;
+}
+
+.link-list li {
+  padding: 4px 0;
 }
 
 /* ── Permissões e detalhes de usuário ──────────────────────────────── */

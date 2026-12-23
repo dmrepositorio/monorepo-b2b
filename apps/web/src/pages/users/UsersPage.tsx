@@ -55,7 +55,7 @@ export default function UsersPage() {
       </div>
 
       {isLoading ? <p className="muted">Carregando…</p> : null}
-      {error ? <p className="error">Não foi possível carregar usuários.</p> : null}
+      {error ? <p className="error" role="alert">Não foi possível carregar usuários.</p> : null}
 
       <div className="table-wrap">
         <table>
