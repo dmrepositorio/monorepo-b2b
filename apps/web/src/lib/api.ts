@@ -55,7 +55,7 @@ export function apiErrorMessage(err: unknown, fallback = 'Erro inesperado'): str
   const ax = err as AxiosError<ApiError>;
   if (!ax.response) {
     if (ax.code === 'ERR_NETWORK' || ax.message?.includes('Network Error')) {
-      return 'API indisponível. Inicie o backend com: pnpm dev:api (porta 8001).';
+      return 'Sem conexão com o servidor. Verifique a internet e tente de novo.';
     }
     return ax.message || fallback;
   }

@@ -178,7 +178,7 @@ export default function SettingsPage() {
         <>
 
       {erro ? (
-        <p className="card" style={{ color: '#E0343C' }}>
+        <p className="card error" role="alert">
           {erro}
         </p>
       ) : null}
@@ -347,7 +347,7 @@ function CartaoAgente() {
           : 'Digite para filtrar os modelos do OpenRouter. Prefira um modelo rápido e barato: a tarefa é só separar os itens.'}
       </p>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
@@ -477,8 +477,8 @@ function CartaoAppVersao() {
         </label>
       </div>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
@@ -568,8 +568,8 @@ function CartaoGoogleGeocoding() {
         </label>
       </div>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button
@@ -772,7 +772,7 @@ function CartaoMercadoPago() {
 
       {config.isLoading ? <p className="muted">Carregando configurações…</p> : null}
       {config.isError ? (
-        <p style={{ color: '#E0343C' }}>
+        <p className="error" role="alert">
           {apiErrorMessage(config.error, 'Não foi possível carregar as configurações do Mercado Pago')}
         </p>
       ) : null}
@@ -1131,8 +1131,8 @@ function CartaoMercadoPago() {
         </div>
       </details>
 
-      {erro ? <p style={{ color: '#E0343C', marginTop: 12 }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E', marginTop: 12 }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert" style={{ marginTop: 12 }}>{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status" style={{ marginTop: 12 }}>{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button
@@ -1211,8 +1211,8 @@ function CartaoOrdemSmtp() {
           </select>
         </label>
       </div>
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
     </div>
   );
 }
@@ -1290,8 +1290,8 @@ function CartaoBloqueioEmail() {
           />
         </label>
       </div>
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
           {salvar.isPending ? 'Salvando…' : 'Salvar'}
@@ -1465,8 +1465,8 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
         </label>
       </div>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
@@ -1546,7 +1546,7 @@ function CartaoErp() {
         a da API Gateway, no cartão abaixo.
       </p>
       {config.error ? (
-        <p style={{ color: '#E0343C' }}>Não foi possível carregar a empresa padrão.</p>
+        <p className="error" role="alert">Não foi possível carregar a empresa padrão.</p>
       ) : null}
 
       <div className="form-grid">
@@ -1569,8 +1569,8 @@ function CartaoErp() {
         </label>
       </div>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
         <button
@@ -1757,8 +1757,8 @@ function CartaoGateway() {
         de gravar.
       </p>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
         <button
@@ -1779,7 +1779,7 @@ function CartaoGateway() {
       </div>
 
       {resultado ? (
-        <p style={{ marginTop: 8, color: resultado.ok ? '#1E8E3E' : '#E0343C' }}>
+        <p role="status" style={{ marginTop: 8, color: resultado.ok ? 'var(--success)' : 'var(--danger)' }}>
           {resultado.ok
             ? `Gateway conectado. Empresa ${resultado.empresa?.codemp}: ${resultado.empresa?.nome ?? '(sem nome)'}.`
             : resultado.erro}
@@ -1969,8 +1969,8 @@ function CartaoArmazenamento() {
         </label>
       </div>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
-      {aviso ? <p style={{ color: '#1E8E3E' }}>{aviso}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
+      {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16, display: 'flex', gap: 8 }}>
         <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
@@ -1992,12 +1992,12 @@ function CartaoArmazenamento() {
 
       {resultado ? (
         <div style={{ marginTop: 8 }}>
-          <p style={{ color: resultado.ok ? '#1E8E3E' : '#E0343C', fontWeight: 600 }}>
+          <p role="status" style={{ color: resultado.ok ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
             {resultado.ok ? 'Tudo certo.' : 'O teste falhou.'}
           </p>
           <ul>
             {resultado.etapas.map((e) => (
-              <li key={e.etapa} style={{ color: e.ok ? undefined : '#E0343C' }}>
+              <li key={e.etapa} style={{ color: e.ok ? undefined : 'var(--danger)' }}>
                 {e.ok ? '✓' : '✗'} {e.etapa}
                 {e.detalhe ? ` — ${e.detalhe}` : ''}
               </li>
@@ -2072,7 +2072,7 @@ function CartaoFotosErp() {
       ) : null}
 
       {u?.iniciado_em ? (
-        <p className="muted" style={{ color: u.erro ? '#E0343C' : undefined }}>
+        <p className="muted" style={{ color: u.erro ? 'var(--danger)' : undefined }}>
           {u.rodando
             ? `Copiando desde ${hora(u.iniciado_em)}: ${u.copiadas.toLocaleString('pt-BR')} enviadas, ${u.pendentes.toLocaleString('pt-BR')} na fila.`
             : u.erro
@@ -2083,7 +2083,7 @@ function CartaoFotosErp() {
         </p>
       ) : null}
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button
@@ -2240,7 +2240,7 @@ function CartaoTextos() {
       </p>
       <div className="form-grid">{textos.data?.sociais.map(campo)}</div>
 
-      {erro ? <p style={{ color: '#E0343C' }}>{erro}</p> : null}
+      {erro ? <p className="error" role="alert">{erro}</p> : null}
 
       <div className="form-actions" style={{ marginTop: 16 }}>
         <button

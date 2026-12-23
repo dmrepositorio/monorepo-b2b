@@ -82,7 +82,7 @@ export default function FreteSankhyaPage({ embutida = false }: { embutida?: bool
 
       {dados.isLoading ? <p className="muted">Carregando…</p> : null}
       {dados.error ? (
-        <p className="error">
+        <p className="error" role="alert">
           Não foi possível ler as tabelas de frete do Sankhya:{' '}
           {apiErrorMessage(dados.error, 'erro inesperado')}
         </p>

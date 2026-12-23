@@ -171,8 +171,8 @@ export default function CheckoutsPage() {
       </form>
 
       {isLoading ? <p className="muted">Carregando…</p> : null}
-      {error ? <p className="error">Não foi possível carregar check-outs.</p> : null}
-      {erroExportacao ? <p className="error">{erroExportacao}</p> : null}
+      {error ? <p className="error" role="alert">Não foi possível carregar check-outs.</p> : null}
+      {erroExportacao ? <p className="error" role="alert">{erroExportacao}</p> : null}
 
       <div className="table-wrap">
         <table>

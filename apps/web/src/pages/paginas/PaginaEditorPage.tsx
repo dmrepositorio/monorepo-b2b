@@ -80,7 +80,7 @@ export default function PaginaEditorPage() {
   }
 
   if (!nova && pagina.isLoading) return <p className="muted">Carregando…</p>;
-  if (!nova && pagina.error) return <p className="error">{apiErrorMessage(pagina.error)}</p>;
+  if (!nova && pagina.error) return <p className="error" role="alert">{apiErrorMessage(pagina.error)}</p>;
 
   return (
     <div className="page">
@@ -137,7 +137,7 @@ export default function PaginaEditorPage() {
 
         <RichEditor valor={conteudo} onChange={setConteudo} />
 
-        {erro ? <p className="error">{erro}</p> : null}
+        {erro ? <p className="error" role="alert">{erro}</p> : null}
         {salvo ? <p className="status-ok">Página salva.</p> : null}
 
         <div className="form-actions">

@@ -28,6 +28,14 @@ export function useMarcaPainel() {
   };
 }
 
+/** Título da aba do navegador: a tela e o nome da empresa. */
+export function useTituloAba(tela: string) {
+  const { propria, nome } = useMarcaPainel();
+  useEffect(() => {
+    document.title = `${tela} · ${propria ? `${nome} Admin` : 'B2B Admin'}`;
+  }, [tela, propria, nome]);
+}
+
 type Rgb = [number, number, number];
 
 const BRANCO: Rgb = [255, 255, 255];

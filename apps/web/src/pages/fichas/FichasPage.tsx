@@ -20,7 +20,7 @@ export default function FichasPage() {
       </header>
 
       {isLoading ? <p className="muted">Carregando…</p> : null}
-      {error ? <p className="error">Não foi possível carregar fichas.</p> : null}
+      {error ? <p className="error" role="alert">Não foi possível carregar fichas.</p> : null}
 
       {!isLoading && !error && (data ?? []).length === 0 ? (
         <p className="muted">Nenhuma ficha cadastrada ainda.</p>

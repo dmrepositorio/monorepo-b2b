@@ -14,7 +14,7 @@ export function PermissionsEditor({ value, onChange, disabled }: Props) {
   });
 
   if (isLoading) return <p className="muted">Carregando permissões…</p>;
-  if (!catalog) return <p className="error">Catálogo indisponível.</p>;
+  if (!catalog) return <p className="error" role="alert">Catálogo indisponível.</p>;
 
   const toggle = (chave: string) => {
     if (disabled) return;

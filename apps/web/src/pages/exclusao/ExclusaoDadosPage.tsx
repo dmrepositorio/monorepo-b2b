@@ -29,7 +29,7 @@ export default function ExclusaoDadosPage() {
       </header>
 
       {pedidos.isLoading ? <p className="muted">Carregando…</p> : null}
-      {pedidos.error ? <p className="error">{apiErrorMessage(pedidos.error)}</p> : null}
+      {pedidos.error ? <p className="error" role="alert">{apiErrorMessage(pedidos.error)}</p> : null}
       {pedidos.data && lista.length === 0 ? <p className="card muted">Nenhum pedido recebido.</p> : null}
 
       {lista.length > 0 ? (

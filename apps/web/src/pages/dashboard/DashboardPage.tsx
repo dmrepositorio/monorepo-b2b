@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../../store/auth.store';
 import { getPermissionsCatalog } from '../../lib/api';
@@ -36,16 +37,16 @@ export default function DashboardPage() {
         <h2>Atalhos</h2>
         <ul className="link-list">
           <li>
-            <a href="/usuarios">Gerenciar usuários e permissões</a>
+            <Link to="/usuarios">Gerenciar usuários e permissões</Link>
           </li>
           <li>
-            <a href="/checkins">Ver check-ins e fotos de fachada</a>
+            <Link to="/checkins">Ver check-ins e fotos de fachada</Link>
           </li>
           <li>
-            <a href="/checkouts">Ver check-outs de visitas</a>
+            <Link to="/checkouts">Ver check-outs de visitas</Link>
           </li>
           <li>
-            <a href="/fichas">Ver fichas de cadastro de visita</a>
+            <Link to="/fichas">Ver fichas de cadastro de visita</Link>
           </li>
         </ul>
       </section>

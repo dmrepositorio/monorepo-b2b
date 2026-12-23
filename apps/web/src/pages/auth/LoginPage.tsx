@@ -3,14 +3,14 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { SocialLogo } from '@/components/brand/social-logo';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { apiErrorMessage, gatewayLogin } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 import { destinoAposLogin } from '../../components/layout/AuthGuard';
-import { useMarcaPainel } from '@/lib/marca';
+import { useMarcaPainel, useTituloAba } from '@/lib/marca';
 
 function formatCnpj(value: string) {
   const digits = value.replace(/\D/g, '').slice(0, 14);
@@ -23,8 +23,9 @@ function formatCnpj(value: string) {
 
 export default function LoginPage() {
   const marca = useMarcaPainel();
+  useTituloAba('Entrar');
   const [isSeller, setIsSeller] = useState(true);
-  const [adminMode, setAdminMode] = useState(false);
+  const [adminMode, setAdminMode] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -77,7 +78,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-svh bg-background text-foreground lg:grid-cols-2">
+    <main className="grid min-h-svh bg-background text-foreground lg:grid-cols-2">
       <div className="flex flex-col gap-4 p-6 md:p-10">
         <div className="flex justify-center md:justify-start">
           <SocialLogo variant="horizontal" className="h-10 w-auto" />
@@ -87,7 +88,7 @@ export default function LoginPage() {
             <CardHeader className="space-y-1">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <CardTitle className="text-2xl">Entrar</CardTitle>
+                  <h1 className="text-2xl font-semibold leading-none tracking-tight">Entrar</h1>
                   <CardDescription className="mt-1.5">
                     {adminMode
                       ? 'Painel administrativo B2B'
@@ -105,7 +106,7 @@ export default function LoginPage() {
                     setInfo('');
                   }}
                 >
-                  {adminMode ? 'Voltar ao app' : 'Painel admin'}
+                  {adminMode ? 'Vendedor ou cliente' : 'Painel admin'}
                 </Button>
               </div>
             </CardHeader>
@@ -159,7 +160,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-2 text-muted-foreground hover:text-foreground"
                       aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -167,8 +168,8 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                {error ? <p className="text-sm text-destructive">{error}</p> : null}
-                {info ? <p className="text-sm text-success">{info}</p> : null}
+                {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
+                {info ? <p className="text-sm text-success" role="status">{info}</p> : null}
 
                 <Button type="submit" disabled={loading} className="w-full">
                   {loading ? 'Entrando…' : 'Entrar'}
@@ -200,6 +201,6 @@ export default function LoginPage() {
           </p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

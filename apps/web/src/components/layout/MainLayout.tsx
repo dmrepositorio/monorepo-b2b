@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getSettings, getUsoGeocoding, http } from '../../lib/api';
-import { NOME_PADRAO, useMarcaPainel } from '../../lib/marca';
+import { NOME_PADRAO, useMarcaPainel, useTituloAba } from '../../lib/marca';
 import { useAuthStore } from '../../store/auth.store';
 import { aplicarTema, temaAtual, type Tema } from '../../lib/tema';
 import { MENU_PAINEL, podeVer, recursoLigado } from '../../lib/menu';
@@ -27,6 +27,7 @@ export function MainLayout() {
   useMarcaPainel(); // aplica a cor da marca no tema
 
   const atual = links.find((l) => (l.end ? pathname === l.to : pathname.startsWith(l.to)));
+  useTituloAba(atual?.label ?? 'Painel');
 
   function trocarTema() {
     const proximo: Tema = tema === 'dark' ? 'light' : 'dark';
@@ -63,7 +64,9 @@ export function MainLayout() {
         </header>
         <main className="mx-auto w-full max-w-[1400px] p-4 md:p-8">
           <AvisoCotaGeocoding />
-          <Outlet />
+          <Suspense fallback={<p className="muted">Carregando…</p>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
