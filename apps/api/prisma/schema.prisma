@@ -846,3 +846,17 @@ model produto_medidas_log {
 
   @@index([codprod, criado_em(sort: Desc)], map: "produto_medidas_log_codprod_idx")
 }
+
+/// Metas alteradas pelo painel e gravadas no ERP (migração 056).
+model meta_log {
+  id        BigInt   @id @default(autoincrement())
+  codvend   Int
+  mes       String   @db.Char(7)
+  user_id   BigInt?
+  usuario   String   @db.VarChar(255)
+  antes     Decimal  @db.Decimal(15, 2)
+  depois    Decimal  @db.Decimal(15, 2)
+  criado_em DateTime @default(now()) @db.Timestamp(0)
+
+  @@index([codvend, mes, criado_em(sort: Desc)], map: "meta_log_codvend_mes_idx")
+}

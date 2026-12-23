@@ -27,16 +27,7 @@ import {
 import { podeVer } from '../../lib/menu';
 import { useAuthStore } from '../../store/auth.store';
 import { confirmar } from '@/lib/dialogos';
-
-const TIPOS: Record<number, string> = {
-  1: 'Comprador',
-  2: 'Executante',
-  3: 'Gerente',
-  4: 'Vendedor',
-  5: 'Supervisor',
-  6: 'Técnico',
-  7: 'Representante',
-};
+import { TIPOS_VENDEDOR as TIPOS } from '@/lib/vendedores';
 
 const SITUACOES: { valor: SituacaoVendedor; label: string }[] = [
   { valor: 'ativos', label: 'Ativos' },

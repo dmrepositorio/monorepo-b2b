@@ -1,7 +1,7 @@
-import { Controller, Get, Optional, Query } from '@nestjs/common';
-import { ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Optional, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
+import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { Allow, IsInt, IsOptional, Min } from 'class-validator';
+import { Allow, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
 import { DashboardService } from './dashboard.service';
 import {
   RequirePermission,
@@ -12,6 +12,7 @@ import { PERMISSOES } from '../admin/permissions.catalog';
 import { AcessoService } from '../../common/auth/acesso.service';
 import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
 import { RECURSOS } from '../../common/licenca/recursos.catalog';
+import { META_MAXIMA } from './metas-erp.service';
 import { LicencaService } from '../../common/licenca/licenca.service';
 
 class MetaDto {
@@ -37,6 +38,18 @@ class MetasDoMesDto {
   @ApiPropertyOptional({ example: '2025-06', description: 'Mês (AAAA-MM), obrigatório.' })
   @Allow()
   mes?: string;
+}
+
+class GravarMetaDto {
+  @ApiProperty({ description: 'Meta do mês em reais. Zero tira a meta.' })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Informe o valor da meta' })
+  @Min(0, { message: 'A meta não pode ser negativa' })
+  @Max(META_MAXIMA, { message: 'Meta alta demais' })
+  valor!: number;
+
+  @ApiProperty({ description: 'Valor que a tela mostrava; se mudou no ERP, responde 409.' })
+  @IsNumber({}, { message: 'Falta o valor que a tela mostrava' })
+  anterior!: number;
 }
 
 class CompanyDto {
@@ -68,16 +81,31 @@ export class DashboardController {
   @ExigeRecurso(RECURSOS.METAS)
   @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
   @ApiOperation({
-    summary:
-      'Metas do mês (mes=AAAA-MM) por vendedor, lidas do Sankhya (TGFMET). O cadastro é feito no ERP.',
+    summary: 'Metas do mês (mes=AAAA-MM) por vendedor, lidas do Sankhya.',
   })
   async metas(@Query() query: MetasDoMesDto) {
     return this.dashboardService.metasDoMes(query.mes);
   }
 
+  @Put('metas/:codvend/:mes')
+  @ExigeRecurso(RECURSOS.METAS)
+  @RequirePermission(PERMISSOES.ADMIN_METAS_GERENCIAR)
+  @ApiOperation({ summary: 'Grava no Sankhya a meta do vendedor no mês (zero tira a meta).' })
+  async gravarMeta(
+    @Param('codvend', ParseIntPipe) codvend: number,
+    @Param('mes') mes: string,
+    @Body() body: GravarMetaDto,
+    @UsuarioLogado() usuario: Sessao,
+  ) {
+    return this.dashboardService.gravarMeta(codvend, mes, body, {
+      id: usuario.id,
+      nome: usuario.nome || usuario.email,
+    });
+  }
+
   @Get('goal')
   @ExigeRecurso(RECURSOS.METAS)
-  @ApiOperation({ summary: 'Meta (TGFMET do Sankhya) e realizado do mês (vendas no ERP).' })
+  @ApiOperation({ summary: 'Meta (do Sankhya) e realizado do mês (vendas no ERP).' })
   async goal(@Query() query: MetaDto, @UsuarioLogado() usuario: Sessao) {
     return this.dashboardService.metaDoMes(this.acesso.vendedor(usuario, query.seller_id));
   }

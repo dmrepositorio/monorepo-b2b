@@ -4,10 +4,11 @@ import {
   LinhaLR,
   LoadRecordsService,
 } from '../erp-gateway/load-records.service';
+import { MetasErpService, type MetaErp } from './metas-erp.service';
+import { formatarMes, limitesMes, type PeriodoMes } from './periodo';
 import { CabecalhoErp, PedidoErpService, isoDeBr } from '../order/pedido-erp.service';
 
-/** Mês de referência do painel (`AAAA-MM`). */
-export type PeriodoMes = { ano: number; mes: number };
+export { formatarMes, limitesMes, type PeriodoMes };
 
 /**
  * Movimento do vendedor num mês, lido do Sankhya (CabecalhoNota pelo
@@ -38,9 +39,6 @@ export type MovimentoVendedor = {
   /** Quando foi lido do ERP (ms): com o cache, pode ser de até 2 minutos atrás. */
   lido_em: number;
 };
-
-/** Meta de um vendedor no mês (TGFMET). */
-export type MetaErp = { codvend: number; valor: number };
 
 export type ResumoClienteErp = {
   comprado_mes: number;
@@ -76,16 +74,6 @@ const br = (iso: string) => {
 /** Hoje (AAAA-MM-DD) no fuso de Brasília. */
 export function hojeBrasilia(agora = new Date()): string {
   return agora.toLocaleDateString('sv-SE', { timeZone: FUSO });
-}
-
-export function formatarMes(p: PeriodoMes): string {
-  return `${String(p.ano).padStart(4, '0')}-${String(p.mes).padStart(2, '0')}`;
-}
-
-/** Primeiro dia do mês e o primeiro do seguinte (AAAA-MM-DD). */
-export function limitesMes(p: PeriodoMes): { inicio: string; proximo: string } {
-  const prox = p.mes === 12 ? { ano: p.ano + 1, mes: 1 } : { ano: p.ano, mes: p.mes + 1 };
-  return { inicio: `${formatarMes(p)}-01`, proximo: `${formatarMes(prox)}-01` };
 }
 
 /** Data (AAAA-MM-DD) somada de `dias`, sem fuso. */
@@ -124,6 +112,7 @@ export class PainelErpService {
   constructor(
     private readonly lr: LoadRecordsService,
     private readonly pedidos: PedidoErpService,
+    private readonly metas: MetasErpService,
   ) {}
 
   /**
@@ -142,20 +131,24 @@ export class PainelErpService {
   }
 
   /**
-   * Meta do vendedor no mês, cadastrada no Sankhya (TGFMET, entidade `Meta`):
-   * soma do PREVREC das linhas do vendedor com DTREF dentro do mês. Null
-   * quando nenhuma linha tem PREVREC maior que zero (vendedor sem meta).
+   * Meta do vendedor no mês, cadastrada no Sankhya: soma do PREVREC das linhas
+   * dele. Null quando não há valor maior que zero (vendedor sem meta).
    */
   metaVendedor(codvend: number, periodo: PeriodoMes): Promise<number | null> {
     return this.lembrar(`meta:${codvend}:${formatarMes(periodo)}`, async () => {
-      const linhas = await this.lerMetas(periodo, codvend);
-      return linhas.length ? linhas[0].valor : null;
+      const [m] = await this.metas.ler(periodo, codvend);
+      return m && m.valor > 0 ? m.valor : null;
     });
   }
 
-  /** Metas do mês de todos os vendedores com PREVREC > 0, em ordem de código. */
+  /** Metas do mês de todos os vendedores com linha no ERP (0 = sem meta). */
   metasDoMes(periodo: PeriodoMes): Promise<MetaErp[]> {
-    return this.lembrar(`metas:${formatarMes(periodo)}`, () => this.lerMetas(periodo));
+    return this.lembrar(`metas:${formatarMes(periodo)}`, () => this.metas.ler(periodo));
+  }
+
+  /** Depois de gravar uma meta: a próxima leitura vai ao ERP. */
+  esquecerMetas(): void {
+    for (const k of this.cache.keys()) if (/^metas?:/.test(k)) this.cache.delete(k);
   }
 
   /** Resumo da empresa no mês corrente e os 5 últimos pedidos. */
@@ -276,42 +269,6 @@ export class PainelErpService {
       }
     }
     return r;
-  }
-
-  /**
-   * Linhas da TGFMET no mês (DTREF é o 1º dia do mês na Social: CODMETA 1,
-   * uma linha por vendedor e mês, CODEMP e CODPARC zerados), somadas por
-   * vendedor. Só entram vendedores com alguma linha de PREVREC > 0.
-   */
-  private async lerMetas(periodo: PeriodoMes, codvend?: number): Promise<MetaErp[]> {
-    const { inicio, proximo } = limitesMes(periodo);
-    const linhas = await this.todas({
-      entidade: 'Meta',
-      campos: 'CODMETA,DTREF,CODVEND,PREVREC',
-      expressao:
-        (codvend ? 'this.CODVEND = ? AND ' : '') +
-        `this.DTREF >= TO_DATE(?, 'DD/MM/YYYY') AND this.DTREF < TO_DATE(?, 'DD/MM/YYYY')`,
-      parametros: [
-        ...(codvend ? [{ valor: codvend, tipo: 'I' as const }] : []),
-        { valor: br(inicio), tipo: 'S' },
-        { valor: br(proximo), tipo: 'S' },
-      ],
-      ordem: 'this.CODVEND, this.CODMETA',
-    });
-    const soma = new Map<number, { valor: number; tem: boolean }>();
-    for (const l of linhas) {
-      const v = Number(l.CODVEND);
-      if (!Number.isInteger(v) || v <= 0) continue;
-      const prev = num(l.PREVREC);
-      const atual = soma.get(v) ?? { valor: 0, tem: false };
-      atual.valor += prev;
-      atual.tem ||= prev > 0;
-      soma.set(v, atual);
-    }
-    return [...soma]
-      .filter(([, m]) => m.tem)
-      .map(([v, m]) => ({ codvend: v, valor: Math.round(m.valor * 100) / 100 }))
-      .sort((a, b) => a.codvend - b.codvend);
   }
 
   /** Todas as páginas de uma consulta, até o teto. */

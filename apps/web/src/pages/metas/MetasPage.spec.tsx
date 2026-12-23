@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Dialogos } from '../../components/ui/dialogos';
 import MetasPage from './MetasPage';
 import * as api from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
@@ -33,6 +34,7 @@ function renderizar(perfil = 'admin', permissoes: string[] = []) {
   return render(
     <QueryClientProvider client={qc}>
       <MetasPage />
+      <Dialogos />
     </QueryClientProvider>,
   );
 }
@@ -50,8 +52,8 @@ describe('MetasPage', () => {
       vend(31, 'DORA INATIVA', { ativo: false }),
     ]);
     vi.spyOn(api, 'listMetas').mockResolvedValue([
-      { codvend: 9, mes: '2026-12', valor: 150000 },
-      { codvend: 31, mes: '2026-12', valor: 1000 },
+      { codvend: 9, mes: '2026-12', valor: 150000, editavel: true },
+      { codvend: 31, mes: '2026-12', valor: 1000, editavel: false },
     ]);
   });
   afterEach(() => {
@@ -60,38 +62,78 @@ describe('MetasPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('carrega o mês atual com as metas do ERP, nomes dos vendedores e total, sem edição', async () => {
+  it('mostra os vendedores ativos com e sem meta, e o total do que está na tela', async () => {
     renderizar();
     expect(await screen.findByText('ANA')).toBeTruthy();
     expect(api.listMetas).toHaveBeenCalledWith({ mes: '2026-12' });
-    expect(screen.getByText(/R\$\s150\.000,00/)).toBeTruthy();
-    // Só quem tem meta no mês aparece; inativo com meta fica marcado.
-    expect(screen.queryByText('BRUNO')).toBeNull();
-    expect(screen.getByText('DORA INATIVA')).toBeTruthy();
-    expect(screen.getByText('inativo')).toBeTruthy();
-    expect(screen.getByText(/R\$\s151\.000,00/)).toBeTruthy();
-    // Somente leitura: sem campo nem botão de salvar/apagar.
-    expect(screen.queryByRole('spinbutton')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getAllByText(/R\$\s150\.000,00/)).toHaveLength(2);
+    expect(screen.getByText('BRUNO')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Definir meta de BRUNO' })).toBeTruthy();
+    expect(screen.queryByText('DORA INATIVA')).toBeNull();
   });
 
-  it('avisa que o cadastro é feito no Sankhya', async () => {
-    renderizar('gestor', ['admin.usuarios.ver']);
-    await screen.findByText('ANA');
-    expect(screen.getByRole('note').textContent).toMatch(/cadastro das metas é feito no Sankhya/);
-  });
-
-  it('troca o mês e relê do ERP; mês sem meta mostra o aviso', async () => {
+  it('filtra por situação, meta e tipo, e limpa os filtros', async () => {
     renderizar();
     await screen.findByText('ANA');
-    vi.mocked(api.listMetas).mockResolvedValue([]);
-    fireEvent.change(screen.getByLabelText('Mês'), { target: { value: '2027-01' } });
+    fireEvent.change(screen.getByLabelText('Situação'), { target: { value: 'inativos' } });
+    expect(screen.getByText('DORA INATIVA')).toBeTruthy();
+    expect(screen.getByText('Dividida no Sankhya, altere por lá')).toBeTruthy();
+    expect(screen.queryByText('ANA')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Meta'), { target: { value: 'sem' } });
+    expect(screen.queryByText('DORA INATIVA')).toBeNull();
+    expect(screen.getByText('CARLOS INATIVO')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    expect(screen.getByText('ANA')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tipo'), { target: { value: '4' } });
+    expect(screen.getByText('BRUNO')).toBeTruthy();
+  });
+
+  it('sem permissão de metas, só mostra', async () => {
+    renderizar('gestor', ['admin.usuarios.ver']);
+    await screen.findByText('ANA');
+    expect(screen.queryByRole('button', { name: /meta de/ })).toBeNull();
+  });
+
+  it('define a meta; em conflito mostra o aviso e tenta com o valor relido', async () => {
+    const salvar = vi.spyOn(api, 'salvarMeta').mockRejectedValueOnce(erroApi('A meta mudou no Sankhya'));
+    renderizar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Definir meta de BRUNO' }));
+    const campo = await screen.findByLabelText('Meta do mês (R$)');
+    fireEvent.change(campo, { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(await screen.findByText(/maior que zero/)).toBeTruthy();
+    expect(salvar).not.toHaveBeenCalled();
+
+    vi.mocked(api.listMetas).mockResolvedValue([{ codvend: 12, mes: '2026-12', valor: 7, editavel: true }]);
+    fireEvent.change(campo, { target: { value: '1.500,50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(await screen.findByText('A meta mudou no Sankhya')).toBeTruthy();
+    expect(salvar.mock.calls[0][0]).toEqual({ codvend: 12, mes: '2026-12', valor: 1500.5, anterior: 0 });
+
+    await waitFor(() => expect(screen.getAllByText(/R\$\s7,00/).length).toBeGreaterThan(0));
+    salvar.mockResolvedValueOnce({ codvend: 12, mes: '2026-12', valor: 1500.5, editavel: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(await screen.findByText(/gravada no Sankhya\./)).toBeTruthy();
+    expect(salvar.mock.calls[1][0]).toMatchObject({ valor: 1500.5, anterior: 7 });
+  });
+
+  it('tira a meta depois de confirmar', async () => {
+    const salvar = vi.spyOn(api, 'salvarMeta').mockResolvedValue({ codvend: 9, mes: '2026-12', valor: 0, editavel: true });
+    renderizar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tirar meta de ANA' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tirar meta' }));
+    await waitFor(() => expect(salvar.mock.calls[0]?.[0]).toEqual({ codvend: 9, mes: '2026-12', valor: 0, anterior: 150000 }));
+  });
+
+  it('troca o mês pelas setas', async () => {
+    renderizar();
+    await screen.findByText('ANA');
+    fireEvent.click(screen.getByRole('button', { name: 'Próximo mês' }));
     await waitFor(() => expect(api.listMetas).toHaveBeenLastCalledWith({ mes: '2027-01' }));
-    expect(await screen.findByText(/Nenhuma meta cadastrada no Sankhya/)).toBeTruthy();
   });
 
   it('vendedor fora da lista de vendedores aparece pelo código', async () => {
-    vi.mocked(api.listMetas).mockResolvedValue([{ codvend: 77, mes: '2026-12', valor: 10 }]);
+    vi.mocked(api.listMetas).mockResolvedValue([{ codvend: 77, mes: '2026-12', valor: 10, editavel: true }]);
     renderizar();
     expect(await screen.findByText('Vendedor 77')).toBeTruthy();
   });
