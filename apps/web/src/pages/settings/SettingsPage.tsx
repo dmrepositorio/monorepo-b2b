@@ -783,8 +783,8 @@ function CartaoMercadoPago() {
           marginBottom: 16,
           padding: 14,
           borderRadius: 10,
-          border: '1px solid #E5E7EB',
-          background: ativo ? '#ECFDF3' : '#F9FAFB',
+          border: '1px solid var(--border)',
+          background: ativo ? 'color-mix(in srgb, var(--success) 10%, var(--surface))' : 'var(--surface-2)',
         }}
       >
         <div
@@ -818,8 +818,8 @@ function CartaoMercadoPago() {
           <span
             className="badge"
             style={{
-              background: ativo ? '#1E8E3E' : '#6B7280',
-              color: '#FFFFFF',
+              background: 'var(--surface)',
+              color: ativo ? 'var(--success)' : 'var(--text)',
               padding: '3px 10px',
               borderRadius: 999,
               fontSize: 12,
@@ -843,7 +843,7 @@ function CartaoMercadoPago() {
               padding: 12,
               borderRadius: 8,
               border: '1px solid #F59E0B',
-              background: '#FFFBEB',
+              background: 'color-mix(in srgb, #F59E0B 12%, var(--surface))',
             }}
           >
             <p style={{ margin: '0 0 10px', fontWeight: 600 }}>
@@ -885,7 +885,7 @@ function CartaoMercadoPago() {
             value="Teste"
             readOnly
             aria-readonly="true"
-            style={{ background: '#F3F4F6', fontWeight: 600 }}
+            style={{ background: 'var(--surface-2)', fontWeight: 600 }}
           />
           <small className="muted" style={{ display: 'block', marginTop: 4 }}>
             Nesta versão só o modo teste funciona: o pedido de teste não vai para o ERP e só a
@@ -1077,8 +1077,8 @@ function CartaoMercadoPago() {
           marginTop: 24,
           padding: 14,
           borderRadius: 10,
-          border: '1px solid #E5E7EB',
-          background: '#F9FAFB',
+          border: '1px solid var(--border)',
+          background: 'var(--surface-2)',
         }}
       >
         <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
@@ -1745,7 +1745,7 @@ function CartaoGateway() {
               placeholder="Digite PRODUCAO"
               onChange={mudar('confirmar')}
             />
-            <small style={{ display: 'block', marginTop: 4, color: '#E0343C' }}>
+            <small style={{ display: 'block', marginTop: 4, color: 'var(--danger)' }}>
               Produção: pedidos e cadastros enviados pelo Gateway serão REAIS.
             </small>
           </label>

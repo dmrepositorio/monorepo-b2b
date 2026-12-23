@@ -170,7 +170,7 @@ function CartaoConfig() {
           <input type="checkbox" checked={form.sankhya} onChange={(e) => muda('sankhya', e.target.checked)} />
           Usar as tabelas para cálculo de frete do Sankhya
         </label>
-        <div style={{ margin: '8px 0 0 24px' }}>
+        <div className="opcoes" style={{ margin: '8px 0 0 24px' }}>
           <span className="muted">Rota sem fórmula:</span>
           <label className="inline-check">
             <input
@@ -214,18 +214,20 @@ function CartaoConfig() {
 
       <fieldset style={{ marginTop: 12 }}>
         <legend>Frete próprio do B2B</legend>
-        {(
-          [
-            ['reserva', 'Só quando o Sankhya não tiver opção para o cliente (recomendado)'],
-            ['sempre', 'Sempre, junto com o Sankhya, para as transportadoras que ele não trouxer'],
-            ['desligado', 'Nunca'],
-          ] as const
-        ).map(([v, t]) => (
-          <label key={v} className="inline-check" style={{ display: 'block' }}>
-            <input type="radio" name="proprio" checked={form.proprio === v} onChange={() => muda('proprio', v)} />
-            {t}
-          </label>
-        ))}
+        <div className="opcoes">
+          {(
+            [
+              ['reserva', 'Só quando o Sankhya não tiver opção para o cliente (recomendado)'],
+              ['sempre', 'Sempre, junto com o Sankhya, para as transportadoras que ele não trouxer'],
+              ['desligado', 'Nunca'],
+            ] as const
+          ).map(([v, t]) => (
+            <label key={v} className="inline-check">
+              <input type="radio" name="proprio" checked={form.proprio === v} onChange={() => muda('proprio', v)} />
+              {t}
+            </label>
+          ))}
+        </div>
       </fieldset>
 
       <fieldset style={{ marginTop: 12 }}>
@@ -256,14 +258,14 @@ function CartaoConfig() {
           />
           Oferecer "Frete a combinar" (o pedido vai sem frete e a empresa fecha antes de confirmar)
         </label>
-        <div style={{ margin: '4px 0 0 24px' }}>
+        <div className="opcoes" style={{ margin: '4px 0 0 24px' }}>
           {(
             [
               ['sem_opcao', 'Só quando não houver outra opção de entrega (recomendado)'],
               ['sempre', 'Sempre, no fim da lista'],
             ] as const
           ).map(([v, t]) => (
-            <label key={v} className="inline-check" style={{ display: 'block' }}>
+            <label key={v} className="inline-check">
               <input
                 type="radio"
                 name="aCombinar"
@@ -379,7 +381,8 @@ function CamposPeso({ peso, onChange }: { peso: ConfigFrete['peso']; onChange: (
       </div>
       <h3 style={{ marginBottom: 4 }}>Peso por grupo de produto</h3>
       {peso.porGrupo.length ? (
-        <table className="table">
+        <div className="table-wrap">
+<table className="table">
           <thead>
             <tr>
               <th>Grupo (código)</th>
@@ -405,6 +408,7 @@ function CamposPeso({ peso, onChange }: { peso: ConfigFrete['peso']; onChange: (
             ))}
           </tbody>
         </table>
+</div>
       ) : (
         <p className="muted">Nenhum grupo com peso.</p>
       )}
@@ -688,7 +692,8 @@ function ProdutosSemPeso() {
         <p className="muted">Carregando…</p>
       ) : r && r.itens.length ? (
         <>
-          <table className="table">
+          <div className="table-wrap">
+<table className="table">
             <thead>
               <tr>
                 <th>Código</th>
@@ -727,6 +732,7 @@ function ProdutosSemPeso() {
               ))}
             </tbody>
           </table>
+</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
             <button type="button" className="btn" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>
               Anterior
@@ -1018,15 +1024,15 @@ const textoNaoZero = (v: number | null | undefined) => (v ? String(v) : '');
 function EscolherTransportadora({
   valor,
   onChange,
-  autoFocus,
   rotulo = 'Buscar transportadora do ERP',
 }: {
   valor: { codparc: number; nome: string } | null;
   onChange: (t: { codparc: number; nome: string } | null) => void;
-  autoFocus?: boolean;
   rotulo?: string;
 }) {
   const [busca, setBusca] = useState('');
+  // Foco no campo só depois de "Trocar": na abertura, quem cuida é o Dialog.
+  const [trocou, setTrocou] = useState(false);
   const termo = busca.trim();
   const transportadoras = useQuery({
     queryKey: ['transportadoras', termo],
@@ -1039,7 +1045,7 @@ function EscolherTransportadora({
         <strong>
           {valor.nome} ({valor.codparc})
         </strong>
-        <button type="button" className="btn" onClick={() => onChange(null)}>
+        <button type="button" className="btn" onClick={() => { setTrocou(true); onChange(null); }}>
           Trocar
         </button>
       </p>
@@ -1053,7 +1059,7 @@ function EscolherTransportadora({
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           placeholder="Nome, razão social ou CNPJ (2 letras ou mais)"
-          autoFocus={autoFocus}
+          autoFocus={trocou}
         />
       </label>
       {termo.length >= 2 ? (
@@ -1121,12 +1127,6 @@ function RegraModal({
   const [cep, setCep] = useState('');
   const [endereco, setEndereco] = useState<EnderecoCep | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && aoFechar();
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [aoFechar]);
 
   const consultarCep = useMutation({
     mutationFn: () => buscarCep(cep),
@@ -1206,113 +1206,109 @@ function RegraModal({
   );
 
   return (
-    <div className="modal-fundo" onClick={aoFechar}>
-      <form
-        className="modal-caixa"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="regra-titulo"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={onSubmit}
-        style={{ maxWidth: 820, width: '100%', maxHeight: '90vh', overflow: 'auto' }}
-      >
-        <h2 id="regra-titulo">{regra ? 'Editar regra de frete' : 'Nova regra de frete'}</h2>
+    <Dialog open onOpenChange={(aberto) => (!aberto ? aoFechar() : undefined)}>
+      <DialogContent className="max-w-[820px]" aria-describedby={undefined}>
+        <form className="grid gap-3" onSubmit={onSubmit}>
+          <DialogHeader>
+            <DialogTitle>{regra ? 'Editar regra de frete' : 'Nova regra de frete'}</DialogTitle>
+          </DialogHeader>
 
-        <h3>Transportadora</h3>
-        <EscolherTransportadora valor={transp} onChange={setTransp} autoFocus />
-        <div className="form-grid">
-          <label>
-            Modalidade
-            <input value={form.modalidade} maxLength={30} onChange={mudar('modalidade')} placeholder="Ex.: Rodoviário" />
-          </label>
-          <label>
-            Descrição para o cliente
-            <input value={form.descricao} maxLength={120} onChange={mudar('descricao')} placeholder="Ex.: Entrega em até 3 dias úteis" />
-          </label>
-        </div>
+          <h3>Transportadora</h3>
+          <EscolherTransportadora valor={transp} onChange={setTransp} />
+          <div className="form-grid">
+            <label>
+              Modalidade
+              <input value={form.modalidade} maxLength={30} onChange={mudar('modalidade')} placeholder="Ex.: Rodoviário" />
+            </label>
+            <label>
+              Descrição para o cliente
+              <input value={form.descricao} maxLength={120} onChange={mudar('descricao')} placeholder="Ex.: Entrega em até 3 dias úteis" />
+            </label>
+          </div>
 
-        <h3>Destino</h3>
-        <div className="form-grid">
-          {campoNum('coduf', 'UF (CODUF)', 'Código da UF no ERP. Vazio vale para todas.', 'Todas')}
-          {campoNum('codcid', 'Cidade (CODCID)', 'Vazio vale para a UF inteira.', 'Todas')}
-          <label>
-            Achar a cidade pelo CEP
-            <span style={{ display: 'flex', gap: 6 }}>
-              <input value={cep} onChange={(e) => setCep(e.target.value)} placeholder="00000-000" inputMode="numeric" />
-              <button
-                type="button"
-                className="btn"
-                disabled={consultarCep.isPending || cep.replace(/\D/g, '').length !== 8}
-                onClick={() => consultarCep.mutate()}
-              >
-                Buscar
-              </button>
-            </span>
-            {endereco ? (
-              <small className={endereco.codcid ? 'status-ok' : 'error'}>
-                {endereco.codcid
-                  ? `${endereco.cidade ?? ''} – ${endereco.uf ?? ''}: cidade ${endereco.codcid}. Confira a UF.`
-                  : `${endereco.cidade ?? 'Cidade'} – ${endereco.uf ?? ''} não está no cadastro do ERP.`}
-              </small>
-            ) : null}
-          </label>
-          <label>
-            Faixa de CEP: de
-            <input value={form.cep_ini} onChange={mudar('cep_ini')} placeholder="75000-000" inputMode="numeric" />
-          </label>
-          <label>
-            até
-            <input value={form.cep_fim} onChange={mudar('cep_fim')} placeholder="75999-999" inputMode="numeric" />
-            <small className="muted">Usa o CEP de entrega do cliente no ERP.</small>
-          </label>
-        </div>
+          <h3>Destino</h3>
+          <div className="form-grid">
+            {campoNum('coduf', 'UF (CODUF)', 'Código da UF no ERP. Vazio vale para todas.', 'Todas')}
+            {campoNum('codcid', 'Cidade (CODCID)', 'Vazio vale para a UF inteira.', 'Todas')}
+            <label>
+              Achar a cidade pelo CEP
+              <span style={{ display: 'flex', gap: 6 }}>
+                <input value={cep} onChange={(e) => setCep(e.target.value)} placeholder="00000-000" inputMode="numeric" />
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={consultarCep.isPending || cep.replace(/\D/g, '').length !== 8}
+                  onClick={() => consultarCep.mutate()}
+                >
+                  Buscar
+                </button>
+              </span>
+              {endereco ? (
+                <small className={endereco.codcid ? 'status-ok' : 'error'}>
+                  {endereco.codcid
+                    ? `${endereco.cidade ?? ''} – ${endereco.uf ?? ''}: cidade ${endereco.codcid}. Confira a UF.`
+                    : `${endereco.cidade ?? 'Cidade'} – ${endereco.uf ?? ''} não está no cadastro do ERP.`}
+                </small>
+              ) : null}
+            </label>
+            <label>
+              Faixa de CEP: de
+              <input value={form.cep_ini} onChange={mudar('cep_ini')} placeholder="75000-000" inputMode="numeric" />
+            </label>
+            <label>
+              até
+              <input value={form.cep_fim} onChange={mudar('cep_fim')} placeholder="75999-999" inputMode="numeric" />
+              <small className="muted">Usa o CEP de entrega do cliente no ERP.</small>
+            </label>
+          </div>
 
-        <h3>Quando vale</h3>
-        <div className="form-grid">
-          {campoNum('valor_min', 'Total a partir de (R$)')}
-          {campoNum('valor_max', 'Total até (R$)', undefined, 'Sem limite')}
-          {campoNum('peso_min', 'Peso a partir de (kg)')}
-          {campoNum('peso_max', 'Peso até (kg)', 'Faixas de peso montam a tabela de frete-peso.', 'Sem limite')}
-        </div>
+          <h3>Quando vale</h3>
+          <div className="form-grid">
+            {campoNum('valor_min', 'Total a partir de (R$)')}
+            {campoNum('valor_max', 'Total até (R$)', undefined, 'Sem limite')}
+            {campoNum('peso_min', 'Peso a partir de (kg)')}
+            {campoNum('peso_max', 'Peso até (kg)', 'Faixas de peso montam a tabela de frete-peso.', 'Sem limite')}
+          </div>
 
-        <h3>Preço</h3>
-        <div className="form-grid">
-          {campoNum('valor_fixo', 'Valor fixo (R$)', 'Frete da faixa ou taxa de despacho.')}
-          {campoNum('percentual', '% da nota', 'Frete-valor + GRIS (ex.: 0,3% + 0,3%).')}
-          {campoNum('valor_kg', 'R$ por kg')}
-          {campoNum('pedagio_100kg', 'Pedágio por 100 kg (R$)', 'Cobrado por fração de 100 kg.')}
-          {campoNum('minimo', 'Frete mínimo (R$)')}
-          {campoNum('gratis_acima', 'Grátis (CIF) a partir de (R$)', 'Vazio: nunca grátis.', 'Nunca')}
-          {campoNum('prazo_dias', 'Prazo (dias úteis)', undefined, '—')}
-          {campoNum('prioridade', 'Prioridade', 'Menor vence no empate.')}
-        </div>
+          <h3>Preço</h3>
+          <div className="form-grid">
+            {campoNum('valor_fixo', 'Valor fixo (R$)', 'Frete da faixa ou taxa de despacho.')}
+            {campoNum('percentual', '% da nota', 'Frete-valor + GRIS (ex.: 0,3% + 0,3%).')}
+            {campoNum('valor_kg', 'R$ por kg')}
+            {campoNum('pedagio_100kg', 'Pedágio por 100 kg (R$)', 'Cobrado por fração de 100 kg.')}
+            {campoNum('minimo', 'Frete mínimo (R$)')}
+            {campoNum('gratis_acima', 'Grátis (CIF) a partir de (R$)', 'Vazio: nunca grátis.', 'Nunca')}
+            {campoNum('prazo_dias', 'Prazo (dias úteis)', undefined, '—')}
+            {campoNum('prioridade', 'Prioridade', 'Menor vence no empate.')}
+          </div>
 
-        <div style={{ display: 'flex', gap: 16, margin: '12px 0' }}>
-          <label className="inline-check">
-            <input type="checkbox" checked={form.padrao} onChange={(e) => setForm((f) => ({ ...f, padrao: e.target.checked }))} />
-            Padrão (já vem escolhida)
-          </label>
-          <label className="inline-check">
-            <input type="checkbox" checked={form.ativo} onChange={(e) => setForm((f) => ({ ...f, ativo: e.target.checked }))} />
-            Ativa
-          </label>
-        </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, margin: '12px 0' }}>
+            <label className="inline-check">
+              <input type="checkbox" checked={form.padrao} onChange={(e) => setForm((f) => ({ ...f, padrao: e.target.checked }))} />
+              Padrão (já vem escolhida)
+            </label>
+            <label className="inline-check">
+              <input type="checkbox" checked={form.ativo} onChange={(e) => setForm((f) => ({ ...f, ativo: e.target.checked }))} />
+              Ativa
+            </label>
+          </div>
 
-        {erro ? (
-          <p className="error" role="alert">
-            {erro}
-          </p>
-        ) : null}
-        <div className="row" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="btn" onClick={aoFechar}>
-            Cancelar
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
-            {salvar.isPending ? 'Salvando…' : 'Salvar regra'}
-          </button>
-        </div>
-      </form>
-    </div>
+          {erro ? (
+            <p className="error" role="alert">
+              {erro}
+            </p>
+          ) : null}
+          <DialogFooter className="gap-2">
+            <button type="button" className="btn" onClick={aoFechar}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={salvar.isPending}>
+              {salvar.isPending ? 'Salvando…' : 'Salvar regra'}
+            </button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

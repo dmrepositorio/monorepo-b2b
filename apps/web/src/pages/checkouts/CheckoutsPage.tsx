@@ -5,6 +5,7 @@ import {
   exportCheckoutsExcel,
   listCheckouts,
 } from '../../lib/api';
+import { TextoModal } from '@/components/ui/texto-modal';
 
 const POR_PAGINA = 50;
 
@@ -261,34 +262,8 @@ export default function CheckoutsPage() {
       </nav>
 
       {observacao !== null ? (
-        <ObservacaoModal texto={observacao} aoFechar={() => setObservacao(null)} />
+        <TextoModal titulo="Observação do check-out" texto={observacao} aoFechar={() => setObservacao(null)} />
       ) : null}
-    </div>
-  );
-}
-
-function ObservacaoModal({ texto, aoFechar }: { texto: string; aoFechar: () => void }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && aoFechar();
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [aoFechar]);
-
-  return (
-    <div className="modal-fundo" onClick={aoFechar}>
-      <div
-        className="modal-caixa"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="observacao-titulo"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id="observacao-titulo">Observação do check-out</h2>
-        <p className="modal-texto">{texto}</p>
-        <button type="button" className="btn" onClick={aoFechar} autoFocus>
-          Fechar
-        </button>
-      </div>
     </div>
   );
 }
