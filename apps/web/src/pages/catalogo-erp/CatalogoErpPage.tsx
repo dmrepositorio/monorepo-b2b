@@ -8,6 +8,7 @@ import {
   sincronizarEspelho,
   type StatusEspelho,
 } from '../../lib/api';
+import { confirmar } from '@/lib/dialogos';
 
 const dataHora = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -122,8 +123,14 @@ function CartaoEspelho() {
           type="button"
           className="btn"
           disabled={bloqueado || produtosRodando}
-          onClick={() => {
-            if (window.confirm('Reler todos os produtos do ERP? Leva alguns minutos.')) {
+          onClick={async () => {
+            if (
+              await confirmar({
+                titulo: 'Reler todos os produtos do ERP?',
+                descricao: 'Leva alguns minutos.',
+                acao: 'Reler tudo',
+              })
+            ) {
               sincronizar.mutate({ completa: true });
             }
           }}

@@ -13,6 +13,7 @@ import {
   defaultPermissionsForProfile,
   PermissionsEditor,
 } from '../../components/users/PermissionsEditor';
+import { confirmar } from '@/lib/dialogos';
 
 export default function UserDetailPage() {
   const { id } = useParams();
@@ -184,8 +185,8 @@ export default function UserDetailPage() {
             <button
               type="button"
               className="btn btn-danger"
-              onClick={() => {
-                if (confirm('Bloquear este usuário?')) {
+              onClick={async () => {
+                if (await confirmar({ titulo: 'Bloquear este usuário?', acao: 'Bloquear', perigo: true })) {
                   saveAccount.mutate({ released: false });
                 }
               }}

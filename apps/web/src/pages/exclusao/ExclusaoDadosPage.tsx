@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiErrorMessage, concluirExclusao, listExclusoes } from '../../lib/api';
+import { confirmar } from '@/lib/dialogos';
 
 /**
  * Pedidos feitos em /excluir-dados na loja (página exigida pela Google Play).
@@ -12,7 +13,6 @@ export default function ExclusaoDadosPage() {
   const concluir = useMutation({
     mutationFn: concluirExclusao,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['exclusoes'] }),
-    onError: (err) => alert(apiErrorMessage(err, 'Não foi possível concluir')),
   });
 
   const lista = pedidos.data ?? [];
@@ -30,6 +30,11 @@ export default function ExclusaoDadosPage() {
 
       {pedidos.isLoading ? <p className="muted">Carregando…</p> : null}
       {pedidos.error ? <p className="error" role="alert">{apiErrorMessage(pedidos.error)}</p> : null}
+      {concluir.error ? (
+        <p className="error" role="alert">
+          {apiErrorMessage(concluir.error, 'Não foi possível concluir')}
+        </p>
+      ) : null}
       {pedidos.data && lista.length === 0 ? <p className="card muted">Nenhum pedido recebido.</p> : null}
 
       {lista.length > 0 ? (
@@ -67,8 +72,13 @@ export default function ExclusaoDadosPage() {
                         type="button"
                         className="btn"
                         disabled={concluir.isPending}
-                        onClick={() => {
-                          if (confirm(`Marcar o pedido de ${cnpj(p.cnpj)} como concluído?`)) concluir.mutate(p.id);
+                        onClick={async () => {
+                          const sim = await confirmar({
+                            titulo: `Marcar o pedido de ${cnpj(p.cnpj)} como concluído?`,
+                            descricao: 'Isto só registra a conclusão. Apague a conta antes de marcar.',
+                            acao: 'Concluir',
+                          });
+                          if (sim) concluir.mutate(p.id);
                         }}
                       >
                         Concluir

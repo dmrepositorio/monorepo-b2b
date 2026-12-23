@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { podeVer } from '../../lib/menu';
 import { useAuthStore } from '../../store/auth.store';
+import { confirmar } from '@/lib/dialogos';
 
 const TIPOS: Record<number, string> = {
   1: 'Comprador',
@@ -274,9 +275,9 @@ export default function VendedoresPage() {
                       setAviso(null);
                       setConvidando(v);
                     }}
-                    aoAlternar={(ativar) => {
+                    aoAlternar={async (ativar) => {
                       const acao = ativar ? 'Reativar' : 'Desativar';
-                      if (window.confirm(`${acao} o acesso de ${v.nome}?`)) {
+                      if (await confirmar({ titulo: `${acao} o acesso de ${v.nome}?`, acao, perigo: !ativar })) {
                         alternar.mutate({ codvend: v.codvend, ativar });
                       }
                     }}

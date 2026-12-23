@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Dialogos } from '../../components/ui/dialogos';
 import CatalogoErpPage from './CatalogoErpPage';
 import * as api from '../../lib/api';
 
@@ -30,6 +31,7 @@ function renderizar() {
   return render(
     <QueryClientProvider client={qc}>
       <CatalogoErpPage />
+      <Dialogos />
     </QueryClientProvider>,
   );
 }
@@ -40,7 +42,6 @@ describe('CatalogoErpPage', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getEspelhoProdutos').mockResolvedValue(ESPELHO);
     vi.spyOn(api, 'getLocaisVenda').mockResolvedValue({ todos: true, locais: [] });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(() => {
     cleanup();
@@ -64,6 +65,7 @@ describe('CatalogoErpPage', () => {
     await waitFor(() => expect(sinc).toHaveBeenCalledTimes(1));
     expect(sinc.mock.calls[0][0]).toEqual({});
     fireEvent.click(screen.getByRole('button', { name: 'Carga completa' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reler tudo' }));
     await waitFor(() => expect(sinc).toHaveBeenCalledTimes(2));
     expect(sinc.mock.calls[1][0]).toEqual({ completa: true });
     fireEvent.click(screen.getByRole('button', { name: 'Reler saldo' }));

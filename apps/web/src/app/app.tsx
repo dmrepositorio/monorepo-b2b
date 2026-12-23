@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { RouterProvider } from 'react-router-dom';
 import { router } from '../router';
 import { getSettings, http } from '../lib/api';
+import { Dialogos } from '../components/ui/dialogos';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,6 +42,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <Favicon />
       <RouterProvider router={router} />
+      <Dialogos />
     </QueryClientProvider>
   );
 }

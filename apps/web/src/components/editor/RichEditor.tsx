@@ -9,6 +9,7 @@ import Superscript from '@tiptap/extension-superscript';
 import { TableKit } from '@tiptap/extension-table';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import './rich-editor.css';
+import { perguntar } from '@/lib/dialogos';
 
 const FONTES = [
   { label: 'Fonte padrão', valor: '' },
@@ -104,19 +105,36 @@ function Barra({ editor, codigo, onCodigo }: { editor: Editor; codigo: boolean; 
           ? 'h4'
           : 'p';
 
-  function link() {
+  async function link() {
     const atual = editor.getAttributes('link').href as string | undefined;
-    const url = prompt('Endereço do link (vazio remove):', atual ?? 'https://');
-    if (url === null) return;
-    if (!url.trim()) c().extendMarkRange('link').unsetLink().run();
-    else c().extendMarkRange('link').setLink({ href: url.trim() }).run();
+    const r = await perguntar({
+      titulo: atual ? 'Editar link' : 'Inserir link',
+      acao: 'Aplicar',
+      campos: [
+        {
+          nome: 'url',
+          rotulo: 'Endereço do link',
+          inicial: atual ?? 'https://',
+          ajuda: atual ? 'Deixe vazio para remover o link.' : undefined,
+        },
+      ],
+    });
+    if (!r || editor.isDestroyed) return;
+    if (!r.url || r.url === 'https://') c().extendMarkRange('link').unsetLink().run();
+    else c().extendMarkRange('link').setLink({ href: r.url }).run();
   }
 
-  function imagem() {
-    const src = prompt('Endereço (URL) da imagem:', 'https://');
-    if (!src?.trim() || src.trim() === 'https://') return;
-    const alt = prompt('Texto alternativo (descrição da imagem):') ?? '';
-    c().setImage({ src: src.trim(), alt }).run();
+  async function imagem() {
+    const r = await perguntar({
+      titulo: 'Inserir imagem',
+      acao: 'Inserir',
+      campos: [
+        { nome: 'src', rotulo: 'Endereço (URL) da imagem', inicial: 'https://' },
+        { nome: 'alt', rotulo: 'Descrição da imagem', ajuda: 'Lida por leitores de tela e mostrada se a imagem não abrir.' },
+      ],
+    });
+    if (!r?.src || r.src === 'https://' || editor.isDestroyed) return;
+    c().setImage({ src: r.src, alt: r.alt }).run();
   }
 
   return (
