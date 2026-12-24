@@ -1420,6 +1420,52 @@ export async function salvarMetas(p: { ano: number; metas: AlteracaoMeta[] }) {
   return unwrap(await http.put<ApiSuccess<MetasAno>>(`/dashboard/metas/${p.ano}`, { metas: p.metas }));
 }
 
+/* ── Início: indicadores da empresa ───────────────────────────────── */
+
+export type Periodo = { de: string; ate: string };
+export type AvisoInicio = {
+  tipo: 'acesso_indevido' | 'sincronizacao' | 'sem_peso' | 'gateway';
+  quantidade: number;
+  detalhe: string | null;
+};
+export type InicioGeral = {
+  usuarios: { total: number; ativos: number; empresas: number };
+  vendedores: { ativos: number; total: number; com_acesso: number };
+  avisos: AvisoInicio[];
+};
+export type TotalPedidos = { quantidade: number; valor: number; a_confirmar: number };
+export type TotaisInicio = {
+  vendas: { valor: number; notas: number; devolucoes: number; ticket: number };
+  pedidos: { b2b: TotalPedidos; todos: TotalPedidos };
+};
+export type ItemRanking = { codigo: number; nome: string; valor: number; quantidade: number };
+export type InicioVendas = {
+  periodo: Periodo;
+  anterior: Periodo;
+  atual: TotaisInicio;
+  antes: TotaisInicio;
+  ranking_vendedores: ItemRanking[];
+  lido_em: string;
+};
+export type InicioProdutos = {
+  periodo: Periodo;
+  produtos: ItemRanking[];
+  servicos: ItemRanking[];
+  lido_em: string;
+};
+
+export async function getInicioGeral() {
+  return unwrap(await http.get<ApiSuccess<InicioGeral>>('/dashboard/inicio/geral'));
+}
+
+export async function getInicioVendas(params: Periodo) {
+  return unwrap(await http.get<ApiSuccess<InicioVendas>>('/dashboard/inicio/vendas', { params }));
+}
+
+export async function getInicioProdutos(params: Periodo) {
+  return unwrap(await http.get<ApiSuccess<InicioProdutos>>('/dashboard/inicio/produtos', { params }));
+}
+
 /* ── Catálogo do ERP: espelho de produtos e locais de venda ────────── */
 
 export type StatusEspelho = {

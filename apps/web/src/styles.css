@@ -1269,3 +1269,104 @@ tbody tr:hover td {
   font-size: 13px;
   font-weight: 600;
 }
+
+/* ── Início: indicadores e rankings ─────────────────────────────────── */
+
+.indicadores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 20px 32px;
+  margin: 12px 0 0;
+}
+
+.indicadores dt {
+  font-weight: 500;
+}
+
+.indicadores dd {
+  margin: 0;
+  font-size: 13px;
+}
+
+.indicadores .indicador-valor {
+  margin: 2px 0 4px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.inicio-avisos {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inicio-avisos li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.inicio-avisos li > svg {
+  align-self: flex-start;
+  margin-top: 3px;
+}
+
+.inicio-avisos a {
+  white-space: nowrap;
+}
+
+.ranking {
+  margin-top: 8px;
+}
+
+.ranking tr {
+  border: 0;
+}
+
+.ranking th,
+.ranking td {
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  vertical-align: top;
+}
+
+.ranking tbody th {
+  width: 100%;
+}
+
+.ranking td {
+  padding-left: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ranking-nome {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.ranking-barra {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+}
+
+.ranking-barra > span {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--primary);
+}

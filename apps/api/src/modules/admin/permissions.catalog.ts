@@ -35,6 +35,7 @@ export const PERMISSOES = {
   ADMIN_EXCLUSAO_DADOS_VER: 'admin.exclusao_dados.ver',
   ADMIN_PAGINAS_GERENCIAR: 'admin.paginas.gerenciar',
   ADMIN_METAS_GERENCIAR: 'admin.metas.gerenciar',
+  ADMIN_INDICADORES_VER: 'admin.indicadores.ver',
 } as const;
 
 export type Permissao = (typeof PERMISSOES)[keyof typeof PERMISSOES];
@@ -159,6 +160,10 @@ export const CATALOGO_PERMISSOES: {
         chave: PERMISSOES.ADMIN_METAS_GERENCIAR,
         descricao: 'Criar e alterar as metas dos vendedores no Sankhya',
       },
+      {
+        chave: PERMISSOES.ADMIN_INDICADORES_VER,
+        descricao: 'Ver vendas, pedidos e rankings da empresa no Início',
+      },
     ],
   },
 ];
@@ -199,6 +204,7 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.ADMIN_EXCLUSAO_DADOS_VER,
     PERMISSOES.ADMIN_PAGINAS_GERENCIAR,
     PERMISSOES.ADMIN_METAS_GERENCIAR,
+    PERMISSOES.ADMIN_INDICADORES_VER,
   ],
   vendedor: [
     PERMISSOES.CATALOGO_VER,
