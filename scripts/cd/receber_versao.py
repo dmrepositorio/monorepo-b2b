@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Recebe na VPS a versão gerada pelo CD. É o único comando que a chave de publicação consegue rodar.
+
+A cópia em uso fica fora do repositório (instancias/svassistec/cd) e só muda à mão: um PR não altera
+quem o recebe. O arquivo `modo` ao lado dela decide: `ensaio` testa tudo numa cópia isolada do banco e
+não troca nada; `real` publica depois desse mesmo ensaio.
+
+Comandos aceitos: `versao` e `publicar <commit>` (imagens em docker save + zstd na entrada padrão).
+"""
+import datetime
+import fcntl
+import gzip
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+AQUI = pathlib.Path(__file__).resolve().parent
+INSTANCIA = AQUI.parent
+REPO = INSTANCIA.parent.parent / 'monorepo-b2b'
+SERVICOS = ('api', 'painel', 'loja')
+MAXIMO = 4 * 1024**3
+LIVRE_MINIMO = 8 * 1024**3
+MIGRAR = 'prisma/migrations/aplicar-manuais.js'
+
+
+class Recusado(Exception):
+    pass
+
+
+def interpretar(comando):
+    """Só duas formas exatas; qualquer outra coisa é recusada."""
+    if comando == 'versao':
+        return 'versao', None
+    m = re.fullmatch(r'publicar ([0-9a-f]{40})', comando or '')
+    if not m:
+        raise Recusado('Comando não permitido.')
+    return 'publicar', m.group(1)
+
+
+def nomes_no_pacote(caminho):
+    """Todos os nomes que o docker load criaria, nos dois formatos de índice."""
+    nomes = set()
+    with tarfile.open(caminho) as t:
+        membros = {m.name.removeprefix('./'): m for m in t}
+        for nome in ('manifest.json', 'index.json', 'repositories'):
+            if nome not in membros:
+                continue
+            dado = json.load(t.extractfile(membros[nome]))
+            if nome == 'manifest.json':
+                for item in dado:
+                    nomes.update(item.get('RepoTags') or [])
+            elif nome == 'repositories':
+                nomes.update(f'{r}:{tag}' for r, tags in dado.items() for tag in tags)
+            else:
+                for item in dado.get('manifests', []):
+                    notas = item.get('annotations') or {}
+                    completo = notas.get('io.containerd.image.name')
+                    if completo:
+                        nomes.add(completo.removeprefix('docker.io/library/'))
+    return nomes
+
+
+def conferir_pacote(caminho, commit):
+    esperado = {f'b2b-cd-{s}:{commit}' for s in SERVICOS}
+    achado = nomes_no_pacote(caminho)
+    if achado != esperado:
+        raise Recusado(f'O pacote deveria ter só as três imagens desta versão; veio {sorted(achado)}')
+
+
+def rodar(*cmd, **kw):
+    kw.setdefault('check', True)
+    kw.setdefault('stdin', subprocess.DEVNULL)
+    return subprocess.run([str(c) for c in cmd], text=True, capture_output=True, **kw)
+
+
+def saida(*cmd, **kw):
+    return rodar(*cmd, **kw).stdout.strip()
+
+
+def avisar(texto):
+    linha = f'{datetime.datetime.now():%H:%M:%S} {texto}'
+    with open(AQUI / 'publicacoes.log', 'a') as f:
+        f.write(linha + '\n')
+    try:
+        print(linha, flush=True)
+    except BrokenPipeError:  # a conexão caiu; o trabalho continua
+        sys.stdout = open(os.devnull, 'w')
+
+
+def ambiente():
+    linhas = (INSTANCIA / '.env').read_text().splitlines()
+    return dict(l.split('=', 1) for l in linhas if '=' in l and not l.startswith('#'))
+
+
+def versao_no_ar():
+    return (AQUI / 'no-ar').read_text().strip()
+
+
+def conferir_historia(commit):
+    rodar('git', '-C', REPO, 'fetch', '-q', 'origin', 'main', timeout=120)
+    for velho, novo, erro in (
+        (commit, 'origin/main', 'A versão não está no main.'),
+        (versao_no_ar(), commit, 'A versão é mais antiga que a que está no ar.'),
+    ):
+        if rodar('git', '-C', REPO, 'merge-base', '--is-ancestor', velho, novo, check=False).returncode:
+            raise Recusado(erro)
+
+
+def receber(commit, pasta):
+    if shutil.disk_usage(INSTANCIA).free < LIVRE_MINIMO:
+        raise Recusado('Pouco espaço livre na VPS.')
+    pacote = pasta / 'versao.tar'
+    with open(pacote, 'wb') as destino:
+        p = subprocess.Popen(['zstd', '-dcq'], stdin=sys.stdin.buffer, stdout=subprocess.PIPE)
+        total = 0
+        while bloco := p.stdout.read(1 << 20):
+            total += len(bloco)
+            if total > MAXIMO:
+                p.kill()
+                raise Recusado('Pacote grande demais.')
+            destino.write(bloco)
+        if p.wait():
+            raise Recusado('O pacote chegou incompleto.')
+    conferir_pacote(pacote, commit)
+    rodar('docker', 'load', '-q', '-i', pacote, timeout=600)
+    pacote.unlink()
+    avisar(f'Recebido: {total // 1024**2} MB, três imagens conferidas.')
+
+
+def banco(*args):
+    return ('docker', 'exec', 'b2b-svassistec-postgres-1', 'sh', '-c', *args)
+
+
+def copiar_banco(destino):
+    comando = banco('pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
+    with gzip.open(destino, 'wb') as f:
+        p = subprocess.Popen(comando, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+        shutil.copyfileobj(p.stdout, f)
+        if p.wait():
+            raise Recusado('A cópia do banco falhou.')
+    with gzip.open(destino, 'rb') as f:
+        if b'PostgreSQL database dump complete' not in f.read()[-400:]:
+            raise Recusado('A cópia do banco saiu incompleta.')
+
+
+def esperar(tentativa, segundos, o_que):
+    fim = time.monotonic() + segundos
+    while time.monotonic() < fim:
+        if tentativa():
+            return
+        time.sleep(2)
+    raise Recusado(f'Não respondeu: {o_que}')
+
+
+def ensaiar(commit, copia):
+    """Sobe a versão nova numa rede sem internet, com uma cópia do banco. A produção não participa."""
+    env = ambiente()
+    marca = f'b2b-ensaio-{commit[:12]}'
+    senha = secrets.token_hex(12)
+    url = f'postgresql://ensaio:{senha}@banco:5432/ensaio'
+    subir = ('docker', 'run', '-d', '--network', marca, '--label', f'ensaio={marca}', '--memory', '1500m')
+
+    def limpar():
+        ids = saida('docker', 'ps', '-aq', '--filter', f'label=ensaio={marca}', check=False).split()
+        if ids:
+            rodar('docker', 'rm', '-fv', *ids, check=False)
+        rodar('docker', 'network', 'rm', marca, check=False)
+
+    limpar()
+    try:
+        rodar('docker', 'network', 'create', '--internal', marca)
+        rodar(*subir, '--name', f'{marca}-banco', '--network-alias', 'banco', '--tmpfs', '/var/lib/postgresql/data',
+              '-e', 'POSTGRES_USER=ensaio', '-e', f'POSTGRES_PASSWORD={senha}', '-e', 'POSTGRES_DB=ensaio',
+              'postgres:16-alpine')
+        psql = ('docker', 'exec', '-i', f'{marca}-banco', 'psql', '-q', '-h', '127.0.0.1', '-U', 'ensaio', '-d', 'ensaio')
+        esperar(lambda: rodar(*psql, '-c', 'select 1', check=False).returncode == 0, 60, 'banco do ensaio')
+        with gzip.open(copia, 'rb') as f:
+            # Dono e permissões da produção não existem aqui; o resto precisa entrar sem erro.
+            sql = re.sub(rb'^ALTER .* OWNER TO .*;$', b'', f.read(), flags=re.M)
+        r = subprocess.run([*psql, '-v', 'ON_ERROR_STOP=1'], input=sql, capture_output=True)
+        if r.returncode:
+            raise Recusado('A cópia do banco não abriu no ensaio: ' + r.stderr.decode()[-300:])
+        r = rodar('docker', 'run', '--rm', '--network', marca, '--label', f'ensaio={marca}', '-e', f'DATABASE_URL={url}',
+                  '--entrypoint', 'node', f'b2b-cd-api:{commit}', MIGRAR, check=False, timeout=300)
+        if r.returncode:
+            raise Recusado('Migração falhou no ensaio:\n' + (r.stdout + r.stderr)[-1500:])
+        avisar('Ensaio: migrações aplicadas na cópia do banco.')
+        variaveis = {
+            'api': {'NODE_ENV': 'production', 'HOST': '0.0.0.0', 'PORT': '8000', 'API_KEY': env['API_KEY'], 'DATABASE_URL': url,
+                    'API_PUBLIC_URL': f"https://api-{env['DOMINIO']}/api"},
+            'painel': {},
+            'loja': {'API_KEY': env['API_KEY'], 'API_URL': 'http://api:8000/api', 'NEXT_PUBLIC_SITE_URL': f"https://{env['DOMINIO']}"},
+        }
+        for servico in SERVICOS:
+            # As variáveis vão pelo ambiente do processo, para não aparecerem na lista de processos.
+            itens = [p for nome in variaveis[servico] for p in ('-e', nome)]
+            rodar(*subir, '--name', f'{marca}-{servico}', '--network-alias', servico, *itens, f'b2b-cd-{servico}:{commit}',
+                  env={**os.environ, **variaveis[servico]})
+            if servico == 'api':
+                esperar(lambda: responde(f'{marca}-api', 'http://127.0.0.1:8000/api/health'), 120, 'API do ensaio')
+        esperar(lambda: responde(f'{marca}-api', 'http://painel/'), 60, 'painel do ensaio')
+        esperar(lambda: responde(f'{marca}-api', 'http://loja:3000/'), 90, 'loja do ensaio')
+        avisar('Ensaio: API, painel e loja responderam.')
+    except (Recusado, subprocess.SubprocessError):
+        for s in SERVICOS:
+            r = rodar('docker', 'logs', '--tail', '25', f'{marca}-{s}', check=False)
+            if r.returncode == 0:
+                avisar(f'[{s}] ' + (r.stdout + r.stderr)[-1500:])
+        raise
+    finally:
+        limpar()
+
+
+def responde(conteiner, url):
+    return rodar('docker', 'exec', conteiner, 'wget', '-q', '-T', '10', '-O', '/dev/null', url, check=False).returncode == 0
+
+
+def compor(*args, **kw):
+    return rodar('docker', 'compose', '--env-file', '.env', *args, cwd=INSTANCIA, **kw)
+
+
+def no_ar_responde(dominio):
+    for url in (f'https://{dominio}/', f'https://painel-{dominio}/', f'https://api-{dominio}/api/health'):
+        r = rodar('curl', '-fsS', '-m', '15', '-o', '/dev/null', url, check=False)
+        if r.returncode:
+            return False
+    return True
+
+
+def subir_versao():
+    compor('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '180', *SERVICOS, timeout=300)
+    esperar(lambda: no_ar_responde(ambiente()['DOMINIO']), 90, 'endereços públicos')
+
+
+def publicar(commit, copia):
+    curto = commit[:12]
+    guardada = INSTANCIA / 'backups' / f'b2b-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.sql.gz'
+    shutil.copyfile(copia, guardada)
+    guardada.chmod(0o600)
+    with open(INSTANCIA / 'logs' / f'api-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.log', 'w') as f:
+        subprocess.run(['docker', 'logs', 'b2b-svassistec-api-1'], stdout=f, stderr=subprocess.STDOUT, check=False)
+    for s in SERVICOS:
+        atual = saida('docker', 'inspect', f'b2b-svassistec-{s}-1', '--format', '{{.Image}}')
+        rodar('docker', 'tag', atual, f'b2b-svassistec-{s}:antes-cd')
+        rodar('docker', 'tag', f'b2b-cd-{s}:{commit}', f'b2b-svassistec-{s}:latest')
+    try:
+        compor('run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'api', MIGRAR, timeout=300)
+        subir_versao()
+    except (Recusado, subprocess.SubprocessError) as erro:
+        detalhe = getattr(erro, 'stderr', None) or str(erro)
+        avisar(f'Falhou; voltando para a versão anterior. {detalhe[-800:]}')
+        for s in SERVICOS:
+            rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest')
+        subir_versao()
+        raise Recusado(f'Versão anterior no ar de novo. Cópia do banco: {guardada.name}') from erro
+    (AQUI / 'no-ar').write_text(commit + '\n')
+    avisar(f'No ar: {commit}. Cópia do banco: {guardada.name}')
+
+
+def executar(commit):
+    modo = (AQUI / 'modo').read_text().strip()
+    if modo not in ('ensaio', 'real'):
+        raise Recusado('Modo inválido na VPS.')
+    with tempfile.TemporaryDirectory(dir=AQUI) as t:
+        pasta = pathlib.Path(t)
+        conferir_historia(commit)
+        try:
+            receber(commit, pasta)
+            copia = pasta / 'banco.sql.gz'
+            copiar_banco(copia)
+            ensaiar(commit, copia)
+            if modo == 'real':
+                publicar(commit, copia)
+            else:
+                avisar('ENSAIO APROVADO. Nada foi trocado na produção.')
+        finally:
+            for s in SERVICOS:
+                rodar('docker', 'rmi', f'b2b-cd-{s}:{commit}', check=False)
+
+
+def principal():
+    os.umask(0o077)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        acao, commit = interpretar(os.environ.get('SSH_ORIGINAL_COMMAND'))
+        if acao == 'versao':
+            print(versao_no_ar())
+            return 0
+        with open(AQUI / 'trava', 'w') as trava:
+            try:
+                fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Recusado('Já há uma publicação em andamento.') from None
+            avisar(f'Versão {commit}')
+            executar(commit)
+        return 0
+    except Recusado as erro:
+        avisar(f'RECUSADO: {erro}')
+    except subprocess.SubprocessError as erro:
+        avisar(f'FALHOU: {erro.cmd[:3]} {(getattr(erro, "stderr", "") or "")[-800:]}')
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(principal())

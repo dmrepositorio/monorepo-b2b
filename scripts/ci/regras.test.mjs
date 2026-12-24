@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { acimaDoTeto, baixarTeto, medir } from './regras.mjs';
+
+const aviso = (ruleId, message) => ({ ruleId, message, severity: 1, line: 1 });
+
+test('mede linhas, complexidade e nomes por arquivo', () => {
+  const { medidas, erros } = medir([
+    {
+      arquivo: 'a.ts',
+      messages: [
+        aviso('max-lines', 'File has too many lines (700). Maximum allowed is 500.'),
+        aviso('complexity', "Function 'x' has a complexity of 31. Maximum allowed is 20."),
+        aviso('id-denylist', "Identifier 'data' is restricted."),
+        aviso('id-denylist', "Identifier 'data' is restricted."),
+        { ruleId: null, message: 'Parsing error', severity: 2, line: 3 },
+      ],
+    },
+  ]);
+  assert.deepEqual(medidas, {
+    'max-lines a.ts': 700,
+    'complexity a.ts': 31,
+    'id-denylist a.ts': 2,
+  });
+  assert.equal(erros.length, 1);
+});
+
+test('antigo no teto passa; antigo que cresce e arquivo novo reprovam', () => {
+  const teto = { 'max-lines a.ts': 700 };
+  assert.deepEqual(acimaDoTeto({ 'max-lines a.ts': 700 }, teto), []);
+  assert.equal(acimaDoTeto({ 'max-lines a.ts': 701 }, teto).length, 1);
+  assert.equal(acimaDoTeto({ 'max-lines novo.ts': 501 }, teto).length, 1);
+});
+
+test('atualizar só baixa e nunca aceita novidade', () => {
+  assert.deepEqual(baixarTeto({ a: 5, b: 9, novo: 3 }, { a: 7, b: 8, limpo: 4 }), { a: 5, b: 8 });
+});
