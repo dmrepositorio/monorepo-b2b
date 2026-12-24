@@ -6,7 +6,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../checkin/storage.service';
-import { BANNER_SLOTS, BannerSlot } from './banner.slots';
+import { BANNER_SLOTS, BannerSlot, CHAVE_ROTACAO, ROTACAO } from './banner.slots';
 
 /** O que o MinIO aceita como arte de banner. */
 const MIMES = new Map([
@@ -36,8 +36,32 @@ export class BannerService {
   ) {}
 
   /** Os espaços que o layout tem, para o painel montar o select. */
-  slots() {
-    return { slots: BANNER_SLOTS };
+  async slots() {
+    return {
+      slots: BANNER_SLOTS,
+      rotacao: { ...ROTACAO, segundos: await this.segundos() },
+    };
+  }
+
+  /** Valor fora da faixa (mexido direto no banco) vale como o padrão. */
+  private async segundos(): Promise<number> {
+    const linha = await this.prisma.settings.findUnique({
+      where: { chave: CHAVE_ROTACAO },
+    });
+    const n = Number(linha?.valor);
+    return Number.isInteger(n) && n >= ROTACAO.minimo && n <= ROTACAO.maximo
+      ? n
+      : ROTACAO.padrao;
+  }
+
+  async definirRotacao(segundos: number) {
+    const valor = String(segundos);
+    await this.prisma.settings.upsert({
+      where: { chave: CHAVE_ROTACAO },
+      create: { chave: CHAVE_ROTACAO, valor },
+      update: { valor, updated_at: new Date() },
+    });
+    return { ...ROTACAO, segundos };
   }
 
   /**
@@ -48,12 +72,15 @@ export class BannerService {
    * privado pela rede interna.
    */
   async publicos(slot: BannerSlot) {
-    const linhas = await this.prisma.banners.findMany({
-      where: { slot, ...this.noAr() },
-      orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
-    });
+    const [linhas, segundos] = await Promise.all([
+      this.prisma.banners.findMany({
+        where: { slot, ...this.noAr() },
+        orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
+      }),
+      this.segundos(),
+    ]);
 
-    return { slot, banners: await this.comUrl(linhas) };
+    return { slot, segundos, banners: await this.comUrl(linhas) };
   }
 
   /**
@@ -98,9 +125,17 @@ export class BannerService {
     link?: string;
     inicia_em?: Date | null;
     termina_em?: Date | null;
-    arquivo: Express.Multer.File;
+    arquivo?: Express.Multer.File;
+    arquivoCelular?: Express.Multer.File;
   }) {
-    const ext = this.conferirArquivo(params.arquivo);
+    const arquivo = params.arquivo;
+    if (!arquivo) throw new BadRequestException('Envie a imagem do banner.');
+    const ext = this.conferirArquivo(arquivo);
+    const celular = params.arquivoCelular;
+    const extCelular = celular ? this.conferirArquivo(celular) : null;
+    if (celular && !BANNER_SLOTS.find((s) => s.id === params.slot)?.celular) {
+      throw new BadRequestException('Este espaço não usa versão de celular.');
+    }
     this.conferirAgenda(params.inicia_em, params.termina_em);
 
     // Uma peça nova entra no fim da fila do slot, não no meio da rotação.
@@ -110,20 +145,24 @@ export class BannerService {
       select: { ordem: true },
     });
 
-    const chave = `banners/${params.slot}/${randomUUID()}.${ext}`;
-    await this.storage.enviar(
-      chave,
-      params.arquivo.buffer,
-      params.arquivo.mimetype,
-    );
+    const uuid = randomUUID();
+    const chave = `banners/${params.slot}/${uuid}.${ext}`;
+    const chaveCelular = celular
+      ? `banners/${params.slot}/${uuid}-celular.${extCelular}`
+      : null;
 
     try {
+      await this.storage.enviar(chave, arquivo.buffer, arquivo.mimetype);
+      if (celular && chaveCelular) {
+        await this.storage.enviar(chaveCelular, celular.buffer, celular.mimetype);
+      }
       const criado = await this.prisma.banners.create({
         data: {
           slot: params.slot,
           object_key: chave,
-          mime: params.arquivo.mimetype,
-          bytes: params.arquivo.size,
+          object_key_celular: chaveCelular,
+          mime: arquivo.mimetype,
+          bytes: arquivo.size,
           titulo: params.titulo?.trim() || null,
           link: params.link?.trim() || null,
           inicia_em: params.inicia_em ?? null,
@@ -134,9 +173,9 @@ export class BannerService {
 
       return (await this.comUrl([criado]))[0];
     } catch (erro) {
-      // O INSERT falhou depois do upload: sem isto o objeto fica órfão no
-      // bucket, ocupando espaço sem nenhuma linha que o referencie.
-      await this.storage.remover(chave).catch(() => undefined);
+      // Falhou no meio: sem isto o objeto fica órfão no bucket, ocupando espaço
+      // sem nenhuma linha que o referencie.
+      await this.removerArtes(chave, chaveCelular);
       throw erro;
     }
   }
@@ -219,16 +258,30 @@ export class BannerService {
     await this.prisma.banners.delete({ where: { id } });
     // O objeto some junto: banner apagado não volta, e arte órfã no bucket
     // ninguém encontra depois para limpar.
-    await this.storage.remover(banner.object_key).catch(() => undefined);
+    await this.removerArtes(banner.object_key, banner.object_key_celular);
 
     return { id: Number(id), removido: true };
+  }
+
+  private async removerArtes(...chaves: (string | null | undefined)[]) {
+    for (const chave of chaves) {
+      if (chave) await this.storage.remover(chave).catch(() => undefined);
+    }
   }
 
   /** A arte e o tipo dela, para a rota pública entregar. */
   async lerImagem(
     id: bigint,
+    celular = false,
   ): Promise<{ conteudo: NodeJS.ReadableStream; mime: string }> {
     const banner = await this.exigir(id);
+    if (celular && banner.object_key_celular) {
+      const ext = banner.object_key_celular.split('.').pop();
+      return {
+        conteudo: await this.storage.ler(banner.object_key_celular),
+        mime: [...MIMES].find(([, e]) => e === ext)?.[0] ?? banner.mime,
+      };
+    }
     return {
       conteudo: await this.storage.ler(banner.object_key),
       mime: banner.mime,
@@ -249,9 +302,7 @@ export class BannerService {
     }
   }
 
-  private conferirArquivo(arquivo?: Express.Multer.File): string {
-    if (!arquivo) throw new BadRequestException('Envie a imagem do banner.');
-
+  private conferirArquivo(arquivo: Express.Multer.File): string {
     const ext = MIMES.get(arquivo.mimetype);
     if (!ext) {
       throw new BadRequestException('A imagem precisa ser JPEG, PNG ou WebP.');
@@ -268,6 +319,7 @@ export class BannerService {
       id: bigint;
       slot: string;
       object_key: string;
+      object_key_celular?: string | null;
       mime: string;
       bytes: number;
       titulo: string | null;
@@ -291,6 +343,9 @@ export class BannerService {
         id: Number(b.id),
         slot: b.slot,
         url: `${base}/banners/${b.id}/imagem`,
+        url_celular: b.object_key_celular
+          ? `${base}/banners/${b.id}/imagem?versao=celular`
+          : null,
         mime: b.mime,
         bytes: b.bytes,
         titulo: b.titulo,

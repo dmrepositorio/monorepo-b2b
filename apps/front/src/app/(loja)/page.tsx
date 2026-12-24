@@ -14,7 +14,9 @@ import { ProductCard } from '@/components/product/ProductCard';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Suspense } from 'react';
 import { SearchBar } from '@/components/layout/SearchBar';
+import { bannersDoEspaco } from '@/lib/api/banners';
 import { BannerCampanha } from './_home/banner-campanha';
+import { CarrosselBanners } from './_home/carrossel-banners';
 import { BannerRevisao } from './_home/banner-revisao';
 import { BannerFaixa } from './_home/banner-faixa';
 import { CarrosselCategorias } from './_home/carrossel-categorias';
@@ -124,17 +126,26 @@ function Vitrine({
 export default async function HomePage() {
   const sessao = await getSession();
   await exigirCatalogo(sessao);
-  const [categorias, produtos, { textos, propria }] = await Promise.all([
+  const [categorias, produtos, { textos, propria }, principal] = await Promise.all([
     carregarCategorias(),
     carregarProdutos(sessao),
     carregarMarca(),
+    bannersDoEspaco('home_principal'),
   ]);
   const destaques = produtos.slice(0, 6);
   const revisao = produtos.slice(6);
 
   return (
     <main className="bg-white">
-      <BannerCampanha textos={textos} foto={!propria} />
+      {principal.banners.length ? (
+        <>
+          {/* O título da página, que sem banner é a chamada em texto. */}
+          <h1 className="sr-only">{textos.slides[0]?.titulo ?? 'Loja'}</h1>
+          <CarrosselBanners {...principal} />
+        </>
+      ) : (
+        <BannerCampanha textos={textos} foto={!propria} />
+      )}
       <Suspense fallback={<div className="h-[239px] bg-dark" />}>
         <SearchBar variant="home" />
       </Suspense>

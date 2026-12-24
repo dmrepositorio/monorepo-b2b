@@ -12,10 +12,10 @@ import {
   Put,
   Query,
   Res,
-  UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Transform, Type } from 'class-transformer';
@@ -33,11 +33,13 @@ import {
   Min,
 } from 'class-validator';
 import { BannerService } from './banner.service';
-import { BannerSlot, IDS_DE_SLOT } from './banner.slots';
+import { BannerSlot, IDS_DE_SLOT, ROTACAO } from './banner.slots';
 import { LINK_PERMITIDO, MENSAGEM_LINK } from './banner.link';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { Public } from '../../common/decorators/public.decorator';
+
+const MENSAGEM_ROTACAO = `O tempo vai de ${ROTACAO.minimo} a ${ROTACAO.maximo} segundos`;
 
 /**
  * Data da agenda. Vazio (ou nulo) limpa aquele lado: "sem data para sair".
@@ -130,6 +132,13 @@ class ReordenarDto {
   ids!: number[];
 }
 
+class RotacaoDto {
+  @IsInt({ message: MENSAGEM_ROTACAO })
+  @Min(ROTACAO.minimo, { message: MENSAGEM_ROTACAO })
+  @Max(ROTACAO.maximo, { message: MENSAGEM_ROTACAO })
+  segundos!: number;
+}
+
 /**
  * Cadastro dos banners da vitrine.
  *
@@ -165,8 +174,15 @@ export class BannerController {
   @Public()
   @Get(':id/imagem')
   @ApiOperation({ summary: 'A imagem do banner.' })
-  async imagem(@Param('id', ParseIntPipe) id: number, @Res() res: Response) {
-    const { conteudo, mime } = await this.bannerService.lerImagem(BigInt(id));
+  async imagem(
+    @Param('id', ParseIntPipe) id: number,
+    @Res() res: Response,
+    @Query('versao') versao?: string,
+  ) {
+    const { conteudo, mime } = await this.bannerService.lerImagem(
+      BigInt(id),
+      versao === 'celular',
+    );
     res.setHeader('Content-Type', mime);
     // A arte de um id nunca muda: trocar a imagem é cadastrar outro banner.
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -186,14 +202,32 @@ export class BannerController {
   @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
   // 200 e não 201: o cliente trata qualquer outro código como erro.
   @HttpCode(HttpStatus.OK)
-  @UseInterceptors(FileInterceptor('imagem'))
+  @UseInterceptors(
+    FileFieldsInterceptor([
+      { name: 'imagem', maxCount: 1 },
+      { name: 'imagem_celular', maxCount: 1 },
+    ]),
+  )
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Cadastra um banner num espaço.' })
   async criar(
     @Body() body: CriarBannerDto,
-    @UploadedFile() imagem: Express.Multer.File,
+    @UploadedFiles()
+    arquivos: Record<'imagem' | 'imagem_celular', Express.Multer.File[] | undefined>,
   ) {
-    return this.bannerService.criar({ ...body, arquivo: imagem });
+    return this.bannerService.criar({
+      ...body,
+      arquivo: arquivos?.imagem?.[0],
+      arquivoCelular: arquivos?.imagem_celular?.[0],
+    });
+  }
+
+  @Put('rotacao')
+  @ApiBearerAuth()
+  @RequirePermission(PERMISSOES.ADMIN_BANNERS_GERENCIAR)
+  @ApiOperation({ summary: 'Tempo de cada arte na vitrine rotativa.' })
+  async rotacao(@Body() body: RotacaoDto) {
+    return this.bannerService.definirRotacao(body.segundos);
   }
 
   @Put('ordem')

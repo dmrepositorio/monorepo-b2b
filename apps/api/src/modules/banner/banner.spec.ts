@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { Readable } from 'node:stream';
 import request from 'supertest';
 import { BannerController } from './banner.controller';
 import { BannerService } from './banner.service';
@@ -114,6 +115,9 @@ function tabelaDeBanners() {
       Object.assign(linha, data);
       return linha;
     }),
+    delete: jest.fn(async ({ where }: any) => {
+      linhas = linhas.filter((l) => l.id !== where.id);
+    }),
   };
 }
 
@@ -131,8 +135,17 @@ describe('Banners', () => {
     [TOKEN_SEM_PERMISSAO]: { id: 2n, permissoes: [] },
   };
 
+  let segundosGravados: string | null = null;
   const prisma = {
     banners,
+    settings: {
+      findUnique: jest.fn(async () =>
+        segundosGravados === null ? null : { valor: segundosGravados },
+      ),
+      upsert: jest.fn(async ({ update }: any) => {
+        segundosGravados = update.valor;
+      }),
+    },
     users: {
       findUnique: jest.fn(async ({ where }: any) => {
         const u = Object.values(usuarios).find((x) => x.id === where.id);
@@ -396,6 +409,89 @@ describe('Banners', () => {
 
     it('editar com saída depois da entrada passa', async () => {
       await editar({ termina_em: new Date(base.getTime() + 60_000).toISOString() }).expect(200);
+    });
+  });
+
+  const logado = (req: request.Test) =>
+    req.set('X-API-KEY', API_KEY).set('Authorization', `Bearer ${TOKEN_GERENTE}`);
+
+  describe('tempo da rotação', () => {
+    beforeEach(() => {
+      segundosGravados = null;
+      banners.reset([{ titulo: 'a' }]);
+    });
+    const naLoja = async () =>
+      (await http().get('/banners?slot=home_principal').set('X-API-KEY', API_KEY)).body.segundos;
+
+    it('sem nada gravado usa o padrão; gravado, a loja recebe o tempo novo', async () => {
+      expect(await naLoja()).toBe(6);
+      await logado(http().put('/banners/rotacao')).send({ segundos: 10 }).expect(200);
+      expect(await naLoja()).toBe(10);
+    });
+
+    it.each([2, 31, 5.5, 'x', null])('recusa %p', async (segundos) => {
+      await logado(http().put('/banners/rotacao')).send({ segundos }).expect(400);
+      expect(segundosGravados).toBeNull();
+    });
+
+    it('valor inválido no banco vale como o padrão', async () => {
+      segundosGravados = '0';
+      expect(await naLoja()).toBe(6);
+    });
+
+    it('só API key não muda o tempo', async () => {
+      await http().put('/banners/rotacao').set('X-API-KEY', API_KEY).send({ segundos: 9 }).expect(401);
+    });
+  });
+
+  describe('versão de celular', () => {
+    beforeEach(() => {
+      banners.reset([]);
+      storage.enviar.mockReset().mockImplementation(async (chave: string) => chave);
+      storage.remover.mockClear();
+    });
+    const criar = (slot = 'home_principal') =>
+      logado(http().post('/banners'))
+        .field('slot', slot)
+        .attach('imagem', Buffer.from('a'), { filename: 'a.png', contentType: 'image/png' })
+        .attach('imagem_celular', Buffer.from('b'), { filename: 'b.webp', contentType: 'image/webp' });
+
+    it('grava as duas artes, entrega cada uma com o seu tipo e apaga as duas', async () => {
+      const res = await criar().expect(200);
+      expect(res.body.url_celular).toBe('https://api.teste/api/banners/1/imagem?versao=celular');
+      const chaves = storage.enviar.mock.calls.map((c: any) => c[0]);
+      expect(chaves[1]).toMatch(/-celular\.webp$/);
+
+      storage.ler.mockImplementation(async () => Readable.from(['x']));
+      const img = await http().get('/banners/1/imagem?versao=celular').expect(200);
+      expect(img.headers['content-type']).toContain('image/webp');
+      expect(storage.ler).toHaveBeenLastCalledWith(chaves[1]);
+
+      await logado(http().delete('/banners/1')).expect(200);
+      expect(storage.remover.mock.calls.map((c: any) => c[0])).toEqual(chaves);
+    });
+
+    it('banner sem recorte entrega a arte do computador', async () => {
+      banners.reset([{ object_key: 'banners/x.png' }]);
+      await http().get('/banners/1/imagem?versao=celular').expect(200);
+      expect(storage.ler).toHaveBeenLastCalledWith('banners/x.png');
+    });
+
+    it('falha no envio da segunda arte não deixa a primeira órfã', async () => {
+      storage.enviar
+        .mockImplementationOnce(async (c: string) => c)
+        .mockRejectedValueOnce(new Error('fora do ar'));
+      await criar().expect(500);
+      expect(storage.remover).toHaveBeenCalledTimes(2);
+    });
+
+    it('espaço que não usa versão de celular recusa', async () => {
+      await criar('popup').expect(400);
+      expect(storage.enviar).not.toHaveBeenCalled();
+    });
+
+    it('sem imagem nenhuma responde 400', async () => {
+      await logado(http().post('/banners')).field('slot', 'popup').expect(400);
     });
   });
 });

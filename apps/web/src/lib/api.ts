@@ -359,13 +359,22 @@ export type BannerSlot = {
   /** Espaço que alterna entre várias artes (o carrossel com os pontinhos). */
   rotativo: boolean;
   proporcao: string;
+  /** Tamanho da arte, em pixels. */
+  largura: number;
+  altura: number;
+  /** Tamanho do recorte de celular, onde a loja aceita um. */
+  celular: { largura: number; altura: number } | null;
 };
+
+/** Tempo de cada arte na vitrine rotativa, em segundos. */
+export type Rotacao = { segundos: number; minimo: number; maximo: number; padrao: number };
 
 export type Banner = {
   id: number;
   slot: string;
-  /** URL assinada, com validade de 1h — não guardar em cache longo. */
   url: string;
+  /** Recorte próprio para o celular; nulo = a arte do computador. */
+  url_celular: string | null;
   mime: string;
   bytes: number;
   titulo: string | null;
@@ -379,8 +388,15 @@ export type Banner = {
 };
 
 export async function listBannerSlots() {
-  const res = await http.get<ApiSuccess<{ slots: BannerSlot[] }>>('/banners/slots');
-  return unwrap(res).slots;
+  const res = await http.get<ApiSuccess<{ slots: BannerSlot[]; rotacao: Rotacao }>>(
+    '/banners/slots',
+  );
+  return unwrap(res);
+}
+
+export async function saveRotacao(segundos: number) {
+  const res = await http.put<ApiSuccess<Rotacao>>('/banners/rotacao', { segundos });
+  return unwrap(res);
 }
 
 /** Lista do painel: traz também o que está desligado. */
@@ -401,6 +417,7 @@ const MULTIPART = { headers: { 'Content-Type': 'multipart/form-data' } };
 export async function createBanner(payload: {
   slot: string;
   imagem: File;
+  imagem_celular?: File;
   titulo?: string;
   link?: string;
   inicia_em?: string;
@@ -409,6 +426,7 @@ export async function createBanner(payload: {
   const form = new FormData();
   form.append('slot', payload.slot);
   form.append('imagem', payload.imagem);
+  if (payload.imagem_celular) form.append('imagem_celular', payload.imagem_celular);
   if (payload.titulo) form.append('titulo', payload.titulo);
   if (payload.link) form.append('link', payload.link);
   if (payload.inicia_em) form.append('inicia_em', payload.inicia_em);
