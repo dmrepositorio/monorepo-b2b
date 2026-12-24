@@ -5,7 +5,6 @@ Uso: contrato.py conferir <base>          confere se o HEAD aponta uma SPEC vál
      contrato.py provar <base>            roda a prova de cada critério e mostra o resultado em JSON
 """
 import json
-import pathlib
 import re
 import subprocess
 import sys
@@ -52,9 +51,13 @@ def ler_criterios(texto):
 def contrato(base):
     log = subprocess.run(['git', 'log', '--format=%B%x00', f'{base}..HEAD'], capture_output=True, text=True, check=True).stdout
     spec = spec_dos_commits(log.split('\0'))
-    if not pathlib.Path(spec).is_file():
+    # As provas rodam na pasta: se ela não for igual ao commit, provariam outra coisa.
+    if subprocess.run(['git', 'diff', '--quiet', 'HEAD']).returncode:
+        raise ContratoInvalido('A pasta tem mudanças fora do commit.')
+    texto = subprocess.run(['git', 'show', f'HEAD:{spec}'], capture_output=True, text=True)
+    if texto.returncode:
         raise ContratoInvalido(f'A SPEC {spec} não existe neste commit.')
-    return {'spec': spec, 'criterios': ler_criterios(pathlib.Path(spec).read_text())}
+    return {'spec': spec, 'criterios': ler_criterios(texto.stdout)}
 
 
 def rodar_prova(comando):

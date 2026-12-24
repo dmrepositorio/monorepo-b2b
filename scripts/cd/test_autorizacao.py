@@ -72,6 +72,16 @@ class Autorizacao(unittest.TestCase):
         antigo[1].update(status='in_progress', conclusion=None)
         self.assertFalse(ci_verde(antigo, A, 'feat/x'))
 
+    def test_ci_le_todas_as_paginas(self):
+        runs = [rodada(n, 'success', quando=f'{n:04}') for n in range(1, 101)] + [rodada(1, 'failure', tentativa=2, quando='9999')]
+
+        def ler(caminho):
+            pagina = int(caminho.rsplit('page=', 1)[1]) if '&page=' in caminho else 1
+            return {'workflow_runs': runs[(pagina - 1) * 100:pagina * 100]}
+
+        with mock.patch.object(autorizacao, 'github', ler):
+            self.assertFalse(ci_verde(autorizacao.execucoes_do_ci(A, 'pull_request'), A, 'feat/x'))
+
     def impressao(self, rodadas, anexos, texto='f' * 64):
         zipado = io.BytesIO()
         with zipfile.ZipFile(zipado, 'w') as z:

@@ -1,9 +1,12 @@
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from contrato import ContratoInvalido, ler_criterios, rodar_prova, spec_dos_commits  # noqa: E402
+from contrato import ContratoInvalido, contrato, ler_criterios, rodar_prova, spec_dos_commits  # noqa: E402
 
 BOA = '# SPEC\n\n### CA-01: um\ntexto\n\n**Prova:** `true`\n\n### CA-02: dois\n\n**Prova:** `true`\n**Prova:** `false`\n\n## Limites\n'
 
@@ -17,6 +20,29 @@ class Contrato(unittest.TestCase):
         for mensagens in ([], ['sem linha'], ['Spec: ../fora.md'], ['Spec: docs/specs/../../x.md'], ['Spec: docs/specs/sem-issue.md']):
             with self.subTest(mensagens), self.assertRaises(ContratoInvalido):
                 spec_dos_commits(mensagens)
+
+    def test_a_spec_e_a_do_commit_e_nao_a_da_pasta(self):
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True, capture_output=True, text=True).stdout.strip()
+
+        antes = os.getcwd()
+        with tempfile.TemporaryDirectory() as p:
+            os.chdir(p)
+            try:
+                git('init', '-q')
+                git('commit', '-q', '--allow-empty', '-m', 'base')
+                base = git('rev-parse', 'HEAD')
+                spec = pathlib.Path('docs/specs/9-x.md')
+                spec.parent.mkdir(parents=True)
+                spec.write_text(BOA)
+                git('add', '.')
+                git('commit', '-q', '-m', 'x\n\nSpec: docs/specs/9-x.md')
+                self.assertEqual(len(contrato(base)['criterios']), 2)
+                spec.write_text('### CA-01: trocado\n\n**Prova:** `true`\n')
+                with self.assertRaises(ContratoInvalido):
+                    contrato(base)
+            finally:
+                os.chdir(antes)
 
     def test_le_os_criterios_e_todas_as_provas(self):
         self.assertEqual([(c['id'], len(c['provas'])) for c in ler_criterios(BOA)], [('CA-01', 1), ('CA-02', 2)])

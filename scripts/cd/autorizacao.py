@@ -102,11 +102,12 @@ def github(caminho, *opcoes):
     return json.loads(github_bruto(caminho, *opcoes))
 
 
-def lista_completa(caminho):
-    """Todas as páginas de uma lista. O --slurp do gh não existe nas versões mais antigas."""
+def lista_completa(caminho, chave=None):
+    """Todas as páginas de uma lista, ou da lista em `chave`. O --slurp do gh não existe nas versões mais antigas."""
     itens, pagina = [], 1
     while True:
-        lote = github(f"{caminho}?per_page=100&page={pagina}")
+        lote = github(f"{caminho}{'&' if '?' in caminho else '?'}per_page=100&page={pagina}")
+        lote = lote[chave] if chave else lote
         itens += lote
         if len(lote) < 100:
             return itens
@@ -190,7 +191,7 @@ def impressao_do_cd(sha):
 
 
 def execucoes_do_ci(sha, evento):
-    return github(f'actions/workflows/ci.yml/runs?head_sha={sha}&event={evento}&per_page=100')['workflow_runs']
+    return lista_completa(f'actions/workflows/ci.yml/runs?head_sha={sha}&event={evento}', 'workflow_runs')
 
 
 def conferir_commit(sha):

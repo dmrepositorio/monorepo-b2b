@@ -190,6 +190,9 @@ class Recebedor(unittest.TestCase):
                 trocas['ensaiar'].assert_called_once()
                 self.assertEqual(trocas['publicar'].called, publica)
 
+    modo = 'real'
+    migracao_presa = False
+
     def trocar(self, falhar_em, abrir=open, falhas=99, subidas=None):
         """Roda a troca com o docker simulado e devolve as etiquetas latest no fim."""
         latest, erros = {}, []
@@ -200,16 +203,27 @@ class Recebedor(unittest.TestCase):
                     erros.append(cmd)
                     raise subprocess.CalledProcessError(1, cmd)
                 latest[cmd[3]] = cmd[2]
+            return mock.Mock(returncode=0, stdout='preso' if self.migracao_presa and cmd[:2] == ('docker', 'ps') else '', stderr='')
 
         with tempfile.TemporaryDirectory() as p:
             raiz = pathlib.Path(p)
             for d in ('backups', 'logs', 'cd'):
                 (raiz / d).mkdir()
             (raiz / 'cd/no-ar').write_text('antiga')
+            (raiz / 'cd/modo').write_text(self.modo)
             (raiz / 'c.gz').write_bytes(b'x')
-            subir = mock.Mock(side_effect=subidas)
+            espaco = []
+            passos = iter(subidas or [None])
+
+            def subir_versao():
+                espaco.append((raiz / 'reserva').exists())
+                erro = next(passos, None)
+                if erro:
+                    raise erro
+
+            subir = mock.Mock(side_effect=subir_versao)
             with (
-                mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, saida=lambda *a, **k: 'id', subir_versao=subir),
+                mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, imagem_atual=lambda _: 'id', subir_versao=subir, RESERVA=4096),
                 mock.patch.object(rv.subprocess, 'run'),
                 mock.patch.object(rv.signal, 'signal'),
                 mock.patch.object(rv, 'open', abrir, create=True),
@@ -219,6 +233,7 @@ class Recebedor(unittest.TestCase):
                 rv.publicar(A, raiz / 'c.gz', rv.SERVICOS)
             self.assertEqual((raiz / 'cd/no-ar').read_text(), 'antiga')
             self.assertTrue(subir.called)
+            self.assertFalse(any(espaco), 'a volta precisa liberar a reserva antes de subir')
             self.motivo = str(recusa.exception)
         return latest
 
@@ -238,6 +253,32 @@ class Recebedor(unittest.TestCase):
             self.assertEqual(latest[f'b2b-svassistec-{s}:latest'], f'b2b-svassistec-{s}:antes-cd')
         self.assertIn('VOLTA INCOMPLETA', self.motivo)
         self.assertIn('painel', self.motivo)
+
+    def test_volta_avisa_se_a_migracao_continua_rodando(self):
+        self.migracao_presa = True
+        self.trocar('b2b-cd-painel')
+        self.assertIn('VOLTA INCOMPLETA', self.motivo)
+        self.assertIn('migração', self.motivo)
+
+    def test_modo_ensaio_ligado_no_meio_impede_a_troca(self):
+        with tempfile.TemporaryDirectory() as p:
+            raiz = pathlib.Path(p)
+            for d in ('backups', 'logs', 'cd'):
+                (raiz / d).mkdir()
+            (raiz / 'cd/modo').write_text('ensaio')
+            (raiz / 'c.gz').write_bytes(b'x')
+            docker = mock.Mock()
+            with (
+                mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, avisar=mock.Mock(), saida=lambda *a, **k: 'id', subir_versao=mock.Mock()),
+                mock.patch.object(rv.subprocess, 'run'),
+                self.assertRaises(Recusado),
+            ):
+                rv.publicar(A, raiz / 'c.gz', rv.SERVICOS)
+            docker.assert_not_called()
+
+    def test_disco_sem_espaco_para_a_reserva_nao_comeca_a_troca(self):
+        with mock.patch.object(rv.os, 'posix_fallocate', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
+            self.trocar('nada')
 
     def test_volta_tenta_subir_de_novo(self):
         self.trocar('b2b-cd-painel', subidas=[Recusado('não respondeu'), None])

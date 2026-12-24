@@ -34,6 +34,7 @@ INSTANCIA = AQUI.parent
 REPO = INSTANCIA.parent.parent / 'monorepo-b2b'
 MAXIMO = 4 * 1024**3
 LIVRE_MINIMO = 8 * 1024**3
+RESERVA = 512 * 1024**2
 MIGRAR = 'prisma/migrations/aplicar-manuais.js'
 MIGRACAO = 'b2b-cd-migracao'
 CHAVES = pathlib.Path.home() / '.ssh/authorized_keys'
@@ -315,14 +316,22 @@ def insistir(acao, vezes=3):
     return False
 
 
+def encerrar_migracao():
+    """Uma migração que passou do prazo continuaria rodando sozinha. Confere, porque o rm não acusa toda falha."""
+    rodar('docker', 'rm', '-f', MIGRACAO, check=False)
+    if saida('docker', 'ps', '-aq', '--filter', f'name=^/{MIGRACAO}$'):
+        raise Recusado('O contêiner da migração não saiu.')
+
+
 def voltar(copia):
     """Devolve a versão anterior. Um passo que falha não impede os outros. Devolve o que não voltou."""
+    # Recriar contêiner exige espaço: com o disco cheio, a reserva é o que permite voltar.
     with contextlib.suppress(OSError):
-        copia.unlink()  # já está em backups/: abre espaço se o problema for disco cheio
+        copia.with_name('reserva').unlink()
     faltou = [s for s in SERVICOS
               if not insistir(lambda s=s: rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest'))]
-    # Uma migração que passou do prazo continuaria rodando sozinha.
-    insistir(lambda: rodar('docker', 'rm', '-f', MIGRACAO, check=False), 1)
+    if not insistir(encerrar_migracao):
+        faltou.append('migração ainda rodando')
     if not insistir(subir_versao, 2):
         faltou.append('subida dos serviços')
     return faltou
@@ -335,6 +344,11 @@ def publicar(commit, copia, novas):
     guardada.chmod(0o600)
     with open(INSTANCIA / 'logs' / f'api-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.log', 'w') as f:
         subprocess.run(['docker', 'logs', 'b2b-svassistec-api-1'], stdout=f, stderr=subprocess.STDOUT, check=False)
+    # O ensaio e as cópias levam minutos: vale o modo de agora, não o do começo.
+    if modo_da_vps() != 'real':
+        raise Recusado('A VPS passou para ensaio no meio do caminho. Nada foi trocado.')
+    with open(copia.with_name('reserva'), 'wb') as reserva:
+        os.posix_fallocate(reserva.fileno(), 0, RESERVA)
     # Escrito antes da troca: depois dela só falta renomear, o que não depende de espaço em disco.
     registro = AQUI / 'no-ar.novo'
     registro.write_text(commit + '\n')
@@ -358,10 +372,15 @@ def publicar(commit, copia, novas):
     avisar(f'No ar: {commit}. Cópia do banco: {guardada.name}')
 
 
-def executar(commit):
+def modo_da_vps():
     modo = (AQUI / 'modo').read_text().strip()
     if modo not in ('ensaio', 'real'):
         raise Recusado('Modo inválido na VPS.')
+    return modo
+
+
+def executar(commit):
+    modo = modo_da_vps()
     novas = conferir(commit)
     if not novas:
         return
