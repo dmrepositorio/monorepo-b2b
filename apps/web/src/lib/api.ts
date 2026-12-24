@@ -132,8 +132,35 @@ export type AdminUserRow = {
   created_at?: string | null;
 };
 
-export const PERFIS = ['admin', 'gestor', 'vendedor', 'empresa'] as const;
+export const PERFIS = ['admin', 'supervisor', 'vendedor', 'empresa'] as const;
 export type Perfil = (typeof PERFIS)[number];
+
+export const NOME_PERFIL: Record<Perfil, string> = {
+  admin: 'Administrador (fornecedor)',
+  supervisor: 'Supervisor',
+  vendedor: 'Vendedor',
+  empresa: 'Cliente',
+};
+
+/** O perfil admin é do fornecedor: só outro admin pode dar. */
+export function perfisQuePodeDar(meuPerfil?: string) {
+  return PERFIS.filter((p) => p !== 'admin' || meuPerfil === 'admin');
+}
+
+export type RecursoLicenca = { chave: string; nome: string; descricao: string; ligado: boolean };
+export type Licenca = {
+  /** Contas liberadas que perdem o acesso se o recurso for desligado. */
+  contas?: Record<string, number>;
+  recursos: RecursoLicenca[];
+};
+
+export async function getLicenca() {
+  return unwrap(await http.get<ApiSuccess<Licenca>>('/admin/licenca'));
+}
+
+export async function saveLicenca(desligados: string[]) {
+  return unwrap(await http.put<ApiSuccess<Licenca>>('/admin/licenca', { desligados }));
+}
 
 export async function listUsers(params?: { role?: string; busca?: string; limit?: number }) {
   const res = await http.get<ApiSuccess<AdminUserRow[]>>('/admin/users', { params });

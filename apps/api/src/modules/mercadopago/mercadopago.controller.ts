@@ -30,7 +30,7 @@ import { PciCardDataGuard } from './pci-card-data.guard';
  * Rotas autenticadas de pagamento online (Mercado Pago) para empresas com CNPJ.
  *
  * - Anônimo sem sessão -> 401 (`SessionGuard`).
- * - Vendedor, admin/gestor ou conta sem CNPJ válido -> 403 (`exigirEmpresaComCnpj`).
+ * - Vendedor, admin/supervisor ou conta sem CNPJ válido -> 403 (`exigirEmpresaComCnpj`).
  * - Posse do pedido sempre validada na sessão (`exigirPedido`).
  */
 @ApiTags('payments')

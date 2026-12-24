@@ -5,8 +5,10 @@ import {
   apiErrorMessage,
   createUser,
   getPermissionsCatalog,
-  PERFIS,
+  NOME_PERFIL,
+  perfisQuePodeDar,
 } from '../../lib/api';
+import { useAuthStore } from '../../store/auth.store';
 import { EscolherVendedor } from '../../components/users/EscolherVendedor';
 import {
   defaultPermissionsForProfile,
@@ -15,6 +17,7 @@ import {
 
 export default function UserNewPage() {
   const navigate = useNavigate();
+  const meuPerfil = useAuthStore((s) => s.user?.perfil);
   const [error, setError] = useState('');
   const [codvend, setCodvend] = useState<number | null>(null);
   const [perfil, setPerfil] = useState<string>('vendedor');
@@ -80,9 +83,9 @@ export default function UserNewPage() {
               onChange={(e) => setPerfil(e.target.value)}
               required
             >
-              {PERFIS.map((p) => (
+              {perfisQuePodeDar(meuPerfil).map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {NOME_PERFIL[p]}
                 </option>
               ))}
             </select>
@@ -114,7 +117,7 @@ export default function UserNewPage() {
             />
           </section>
         ) : (
-          <p className="muted">Perfil admin tem acesso total — sem permissões granulares.</p>
+          <p className="muted">O administrador vê tudo, inclusive a licença e as integrações. Não tem permissões para marcar.</p>
         )}
 
         {error ? <p className="error" role="alert">{error}</p> : null}

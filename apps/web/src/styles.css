@@ -1370,3 +1370,106 @@ tbody tr:hover td {
   border-radius: 0 4px 4px 0;
   background: var(--primary);
 }
+
+/* ── Licenciamento ──────────────────────────────────────────────────── */
+
+.licenca {
+  max-width: 860px;
+}
+
+.licenca-pacotes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  margin: 0 0 20px;
+  padding: 0;
+  border: 0;
+}
+
+.licenca-pacotes legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.licenca-pacote {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.licenca-pacote:has(input:checked) {
+  border-color: var(--text);
+  background: var(--surface-2);
+}
+
+.licenca-pacote input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+}
+
+.licenca-pacote strong,
+.licenca-pacote .muted {
+  display: block;
+}
+
+.licenca-grupo + .licenca-grupo {
+  margin-top: 28px;
+}
+
+.licenca-grupo h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.licenca-grupo ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.licenca-grupo li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 12px 0;
+}
+
+.licenca-grupo li + li {
+  border-top: 1px solid var(--border);
+}
+
+.licenca-grupo label {
+  font-weight: 500;
+}
+
+.licenca-grupo p {
+  max-width: 65ch;
+  margin: 2px 0 0;
+}
+
+.licenca-acoes {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.licenca-acoes p {
+  flex: 1 1 240px;
+  margin: 0;
+}

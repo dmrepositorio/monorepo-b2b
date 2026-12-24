@@ -3,7 +3,7 @@ import { CardAuth } from './_entrar/card-auth';
 
 export const metadata: Metadata = {
   title: 'Entrar',
-  description: 'Área do cliente PJ — login e cadastro de pessoa jurídica.',
+  description: 'Entre para fazer pedidos e acompanhar as suas compras.',
 };
 
 type Props = {

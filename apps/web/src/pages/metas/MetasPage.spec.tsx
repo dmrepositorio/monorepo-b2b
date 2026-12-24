@@ -245,7 +245,7 @@ describe('MetasPage', () => {
   });
 
   it('sem permissão de metas, só consulta', async () => {
-    renderizar('gestor', ['admin.usuarios.ver']);
+    renderizar('supervisor', ['admin.usuarios.ver']);
     const j = await abrir('ANA');
     expect(await j.findByText(/R\$\s150\.000,00/)).toBeTruthy();
     expect(j.queryByLabelText('Novembro')).toBeNull();

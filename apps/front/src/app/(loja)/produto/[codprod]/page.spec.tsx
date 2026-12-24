@@ -9,6 +9,8 @@ import ProdutoPage from './page';
 const carregarProdutoMock = vi.fn();
 const carregarRelacionadosMock = vi.fn();
 
+vi.mock('@/features/auth/session', () => ({ getSession: vi.fn(async () => null) }));
+vi.mock('@/features/auth/exigir-catalogo', () => ({ exigirCatalogo: vi.fn() }));
 vi.mock('./carregar', () => ({
   carregarProduto: (...args: unknown[]) => carregarProdutoMock(...args),
   carregarRelacionados: (...args: unknown[]) => carregarRelacionadosMock(...args),

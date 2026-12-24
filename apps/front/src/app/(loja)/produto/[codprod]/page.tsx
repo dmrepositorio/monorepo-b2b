@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { getSession } from '@/features/auth/session';
+import { exigirCatalogo } from '@/features/auth/exigir-catalogo';
 import { CaretRight } from '@phosphor-icons/react/dist/ssr';
 import { Abas } from './abas';
 import { CardCompra } from './card-compra';
@@ -37,6 +39,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ProdutoPage({ params }: Props) {
   const { codprod } = await params;
+  await exigirCatalogo(await getSession(), `/produto/${codprod}`);
   const data = await carregarProduto(codprod);
   if (!data) notFound();
 

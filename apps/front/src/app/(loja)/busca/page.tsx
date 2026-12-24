@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { getSession } from '@/features/auth/session';
+import { exigirCatalogo } from '@/features/auth/exigir-catalogo';
 import { apiServer } from '@/lib/api/server';
 import { ApiRequestError } from '@/lib/api/unwrap';
 import type { ListaCategorias, ListaProdutos, Produto } from '@/lib/api/types';
@@ -48,6 +49,7 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 export default async function BuscaPage({ searchParams }: Props) {
   const filtros = parseFiltros(await searchParams);
   const sessao = await getSession();
+  await exigirCatalogo(sessao, '/busca');
   let logado = Boolean(sessao);
   const grupo = filtros.grupo ? Number(filtros.grupo) : NaN;
   const codgrupoprod = Number.isFinite(grupo) && grupo > 0 ? grupo : undefined;

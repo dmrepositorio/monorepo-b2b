@@ -19,7 +19,7 @@ import { ClientesErpService } from '../../modules/erp-gateway/clientes-erp.servi
  *    todos") e pedidos os dele (TGFCAB.CODVEND). Tudo lido pela API Gateway
  *    ({@link ClientesErpService});
  *  - empresa: só o próprio CODPARC;
- *  - admin/gestor: back office, enxergam tudo (não fazem pedido).
+ *  - admin/supervisor: back office, enxergam tudo (não fazem pedido).
  *
  * Código de vendedor ou cliente vindo do front só vale para o back office;
  * para vendedor fora do próprio escopo responde 403; para empresa vale sempre
@@ -32,15 +32,15 @@ export class AcessoService {
     @Optional() private readonly prisma?: PrismaService,
   ) {}
 
-  /** Admin e gestor trabalham pelo painel e enxergam todos. */
+  /** Admin e supervisor trabalham pelo painel e enxergam todos. */
   backOffice(usuario: Sessao) {
-    return usuario.perfil === 'admin' || usuario.perfil === 'gestor';
+    return usuario.perfil === 'admin' || usuario.perfil === 'supervisor';
   }
 
   /**
    * A empresa (CODEMP) que a operação deve usar.
    *
-   *  - admin/gestor (back office): aceita a filial válida informada ou usa a
+   *  - admin/supervisor (back office): aceita a filial válida informada ou usa a
    *    empresa da sessão / padrão quando omitida;
    *  - vendedor e empresa: restritos à única empresa vinculada à sessão (ou
    *    `EMPRESA_PADRAO_CODEMP` quando a sessão não definir uma). Omitido usa a
@@ -199,7 +199,7 @@ export class AcessoService {
    * traz o endereço atual do parceiro (`ParceiroEndereco`), evitando uma
    * segunda ida à `TGFPAR` na mesma requisição (ex.: `POST /api/checkins`).
    *
-   * Para back office (admin/gestor) ou empresa, não consulta o ERP e devolve
+   * Para back office (admin/supervisor) ou empresa, não consulta o ERP e devolve
    * `undefined`, deixando o chamador ler o endereço quando precisar.
    */
   async exigirClienteComEndereco(

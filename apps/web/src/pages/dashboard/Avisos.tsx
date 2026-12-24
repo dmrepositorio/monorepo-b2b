@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { TriangleAlert } from 'lucide-react';
-import { podeVer } from '../../lib/menu';
+import { podeVer, SO_ADMIN } from '../../lib/menu';
 import type { AvisoInicio } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
 
@@ -25,7 +25,7 @@ function texto(a: AvisoInicio): string {
 }
 
 const DESTINO: Record<AvisoInicio['tipo'], [to: string, acao: string, permissao: string]> = {
-  gateway: ['/configuracoes', 'Configurar', 'admin.config.gerenciar'],
+  gateway: ['/configuracoes?aba=integracoes', 'Configurar', SO_ADMIN],
   acesso_indevido: ['/vendedores', 'Ver vendedores', 'admin.usuarios.ver'],
   sincronizacao: ['/catalogo-erp', 'Ver sincronização', 'admin.catalogo.gerenciar'],
   sem_peso: ['/frete', 'Ver produtos', 'admin.config.gerenciar'],

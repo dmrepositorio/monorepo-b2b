@@ -4,13 +4,15 @@ import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { SessionGuard } from '../auth/session.guard';
-import { Autenticado, RequirePermission, Sessao, UsuarioLogado } from '../auth/session.decorator';
+import { Autenticado, PERMISSOES_KEY, RequirePermission, Sessao, SomenteAdmin, UsuarioLogado } from '../auth/session.decorator';
 import { TokenService } from '../auth/token.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PERMISSOES } from '../../modules/admin/permissions.catalog';
 import { LicencaController } from '../../modules/admin/licenca.controller';
 import { AdminUserController } from '../../modules/admin/admin.controller';
 import { AdminUserService } from '../../modules/admin/admin-user.service';
+import { MailController } from '../../modules/mail/mail.controller';
+import { SettingsController } from '../../modules/settings/settings.controller';
 import { LICENCA_CHAVE, LicencaService, lerDesligados } from './licenca.service';
 import { ExigeRecurso } from './recurso.decorator';
 import { CATALOGO_RECURSOS, RECURSOS, TODOS_RECURSOS } from './recursos.catalog';
@@ -38,6 +40,12 @@ class RotasController {
   @RequirePermission(PERMISSOES.PEDIDOS_VER)
   pedidos(@UsuarioLogado() u: Sessao) {
     return { permissoes: u.permissoes };
+  }
+
+  @Get('credencial')
+  @SomenteAdmin()
+  credencial() {
+    return { ok: true };
   }
 
   @Get('eu')
@@ -68,7 +76,7 @@ describe('Licenciamento por recurso', () => {
     '2': usuario(2, 'vendedor', [PERMISSOES.AGENDA_VER, PERMISSOES.PEDIDOS_VER]),
     '3': usuario(3, 'empresa', [PERMISSOES.PEDIDOS_VER]),
     '4': {
-      ...usuario(4, 'gestor', [PERMISSOES.PEDIDOS_VER, PERMISSOES.ADMIN_USUARIOS_GERENCIAR]),
+      ...usuario(4, 'supervisor', [PERMISSOES.PEDIDOS_VER, PERMISSOES.ADMIN_USUARIOS_GERENCIAR]),
       user_integrations: [{ type: 'vendor', seller_code: 9, erp_sync_id: null }],
     },
   };
@@ -76,7 +84,7 @@ describe('Licenciamento por recurso', () => {
     admin: { sid: 's1', userId: BigInt(1), codvend: null },
     vendedor: { sid: 's2', userId: BigInt(2), codvend: 7 },
     empresa: { sid: 's3', userId: BigInt(3), codvend: null },
-    gestor: { sid: 's4', userId: BigInt(4), codvend: 9 },
+    supervisor: { sid: 's4', userId: BigInt(4), codvend: 9 },
   };
 
   const contas = {
@@ -87,7 +95,10 @@ describe('Licenciamento por recurso', () => {
   };
 
   const prisma = {
-    users: { findUnique: jest.fn(async ({ where }: any) => usuarios[String(where.id)] ?? null) },
+    users: {
+      findUnique: jest.fn(async ({ where }: any) => usuarios[String(where.id)] ?? null),
+      count: jest.fn(async ({ where }: any) => (where.role === 'empresa' && where.released ? 12 : 3)),
+    },
     settings: {
       findUnique: jest.fn(async ({ where }: any) =>
         settings.has(where.chave) ? { chave: where.chave, valor: settings.get(where.chave) } : null,
@@ -152,7 +163,7 @@ describe('Licenciamento por recurso', () => {
     desligar(RECURSOS.ACESSO_VENDEDOR);
     await get('/t/eu', 'vendedor').expect(403);
     await get('/t/eu', 'empresa').expect(200);
-    await get('/t/eu', 'gestor').expect(200);
+    await get('/t/eu', 'supervisor').expect(200);
 
     desligar(RECURSOS.ACESSO_CLIENTE);
     (licenca as any).cache = null;
@@ -161,10 +172,10 @@ describe('Licenciamento por recurso', () => {
   });
 
   it('só o admin vê e altera a licença', async () => {
-    await get('/admin/licenca', 'gestor').expect(403);
+    await get('/admin/licenca', 'supervisor').expect(403);
     await request(app.getHttpServer())
       .put('/admin/licenca')
-      .set('Authorization', 'Bearer gestor')
+      .set('Authorization', 'Bearer supervisor')
       .send({ desligados: [RECURSOS.METAS] })
       .expect(403);
 
@@ -177,6 +188,31 @@ describe('Licenciamento por recurso', () => {
     expect(placa.ligado).toBe(false);
     // Vale na hora, sem reiniciar: o cache é limpo ao salvar.
     await get('/t/placa').expect(403);
+  });
+
+  it('diz quantas contas perdem o acesso', async () => {
+    const res = await get('/admin/licenca', 'admin').expect(200);
+    expect(res.body.contas).toEqual({ acesso_cliente: 12, acesso_vendedor: 3 });
+  });
+
+  it('credencial é só do admin, mesmo com todas as permissões marcadas', async () => {
+    const antes = usuarios['4'].permissions;
+    usuarios['4'].permissions = Object.values(PERMISSOES).map((permission) => ({ permission }));
+    await get('/t/credencial').expect(401);
+    await get('/t/credencial', 'supervisor').expect(403);
+    await get('/t/credencial', 'admin').expect(200);
+    usuarios['4'].permissions = antes;
+  });
+
+  // Rota nova de integração esquecida com a permissão comum abriria a
+  // credencial para o supervisor.
+  it('nas configurações, o supervisor só alcança textos e imagens', () => {
+    const doSupervisor = (c: any) =>
+      Object.getOwnPropertyNames(c.prototype).filter(
+        (m) => m !== 'constructor' && Reflect.getMetadata(PERMISSOES_KEY, c.prototype[m]),
+      );
+    expect(doSupervisor(SettingsController).sort()).toEqual(['remover', 'salvar', 'salvarTextos', 'textos']);
+    expect(doSupervisor(MailController)).toEqual([]);
   });
 
   it('recusa recurso desconhecido', async () => {
@@ -200,22 +236,22 @@ describe('Licenciamento por recurso', () => {
 
   it('quem gerencia usuários não promove a admin nem altera conta de admin', async () => {
     const srv = app.getHttpServer();
-    await request(srv).patch('/admin/users/4').set('Authorization', 'Bearer gestor').send({ role: 'admin' }).expect(403);
-    await request(srv).post('/admin/users').set('Authorization', 'Bearer gestor')
+    await request(srv).patch('/admin/users/4').set('Authorization', 'Bearer supervisor').send({ role: 'admin' }).expect(403);
+    await request(srv).post('/admin/users').set('Authorization', 'Bearer supervisor')
       .send({ name: 'X', email: 'x@x.com', password: 'Senha!12345', role: 'admin' }).expect((r) => expect([400, 403]).toContain(r.status));
-    await request(srv).patch('/admin/users/1').set('Authorization', 'Bearer gestor').send({ name: 'Outro' }).expect(403);
-    await request(srv).put('/admin/users/1/permissions').set('Authorization', 'Bearer gestor').send({ permissoes: [] }).expect(403);
+    await request(srv).patch('/admin/users/1').set('Authorization', 'Bearer supervisor').send({ name: 'Outro' }).expect(403);
+    await request(srv).put('/admin/users/1/permissions').set('Authorization', 'Bearer supervisor').send({ permissoes: [] }).expect(403);
     expect(contas.atualizar).not.toHaveBeenCalled();
     expect(contas.definirPermissoes).not.toHaveBeenCalled();
     // Conta comum continua editável por quem gerencia usuários.
-    await request(srv).patch('/admin/users/2').set('Authorization', 'Bearer gestor').send({ name: 'Vend' }).expect(200);
+    await request(srv).patch('/admin/users/2').set('Authorization', 'Bearer supervisor').send({ name: 'Vend' }).expect(200);
   });
 
   it('sem acesso do vendedor, gestor com vínculo segue no painel mas não vende como vendedor', async () => {
-    expect((await get('/t/eu', 'gestor').expect(200)).body.origemPedido).toBe('vendedor');
+    expect((await get('/t/eu', 'supervisor').expect(200)).body.origemPedido).toBe('vendedor');
     desligar(RECURSOS.ACESSO_VENDEDOR);
     (licenca as any).cache = null;
-    const res = await get('/t/eu', 'gestor').expect(200);
+    const res = await get('/t/eu', 'supervisor').expect(200);
     expect(res.body.origemPedido).toBeNull();
   });
 

@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   BadRequestException,
   Injectable,
   NotFoundException,
@@ -66,6 +67,15 @@ export class AdminUserService {
     }
 
     const perfil = conta.role as Perfil;
+    // Vendedor e cliente também têm senha local, mas a conta deles é da loja.
+    // No painel, só entram com alguma permissão dele marcada.
+    if (
+      perfil !== 'admin' &&
+      perfil !== 'supervisor' &&
+      !conta.permissions.some((p) => p.permission.startsWith('admin.'))
+    ) {
+      throw new ForbiddenException('Esta conta não tem acesso ao painel. Entre pela loja.');
+    }
     const codvend = conta.user_integrations[0]?.seller_code ?? null;
 
     return {

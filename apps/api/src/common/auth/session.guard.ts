@@ -13,6 +13,7 @@ import { TokenService } from './token.service';
 import {
   AUTENTICADO_KEY,
   IGNORA_SESSAO_KEY,
+  SOMENTE_ADMIN_KEY,
   OrigemPedido,
   PERMISSOES_KEY,
   PERMISSOES_QUALQUER_KEY,
@@ -71,7 +72,7 @@ export function derivarSessao(params: {
   const ehEmpresa = perfil === 'empresa';
   const ehVendedor =
     (perfil === 'vendedor' && codvendSessao != null) ||
-    ((perfil === 'admin' || perfil === 'gestor') &&
+    ((perfil === 'admin' || perfil === 'supervisor') &&
       codvendVinculo != null &&
       codvendSessao != null);
 
@@ -138,6 +139,9 @@ export class SessionGuard implements CanActivate {
     const exigeSessao =
       this.reflector.getAllAndOverride<boolean>(AUTENTICADO_KEY, alvos) ?? false;
 
+    const somenteAdmin =
+      this.reflector.getAllAndOverride<boolean>(SOMENTE_ADMIN_KEY, alvos) ?? false;
+
     // Recurso da rota vale antes de tudo, inclusive no login e na rota
     // pública: é a instância que não tem aquilo, não quem está chamando.
     const recursosRota =
@@ -154,7 +158,7 @@ export class SessionGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<Request>();
     const token = this.lerToken(req);
 
-    if (!exigidas.length && !qualquer.length && !exigeSessao) {
+    if (!exigidas.length && !qualquer.length && !exigeSessao && !somenteAdmin) {
       // Rota pública com token: renova a sessão, e token morto dá 401 — senão
       // quem só navega no catálogo nunca descobriria que a sessão caiu.
       if (token) await this.validarToken(token);
@@ -174,7 +178,7 @@ export class SessionGuard implements CanActivate {
       return r !== null && desligados.has(r);
     };
     sessao.permissoes = sessao.permissoes.filter((p) => !doRecursoDesligado(p));
-    // Admin ou gestor com vínculo de vendedor continua no painel, mas não
+    // Admin ou supervisor com vínculo de vendedor continua no painel, mas não
     // vende como vendedor sem o recurso: perde a origem do pedido e o ajuste
     // de preço.
     if (desligados.has(RECURSOS.ACESSO_VENDEDOR) && sessao.origemPedido === 'vendedor') {
@@ -193,6 +197,9 @@ export class SessionGuard implements CanActivate {
     // O admin não depende de linha em user_permissions: é o papel que libera.
     // Sem isso, desmarcar a permissão errada trancaria todo mundo para fora.
     if (sessao.perfil === 'admin') return true;
+    if (somenteAdmin) {
+      throw new ForbiddenException('Só o administrador do fornecedor tem acesso a esta parte.');
+    }
 
     const faltando = exigidas.filter((p) => !sessao.permissoes.includes(p));
 

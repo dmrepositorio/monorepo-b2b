@@ -94,7 +94,7 @@ const USUARIOS: Record<string, UsuarioMock> = {
     id: 301n,
     name: 'Gestor Ficticio',
     email: 'gestor@exemplo.invalid',
-    role: 'gestor',
+    role: 'supervisor',
     codvendSessao: null,
     codparc: null,
     permissions: [PERMISSOES.PEDIDOS_VER],

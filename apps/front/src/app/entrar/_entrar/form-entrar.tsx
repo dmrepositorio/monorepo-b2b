@@ -14,6 +14,7 @@ import { login } from '@/features/auth/actions';
 import { apiClient } from '@/lib/api/client';
 import type { LoginResult } from '@/lib/api/types';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { useMarca } from '@/features/marca/marca-provider';
 import { Campo } from './campo';
 import { BotaoPrimario } from './botao';
 import { campoErro, deApi } from './erros';
@@ -23,7 +24,10 @@ import { useBuscaStore } from '@/features/busca/busca.store';
 export function FormEntrar() {
   const router = useRouter();
   const params = useSearchParams();
-  const [vendedor, setVendedor] = useState(false);
+  const { recursos } = useMarca();
+  const temCliente = recursos.acesso_cliente !== false;
+  const temVendedor = recursos.acesso_vendedor !== false;
+  const [vendedor, setVendedor] = useState(!temCliente);
   const [identidade, setIdentidade] = useState('');
   const [senha, setSenha] = useState('');
   const [mostrar, setMostrar] = useState(false);
@@ -123,14 +127,16 @@ export function FormEntrar() {
       />
 
       <div className="flex items-center justify-between gap-3">
-        <Checkbox
-          checked={vendedor}
-          onChange={(v) => {
-            setVendedor(v);
-            setIdentidade('');
-          }}
-          label="Sou vendedor(a)"
-        />
+        {temCliente && temVendedor ? (
+          <Checkbox
+            checked={vendedor}
+            onChange={(v) => {
+              setVendedor(v);
+              setIdentidade('');
+            }}
+            label="Sou vendedor(a)"
+          />
+        ) : null}
         <Link
           href={vendedor ? '/entrar/senha-vendedor' : '/entrar/senha'}
           className="text-[13px] font-semibold text-accent hover:text-accent-ink"

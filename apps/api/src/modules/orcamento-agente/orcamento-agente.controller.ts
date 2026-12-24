@@ -21,6 +21,7 @@ import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import {
   RequirePermission,
+  SomenteAdmin,
   Sessao,
   UsuarioLogado,
 } from '../../common/auth/session.decorator';
@@ -101,7 +102,7 @@ export class OrcamentoAgenteController {
 
   // Antes de `:id`, senão `modelos` cai na consulta de orçamento.
   @Get('modelos')
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Modelos do OpenRouter, para o painel escolher.' })
   async modelos() {
     return { modelos: await this.modelo.modelos() };
