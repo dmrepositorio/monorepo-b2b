@@ -79,6 +79,13 @@ class FilaDeMerge(unittest.TestCase):
         self.assertEqual(self.passo(), 'merge feito')
         self.assertEqual(self.gh.escritas, [('pulls/7/merge', '-X', 'PUT', '-f', f'sha={A}', '-f', 'merge_method=merge')])
 
+    def test_etiqueta_retirada_ou_reposta_durante_a_conferencia_nao_faz_merge(self):
+        for historico in ([evento('labeled'), evento('unlabeled')], [evento('labeled'), evento('unlabeled'), evento('labeled', '11:30')]):
+            with self.subTest(historico):
+                self.gh.historico = historico
+                self.assertIn('etiqueta mudada', self.passo())
+                self.assertEqual(self.gh.escritas, [])
+
     def test_atras_do_main_junta_antes(self):
         self.gh.atras = 1
         self.assertEqual(self.passo(), 'juntando com o main')
