@@ -264,7 +264,7 @@ export class VendedoresGatewayService implements OnModuleInit, OnModuleDestroy {
         ...(cod !== null && cod <= 2_147_483_647 ? [{ codvend: cod }] : []),
       ];
     }
-    return this.prisma.erp_vendedores.findMany({ where, orderBy: { nome: 'asc' }, take: 1000 });
+    return this.prisma.erp_vendedores.findMany({ where, orderBy: { nome: 'asc' }, take: 5000 });
   }
 
   /** Pelo botão do painel: roda em segundo plano e devolve o estado. */

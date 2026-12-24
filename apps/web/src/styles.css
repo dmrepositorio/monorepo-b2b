@@ -755,6 +755,111 @@ fieldset {
   box-shadow: var(--shadow);
 }
 
+/* Tabela que vira cartões no celular: cada célula leva o título da coluna. */
+.tabela-cartoes td > small,
+.tabela-cartoes td span > small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.tabela-cartoes td select {
+  min-width: 170px;
+}
+
+@media (max-width: 760px) {
+  .tabela-cartoes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabela-cartoes table,
+  .tabela-cartoes tbody,
+  .tabela-cartoes tr,
+  .tabela-cartoes td {
+    display: block;
+  }
+
+  .tabela-cartoes tr {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabela-cartoes tr:last-child {
+    border-bottom: 0;
+  }
+
+  .tabela-cartoes td {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .tabela-cartoes td[data-rotulo] {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    column-gap: 12px;
+    align-items: baseline;
+    margin-top: 10px;
+  }
+
+  .tabela-cartoes td[data-rotulo]::before {
+    content: attr(data-rotulo);
+    grid-row: span 2;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .tabela-cartoes td[data-rotulo] > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+.aviso-acesso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-color: var(--danger);
+}
+
+.aviso-acesso > p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+/* Barra com muitos filtros: em grade, para não empurrar a lista no celular. */
+.toolbar.filtros {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.toolbar.filtros label {
+  min-width: 0;
+}
+
+.toolbar.filtros :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .toolbar.filtros {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .toolbar.filtros > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
 .table-wrap.card {
   padding: 0;
 }
