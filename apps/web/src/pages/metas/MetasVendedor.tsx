@@ -83,16 +83,18 @@ export function MetasVendedor({
       setErro(r.erro);
       return;
     }
+    const novos = meses.flatMap((m) => {
+      const v = r.meses[m.mes - 1];
+      return v !== null && m.aberto && !(gerar.manter && m.atual.valor > 0) ? [[m.mes, emTexto(v)]] : [];
+    });
+    if (!novos.length) {
+      setErro('Todos esses meses já têm meta. Desmarque "Manter as metas já cadastradas" para trocar.');
+      return;
+    }
     setErro(null);
-    setTextos((t) => ({
-      ...t,
-      ...Object.fromEntries(meses.flatMap((m) => {
-        const v = r.meses[m.mes - 1];
-        return v !== null && m.aberto ? [[m.mes, emTexto(v)]] : [];
-      })),
-    }));
+    setTextos((t) => ({ ...t, ...Object.fromEntries(novos) }));
     setGerar(null);
-    setAviso('Meses preenchidos. Confira e grave.');
+    setAviso(`${novos.length === 1 ? '1 mês preenchido' : `${novos.length} meses preenchidos`}. Confira e grave.`);
   }
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -171,7 +173,7 @@ export function MetasVendedor({
           {metas.data && abertos ? (
             gerar ? (
               <fieldset className="grid min-w-0 gap-3 rounded-md border p-4">
-                <legend className="px-1 font-medium">Gerar metas até dezembro</legend>
+                <legend className="px-1 font-medium">Gerar metas</legend>
                 <CamposGerar
                   form={gerar}
                   aoMudar={setGerar}
