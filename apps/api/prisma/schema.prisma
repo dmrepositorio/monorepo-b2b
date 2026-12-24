@@ -458,6 +458,8 @@ model banners {
   slot       String   @db.VarChar(40)
   /// Chave no MinIO — a imagem não vem para o Postgres.
   object_key String   @db.VarChar(255)
+  /// Recorte para o celular (sempre WebP, JPEG ou PNG); nulo = usa a arte acima.
+  object_key_celular String? @db.VarChar(255)
   mime       String   @db.VarChar(60)
   bytes      Int
   /// Texto alternativo da imagem.

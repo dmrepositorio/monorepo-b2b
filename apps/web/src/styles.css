@@ -1062,32 +1062,37 @@ tbody tr:hover td {
 }
 
 /* ── Banners da vitrine ───────────────────────────────────────────────
-   A ordem visual da lista é a ordem da rotação, então cada card mostra a
-   posição e traz as setas para mover. O preview é largo e baixo porque é a
-   proporção real do espaço (1240 × 330); miniatura quadrada enganaria sobre
-   como a arte vai aparecer. */
+   A ordem visual da lista é a ordem da rotação. A miniatura usa a proporção
+   do espaço; quadrada, enganaria sobre como a arte vai aparecer. */
 
 .banner-lista {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 16px;
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.banner-card {
+.banner-item {
   display: grid;
-  grid-template-columns: 220px 1fr auto;
+  grid-template-columns: 200px minmax(0, 1fr) auto;
   gap: 16px;
   align-items: center;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
 }
 
-.banner-preview {
-  width: 220px;
-  height: 62px;
-  object-fit: cover;
-  border-radius: 8px;
+.banner-item > img {
+  width: 100%;
+  max-height: 120px;
+  object-fit: contain;
+  border-radius: 6px;
   background: var(--surface-2);
-  border: 1px solid var(--border);
+}
+
+.banner-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .banner-info p {
@@ -1097,17 +1102,338 @@ tbody tr:hover td {
 
 .banner-acoes {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.banner-acoes .btn-danger {
+  margin-right: 0;
+}
+
+.banner-acoes .btn-icone {
+  width: 36px;
+  padding: 0;
+}
+
+.banner-ligado {
+  display: inline-flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  margin-right: 4px;
+  font-size: 14px;
+}
+
+.banner-campos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.banner-campos label,
+.banner-arquivo {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.banner-arquivo {
+  max-width: 520px;
+}
+
+.banner-campos input,
+.banner-arquivo input {
+  width: 100%;
+  min-width: 0;
+}
+
+.banner-campos small,
+.banner-arquivo small {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.banner-acoes-form {
+  display: flex;
   flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.banner-celular {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.banner-celular legend,
+.recorte-nome {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.banner-celular legend {
+  font-weight: 600;
+}
+
+.banner-celular label,
+.banner-inteira,
+.previa-aparelho label {
+  display: inline-flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.banner-celular input,
+.banner-inteira input,
+.previa-aparelho input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+.banner-inteira {
+  margin-top: 16px;
+}
+
+.banner-rotacao {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  align-items: end;
+}
+
+.banner-rotacao label {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.recorte {
+  margin-top: 20px;
+}
+
+.recorte-quadro {
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--surface-2);
+  user-select: none;
+}
+
+.recorte-quadro[data-move='true'] {
+  cursor: grab;
+  touch-action: none;
+}
+
+.recorte-quadro[data-move='true']:active {
+  cursor: grabbing;
+}
+
+.recorte-controles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 20px;
+  max-width: 720px;
+  margin-top: 12px;
+}
+
+.recorte-controles label,
+.banner-rotacao label {
+  font-size: 14px;
+}
+
+.recorte-controles input,
+.banner-rotacao input {
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  accent-color: var(--primary);
+}
+
+.recorte-aviso {
+  max-width: 70ch;
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
+.recorte-aviso.boa {
+  color: var(--muted);
+}
+
+.recorte-aviso.media,
+.recorte-aviso.ruim {
+  font-weight: 500;
+}
+
+.recorte-aviso.ruim {
+  color: color-mix(in srgb, var(--danger) 80%, var(--text));
+}
+
+/* A loja em miniatura: sempre clara, como a loja, também no painel escuro. */
+.previa-topo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: start;
+  justify-content: space-between;
+}
+
+.previa-topo p {
+  margin: 4px 0 0;
+}
+
+.previa-aparelho {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.previa-tela {
+  position: relative;
+  max-width: 960px;
+  margin: 16px auto 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: #171a1e;
+}
+
+.previa-celular {
+  max-width: 300px;
+  min-height: 460px;
+}
+
+.previa-cabecalho {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  font-size: 13px;
+}
+
+.previa-cabecalho span {
+  width: 72px;
+  height: 10px;
+  border-radius: 99px;
+  background: #e4e4e7;
+}
+
+.previa-arte {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.previa-corte {
+  position: relative;
+  overflow: hidden;
+}
+
+.previa-corte img {
+  position: absolute;
+  max-width: none;
+  height: auto;
+}
+
+.previa-textos {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1920 / 600;
+  background: #1b1f25;
+  color: #fff;
+  font-size: 14px;
+}
+
+.previa-pontos {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  padding: 7px;
+  background: var(--previa-escura);
+}
+
+.previa-pontos span {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 50%);
+}
+
+.previa-pontos span[data-atual='true'] {
+  width: 16px;
+  background: #fff;
+}
+
+.previa-busca {
+  padding: 14px 16px;
+  background: var(--previa-escura);
+}
+
+.previa-busca span {
+  display: block;
+  max-width: 320px;
+  height: 18px;
+  border-radius: 99px;
+  background: #fff;
+}
+
+.previa-produtos {
+  display: flex;
+  gap: 12px;
+  padding: 16px;
+}
+
+.previa-produtos span {
+  flex: 1;
+  height: 56px;
+  border-radius: 6px;
+  background: #f1f1f3;
+}
+
+.previa-popup {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 6%;
+  background: rgb(0 0 0 / 70%);
+}
+
+.previa-popup .previa-arte {
+  width: min(100%, 300px);
+}
+
+.previa-controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.previa-controles .btn[aria-current='true'] {
+  border-color: var(--primary);
 }
 
 @media (max-width: 900px) {
-  .banner-card {
+  .banner-item {
     grid-template-columns: 1fr;
-  }
-  .banner-preview {
-    width: 100%;
   }
 }
 
