@@ -22,7 +22,7 @@ export function SituacaoCliente({ situacao }: { situacao?: Situacao | null }) {
         </span>
       )}
       <span>
-        Crédito: <strong className="text-ink">{formatBRL(situacao.credito)}</strong>
+        Crédito: <strong className="text-ink">{situacao.credito == null ? 'não disponível' : formatBRL(situacao.credito)}</strong>
       </span>
       {situacao.cidade_uf ? <span>{situacao.cidade_uf}</span> : null}
     </div>

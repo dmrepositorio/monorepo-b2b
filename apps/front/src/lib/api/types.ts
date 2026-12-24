@@ -340,7 +340,8 @@ export type SituacaoCliente = {
   situacao: string | null;
   /** Situação diferente de NORMAL. Só aviso: o pedido segue. */
   bloqueado: boolean;
-  credito: number;
+  /** Null quando o ERP não deixou ler. */
+  credito: number | null;
   cidade_uf: string | null;
 };
 

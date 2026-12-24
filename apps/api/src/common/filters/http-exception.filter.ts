@@ -10,7 +10,7 @@ import type { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/node';
 import { THROTTLE_ERROR_MESSAGE } from '../throttle/client-ip-throttler.guard';
-import { GatewayError } from '../../modules/erp-gateway/gateway.client';
+import { GatewayError, SEM_PERMISSAO } from '../../modules/erp-gateway/gateway.client';
 
 type ApiErrorResponse = {
   status:
@@ -102,6 +102,12 @@ function respostaGateway(e: GatewayError): { httpStatus: number; error: string }
     return {
       httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
       error: 'O ERP está ocupado agora. Tente de novo em instantes.',
+    };
+  }
+  if (e.codigo === 'LOAD_RECORDS' && SEM_PERMISSAO.test(e.detalhe ?? '')) {
+    return {
+      httpStatus: HttpStatus.BAD_GATEWAY,
+      error: 'A integração não tem permissão para ler este dado no ERP. Avise o administrador.',
     };
   }
   return {

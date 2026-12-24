@@ -122,7 +122,7 @@ export class CustomerService {
       situacao: d?.situacao ?? null,
       bloqueado: d?.situacao !== 'NORMAL',
       motivo: d?.motivo ?? null,
-      credito: d?.credito ?? 0,
+      credito: d?.credito ?? null,
       cidade_uf: d?.cidade_uf ?? null,
     };
   }

@@ -1,3 +1,4 @@
+import { GatewayError } from './gateway.client';
 import { ClientesEntregaService, creditoDe, situacaoDe } from './clientes-entrega.service';
 
 type Resposta = (c: any) => any;
@@ -72,6 +73,17 @@ describe('ClientesEntregaService.situacao', () => {
       { valor: 7, tipo: 'I' },
     ]);
     expect(fin.expressao).not.toMatch(/AD_/);
+  });
+
+  it('integração sem acesso ao Financeiro: crédito nulo, e o cliente ainda pode ser atendido', async () => {
+    const { svc } = montar({
+      Parceiro: () => parceiro({ BLOQUEAR: 'N' }),
+      ParametroSistema: () => ({ CHAVE: 'TIPTITCREDCLI', INTEIRO: '7' }),
+      Financeiro: () => {
+        throw new GatewayError(200, 'LOAD_RECORDS', 'Não autorizado', 'loadRecords Financeiro: Não autorizado');
+      },
+    });
+    expect(await svc.situacao(172)).toMatchObject({ situacao: 'NORMAL', credito: null });
   });
 
   it('normal não mostra motivo; sem parâmetro de crédito, crédito 0 sem ler o financeiro', async () => {

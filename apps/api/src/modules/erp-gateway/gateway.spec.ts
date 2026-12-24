@@ -179,6 +179,12 @@ describe('GatewayClient', () => {
     expect((await c.servico<any>(URL_SERVICO, { b: 1 }, { leitura: true })).status).toBe('0');
   });
 
+  it('serviço do ERP: falta de permissão não é repetida', async () => {
+    const { c } = montarCliente([() => json(200, { status: '0', statusMessage: 'Não autorizado' })]);
+    expect((await c.servico<any>(URL_SERVICO, { a: 1 }, { leitura: true })).status).toBe('0');
+    expect(c.dormir).not.toHaveBeenCalled();
+  });
+
   describe('vagas do serviço do ERP', () => {
     /** Cliente cujas chamadas só terminam quando o teste manda. */
     function controlado() {

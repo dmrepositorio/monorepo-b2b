@@ -51,6 +51,8 @@ const ESPERAS_CONCORRENCIA_MS = [150, 300, 600, 1000, 1500, 2500];
 /** Serviços do ERP ao mesmo tempo, e quantos deles podem ser leitura pesada. */
 const VAGAS = 4;
 const VAGAS_FUNDO = 2;
+/** O usuário da integração não tem acesso ao cadastro no ERP. */
+export const SEM_PERMISSAO = /n[ãa]o autorizado/i;
 /** Espera antes de repetir uma leitura que o ERP recusou. */
 const ESPERA_RECUSA_MS = 500;
 const ESPERAS_REPETICAO_MS = [500, 2_000];
@@ -170,7 +172,8 @@ export class GatewayClient implements OnModuleDestroy {
           await this.dormir(ESPERAS_CONCORRENCIA_MS[concorrencias++] + Math.floor(Math.random() * 100));
           continue;
         }
-        if (!leitura || repetiu) return r;
+        // Falta de permissão não é passageira.
+        if (!leitura || repetiu || SEM_PERMISSAO.test(r?.statusMessage ?? '')) return r;
         repetiu = true;
         this.logger.warn(`Leitura recusada pelo ERP; tentando de novo: ${r?.statusMessage ?? 'sem mensagem'}`);
         await this.dormir(ESPERA_RECUSA_MS);
