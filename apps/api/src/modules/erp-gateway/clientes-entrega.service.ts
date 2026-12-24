@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { GatewayError } from './gateway.client';
 import type { EnderecoEntrega } from './tipos-erp';
 import { DatasetSaveService } from './dataset-save.service';
 import { LinhaLR, LoadRecordsService } from './load-records.service';
@@ -10,7 +11,8 @@ export type SituacaoErp = {
   situacao: string | null;
   /** MOTBLOQ, quando bloqueado. */
   motivo: string | null;
-  credito: number;
+  /** Null quando o ERP não deixou ler (ex.: integração sem acesso ao Financeiro). */
+  credito: number | null;
 };
 
 /** Contato de entrega a gravar (TGFCTT), com as chaves do endereço já resolvidas. */
@@ -97,6 +99,7 @@ function paraEndereco(l: LinhaLR): EnderecoEntrega {
  */
 @Injectable()
 export class ClientesEntregaService {
+  private readonly logger = new Logger(ClientesEntregaService.name);
   private cidades = new Map<number, { valor: { codcid: number; nome: string }[]; vence: number }>();
   private tipoCredito: { valor: number | null; vence: number } | null = null;
 
@@ -122,8 +125,19 @@ export class ClientesEntregaService {
       cidade_uf: cidade && uf ? `${cidade} – ${uf}` : cidade || null,
       situacao,
       motivo: situacao === 'BLOQUEADO' ? l.MOTBLOQ?.trim() || null : null,
-      credito: await this.credito(codparc),
+      credito: await this.creditoSeDer(codparc),
     };
+  }
+
+  /** O crédito é só informativo: sem ele, o cliente ainda pode ser atendido. */
+  private async creditoSeDer(codparc: number): Promise<number | null> {
+    try {
+      return await this.credito(codparc);
+    } catch (e) {
+      if (!(e instanceof GatewayError)) throw e;
+      this.logger.warn(`Crédito do cliente não lido: ${e.message}`);
+      return null;
+    }
   }
 
   /** Crédito de devolução (títulos do tipo TIPTITCREDCLI em aberto). */

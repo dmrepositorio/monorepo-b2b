@@ -382,6 +382,12 @@ describe('HttpExceptionFilter: GatewayError (falha da API Gateway do ERP)', () =
       'O ERP recusou ou falhou: tente de novo',
     ],
     [
+      'integração sem permissão no cadastro',
+      new GatewayError(200, 'LOAD_RECORDS', 'Não autorizado', 'loadRecords Financeiro: Não autorizado'),
+      HttpStatus.BAD_GATEWAY,
+      'A integração não tem permissão para ler este dado no ERP. Avise o administrador.',
+    ],
+    [
       'serviço recusado (BoletoSP)',
       new GatewayError(200, 'BOLETO_SP', DETALHE, 'BoletoSP: sem chave do arquivo'),
       HttpStatus.BAD_GATEWAY,
