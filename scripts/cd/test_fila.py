@@ -4,10 +4,15 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import autorizacao  # noqa: E402
 import fila  # noqa: E402
 from autorizacao import DONO, REPOSITORIO, Recusado  # noqa: E402
 
 A, B, M, NOVO = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 40
+
+
+def evento(tipo, quando='11:00', quem=DONO):
+    return {'event': tipo, 'label': {'name': 'fila'}, 'created_at': quando, 'actor': {'login': quem}}
 
 
 class GitHub:
@@ -20,6 +25,7 @@ class GitHub:
         self.ci = {A: ('10:00', 'completed', 'success')}
         self.qa = {A: 'APROVADO'}
         self.escritas = []
+        self.historico = [evento('labeled')]
 
     def ler(self, caminho, *_):
         if caminho.startswith('commits/'):
@@ -29,6 +35,8 @@ class GitHub:
             return {'behind_by': self.atras}
         if caminho.startswith('compare/'):
             return {'status': 'identical' if caminho == f'compare/{M}...main' else 'diverged'}
+        if caminho.endswith('/timeline'):
+            return self.historico
         if '/comments' in caminho:
             return [{'body': f'QA: {p} {s}', 'user': {'login': DONO}, 'created_at': '1', 'updated_at': '1'} for s, p in self.qa.items()]
         return {'draft': self.draft, 'base': {'ref': 'main'},
@@ -51,9 +59,11 @@ class GitHub:
 class FilaDeMerge(unittest.TestCase):
     def setUp(self):
         self.gh = GitHub()
-        p = mock.patch.multiple(fila, github=self.gh.ler, lista_completa=self.gh.ler, github_bruto=self.gh.escrever, execucoes_do_ci=self.gh.execucoes, avisar=mock.Mock())
-        p.start()
-        self.addCleanup(p.stop)
+        leitura = {'github': self.gh.ler, 'lista_completa': self.gh.ler, 'execucoes_do_ci': self.gh.execucoes}
+        for p in (mock.patch.multiple(autorizacao, **leitura),
+                  mock.patch.multiple(fila, **leitura, github_bruto=self.gh.escrever, avisar=mock.Mock())):
+            p.start()
+            self.addCleanup(p.stop)
         self.qa = mock.Mock()
 
     def passo(self, quem=DONO):
@@ -109,6 +119,35 @@ class FilaDeMerge(unittest.TestCase):
         self.recusa('precisa ser posta', quem='outro')
         self.gh.draft = True
         self.recusa('PR pronto')
+
+    def test_publicar_exige_a_etiqueta_do_dono_na_versao(self):
+        pr = {'number': 7, 'head': {'sha': A, 'ref': 'feat/x'}}
+        self.assertEqual(autorizacao.falta_da_etiqueta(pr), [])
+        for historico in (
+            [],
+            [evento('labeled', quem='outro')],
+            [evento('labeled'), evento('unlabeled')],
+            [evento('labeled', '09:00')],
+            [evento('labeled'), {'event': 'head_ref_force_pushed'}],
+        ):
+            with self.subTest(historico):
+                self.gh.historico = historico
+                self.assertEqual(len(autorizacao.falta_da_etiqueta(pr)), 1)
+
+    def test_conferencia_da_vps_inclui_a_etiqueta(self):
+        pr = {'number': 7, 'merged_at': '1', 'merge_commit_sha': B, 'base': {'ref': 'main'}, 'head': {'sha': A, 'ref': 'feat/x'}}
+        with mock.patch.object(autorizacao, 'github', lambda c, *o: [pr] if c.endswith('/pulls') else self.gh.ler(c)):
+            self.assertEqual(autorizacao.conferir_commit(B), [])
+            self.gh.historico = []
+            self.assertEqual(len(autorizacao.conferir_commit(B)), 1)
+
+    def test_quem_volta_para_a_fila_ganha_tentativas_novas(self):
+        self.gh.qa = {}
+        f = fila.Fila(['qa'])
+        with mock.patch.object(fila, 'em_ordem', return_value=[('11:00', DONO, 7)]), mock.patch.object(fila.subprocess, 'run') as rodar:
+            for _ in range(4):
+                f.rodada()
+        self.assertEqual(rodar.call_count, 3)
 
     def test_um_por_vez_e_retirada_com_motivo(self):
         ordem = [('11:00', DONO, 7), ('11:05', DONO, 8)]

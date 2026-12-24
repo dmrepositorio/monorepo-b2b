@@ -12,6 +12,7 @@ import zipfile
 REPOSITORIO = 'alfredo-maia/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
 SERVICOS = ('api', 'painel', 'loja')
+ETIQUETA = 'fila'
 PARECER = re.compile(r'QA: (APROVADO|REPROVADO) ([0-9a-f]{40})[ \r]*(?:\n|$)')
 
 # Pastas que só entram em uma imagem. O que não estiver aqui nem em SEM_IMAGEM refaz as três.
@@ -56,13 +57,16 @@ def parecer(comentarios, sha):
     return ultimo
 
 
+def do_ramo(execucoes, ramo):
+    return [e for e in execucoes if e['head_branch'] == ramo and e['head_repository']['full_name'] == REPOSITORIO]
+
+
 def ci_verde(execucoes, sha, ramo):
     """Vale a execução mais recente desta versão no ramo; um resultado bom antigo ou de outro PR não serve."""
-    do_ramo = [e for e in execucoes if e['head_sha'] == sha and e['head_branch'] == ramo
-                and e['head_repository']['full_name'] == REPOSITORIO]
-    if not do_ramo:
+    desta = [e for e in do_ramo(execucoes, ramo) if e['head_sha'] == sha]
+    if not desta:
         return False
-    ultima = max(do_ramo, key=lambda e: (e['run_number'], e['run_attempt']))
+    ultima = max(desta, key=lambda e: (e['run_number'], e['run_attempt']))
     return ultima['status'] == 'completed' and ultima['conclusion'] == 'success'
 
 
@@ -103,6 +107,43 @@ def lista_completa(caminho):
         pagina += 1
 
 
+def etiquetado(numero):
+    """(quando, por quem) a etiqueta que está no PR foi posta. None se saiu ou se o ramo foi reescrito depois dela."""
+    posta = None
+    for e in lista_completa(f'issues/{numero}/timeline'):
+        if e.get('event') in ('labeled', 'unlabeled') and e['label']['name'] == ETIQUETA:
+            posta = (e['created_at'], e['actor']['login']) if e['event'] == 'labeled' else None
+        elif e.get('event') == 'head_ref_force_pushed':
+            # Voltar a um commit antigo traria de volta o horário do CI dele.
+            posta = None
+    return posta
+
+
+def autorizada(sha, ramo, quando):
+    """A etiqueta vale para o que já estava no PR e para as junções com o main feitas pelo GitHub depois.
+
+    None = o CI desta versão ainda não apareceu, então não dá para saber quando ela chegou.
+    """
+    commit = github(f'commits/{sha}')
+    pais = [p['sha'] for p in commit['parents']]
+    pelo_github = (commit.get('committer') or {}).get('login') == 'web-flow' and commit['commit']['verification']['verified']
+    if pelo_github and len(pais) == 2 and github(f'compare/{pais[1]}...main')['status'] in ('ahead', 'identical'):
+        if autorizada(pais[0], ramo, quando):
+            return True
+    execucoes = do_ramo(execucoes_do_ci(sha, 'pull_request'), ramo)
+    if not execucoes:
+        return None
+    return min(e['created_at'] for e in execucoes) <= quando
+
+
+def falta_da_etiqueta(pr):
+    """Merge feito fora da fila não basta: publicar exige a etiqueta do dono naquela versão."""
+    posta = etiquetado(pr['number'])
+    if posta and posta[1] == DONO and autorizada(pr['head']['sha'], pr['head']['ref'], posta[0]):
+        return []
+    return [f"PR {pr['number']}: a etiqueta {ETIQUETA} não autoriza {pr['head']['sha'][:7]}"]
+
+
 def impressao_do_cd(sha):
     """SHA-256 do pacote, anotado pela execução do CD que o gerou.
 
@@ -131,7 +172,7 @@ def conferir_commit(sha):
         return pendencias(sha, None, [], [])
     pr = achados[0]
     comentarios = lista_completa(f"issues/{pr['number']}/comments")
-    return pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
+    return falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
 
 
 def exigir_aprovacao(versao, commits):

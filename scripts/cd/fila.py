@@ -9,9 +9,11 @@ import subprocess
 import sys
 import time
 
-from autorizacao import DONO, REPOSITORIO, Recusado, ci_verde, execucoes_do_ci, github, github_bruto, lista_completa, parecer
+from autorizacao import (
+    DONO, ETIQUETA, REPOSITORIO, Recusado, autorizada, ci_verde, do_ramo, etiquetado, execucoes_do_ci, github, github_bruto,
+    lista_completa, parecer,
+)
 
-ETIQUETA = 'fila'
 INTERVALO = 20
 LIMITE = 40 * 60
 TENTATIVAS_DO_QA = 2
@@ -25,39 +27,15 @@ def avisar(texto):
     print(f'{datetime.datetime.now():%d/%m %H:%M:%S} {texto}', flush=True)
 
 
-def etiquetado(numero):
-    """Última vez que a etiqueta foi posta: (quando, por quem)."""
-    postas = [e for e in lista_completa(f'issues/{numero}/timeline') if e.get('event') == 'labeled' and e['label']['name'] == ETIQUETA]
-    if not postas:
-        raise Recusado(f'PR {numero}: o GitHub ainda não mostra quem pôs a etiqueta.')
-    return postas[-1]['created_at'], postas[-1]['actor']['login']
-
-
 def em_ordem():
     """PRs com a etiqueta, por ordem de chegada: [(quando, por quem, número)]."""
     achados = github(f'issues?state=open&labels={ETIQUETA}&per_page=100')
-    return sorted((*etiquetado(i['number']), i['number']) for i in achados if 'pull_request' in i)
-
-
-def do_ramo(execucoes, ramo):
-    return [e for e in execucoes if e['head_branch'] == ramo and e['head_repository']['full_name'] == REPOSITORIO]
-
-
-def autorizada(sha, ramo, quando):
-    """A etiqueta vale para o que já estava no PR e para as junções com o main feitas pelo GitHub depois.
-
-    None = o CI desta versão ainda não apareceu, então não dá para saber quando ela chegou.
-    """
-    commit = github(f'commits/{sha}')
-    pais = [p['sha'] for p in commit['parents']]
-    pelo_github = (commit.get('committer') or {}).get('login') == 'web-flow' and commit['commit']['verification']['verified']
-    if pelo_github and len(pais) == 2 and github(f'compare/{pais[1]}...main')['status'] in ('ahead', 'identical'):
-        if autorizada(pais[0], ramo, quando):
-            return True
-    execucoes = do_ramo(execucoes_do_ci(sha, 'pull_request'), ramo)
-    if not execucoes:
-        return None
-    return min(e['created_at'] for e in execucoes) <= quando
+    fila = []
+    for i in achados:
+        posta = etiquetado(i['number']) if 'pull_request' in i else None
+        if posta:
+            fila.append((*posta, i['number']))
+    return sorted(fila)
 
 
 def juntar_com_main(numero, sha):
@@ -81,7 +59,7 @@ def avancar(numero, quando, quem, pedir_qa):
     if liberada is None:
         return 'esperando o CI começar'
     if not liberada:
-        raise ForaDaFila('Entrou código novo depois da etiqueta.')
+        raise ForaDaFila('O código mudou depois da etiqueta.')
     if github(f'compare/main...{sha}')['behind_by']:
         juntar_com_main(numero, sha)
         return 'juntando com o main'
@@ -134,6 +112,7 @@ class Fila:
             if time.monotonic() - inicio > LIMITE and passo != 'merge feito':
                 raise ForaDaFila(f'Passou de {LIMITE // 60} minutos {passo}.')
         except ForaDaFila as motivo:
+            self.pedidos.clear()
             retirar(numero, str(motivo))
             return
         if (numero, passo) != self.ultimo:
