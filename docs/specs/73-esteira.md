@@ -1,0 +1,46 @@
+# SPEC: esteira de entrega
+
+O código é feito e testado no alone. A VPS é a produção e só recebe o que passou pelo CI, pelo QA e pela autorização da pessoa responsável.
+
+### CA-01: sem CI verde e QA aprovado no SHA exato, nada avança
+A fila não faz o merge e a VPS não aceita a versão. Vale a execução mais recente do CI e o último parecer do QA.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k ci_ -k parecer -k aprovacao -k libera_com -k atras_do_main -k reprovacao_durante`
+
+### CA-02: sem a etiqueta `fila` da pessoa responsável naquela versão, nada avança
+Código que entra depois da etiqueta não herda a autorização. Merge feito fora da fila não é publicado.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k etiqueta -k juncao -k versao_antiga -k so_o_dono`
+
+### CA-03: a VPS só aceita o pacote que o CD gerou, pelos dois comandos permitidos
+A chave de publicação não abre terminal nem entrega outro conteúdo.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k comandos_exatos -k imagens_esperadas -k recusa -k conteudo_diferente`
+
+### CA-04: o ensaio não muda a produção
+No modo ensaio, a versão é testada numa rede isolada, com uma cópia do banco, e para aí. No modo real, só publica depois desse ensaio e de conferir tudo de novo.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k ensaio`
+
+### CA-05: se a troca falhar, a versão anterior volta sozinha
+Vale também com o disco cheio.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k troca -k disco_cheio`
+
+### CA-06: senha e dado de cliente não saem da VPS
+A saída que vai para o GitHub traz só o resumo. O detalhe fica no registro da VPS.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k segredo`
+
+### CA-07: o contrato sai do próprio SHA
+O CI recusa entrega sem SPEC, ou com critério sem prova.
+
+**Prova:** `python3 -B -m unittest discover -s scripts/qa -p "test_*.py"`
+
+## Limites aceitos
+- Etiqueta, parecer ou CI que mudem no instante exato do merge ou da troca, depois da última conferência.
+- O dono do repositório controla a conta do GitHub: apagar ou reescrever os próprios comentários é decisão dele.
+- O plano gratuito não bloqueia o `main`. Um merge direto é possível, mas não é publicado.
+- Voltar a versão não desfaz migração. Por isso as migrações são aditivas.
+- Com o alone desligado, CI, QA e fila esperam.
+- Se o ensaio reprovar, o código fica no `main` sem ir ao ar, até a correção.

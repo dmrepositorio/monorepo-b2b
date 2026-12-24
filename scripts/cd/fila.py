@@ -69,8 +69,8 @@ def avancar(numero, quando, quem, pedir_qa):
     if not ci_verde(execucoes, sha, ramo):
         raise ForaDaFila(f'O CI falhou em {sha[:7]}.')
     qa = parecer(lista_completa(f'issues/{numero}/comments'), sha)
-    if qa == 'REPROVADO':
-        raise ForaDaFila(f'O QA reprovou {sha[:7]}. O parecer está nos comentários.')
+    if qa in ('REPROVADO', 'BLOQUEADO'):
+        raise ForaDaFila(f'QA: {qa.lower()} em {sha[:7]}. O parecer está nos comentários.')
     if qa is None:
         pedir_qa(numero, sha)
         return 'QA pedido'

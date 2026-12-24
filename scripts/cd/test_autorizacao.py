@@ -44,6 +44,12 @@ class Autorizacao(unittest.TestCase):
         self.assertEqual(parecer([SIM, NAO], A), 'REPROVADO')
         self.assertEqual(parecer([NAO, SIM], A), 'APROVADO')
 
+    def test_editar_a_reprovacao_nao_devolve_a_aprovacao(self):
+        for corpo in (f'QA: REPROVADO {A}\n\ntexto corrigido', f'QA: BLOQUEADO {A}', f'QA: APROVADO {A}'):
+            with self.subTest(corpo):
+                self.assertNotEqual(parecer([SIM, dito(corpo, editado='2')], A), 'APROVADO')
+                self.assertEqual(len(pendencias(B, PR, VERDE, [SIM, dito(corpo, editado='2')])), 1)
+
     def test_ci_vale_o_mais_recente_do_proprio_ramo(self):
         self.assertTrue(ci_verde([rodada(1, 'failure'), rodada(2, 'success')], A, 'feat/x'))
         for ruins in (

@@ -1,4 +1,5 @@
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -72,6 +73,41 @@ class Recebedor(unittest.TestCase):
                         with self.assertRaises(Recusado):
                             rv.receber(A, pathlib.Path(p), rv.SERVICOS)
                     self.assertEqual(docker.called, carrega)
+
+    def test_modo_ensaio_testa_e_para_antes_de_publicar(self):
+        with tempfile.TemporaryDirectory() as p:
+            (pathlib.Path(p) / 'modo').write_text('ensaio')
+            passos = {n: mock.Mock() for n in ('receber', 'copiar_banco', 'ensaiar', 'publicar', 'compor', 'rodar')}
+            with mock.patch.multiple(rv, AQUI=pathlib.Path(p), avisar=mock.Mock(), conferir=mock.Mock(return_value=('api',)), **passos):
+                rv.executar(A)
+        passos['ensaiar'].assert_called_once()
+        passos['publicar'].assert_not_called()
+        passos['compor'].assert_not_called()
+        self.assertEqual([c.args[:2] for c in passos['rodar'].call_args_list], [('docker', 'rmi')])
+
+    def test_ensaio_roda_isolado_e_limpa_tudo_mesmo_quando_falha(self):
+        chamadas = []
+
+        def docker(*cmd, **_):
+            chamadas.append(cmd)
+            return mock.Mock(returncode=1 if rv.MIGRAR in cmd else 0, stdout='', stderr='')
+
+        with tempfile.TemporaryDirectory() as p:
+            copia = pathlib.Path(p) / 'c.gz'
+            copia.write_bytes(gzip.compress(b'select 1;'))
+            with (
+                mock.patch.multiple(rv, rodar=docker, avisar=mock.Mock(), saida=lambda *a, **k: 'id', ambiente=lambda: {}),
+                mock.patch.object(rv.subprocess, 'run', return_value=mock.Mock(returncode=0)),
+                self.assertRaises(Recusado),
+            ):
+                rv.ensaiar(A, copia, rv.SERVICOS)
+        rede = f'b2b-ensaio-{A[:12]}'
+        self.assertIn(('docker', 'network', 'create', '--internal', rede), chamadas)
+        for c in chamadas:
+            if c[:2] == ('docker', 'run'):
+                self.assertEqual(c[c.index('--network') + 1], rede)
+                self.assertNotIn('-v', c)
+        self.assertEqual(chamadas[-1], ('docker', 'network', 'rm', rede))
 
     def test_segredo_e_dado_do_banco_nao_saem_da_vps(self):
         comando = ['docker', 'run', '-e', 'DATABASE_URL=postgresql://ensaio:SENHA@banco/ensaio']

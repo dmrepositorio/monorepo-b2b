@@ -143,8 +143,9 @@ class FilaDeMerge(unittest.TestCase):
                 self.recusa('depois da etiqueta')
 
     def test_ci_ou_qa_ruim_sai_da_fila(self):
-        self.gh.qa[A] = 'REPROVADO'
-        self.recusa('QA reprovou')
+        for ruim in ('REPROVADO', 'BLOQUEADO'):
+            self.gh.qa[A] = ruim
+            self.recusa(f'QA: {ruim.lower()}')
         self.gh.ci[A] = ('completed', 'failure')
         self.recusa('CI falhou')
 

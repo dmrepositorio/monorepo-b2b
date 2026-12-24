@@ -13,7 +13,7 @@ REPOSITORIO = 'alfredo-maia/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
 SERVICOS = ('api', 'painel', 'loja')
 ETIQUETA = 'fila'
-PARECER = re.compile(r'QA: (APROVADO|REPROVADO) ([0-9a-f]{40})[ \r]*(?:\n|$)')
+PARECER = re.compile(r'QA: (APROVADO|REPROVADO|BLOQUEADO) ([0-9a-f]{40})[ \r]*(?:\n|$)')
 
 # Pastas que só entram em uma imagem. O que não estiver aqui nem em SEM_IMAGEM refaz as três.
 SO_DE_UM = {
@@ -46,14 +46,18 @@ def imagens_afetadas(arquivos):
 
 
 def parecer(comentarios, sha):
-    """Último parecer do QA para a versão exata: primeira linha de um comentário do dono, nunca editado."""
+    """Último parecer do QA para a versão exata: primeira linha de um comentário do dono.
+
+    Aprovação editada não vale. Reprovação editada continua valendo: corrigir um texto não ressuscita a aprovação anterior.
+    """
     ultimo = None
     for c in comentarios:
-        if (c.get('user') or {}).get('login') != DONO or c['created_at'] != c['updated_at']:
+        if (c.get('user') or {}).get('login') != DONO:
             continue
         m = PARECER.match(c.get('body') or '')
         if m and m.group(2) == sha:
-            ultimo = m.group(1)
+            editado = c['created_at'] != c['updated_at']
+            ultimo = None if editado and m.group(1) == 'APROVADO' else m.group(1)
     return ultimo
 
 
@@ -80,7 +84,7 @@ def pendencias(sha, pr, execucoes, comentarios):
         faltas.append(f"PR {pr['number']}: CI não está verde em {cabeca[:7]}")
     qa = parecer(comentarios, cabeca)
     if qa != 'APROVADO':
-        faltas.append(f"PR {pr['number']}: QA {'reprovou' if qa else 'não avaliou'} {cabeca[:7]}")
+        faltas.append(f"PR {pr['number']}: QA {qa.lower() if qa else 'não avaliou'} {cabeca[:7]}")
     return faltas
 
 
