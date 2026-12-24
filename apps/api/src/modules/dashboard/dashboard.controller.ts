@@ -1,7 +1,18 @@
-import { Body, Controller, Get, Optional, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Optional, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { Allow, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import {
+  Allow,
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { DashboardService } from './dashboard.service';
 import {
   RequirePermission,
@@ -14,6 +25,11 @@ import { ExigeRecurso } from '../../common/licenca/recurso.decorator';
 import { RECURSOS } from '../../common/licenca/recursos.catalog';
 import { META_MAXIMA } from './metas-erp.service';
 import { LicencaService } from '../../common/licenca/licenca.service';
+
+function anoValido(ano: number): number {
+  if (ano < 2000 || ano > 2100) throw new BadRequestException('Ano inválido');
+  return ano;
+}
 
 class MetaDto {
   @Type(() => Number)
@@ -33,14 +49,18 @@ class SellerDashboardDto extends MetaDto {
   mes?: string;
 }
 
-class MetasDoMesDto {
-  /** Validado no serviço, para responder 400 como o `mes` do painel. */
-  @ApiPropertyOptional({ example: '2025-06', description: 'Mês (AAAA-MM), obrigatório.' })
-  @Allow()
-  mes?: string;
-}
+class AlteracaoMetaDto {
+  @ApiProperty({ description: 'Código do vendedor no Sankhya (CODVEND)' })
+  @IsInt({ message: 'Vendedor inválido' })
+  @Min(1, { message: 'Vendedor inválido' })
+  codvend!: number;
 
-class GravarMetaDto {
+  @ApiProperty({ description: 'Mês, de 1 a 12' })
+  @IsInt({ message: 'Mês inválido' })
+  @Min(1, { message: 'Mês inválido' })
+  @Max(12, { message: 'Mês inválido' })
+  mes!: number;
+
   @ApiProperty({ description: 'Meta do mês em reais. Zero tira a meta.' })
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Informe o valor da meta' })
   @Min(0, { message: 'A meta não pode ser negativa' })
@@ -50,6 +70,16 @@ class GravarMetaDto {
   @ApiProperty({ description: 'Valor que a tela mostrava; se mudou no ERP, responde 409.' })
   @IsNumber({}, { message: 'Falta o valor que a tela mostrava' })
   anterior!: number;
+}
+
+class GravarMetasDto {
+  @ApiProperty({ type: [AlteracaoMetaDto] })
+  @IsArray({ message: 'Informe as metas' })
+  @ArrayMinSize(1, { message: 'Nenhuma meta para gravar' })
+  @ArrayMaxSize(6000, { message: 'Metas demais de uma vez' })
+  @ValidateNested({ each: true })
+  @Type(() => AlteracaoMetaDto)
+  metas!: AlteracaoMetaDto[];
 }
 
 class CompanyDto {
@@ -77,27 +107,24 @@ export class DashboardController {
     );
   }
 
-  @Get('metas')
+  @Get('metas/:ano')
   @ExigeRecurso(RECURSOS.METAS)
   @RequirePermission(PERMISSOES.ADMIN_USUARIOS_VER)
-  @ApiOperation({
-    summary: 'Metas do mês (mes=AAAA-MM) por vendedor, lidas do Sankhya.',
-  })
-  async metas(@Query() query: MetasDoMesDto) {
-    return this.dashboardService.metasDoMes(query.mes);
+  @ApiOperation({ summary: 'Metas dos 12 meses do ano por vendedor, lidas do Sankhya.' })
+  async metas(@Param('ano', ParseIntPipe) ano: number) {
+    return this.dashboardService.metasDoAno(anoValido(ano));
   }
 
-  @Put('metas/:codvend/:mes')
+  @Put('metas/:ano')
   @ExigeRecurso(RECURSOS.METAS)
   @RequirePermission(PERMISSOES.ADMIN_METAS_GERENCIAR)
-  @ApiOperation({ summary: 'Grava no Sankhya a meta do vendedor no mês (zero tira a meta).' })
-  async gravarMeta(
-    @Param('codvend', ParseIntPipe) codvend: number,
-    @Param('mes') mes: string,
-    @Body() body: GravarMetaDto,
+  @ApiOperation({ summary: 'Grava metas do ano no Sankhya, do mês atual em diante.' })
+  async gravarMetas(
+    @Param('ano', ParseIntPipe) ano: number,
+    @Body() body: GravarMetasDto,
     @UsuarioLogado() usuario: Sessao,
   ) {
-    return this.dashboardService.gravarMeta(codvend, mes, body, {
+    return this.dashboardService.gravarMetas(anoValido(ano), body.metas, {
       id: usuario.id,
       nome: usuario.nome || usuario.email,
     });

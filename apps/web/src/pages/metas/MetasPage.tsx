@@ -1,148 +1,120 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { confirmar } from '@/lib/dialogos';
-import { lerMoeda, moeda } from '@/lib/moeda';
-import { TIPOS_VENDEDOR } from '@/lib/vendedores';
-import { apiErrorMessage, listMetas, listVendedoresErp, salvarMeta } from '../../lib/api';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { SelecaoBusca, semAcento } from '@/components/ui/selecao-busca';
+import { MESES } from '@/lib/metas';
+import { moeda } from '@/lib/moeda';
+import { opcaoVendedor, TIPOS_VENDEDOR } from '@/lib/vendedores';
+import { apiErrorMessage, listMetas, listVendedoresErp, salvarMetas, type MetaMes } from '../../lib/api';
 import { useAuthStore } from '../../store/auth.store';
+import { GerarMetas } from './GerarMetas';
+import { anoAtual, curto, limitesAno, type LinhaMetas } from './linhas';
+import { MetasVendedor } from './MetasVendedor';
 
-const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
+const SEM_META: MetaMes[] = MESES.map(() => ({ valor: 0, percentual: 0, editavel: true }));
 
-function mesAtual() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function somarMes(mes: string, n: number) {
-  const [a, m] = mes.split('-').map(Number);
-  const d = new Date(a, m - 1 + n, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function nomeMes(mes: string) {
-  const [a, m] = mes.split('-').map(Number);
-  return new Date(a, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-}
-
-type Linha = {
-  codvend: number;
-  nome: string;
-  tipo: number | null;
-  ativo: boolean;
-  meta: number;
-  editavel: boolean;
-};
-
-/** Metas de venda por vendedor no mês, lidas e gravadas no Sankhya. */
+/** Metas de venda do ano por vendedor, como as Metas Simplificadas do Sankhya. */
 export default function MetasPage() {
   const qc = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const podeEditar =
     user?.perfil === 'admin' || !!user?.permissoes?.includes('admin.metas.gerenciar');
 
-  const [mes, setMes] = useState(mesAtual);
+  const [ano, setAno] = useState(anoAtual);
   const [busca, setBusca] = useState('');
+  const [escolhido, setEscolhido] = useState<number | null>(null);
   const [tipo, setTipo] = useState('');
   const [situacao, setSituacao] = useState<'ativos' | 'inativos' | 'todos'>('ativos');
   const [comMeta, setComMeta] = useState<'todos' | 'com' | 'sem'>('todos');
-  const [editando, setEditando] = useState<Linha | null>(null);
+  const [aberto, setAberto] = useState<LinhaMetas | null>(null);
+  const [gerando, setGerando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-  const mesValido = MES.test(mes);
+  const [min, max] = limitesAno();
 
   const vendedores = useQuery({
     queryKey: ['vendedores-erp', 'todos-metas'],
     queryFn: () => listVendedoresErp({ situacao: 'todos' }),
   });
-  const metas = useQuery({
-    queryKey: ['metas', mes],
-    queryFn: () => listMetas({ mes }),
-    enabled: mesValido,
-  });
+  const metas = useQuery({ queryKey: ['metas', ano], queryFn: () => listMetas(ano) });
 
   const gravar = useMutation({
-    mutationFn: salvarMeta,
-    onMutate: () => {
-      setAviso(null);
-      setErro(null);
-    },
-    // Com erro também: o valor pode ter mudado no Sankhya.
-    onSettled: (_d, _e, p) => qc.invalidateQueries({ queryKey: ['metas', p.mes] }),
+    mutationFn: salvarMetas,
+    onMutate: () => setAviso(null),
+    onSuccess: (d, p) => qc.setQueryData(['metas', p.ano], d),
+    // Os valores podem ter mudado no Sankhya: relê antes da nova tentativa.
+    onError: (_e, p) => qc.invalidateQueries({ queryKey: ['metas', p.ano] }),
   });
+  const gravarAno = (a: number, m: Parameters<typeof salvarMetas>[0]['metas']) =>
+    gravar.mutateAsync({ ano: a, metas: m });
 
-  const todas = useMemo<Linha[]>(() => {
-    const porVend = new Map((metas.data ?? []).map((m) => [m.codvend, m]));
-    const linhas: Linha[] = (vendedores.data ?? []).map((v) => ({
-      codvend: v.codvend,
-      nome: v.nome,
-      tipo: v.tipo,
-      ativo: v.ativo && !v.removido_no_erp,
-      meta: porVend.get(v.codvend)?.valor ?? 0,
-      editavel: porVend.get(v.codvend)?.editavel ?? true,
-    }));
+  const todas = useMemo<LinhaMetas[]>(() => {
+    const porVend = new Map((metas.data?.vendedores ?? []).map((m) => [m.codvend, m.meses]));
+    const montar = (codvend: number, nome: string, t: number | null, ativo: boolean): LinhaMetas => {
+      const meses = porVend.get(codvend) ?? SEM_META;
+      return { codvend, nome, tipo: t, ativo, meses, total: meses.reduce((s, m) => s + m.valor, 0) };
+    };
+    const linhas = (vendedores.data ?? []).map((v) =>
+      montar(v.codvend, v.nome, v.tipo, v.ativo && !v.removido_no_erp),
+    );
     const conhecidos = new Set(linhas.map((l) => l.codvend));
-    for (const m of metas.data ?? []) {
-      if (conhecidos.has(m.codvend) || m.valor <= 0) continue;
+    for (const cod of porVend.keys()) {
+      if (conhecidos.has(cod)) continue;
       // Fora do cadastro de vendedores: aparece para não esconder a meta.
-      linhas.push({
-        codvend: m.codvend,
-        nome: `Vendedor ${m.codvend}`,
-        tipo: null,
-        ativo: true,
-        meta: m.valor,
-        editavel: m.editavel,
-      });
+      const l = montar(cod, `Vendedor ${cod}`, null, true);
+      if (l.total > 0) linhas.push(l);
     }
     return linhas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [vendedores.data, metas.data]);
 
-  const termo = busca.trim().toUpperCase();
-  const linhas = todas.filter(
+  const candidatas = todas.filter(
     (l) =>
-      (!termo || `${l.codvend} ${l.nome}`.toUpperCase().includes(termo)) &&
       (!tipo || String(l.tipo ?? 0) === tipo) &&
       (situacao === 'todos' || l.ativo === (situacao === 'ativos')) &&
-      (comMeta === 'todos' || l.meta > 0 === (comMeta === 'com')),
+      (comMeta === 'todos' || l.total > 0 === (comMeta === 'com')),
   );
-  const comValor = linhas.filter((l) => l.meta > 0);
-  const total = comValor.reduce((s, l) => s + l.meta, 0);
+  const termo = semAcento(busca);
+  const linhas = candidatas.filter((l) =>
+    escolhido !== null ? l.codvend === escolhido : !termo || semAcento(`${l.codvend} ${l.nome}`).includes(termo),
+  );
+  const naLista = new Set(linhas.map((l) => l.codvend));
+  const porMes = MESES.map((_, i) => linhas.reduce((s, l) => s + l.meses[i].valor, 0));
+  const total = porMes.reduce((s, v) => s + v, 0);
+  const comValor = linhas.filter((l) => l.total > 0).length;
   const tipos = [...new Set(todas.map((l) => l.tipo ?? 0))].sort((a, b) => a - b);
-  const filtrando = !!termo || !!tipo || situacao !== 'ativos' || comMeta !== 'todos';
-  const pronto = !!metas.data && !vendedores.isLoading;
+  const filtrando =
+    !!termo || escolhido !== null || !!tipo || situacao !== 'ativos' || comMeta !== 'todos';
+  const primeiro = metas.data?.primeiro_mes_editavel ?? 13;
+  const mesCorrente = ano === anoAtual() ? new Date().getMonth() : -1;
+  const cadastro = new Map((vendedores.data ?? []).map((v) => [v.codvend, v]));
 
-  async function tirar(l: Linha) {
-    const sim = await confirmar({
-      titulo: `Tirar a meta de ${l.nome}?`,
-      descricao: `${moeda(l.meta)} em ${nomeMes(mes)}. A meta fica zerada no Sankhya.`,
-      acao: 'Tirar meta',
-      perigo: true,
-    });
-    if (!sim) return;
-    gravar.mutate(
-      { codvend: l.codvend, mes, valor: 0, anterior: l.meta },
-      {
-        onSuccess: () => setAviso(`Meta de ${l.nome} retirada.`),
-        onError: (e) => setErro(apiErrorMessage(e, 'Não foi possível tirar a meta')),
-      },
-    );
+  function irPara(a: number) {
+    setAno(a);
+    setAviso(null);
   }
 
   return (
     <div className="page">
-      <header className="page-header">
-        <h1>Metas dos vendedores</h1>
-        <p className="muted">
-          Meta de venda do mês, lida e gravada no Sankhya. O app e a loja comparam o faturado com
-          este valor.
-        </p>
+      <header className="page-header row">
+        <div>
+          <h1>Metas dos vendedores</h1>
+          <p className="muted">
+            As mesmas metas da tela Metas Simplificadas de Vendas do Sankhya. Clique no vendedor para
+            ver os meses{podeEditar ? ' e alterar' : ''}.
+          </p>
+        </div>
+        {podeEditar && primeiro <= 12 ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!linhas.length || !vendedores.data}
+            onClick={() => {
+              setAviso(null);
+              setGerando(true);
+            }}
+          >
+            Gerar metas
+          </button>
+        ) : null}
       </header>
 
       <div className="toolbar card">
@@ -150,40 +122,50 @@ export default function MetasPage() {
           <button
             type="button"
             className="btn"
-            aria-label="Mês anterior"
-            disabled={!mesValido}
-            onClick={() => setMes(somarMes(mes, -1))}
+            aria-label="Ano anterior"
+            disabled={ano <= min}
+            onClick={() => irPara(ano - 1)}
           >
-            ‹
+            <ChevronLeft className="h-4 w-4" aria-hidden />
           </button>
-          <label>
-            Mês
-            <input type="month" value={mes} onChange={(e) => setMes(e.target.value)} />
+          <label style={{ minWidth: 0 }}>
+            Ano
+            <select value={ano} onChange={(e) => irPara(Number(e.target.value))}>
+              {Array.from({ length: max - min + 1 }, (_, i) => max - i).map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
           </label>
           <button
             type="button"
             className="btn"
-            aria-label="Próximo mês"
-            disabled={!mesValido}
-            onClick={() => setMes(somarMes(mes, 1))}
+            aria-label="Próximo ano"
+            disabled={ano >= max}
+            onClick={() => irPara(ano + 1)}
           >
-            ›
+            <ChevronRight className="h-4 w-4" aria-hidden />
           </button>
         </div>
-        <label>
-          Buscar
-          <input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Nome ou código"
-          />
-        </label>
+        <SelecaoBusca
+          rotulo="Vendedor"
+          opcoes={candidatas.map((l) => {
+            const v = cadastro.get(l.codvend);
+            return v ? opcaoVendedor(v) : { valor: l.codvend, nome: l.nome };
+          })}
+          valor={escolhido}
+          aoMudar={setEscolhido}
+          texto={busca}
+          aoDigitar={setBusca}
+          dica="Nome ou código"
+        />
         <label>
           Meta
           <select value={comMeta} onChange={(e) => setComMeta(e.target.value as typeof comMeta)}>
             <option value="todos">Com e sem meta</option>
-            <option value="com">Com meta</option>
-            <option value="sem">Sem meta</option>
+            <option value="com">Com meta no ano</option>
+            <option value="sem">Sem meta no ano</option>
           </select>
         </label>
         <label>
@@ -211,6 +193,7 @@ export default function MetasPage() {
             className="btn"
             onClick={() => {
               setBusca('');
+              setEscolhido(null);
               setTipo('');
               setSituacao('ativos');
               setComMeta('todos');
@@ -221,7 +204,6 @@ export default function MetasPage() {
         ) : null}
       </div>
 
-      {!mesValido ? <p className="error" role="alert">Escolha um mês.</p> : null}
       {metas.isLoading || vendedores.isLoading ? <p className="muted">Carregando…</p> : null}
       {vendedores.error ? (
         <p className="error" role="alert">
@@ -233,187 +215,101 @@ export default function MetasPage() {
           Não foi possível carregar as metas: {apiErrorMessage(metas.error, 'erro inesperado')}
         </p>
       ) : null}
-      {erro ? <p className="error" role="alert">{erro}</p> : null}
       {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
-      {pronto ? (
+      {metas.data && !vendedores.isLoading ? (
         <>
           <p>
-            <strong>{comValor.length}</strong> de {linhas.length}{' '}
-            {linhas.length === 1 ? 'vendedor' : 'vendedores'} com meta em {nomeMes(mes)}, total{' '}
-            <strong>{moeda(total)}</strong>
+            <strong>{comValor}</strong> de {linhas.length} {linhas.length === 1 ? 'vendedor' : 'vendedores'} com
+            meta em {ano}, total <strong>{moeda(total)}</strong>
+            {primeiro > 12 ? '. Ano encerrado, só para consulta.' : ''}
           </p>
-          <div className="table-wrap">
+          <div className="table-wrap tabela-metas" tabIndex={0} role="region" aria-label={`Metas de ${ano}`}>
             <table>
               <thead>
                 <tr>
-                  <th>Código</th>
                   <th>Vendedor</th>
-                  <th>Tipo</th>
-                  <th>Meta do mês</th>
-                  {podeEditar ? <th>Ações</th> : null}
+                  {MESES.map((m, i) => (
+                    <th key={m} className={i === mesCorrente ? 'col-mes mes-atual' : 'col-mes'}>
+                      <abbr title={m} className="no-underline">{m.slice(0, 3)}</abbr>
+                    </th>
+                  ))}
+                  <th>Ano</th>
                 </tr>
               </thead>
               <tbody>
                 {linhas.map((l) => (
-                  <tr key={l.codvend}>
-                    <td>{l.codvend}</td>
+                  <tr key={l.codvend} onClick={() => setAberto(l)}>
                     <td>
-                      {l.nome}
-                      {!l.ativo ? (
-                        <>
-                          {' '}
-                          <span className="badge">inativo</span>
-                        </>
-                      ) : null}
+                      <button
+                        type="button"
+                        className="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-foreground underline-offset-4 hover:underline"
+                        aria-label={`Metas de ${l.nome}`}
+                      >
+                        {l.nome}
+                      </button>
+                      <small className="muted block text-[13px]">
+                        Código {l.codvend}
+                        {l.ativo ? '' : ', inativo'}
+                      </small>
                     </td>
-                    <td>{l.tipo ? (TIPOS_VENDEDOR[l.tipo] ?? l.tipo) : '—'}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      {l.meta > 0 ? moeda(l.meta) : <span className="muted">Sem meta</span>}
-                    </td>
-                    {podeEditar ? (
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {l.editavel ? (
-                          <>
-                            <button
-                              type="button"
-                              className="btn"
-                              aria-label={`${l.meta > 0 ? 'Alterar' : 'Definir'} meta de ${l.nome}`}
-                              disabled={gravar.isPending}
-                              onClick={() => {
-                                setAviso(null);
-                                setErro(null);
-                                setEditando(l);
-                              }}
-                            >
-                              {l.meta > 0 ? 'Alterar' : 'Definir meta'}
-                            </button>{' '}
-                            {l.meta > 0 ? (
-                              <button
-                                type="button"
-                                className="btn"
-                                aria-label={`Tirar meta de ${l.nome}`}
-                                disabled={gravar.isPending}
-                                onClick={() => tirar(l)}
-                              >
-                                Tirar
-                              </button>
-                            ) : null}
-                          </>
-                        ) : (
-                          <span className="muted">Dividida no Sankhya, altere por lá</span>
-                        )}
+                    {l.meses.map((m, i) => (
+                      <td key={MESES[i]} className={i === mesCorrente ? 'col-mes mes-atual' : 'col-mes'}>
+                        {m.valor > 0 ? curto(m.valor) : <span className="muted">–</span>}
                       </td>
-                    ) : null}
+                    ))}
+                    <td>{l.total > 0 ? <strong>{curto(l.total)}</strong> : <span className="muted">Sem meta</span>}</td>
                   </tr>
                 ))}
                 {linhas.length === 0 ? (
-                  <tr>
-                    <td colSpan={podeEditar ? 5 : 4} className="muted">
+                  <tr style={{ cursor: 'default' }}>
+                    <td colSpan={14} className="muted">
                       Nenhum vendedor com esses filtros.
                     </td>
                   </tr>
                 ) : null}
               </tbody>
+              {linhas.length > 1 ? (
+                <tfoot>
+                  <tr>
+                    <td>Total</td>
+                    {porMes.map((v, i) => (
+                      <td key={MESES[i]} className={i === mesCorrente ? 'col-mes mes-atual' : 'col-mes'}>
+                        {v > 0 ? curto(v) : '–'}
+                      </td>
+                    ))}
+                    <td>{curto(total)}</td>
+                  </tr>
+                </tfoot>
+              ) : null}
             </table>
           </div>
         </>
       ) : null}
 
-      {editando ? (
-        <MetaModal
-          linha={editando}
-          mes={mes}
-          aoFechar={() => setEditando(null)}
-          gravar={(valor) =>
-            gravar.mutateAsync({
-              codvend: editando.codvend,
-              mes,
-              valor,
-              // O valor mais recente: depois de um conflito, a lista já foi relida
-              // e a mensagem mostrou quanto está no Sankhya.
-              anterior: todas.find((l) => l.codvend === editando.codvend)?.meta ?? editando.meta,
-            })
-          }
-          aoGravar={(valor) => {
-            setAviso(`Meta de ${editando.nome} em ${nomeMes(mes)}: ${moeda(valor)}, gravada no Sankhya.`);
-            setEditando(null);
+      {aberto ? (
+        <MetasVendedor
+          linha={aberto}
+          anoInicial={ano}
+          podeEditar={podeEditar}
+          gravar={gravarAno}
+          aoFechar={() => setAberto(null)}
+        />
+      ) : null}
+      {gerando ? (
+        <GerarMetas
+          ano={ano}
+          primeiroEditavel={primeiro}
+          linhas={linhas}
+          foraDaLista={todas.filter((l) => !naLista.has(l.codvend))}
+          gravar={gravarAno}
+          aoFechar={() => setGerando(false)}
+          aoGravar={(m) => {
+            setGerando(false);
+            setAviso(m);
           }}
         />
       ) : null}
     </div>
-  );
-}
-
-function MetaModal({
-  linha,
-  mes,
-  aoFechar,
-  gravar,
-  aoGravar,
-}: {
-  linha: Linha;
-  mes: string;
-  aoFechar: () => void;
-  gravar: (valor: number) => Promise<unknown>;
-  aoGravar: (valor: number) => void;
-}) {
-  const [texto, setTexto] = useState(
-    linha.meta > 0 ? linha.meta.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '',
-  );
-  const [erro, setErro] = useState<string | null>(null);
-  const [salvando, setSalvando] = useState(false);
-
-  async function enviar(e: FormEvent) {
-    e.preventDefault();
-    const valor = lerMoeda(texto);
-    if (!valor) {
-      setErro('Informe um valor maior que zero, como 150.000,00.');
-      return;
-    }
-    setErro(null);
-    setSalvando(true);
-    try {
-      await gravar(valor);
-      aoGravar(valor);
-    } catch (err) {
-      setErro(apiErrorMessage(err, 'Não foi possível gravar a meta'));
-      setSalvando(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(aberto) => (!aberto && !salvando ? aoFechar() : undefined)}>
-      <DialogContent>
-        <form onSubmit={enviar} className="grid gap-4" noValidate>
-          <DialogHeader>
-            <DialogTitle>Meta de {linha.nome}</DialogTitle>
-            <DialogDescription>
-              Valor para {nomeMes(mes)}, gravado no Sankhya.
-            </DialogDescription>
-          </DialogHeader>
-          <label className="grid gap-1.5 text-sm">
-            Meta do mês (R$)
-            <input
-              inputMode="decimal"
-              autoComplete="off"
-              value={texto}
-              onChange={(e) => setTexto(e.target.value)}
-              aria-invalid={erro ? true : undefined}
-              placeholder="150.000,00"
-            />
-          </label>
-          {erro ? <p className="error" role="alert">{erro}</p> : null}
-          <DialogFooter className="gap-2 sm:space-x-0">
-            <button type="button" className="btn" onClick={aoFechar} disabled={salvando}>
-              Cancelar
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={salvando}>
-              {salvando ? 'Gravando…' : 'Gravar no Sankhya'}
-            </button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

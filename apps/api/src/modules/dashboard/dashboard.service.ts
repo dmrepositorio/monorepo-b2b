@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from '../checkin/checkin.store';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MetasErpService, type QuemGrava } from './metas-erp.service';
+import { MetasErpService, type AlteracaoMeta, type QuemGrava } from './metas-erp.service';
 import {
   PainelErpService,
   PeriodoMes,
@@ -104,22 +104,15 @@ export class DashboardService {
     return this.format(linha);
   }
 
-  /** Metas de um mês (`AAAA-MM`) de todos os vendedores, lidas do Sankhya. */
-  async metasDoMes(mes: unknown) {
-    const metas = await this.erp.metasDoMes(periodoDe(mes));
-    return metas.map((x) => ({ codvend: x.codvend, mes, valor: x.valor, editavel: x.editavel }));
+  /** Metas dos 12 meses do ano por vendedor, sempre lidas na hora do Sankhya. */
+  metasDoAno(ano: number) {
+    return this.metas.doAno(ano);
   }
 
-  /** Cria, altera ou tira (zero) a meta do vendedor no mês, no Sankhya. */
-  async gravarMeta(
-    codvend: number,
-    mes: unknown,
-    p: { valor: number; anterior: number },
-    quem: QuemGrava,
-  ) {
+  /** Define, altera ou tira (zero) metas do ano, no Sankhya. */
+  async gravarMetas(ano: number, alteracoes: AlteracaoMeta[], quem: QuemGrava) {
     try {
-      const m = await this.metas.gravar(codvend, periodoDe(mes), p, quem);
-      return { ...m, mes };
+      return await this.metas.gravarAno(ano, alteracoes, quem);
     } finally {
       this.erp.esquecerMetas();
     }
@@ -402,12 +395,4 @@ function intervaloMesBrasilia(p: PeriodoMes): { inicio: Date; fimExclusivo: Date
 
 function round(valor: number) {
   return Math.round(valor * 100) / 100;
-}
-
-function periodoDe(mes: unknown): PeriodoMes {
-  if (typeof mes !== 'string' || !MES_REGEX.test(mes)) {
-    throw new BadRequestException('Mês inválido. Use o formato AAAA-MM (ex.: 2026-11).');
-  }
-  const [ano, m] = mes.split('-').map(Number);
-  return { ano, mes: m };
 }

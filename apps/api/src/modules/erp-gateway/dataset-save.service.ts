@@ -32,6 +32,8 @@ type RespostaDS = {
   responseBody?: { total?: string; result?: (string | null)[][] };
 };
 
+type RegistroDS = { pk?: Record<string, string>; values: Record<string, string> };
+
 @Injectable()
 export class DatasetSaveService {
   constructor(private readonly gateway: GatewayClient) {}
@@ -82,18 +84,52 @@ export class DatasetSaveService {
     return this.enviar(entidade, fields, { pk, values });
   }
 
-  private async enviar(
+  /**
+   * Grava vários registros da mesma entidade numa chamada só. Com `incluir`,
+   * o registro é novo; sem ele, muda o da chave. Todos usam a mesma lista de
+   * campos, mas cada um envia só os que traz. Não é repetido em falha.
+   */
+  async gravarVarios(
     entidade: string,
-    fields: string[],
-    registro: { pk?: Record<string, string>; values: Record<string, string> },
-  ): Promise<Record<string, string | null>> {
+    camposChave: string[],
+    registros: {
+      chave: Record<string, ValorDS>;
+      campos: Record<string, ValorDS>;
+      incluir?: boolean;
+    }[],
+  ): Promise<void> {
+    if (!camposChave.length) throw new Error('DatasetSP.save: chave obrigatória');
+    if (!registros.length) return;
+    const nomes = [...new Set(registros.flatMap((r) => Object.keys(r.campos)))];
+    const fields = [...camposChave, ...nomes.filter((n) => !camposChave.includes(n))];
+    const numerar = (o: Record<string, ValorDS>) =>
+      Object.fromEntries(Object.entries(o).map(([n, v]) => [String(fields.indexOf(n)), String(v)]));
+    await this.salvar(
+      entidade,
+      fields,
+      registros.map((r) => {
+        if (r.incluir) return { values: numerar({ ...r.chave, ...r.campos }) };
+        const faltam = camposChave.filter((c) => r.chave[c] === undefined);
+        if (faltam.length) throw new Error(`DatasetSP.save: chave sem ${faltam.join(', ')}`);
+        return {
+          pk: Object.fromEntries(camposChave.map((c) => [c, String(r.chave[c])])),
+          values: numerar(r.campos),
+        };
+      }),
+    );
+  }
+
+  private async enviar(entidade: string, fields: string[], registro: RegistroDS) {
+    const linha = (await this.salvar(entidade, fields, [registro]))[0] ?? [];
+    return Object.fromEntries(fields.map((f, i) => [f, linha[i] ?? null]));
+  }
+
+  private async salvar(entidade: string, fields: string[], records: RegistroDS[]) {
     const r = await this.gateway.post<RespostaDS>(SERVICO, {
       serviceName: 'DatasetSP.save',
-      requestBody: { entityName: entidade, standAlone: false, fields, records: [registro] },
+      requestBody: { entityName: entidade, standAlone: false, fields, records },
     });
     if (r?.status !== '1') throw new DatasetSaveError(entidade, r?.statusMessage ?? null);
-
-    const linha = r.responseBody?.result?.[0] ?? [];
-    return Object.fromEntries(fields.map((f, i) => [f, linha[i] ?? null]));
+    return r.responseBody?.result ?? [];
   }
 }

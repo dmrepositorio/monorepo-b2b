@@ -29,16 +29,18 @@ afterEach(() => {
 
 it('troca o CODVEND escolhendo na lista e avisa que a pessoa entra de novo', async () => {
   const salvar = vi.spyOn(api, 'updateUser').mockResolvedValue(conta as never);
-  const campo = (await screen.findByLabelText(/CODVEND/)) as HTMLSelectElement;
-  await screen.findByRole('option', { name: /BRUNO/ });
-  expect(campo.value).toBe('9');
+  const campo = (await screen.findByRole('combobox', { name: /CODVEND/ })) as HTMLInputElement;
+  await waitFor(() => expect(campo.value).toBe('ANA'));
+  fireEvent.click(campo);
+  expect(screen.getByRole('option', { name: /BRUNO/ })).toBeTruthy();
   expect(screen.queryByRole('option', { name: /CARLOS/ })).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'Salvar dados' }));
   await waitFor(() => expect(salvar).toHaveBeenCalledTimes(1));
   expect(salvar.mock.calls[0][1]).not.toHaveProperty('seller_code');
 
-  fireEvent.change(campo, { target: { value: '12' } });
+  fireEvent.change(campo, { target: { value: 'bru' } });
+  fireEvent.click(screen.getByRole('option', { name: /BRUNO/ }));
   expect(screen.getByText(/precisará entrar de novo/)).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Salvar dados' }));
   await waitFor(() => expect(salvar).toHaveBeenCalledTimes(2));

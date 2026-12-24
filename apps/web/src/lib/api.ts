@@ -1389,30 +1389,35 @@ export async function buscarCep(cep: string) {
   return unwrap(res);
 }
 
-/* ── Metas dos vendedores (TGFMET do Sankhya, somente leitura) ─────── */
+/* ── Metas dos vendedores (Metas Simplificadas do Sankhya) ─────────── */
 
-/** Meta do vendedor no mês: soma do PREVREC da TGFMET. O cadastro é no ERP. */
-export type MetaVendedor = {
-  codvend: number;
-  mes: string;
+export type MetaMes = {
   /** 0 = sem meta. */
   valor: number;
+  /** Fatia do vendedor na meta do mês (0 a 100), como está no Sankhya. */
+  percentual: number;
   /** Falso = dividida em várias linhas no Sankhya; só se altera por lá. */
   editavel: boolean;
 };
 
-export async function listMetas(params: { mes: string }) {
-  const res = await http.get<ApiSuccess<MetaVendedor[]>>('/dashboard/metas', { params });
-  return unwrap(res);
+export type MetasAno = {
+  ano: number;
+  /** Primeiro mês que aceita alteração (1 a 12); 13 = só consulta. */
+  primeiro_mes_editavel: number;
+  /** `meses[0]` é janeiro. Só quem tem alguma linha no ano. */
+  vendedores: { codvend: number; meses: MetaMes[] }[];
+};
+
+/** `anterior` é o valor que a tela mostrava; valor zero tira a meta. */
+export type AlteracaoMeta = { codvend: number; mes: number; valor: number; anterior: number };
+
+export async function listMetas(ano: number) {
+  return unwrap(await http.get<ApiSuccess<MetasAno>>(`/dashboard/metas/${ano}`));
 }
 
-/** Grava no Sankhya. `anterior` é o valor que a tela mostrava; zero tira a meta. */
-export async function salvarMeta(p: { codvend: number; mes: string; valor: number; anterior: number }) {
-  const res = await http.put<ApiSuccess<MetaVendedor>>(`/dashboard/metas/${p.codvend}/${p.mes}`, {
-    valor: p.valor,
-    anterior: p.anterior,
-  });
-  return unwrap(res);
+/** Grava no Sankhya e devolve o ano relido de lá. */
+export async function salvarMetas(p: { ano: number; metas: AlteracaoMeta[] }) {
+  return unwrap(await http.put<ApiSuccess<MetasAno>>(`/dashboard/metas/${p.ano}`, { metas: p.metas }));
 }
 
 /* ── Catálogo do ERP: espelho de produtos e locais de venda ────────── */

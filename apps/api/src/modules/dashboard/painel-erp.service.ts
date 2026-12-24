@@ -4,7 +4,7 @@ import {
   LinhaLR,
   LoadRecordsService,
 } from '../erp-gateway/load-records.service';
-import { MetasErpService, type MetaErp } from './metas-erp.service';
+import { MetasErpService } from './metas-erp.service';
 import { formatarMes, limitesMes, type PeriodoMes } from './periodo';
 import { CabecalhoErp, PedidoErpService, isoDeBr } from '../order/pedido-erp.service';
 
@@ -136,19 +136,14 @@ export class PainelErpService {
    */
   metaVendedor(codvend: number, periodo: PeriodoMes): Promise<number | null> {
     return this.lembrar(`meta:${codvend}:${formatarMes(periodo)}`, async () => {
-      const [m] = await this.metas.ler(periodo, codvend);
-      return m && m.valor > 0 ? m.valor : null;
+      const valor = await this.metas.doVendedor(codvend, periodo);
+      return valor > 0 ? valor : null;
     });
-  }
-
-  /** Metas do mês de todos os vendedores com linha no ERP (0 = sem meta). */
-  metasDoMes(periodo: PeriodoMes): Promise<MetaErp[]> {
-    return this.lembrar(`metas:${formatarMes(periodo)}`, () => this.metas.ler(periodo));
   }
 
   /** Depois de gravar uma meta: a próxima leitura vai ao ERP. */
   esquecerMetas(): void {
-    for (const k of this.cache.keys()) if (/^metas?:/.test(k)) this.cache.delete(k);
+    for (const k of this.cache.keys()) if (/^meta:/.test(k)) this.cache.delete(k);
   }
 
   /** Resumo da empresa no mês corrente e os 5 últimos pedidos. */
