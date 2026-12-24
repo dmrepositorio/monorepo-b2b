@@ -28,13 +28,14 @@ class GitHub:
         self.historico = [evento('labeled')]
 
     def ler(self, caminho, *_):
+        if caminho.endswith('/pulls'):
+            do_main = {'merged_at': '1', 'merge_commit_sha': M, 'base': {'ref': 'main'}}
+            return [do_main] if M in caminho else [{**do_main, 'merge_commit_sha': B, 'base': {'ref': 'outro'}}]
         if caminho.startswith('commits/'):
             pais, quem = self.commits[caminho.split('/')[1]]
             return {'parents': [{'sha': p} for p in pais], 'committer': {'login': quem}, 'commit': {'verification': {'verified': True}}}
         if caminho.startswith('compare/main...'):
             return {'behind_by': self.atras}
-        if caminho.startswith('compare/'):
-            return {'status': 'identical' if caminho == f'compare/{M}...main' else 'diverged'}
         if caminho.endswith('/timeline'):
             return self.historico
         if '/comments' in caminho:
@@ -148,6 +149,16 @@ class FilaDeMerge(unittest.TestCase):
             for _ in range(4):
                 f.rodada()
         self.assertEqual(rodar.call_count, 3)
+
+    def test_recusa_repetida_do_github_nao_prende_a_fila(self):
+        recusa = mock.Mock(side_effect=Recusado('merge bloqueado'))
+        f = fila.Fila([])
+        with mock.patch.object(fila, 'em_ordem', return_value=[('11:00', DONO, 7)]), mock.patch.object(fila, 'avancar', recusa):
+            f.rodada()
+            self.assertEqual(self.gh.escritas, [])
+            f.desde[7] -= fila.LIMITE + 1
+            f.rodada()
+        self.assertEqual(self.gh.escritas[0][0], 'issues/7/labels/fila')
 
     def test_um_por_vez_e_retirada_com_motivo(self):
         ordem = [('11:00', DONO, 7), ('11:05', DONO, 8)]

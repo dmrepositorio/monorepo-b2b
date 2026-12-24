@@ -40,6 +40,20 @@ test('melhorar uma função antiga não libera outra nova', () => {
   assert.equal(acimaDoTeto(depois, antes).length, 1);
 });
 
+test('função sem nome trocada por outra não herda o teto', () => {
+  const de = (codigo, n) =>
+    medir([
+      {
+        arquivo: 'a.ts',
+        codigo,
+        messages: [{ ...aviso('complexity', `Arrow function has a complexity of ${n}.`), line: 2 }],
+      },
+    ]).medidas;
+  const antes = de('\n  itens.map((i) => {', 28);
+  assert.equal(acimaDoTeto(de('\n  outros.filter((o) => {', 25), antes).length, 1);
+  assert.equal(acimaDoTeto(de('\n    itens.map((i) => {', 25), antes).length, 0);
+});
+
 test('atualizar só baixa e nunca aceita novidade', () => {
   assert.deepEqual(baixarTeto({ a: 5, b: 9, novo: 3 }, { a: 7, b: 8, limpo: 4 }), { a: 5, b: 8 });
 });

@@ -13,20 +13,23 @@ export function tamanho({ ruleId, message }) {
   return ruleId === 'id-denylist' ? 1 : Number(padrao.exec(message)?.[1] ?? 1);
 }
 
-/** Funções têm teto próprio: melhorar uma antiga não abre espaço para outra nova acima do limite. */
-export function chaveDe({ ruleId, message }, arquivo) {
+/**
+ * Funções têm teto próprio: melhorar uma antiga não abre espaço para outra nova acima do limite.
+ * A função sem nome é reconhecida pelo texto da linha em que começa.
+ */
+export function chaveDe({ ruleId, message, line }, arquivo, codigo = '') {
   if (ruleId !== 'complexity' && ruleId !== 'max-lines-per-function') return `${ruleId} ${arquivo}`;
-  return `${ruleId} ${arquivo}#${/'([^']+)'/.exec(message)?.[1] ?? 'anônima'}`;
+  return `${ruleId} ${arquivo}#${/'([^']+)'/.exec(message)?.[1] ?? codigo.split('\n')[line - 1]?.trim() ?? 'anônima'}`;
 }
 
 export function medir(resultados) {
   const erros = [];
   const medidas = {};
-  for (const { arquivo, messages } of resultados) {
+  for (const { arquivo, messages, codigo } of resultados) {
     for (const m of messages) {
       if (m.severity === 2) erros.push(`${arquivo}:${m.line} ${m.message}`);
       else {
-        const chave = chaveDe(m, arquivo);
+        const chave = chaveDe(m, arquivo, codigo);
         medidas[chave] = (medidas[chave] ?? 0) + tamanho(m);
       }
     }
@@ -54,7 +57,11 @@ async function principal() {
   const { ESLint } = await import('eslint');
   const lidos = await new ESLint({ cwd: RAIZ }).lintFiles(['apps/*/src/**/*.{ts,tsx}']);
   const { erros, medidas } = medir(
-    lidos.map((r) => ({ arquivo: relative(RAIZ, r.filePath), messages: r.messages })),
+    lidos.map((r) => ({
+      arquivo: relative(RAIZ, r.filePath),
+      messages: r.messages,
+      codigo: r.source,
+    })),
   );
   const teto = JSON.parse(readFileSync(TETO, 'utf8'));
   if (process.argv.includes('--atualizar'))

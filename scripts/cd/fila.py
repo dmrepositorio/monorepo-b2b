@@ -108,7 +108,11 @@ class Fila:
         quando, quem, numero = ordem[0]
         inicio = self.desde.setdefault(numero, time.monotonic())
         try:
-            passo = avancar(numero, quando, quem, self.pedir_qa)
+            try:
+                passo = avancar(numero, quando, quem, self.pedir_qa)
+            except Recusado as erro:
+                # Pode ser rede ou uma recusa do GitHub que não passa nunca: o prazo decide.
+                passo = f'sem conseguir avançar ({erro})'
             if time.monotonic() - inicio > LIMITE and passo != 'merge feito':
                 raise ForaDaFila(f'Passou de {LIMITE // 60} minutos {passo}.')
         except ForaDaFila as motivo:

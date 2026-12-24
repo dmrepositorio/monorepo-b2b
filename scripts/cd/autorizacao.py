@@ -119,6 +119,11 @@ def etiquetado(numero):
     return posta
 
 
+def veio_do_main(sha):
+    """Só o merge de um PR no main. Estar na história do main não basta: outro ramo pode ter ido junto depois."""
+    return any(p['merged_at'] and p['merge_commit_sha'] == sha and p['base']['ref'] == 'main' for p in github(f'commits/{sha}/pulls'))
+
+
 def autorizada(sha, ramo, quando):
     """A etiqueta vale para o que já estava no PR e para as junções com o main feitas pelo GitHub depois.
 
@@ -127,7 +132,7 @@ def autorizada(sha, ramo, quando):
     commit = github(f'commits/{sha}')
     pais = [p['sha'] for p in commit['parents']]
     pelo_github = (commit.get('committer') or {}).get('login') == 'web-flow' and commit['commit']['verification']['verified']
-    if pelo_github and len(pais) == 2 and github(f'compare/{pais[1]}...main')['status'] in ('ahead', 'identical'):
+    if pelo_github and len(pais) == 2 and veio_do_main(pais[1]):
         if autorizada(pais[0], ramo, quando):
             return True
     execucoes = do_ramo(execucoes_do_ci(sha, 'pull_request'), ramo)
