@@ -62,43 +62,85 @@ describe('VendedoresPage', () => {
     vi.spyOn(api, 'getSincronizacaoVendedores').mockResolvedValue(SINC);
     vi.spyOn(api, 'listVendedoresErp').mockResolvedValue([
       vend(9, { nome_usuario: 'MARIA' }),
-      vend(362, { tipo: null, erro_leitura: 'O Gateway não devolve este vendedor.' }),
+      vend(20, { tipo: 1, codemp: 2, nome_empresa: 'FILIAL' }),
+      vend(31, { ativo: false }),
+      vend(362, { ativo: false, tipo: null, erro_leitura: 'O Gateway não devolve este vendedor.' }),
     ]);
+    vi.spyOn(api, 'listAcessosVendedores').mockResolvedValue([
+      { codvend: 9, situacao: 'ativo', email: 'maria@exemplo.com', convite_expira_em: null },
+      { codvend: 31, situacao: 'ativo', email: 'saiu@exemplo.com', convite_expira_em: null },
+    ]);
+    vi.spyOn(api, 'getCarteiraVendedores').mockResolvedValue({ em_uso: true, todos_clientes: [20] });
   });
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
   });
 
-  it('mostra totais, a última sincronização e o aviso de quem a API não leu', async () => {
+  const nomes = () => screen.queryAllByText(/^VEND\d+$/).map((e) => e.textContent);
+  const filtrar = (campo: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(campo), { target: { value } });
+
+  it('começa nos ativos e filtra por tipo, situação, acesso, carteira e empresa', async () => {
     renderizar();
-    expect(await screen.findByText('VEND9')).toBeTruthy();
-    expect(screen.getByText('MARIA')).toBeTruthy();
-    expect(screen.getByText('não lido pela API')).toBeTruthy();
-    expect(screen.getByText('Situação desconhecida')).toBeTruthy();
-    expect(screen.getByText('1 com aviso')).toBeTruthy();
-    expect(screen.getByText(/carga completa\) em .*: 3 lidos, 1 com aviso/)).toBeTruthy();
-    expect(api.listVendedoresErp).toHaveBeenCalledWith({ situacao: 'ativos' });
+    await screen.findByText('maria@exemplo.com');
+    await waitFor(() => expect(nomes()).toEqual(['VEND9', 'VEND20']));
+    expect(screen.getByText(/Situação conferida no Sankhya em/)).toBeTruthy();
+
+    filtrar('Tipo', '1');
+    expect(nomes()).toEqual(['VEND20']);
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    filtrar('Acesso ao B2B', 'sem_acesso');
+    expect(nomes()).toEqual(['VEND20']);
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    filtrar('Carteira', 'propria');
+    expect(nomes()).toEqual(['VEND9']);
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    filtrar('Empresa', '2');
+    expect(nomes()).toEqual(['VEND20']);
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    filtrar('Situação', 'inativos');
+    expect(nomes()).toEqual(['VEND31']);
+    filtrar('Situação', 'aviso');
+    expect(nomes()).toEqual(['VEND362']);
+    expect(screen.getByText('O Gateway não devolve este vendedor.')).toBeTruthy();
+    expect(api.listVendedoresErp).toHaveBeenCalledTimes(1);
   });
 
-  it('filtra por situação e sincroniza', async () => {
-    const sinc = vi.spyOn(api, 'sincronizarVendedores').mockResolvedValue(SINC);
+  it('avisa quem está inativo no Sankhya e ainda tem acesso, e leva até a pessoa', async () => {
     renderizar();
-    await screen.findByText('VEND9');
-    fireEvent.change(screen.getByLabelText('Situação'), { target: { value: 'aviso' } });
-    await waitFor(() =>
-      expect(api.listVendedoresErp).toHaveBeenLastCalledWith({ situacao: 'aviso' }),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Sincronizar' }));
-    await waitFor(() => expect(sinc).toHaveBeenCalledWith(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Carga completa' }));
+    expect(await screen.findByText(/VEND31 está inativo no Sankhya, mas ainda tem acesso/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver quem é' }));
+    expect(nomes()).toEqual(['VEND31']);
+    expect(screen.getByRole('button', { name: 'Desativar o acesso de VEND31' })).toBeTruthy();
+  });
+
+  it('confere no Sankhya com a leitura completa e recarrega a lista no fim', async () => {
+    const rodando = { ...SINC, ultima: { ...SINC.ultima, rodando: true } };
+    const sinc = vi.spyOn(api, 'sincronizarVendedores').mockResolvedValue(rodando);
+    renderizar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Conferir no Sankhya' }));
     await waitFor(() => expect(sinc).toHaveBeenCalledWith(true));
+    expect(await screen.findByRole('button', { name: 'Conferindo…' })).toBeTruthy();
+    expect(await screen.findByText(/Situação dos vendedores conferida/, {}, { timeout: 4000 })).toBeTruthy();
+    await waitFor(() => expect(api.listVendedoresErp).toHaveBeenCalledTimes(2));
   });
 
-  it('sem permissão de gerenciar, não mostra os botões de sincronizar', async () => {
+  it('muda a carteira pela lista de seleção', async () => {
+    const definir = vi.spyOn(api, 'definirCarteiraVendedor').mockResolvedValue(undefined as never);
+    renderizar();
+    const campo = (await screen.findByLabelText('Carteira de VEND9')) as HTMLSelectElement;
+    expect(campo.value).toBe('propria');
+    fireEvent.change(campo, { target: { value: 'todos' } });
+    await waitFor(() => expect(definir).toHaveBeenCalledWith(9, true));
+    expect(await screen.findByText('VEND9 agora vê todos os clientes.')).toBeTruthy();
+  });
+
+  it('sem permissão de gerenciar, só mostra', async () => {
     renderizar('vendedor', ['admin.usuarios.ver']);
     await screen.findByText('VEND9');
-    expect(screen.queryByRole('button', { name: 'Sincronizar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Conferir|Desativar|Convidar/ })).toBeNull();
+    expect(screen.queryByLabelText('Carteira de VEND9')).toBeNull();
   });
 
   it('sem Gateway configurado, explica onde configurar', async () => {
@@ -111,10 +153,10 @@ describe('VendedoresPage', () => {
   it('convite: abre em janela, fecha no Esc e devolve o foco', async () => {
     renderizar();
     await screen.findByText('VEND9');
-    const botao = (await screen.findAllByRole('button', { name: 'Convidar' }))[0];
+    const botao = await screen.findByRole('button', { name: 'Convidar: VEND20' });
     botao.focus();
     fireEvent.click(botao);
-    const janela = await screen.findByRole('dialog', { name: 'Convidar VEND9' });
+    const janela = await screen.findByRole('dialog', { name: 'Convidar VEND20' });
     expect(janela.contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(janela, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
