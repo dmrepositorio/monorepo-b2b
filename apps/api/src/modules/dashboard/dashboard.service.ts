@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ClientesErpService } from '../erp-gateway/clientes-erp.service';
 import { CheckinStore } from '../checkin/checkin.store';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MetasErpService, type QuemGrava } from './metas-erp.service';
 import {
   PainelErpService,
   PeriodoMes,
@@ -12,7 +13,7 @@ import {
   somarDias,
 } from './painel-erp.service';
 
-/** Linha da meta: meta (TGFMET) e movimento do ERP. */
+/** Linha da meta: meta e movimento do ERP. */
 export type MetaVendedor = {
   datamov: string | null;
   meta_mes: number | null;
@@ -45,6 +46,7 @@ export class DashboardService {
     private readonly checkins: CheckinStore,
     private readonly clientesErp: ClientesErpService,
     private readonly erp: PainelErpService,
+    private readonly metas: MetasErpService,
   ) {}
 
   /** Painel da empresa (B2B): o que ela comprou e o que está em aberto. */
@@ -69,7 +71,7 @@ export class DashboardService {
   }
 
   /**
-   * Meta (TGFMET do Sankhya) e realizado (notas do ERP) do mês. Sem
+   * Meta (do Sankhya) e realizado (notas do ERP) do mês. Sem
    * `periodo`, o mês corrente ao vivo; com ele, o mês fechado.
    */
   async metaDoMes(codvend: number, periodo?: PeriodoMes) {
@@ -102,17 +104,25 @@ export class DashboardService {
     return this.format(linha);
   }
 
-  /**
-   * Metas de um mês (`AAAA-MM`) de todos os vendedores, lidas do Sankhya
-   * (TGFMET). Somente leitura: o cadastro é feito no ERP.
-   */
-  async metasDoMes(mes: unknown): Promise<{ codvend: number; mes: string; valor: number }[]> {
-    if (typeof mes !== 'string' || !MES_REGEX.test(mes)) {
-      throw new BadRequestException('Mês inválido. Use o formato AAAA-MM (ex.: 2026-11).');
+  /** Metas de um mês (`AAAA-MM`) de todos os vendedores, lidas do Sankhya. */
+  async metasDoMes(mes: unknown) {
+    const metas = await this.erp.metasDoMes(periodoDe(mes));
+    return metas.map((x) => ({ codvend: x.codvend, mes, valor: x.valor, editavel: x.editavel }));
+  }
+
+  /** Cria, altera ou tira (zero) a meta do vendedor no mês, no Sankhya. */
+  async gravarMeta(
+    codvend: number,
+    mes: unknown,
+    p: { valor: number; anterior: number },
+    quem: QuemGrava,
+  ) {
+    try {
+      const m = await this.metas.gravar(codvend, periodoDe(mes), p, quem);
+      return { ...m, mes };
+    } finally {
+      this.erp.esquecerMetas();
     }
-    const [ano, m] = mes.split('-').map(Number);
-    const metas = await this.erp.metasDoMes({ ano, mes: m });
-    return metas.map((x) => ({ codvend: x.codvend, mes, valor: x.valor }));
   }
 
   /**
@@ -392,4 +402,12 @@ function intervaloMesBrasilia(p: PeriodoMes): { inicio: Date; fimExclusivo: Date
 
 function round(valor: number) {
   return Math.round(valor * 100) / 100;
+}
+
+function periodoDe(mes: unknown): PeriodoMes {
+  if (typeof mes !== 'string' || !MES_REGEX.test(mes)) {
+    throw new BadRequestException('Mês inválido. Use o formato AAAA-MM (ex.: 2026-11).');
+  }
+  const [ano, m] = mes.split('-').map(Number);
+  return { ano, mes: m };
 }

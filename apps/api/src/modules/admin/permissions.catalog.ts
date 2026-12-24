@@ -34,6 +34,7 @@ export const PERMISSOES = {
   ADMIN_MAILING_VER: 'admin.mailing.ver',
   ADMIN_EXCLUSAO_DADOS_VER: 'admin.exclusao_dados.ver',
   ADMIN_PAGINAS_GERENCIAR: 'admin.paginas.gerenciar',
+  ADMIN_METAS_GERENCIAR: 'admin.metas.gerenciar',
 } as const;
 
 export type Permissao = (typeof PERMISSOES)[keyof typeof PERMISSOES];
@@ -154,6 +155,10 @@ export const CATALOGO_PERMISSOES: {
         chave: PERMISSOES.ADMIN_PAGINAS_GERENCIAR,
         descricao: 'Criar e editar as páginas da loja (privacidade etc.)',
       },
+      {
+        chave: PERMISSOES.ADMIN_METAS_GERENCIAR,
+        descricao: 'Criar e alterar as metas dos vendedores no Sankhya',
+      },
     ],
   },
 ];
@@ -193,6 +198,7 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.ADMIN_MAILING_VER,
     PERMISSOES.ADMIN_EXCLUSAO_DADOS_VER,
     PERMISSOES.ADMIN_PAGINAS_GERENCIAR,
+    PERMISSOES.ADMIN_METAS_GERENCIAR,
   ],
   vendedor: [
     PERMISSOES.CATALOGO_VER,

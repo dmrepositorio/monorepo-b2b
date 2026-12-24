@@ -119,6 +119,15 @@ export class UpdateAdminUserDto {
   @IsString()
   @MinLength(8, { message: 'A senha precisa de ao menos 8 caracteres' })
   password?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'CODVEND da conta; null tira o vínculo. A pessoa precisa entrar de novo.',
+  })
+  @IsOptional()
+  @IsInt({ message: 'CODVEND inválido' })
+  @Min(1, { message: 'CODVEND inválido' })
+  seller_code?: number | null;
 }
 
 export class SetPermissionsDto {

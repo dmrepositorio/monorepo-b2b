@@ -9,6 +9,7 @@ import {
   setUserPermissions,
   updateUser,
 } from '../../lib/api';
+import { EscolherVendedor } from '../../components/users/EscolherVendedor';
 import {
   defaultPermissionsForProfile,
   PermissionsEditor,
@@ -23,6 +24,8 @@ export default function UserDetailPage() {
   const [accountError, setAccountError] = useState('');
   const [permError, setPermError] = useState('');
   const [permissoes, setPermissoes] = useState<string[]>([]);
+  const [codvend, setCodvend] = useState<number | null>(null);
+  const [salvo, setSalvo] = useState(false);
 
   const { data: user, isLoading, error } = useQuery({
     queryKey: ['admin-user', userId],
@@ -36,13 +39,17 @@ export default function UserDetailPage() {
   });
 
   useEffect(() => {
-    if (user) setPermissoes(user.permissoes);
+    if (!user) return;
+    setPermissoes(user.permissoes);
+    setCodvend(user.codvend ?? null);
   }, [user]);
 
   const saveAccount = useMutation({
     mutationFn: (payload: Parameters<typeof updateUser>[1]) => updateUser(userId, payload),
+    onMutate: () => setSalvo(false),
     onSuccess: () => {
       setAccountError('');
+      setSalvo(true);
       void qc.invalidateQueries({ queryKey: ['admin-users'] });
       void qc.invalidateQueries({ queryKey: ['admin-user', userId] });
     },
@@ -61,6 +68,8 @@ export default function UserDetailPage() {
       setPermError(apiErrorMessage(err, 'Não foi possível salvar permissões')),
   });
 
+  const trocouVendedor = !!user && codvend !== (user.codvend ?? null);
+
   const onAccountSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setAccountError('');
@@ -73,6 +82,7 @@ export default function UserDetailPage() {
       role: String(fd.get('role') ?? ''),
       released: fd.get('released') === 'on',
       ...(password.length >= 8 ? { password } : {}),
+      ...(trocouVendedor ? { seller_code: codvend } : {}),
     });
   };
 
@@ -150,6 +160,16 @@ export default function UserDetailPage() {
                 placeholder="Deixe vazio para não alterar"
               />
             </label>
+            {user.perfil !== 'empresa' ? (
+              <EscolherVendedor
+                atual={user.codvend}
+                valor={codvend}
+                aoMudar={(v) => {
+                  setCodvend(v);
+                  setSalvo(false);
+                }}
+              />
+            ) : null}
             <label className="inline-check span-2">
               <input
                 name="released"
@@ -161,10 +181,6 @@ export default function UserDetailPage() {
           </div>
 
           <dl className="meta-list">
-            <div>
-              <dt>CODVEND</dt>
-              <dd>{user.codvend ?? '—'}</dd>
-            </div>
             <div>
               <dt>Senha local</dt>
               <dd>{user.tem_senha_local ? 'Sim' : 'Não (login só Sankhya)'}</dd>
@@ -179,6 +195,15 @@ export default function UserDetailPage() {
             </div>
           </dl>
 
+          {trocouVendedor ? (
+            <p className="muted mt-4" role="status">
+              {codvend === null && user.perfil === 'vendedor'
+                ? 'Sem vendedor, esta conta não consegue atender clientes nem fazer pedidos. '
+                : 'Os próximos pedidos sairão com o novo vendedor. '}
+              Ao salvar, a pessoa precisará entrar de novo.
+            </p>
+          ) : null}
+          {salvo ? <p className="status-ok" role="status">Dados salvos.</p> : null}
           {accountError ? <p className="error" role="alert">{accountError}</p> : null}
 
           <div className="form-actions">

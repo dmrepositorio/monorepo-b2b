@@ -1,3 +1,4 @@
+import { MetasErpService } from './metas-erp.service';
 import 'reflect-metadata';
 import {
   BadRequestException,
@@ -86,9 +87,17 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     /** TGFMET: null quando o vendedor não tem linha com PREVREC > 0. */
     metaVendedor: jest.fn(async () => metaCadastrada),
     metasDoMes: jest.fn(async () => [
-      { codvend: 9, valor: 330000 },
-      { codvend: 414, valor: 100000 },
+      { codvend: 9, valor: 330000, editavel: true },
+      { codvend: 414, valor: 100000, editavel: false },
     ]),
+    esquecerMetas: jest.fn(),
+  };
+  const metasErp = {
+    gravar: jest.fn(async (codvend: number, _p: unknown, m: { valor: number }) => ({
+      codvend,
+      valor: m.valor,
+      editavel: true,
+    })),
   };
   const clientesErp = {
     daCarteira: jest.fn(async () => true),
@@ -221,6 +230,7 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
         DashboardService,
         CheckinStore,
         AcessoService,
+        { provide: MetasErpService, useValue: metasErp },
         { provide: PainelErpService, useValue: erp },
         { provide: ClientesErpService, useValue: clientesErp },
         { provide: TokenService, useValue: tokens },
@@ -289,13 +299,13 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     return token ? req.set('Authorization', `Bearer ${token}`) : req;
   };
 
-  describe('GET /dashboard/metas (metas do mês da TGFMET, somente leitura)', () => {
+  describe('GET /dashboard/metas (metas do mês)', () => {
     it('lista a meta de cada vendedor no mês, lida do ERP', async () => {
       const res = await get('/dashboard/metas?mes=2025-06', TOKEN_GESTOR).expect(200);
       expect(erp.metasDoMes).toHaveBeenCalledWith({ ano: 2025, mes: 6 });
       expect(res.body.data).toEqual([
-        { codvend: 9, mes: '2025-06', valor: 330000 },
-        { codvend: 414, mes: '2025-06', valor: 100000 },
+        { codvend: 9, mes: '2025-06', valor: 330000, editavel: true },
+        { codvend: 414, mes: '2025-06', valor: 100000, editavel: false },
       ]);
     });
 
@@ -309,13 +319,34 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
       expect(erp.metasDoMes).not.toHaveBeenCalled();
     });
 
-    it('não há mais cadastro de metas no B2B (PUT e DELETE não existem)', async () => {
-      await request(app.getHttpServer())
-        .put('/dashboard/metas/414/2025-06')
+    const put = (token: string, corpo: object, mes = '2025-06') =>
+      request(app.getHttpServer())
+        .put(`/dashboard/metas/414/${mes}`)
         .set('X-API-KEY', API_KEY)
-        .set('Authorization', `Bearer ${TOKEN_GESTOR}`)
-        .send({ valor: 1 })
-        .expect(404);
+        .set('Authorization', `Bearer ${token}`)
+        .send(corpo);
+
+    it('grava a meta no ERP com quem mudou e limpa o cache', async () => {
+      const res = await put(TOKEN_GESTOR, { valor: 1500.5, anterior: 0 }).expect(200);
+      expect(metasErp.gravar).toHaveBeenCalledWith(
+        414,
+        { ano: 2025, mes: 6 },
+        { valor: 1500.5, anterior: 0 },
+        { id: 5, nome: 'Gestor' },
+      );
+      expect(res.body.data).toEqual({ codvend: 414, mes: '2025-06', valor: 1500.5, editavel: true });
+      expect(erp.esquecerMetas).toHaveBeenCalled();
+    });
+
+    it('recusa vendedor sem permissão, valor inválido e mês inválido', async () => {
+      metasErp.gravar.mockClear();
+      await put(TOKEN_VENDEDOR, { valor: 1, anterior: 0 }).expect(403);
+      for (const corpo of [{ valor: -1, anterior: 0 }, { valor: 1.234, anterior: 0 }, { valor: 1 }]) {
+        const r = await put(TOKEN_GESTOR, corpo);
+        expect([400, 412, 422]).toContain(r.status);
+      }
+      await put(TOKEN_GESTOR, { valor: 1, anterior: 0 }, '2025-13').expect(400);
+      expect(metasErp.gravar).not.toHaveBeenCalled();
     });
   });
 

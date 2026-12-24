@@ -46,8 +46,9 @@ function montar(
       { nunota: 8, dtneg: '2026-11-03', vlrnota: 20, statusnota: 'L' },
     ]),
   };
-  const svc = new PainelErpService(lr as any, pedidos as any);
-  return { svc, lr, pedidos, consultas };
+  const metas = { ler: jest.fn() };
+  const svc = new PainelErpService(lr as any, pedidos as any, metas as any);
+  return { svc, lr, pedidos, metas, consultas };
 }
 
 describe('PainelErpService.movimentoVendedor', () => {
@@ -212,57 +213,19 @@ describe('PainelErpService.resumoCliente', () => {
   });
 });
 
-const meta = (codvend: number, prevrec: string | null, codmeta = 1): LinhaLR => ({
-  CODMETA: String(codmeta),
-  DTREF: '01/06/2025 00:00:00',
-  CODVEND: String(codvend),
-  PREVREC: prevrec,
-});
-
-describe('PainelErpService: metas da TGFMET', () => {
-  it('meta do vendedor = soma do PREVREC das linhas dele no mês', async () => {
-    const { svc, consultas } = montar([[meta(162, '380000'), meta(162, '20000.5', 2)]]);
-    expect(await svc.metaVendedor(162, { ano: 2025, mes: 6 })).toBe(400000.5);
-    expect(consultas[0]).toMatchObject({
-      entidade: 'Meta',
-      campos: 'CODMETA,DTREF,CODVEND,PREVREC',
-      parametros: [
-        { valor: 162, tipo: 'I' },
-        { valor: '01/06/2025', tipo: 'S' },
-        { valor: '01/07/2025', tipo: 'S' },
-      ],
-    });
-    expect(consultas[0].expressao).toContain('this.CODVEND = ?');
-    expect(consultas[0].expressao).toContain('this.DTREF >= TO_DATE(?');
-    expect(consultas[0].expressao).toContain('this.DTREF < TO_DATE(?');
-  });
-
-  it('sem linha ou só com PREVREC zero: sem meta (null)', async () => {
-    expect(await montar([[]]).svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBeNull();
-    expect(await montar([[meta(278, '0'), meta(278, null)]]).svc.metaVendedor(278, { ano: 2026, mes: 12 })).toBeNull();
-  });
-
-  it('metas do mês: todos os vendedores com PREVREC > 0, somados e em ordem de código', async () => {
-    const { svc, consultas } = montar([
-      [meta(162, '380000'), meta(9, '330000'), meta(278, '0')],
-      [meta(9, '1000', 2)],
-    ]);
-    expect(await svc.metasDoMes({ ano: 2025, mes: 6 })).toEqual([
-      { codvend: 9, valor: 331000 },
-      { codvend: 162, valor: 380000 },
-    ]);
-    expect(consultas[0].expressao).not.toContain('CODVEND');
-    expect(consultas).toHaveLength(2);
-  });
-
-  it('usa o cache do painel: a segunda leitura no prazo não vai ao ERP', async () => {
-    const { svc, lr } = montar([[meta(162, '380000')]]);
-    await svc.metaVendedor(162, { ano: 2025, mes: 6 });
-    await svc.metaVendedor(162, { ano: 2025, mes: 6 });
-    expect(lr.pagina).toHaveBeenCalledTimes(1);
+describe('PainelErpService: metas', () => {
+  it('meta zerada é "sem meta"; o cache cai quando uma meta é gravada', async () => {
+    const { svc, metas } = montar([[]]);
+    metas.ler.mockResolvedValueOnce([{ codvend: 9, valor: 0, editavel: true }]);
+    expect(await svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBeNull();
+    metas.ler.mockResolvedValue([{ codvend: 9, valor: 500, editavel: true }]);
+    expect(await svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBeNull();
+    svc.esquecerMetas();
+    expect(await svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBe(500);
+    expect(metas.ler).toHaveBeenCalledTimes(2);
     svc.agora = () => Date.now() + VALIDADE_PAINEL_MS + 1;
-    await svc.metaVendedor(162, { ano: 2025, mes: 6 });
-    expect(lr.pagina).toHaveBeenCalledTimes(2);
+    await svc.metaVendedor(9, { ano: 2026, mes: 12 });
+    expect(metas.ler).toHaveBeenCalledTimes(3);
   });
 });
 

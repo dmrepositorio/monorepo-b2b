@@ -101,7 +101,7 @@ export class AdminUserController {
 
   @Patch(':id')
   @RequirePermission(PERMISSOES.ADMIN_USUARIOS_GERENCIAR)
-  @ApiOperation({ summary: 'Altera nome, e-mail, perfil, senha ou bloqueio.' })
+  @ApiOperation({ summary: 'Altera nome, e-mail, perfil, senha, bloqueio ou CODVEND.' })
   async atualizar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateAdminUserDto,
@@ -112,7 +112,7 @@ export class AdminUserController {
     if (dto.role === 'admin' || (await this.usuarios.porId(id)).perfil === 'admin') {
       exigirAdmin(ator);
     }
-    return this.usuarios.atualizar(id, dto);
+    return this.usuarios.atualizar(id, dto, ator.id === id ? ator.sid : undefined);
   }
 
   @Put(':id/permissions')

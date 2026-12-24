@@ -7,6 +7,7 @@ import {
   getPermissionsCatalog,
   PERFIS,
 } from '../../lib/api';
+import { EscolherVendedor } from '../../components/users/EscolherVendedor';
 import {
   defaultPermissionsForProfile,
   PermissionsEditor,
@@ -15,6 +16,7 @@ import {
 export default function UserNewPage() {
   const navigate = useNavigate();
   const [error, setError] = useState('');
+  const [codvend, setCodvend] = useState<number | null>(null);
   const [perfil, setPerfil] = useState<string>('vendedor');
   const [permissoes, setPermissoes] = useState<string[]>([]);
   const [customPerms, setCustomPerms] = useState(false);
@@ -40,15 +42,13 @@ export default function UserNewPage() {
     e.preventDefault();
     setError('');
     const fd = new FormData(e.currentTarget);
-    const sellerRaw = String(fd.get('seller_code') ?? '').trim();
-    const seller_code = sellerRaw ? Number(sellerRaw) : undefined;
 
     mutation.mutate({
       name: String(fd.get('name') ?? '').trim(),
       email: String(fd.get('email') ?? '').trim(),
       role: String(fd.get('role') ?? 'vendedor'),
       password: String(fd.get('password') ?? ''),
-      ...(seller_code && seller_code > 0 ? { seller_code } : {}),
+      ...(codvend && perfil !== 'empresa' ? { seller_code: codvend } : {}),
       ...(perfil !== 'admin' && customPerms ? { permissoes } : {}),
     });
   };
@@ -91,10 +91,7 @@ export default function UserNewPage() {
             Senha *
             <input name="password" type="password" minLength={8} required />
           </label>
-          <label>
-            CODVEND (opcional)
-            <input name="seller_code" type="number" min={1} placeholder="Ex.: 49" />
-          </label>
+          {perfil !== 'empresa' ? <EscolherVendedor valor={codvend} aoMudar={setCodvend} /> : null}
         </div>
 
         {perfil !== 'admin' ? (

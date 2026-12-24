@@ -165,6 +165,8 @@ export type UpdateUserPayload = {
   role?: string;
   released?: boolean;
   password?: string;
+  /** CODVEND; null tira o vínculo. */
+  seller_code?: number | null;
 };
 
 export async function updateUser(id: number, payload: UpdateUserPayload) {
@@ -1390,10 +1392,26 @@ export async function buscarCep(cep: string) {
 /* ── Metas dos vendedores (TGFMET do Sankhya, somente leitura) ─────── */
 
 /** Meta do vendedor no mês: soma do PREVREC da TGFMET. O cadastro é no ERP. */
-export type MetaVendedor = { codvend: number; mes: string; valor: number };
+export type MetaVendedor = {
+  codvend: number;
+  mes: string;
+  /** 0 = sem meta. */
+  valor: number;
+  /** Falso = dividida em várias linhas no Sankhya; só se altera por lá. */
+  editavel: boolean;
+};
 
 export async function listMetas(params: { mes: string }) {
   const res = await http.get<ApiSuccess<MetaVendedor[]>>('/dashboard/metas', { params });
+  return unwrap(res);
+}
+
+/** Grava no Sankhya. `anterior` é o valor que a tela mostrava; zero tira a meta. */
+export async function salvarMeta(p: { codvend: number; mes: string; valor: number; anterior: number }) {
+  const res = await http.put<ApiSuccess<MetaVendedor>>(`/dashboard/metas/${p.codvend}/${p.mes}`, {
+    valor: p.valor,
+    anterior: p.anterior,
+  });
   return unwrap(res);
 }
 

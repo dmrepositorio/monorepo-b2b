@@ -67,7 +67,7 @@ export default function UsersPage() {
               <th>CODVEND</th>
               <th>Status</th>
               <th>Permissões</th>
-              <th />
+              <th>Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -86,7 +86,9 @@ export default function UsersPage() {
                 </td>
                 <td>{u.perfil === 'admin' ? 'todas' : u.permissoes.length}</td>
                 <td>
-                  <Link to={`/usuarios/${u.id}`}>Editar</Link>
+                  <Link className="btn" to={`/usuarios/${u.id}`} aria-label={`Editar ${u.nome}`}>
+                    Editar
+                  </Link>
                 </td>
               </tr>
             ))}
