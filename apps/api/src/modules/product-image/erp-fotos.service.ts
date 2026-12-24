@@ -334,6 +334,7 @@ export class ErpFotosService implements OnModuleInit, OnModuleDestroy {
     for (let p = 0; p < MAX_PAGINAS_LISTAGEM; p++) {
       const r = await this.lr.pagina(
         {
+          fundo: true,
           entidade: 'ImagemAlternativaProduto',
           campos: 'CODPROD,NUIMG,DHALTER',
           expressao:

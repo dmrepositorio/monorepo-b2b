@@ -275,7 +275,7 @@ export class InicioService {
     for (const [k, v] of this.cache) if (v.vence <= agora) this.cache.delete(k);
     const guardado = this.cache.get(chave);
     if (guardado) return guardado.valor as Promise<{ linhas: LinhaLR[]; lidoEm: number }>;
-    const valor = this.lr.faixa(c, 0, LINHAS_MAX).then((r) => {
+    const valor = this.lr.faixa({ ...c, fundo: true }, 0, LINHAS_MAX).then((r) => {
       if (r.temMais) {
         throw new BadRequestException('Movimento demais nesse período. Escolha um período menor.');
       }

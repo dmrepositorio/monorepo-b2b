@@ -153,32 +153,82 @@ describe('GatewayClient', () => {
     expect(urls[0].searchParams.get('modifiedSince')).toBe('01/12/2026 00:00');
   });
 
-  it('serviço do ERP: um por vez e repete quando o ERP cancela por concorrência', async () => {
-    const concorrencia = () =>
-      json(200, {
-        status: '0',
-        statusMessage:
-          'O serviço foi cancelado por situação de concorrência. Essa mesma sessão HTTP fez a requisição duas vezes simultaneamente.',
-      });
-    const { c, chamadas } = montarCliente([
-      concorrencia,
+  const URL_SERVICO = '/gateway/v1/mge/service.sbr?serviceName=X';
+  const CONCORRENCIA = 'O serviço foi cancelado por situação de concorrência.';
+
+  it('serviço do ERP: repete a recusa por concorrência; outra recusa volta para quem chamou', async () => {
+    const { c } = montarCliente([
+      () => json(200, { status: '0', statusMessage: CONCORRENCIA }),
       () => json(200, { status: '1', responseBody: { n: 1 } }),
-      () => json(200, { status: '1', responseBody: { n: 2 } }),
       () => json(200, { status: '0', statusMessage: 'Outro erro' }),
     ]);
-    const [a, b, e] = await Promise.all([
-      c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', { a: 1 }),
-      c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', { b: 1 }),
-      c.servico<any>('/gateway/v1/mge/service.sbr?serviceName=X', { e: 1 }),
-    ]);
-    // A primeira foi repetida antes de a segunda sair: a fila mantém a ordem.
-    expect(a.responseBody.n).toBe(1);
-    expect(b.responseBody.n).toBe(2);
-    // Outro erro não é repetido: volta para quem chamou.
-    expect(e).toEqual({ status: '0', statusMessage: 'Outro erro' });
-    const corpos = chamadas.filter((x) => !x.url.endsWith('/authenticate')).map((x) => String(x.init.body));
-    expect(corpos).toEqual(['{"a":1}', '{"a":1}', '{"b":1}', '{"e":1}']);
+    expect((await c.servico<any>(URL_SERVICO, { a: 1 })).responseBody.n).toBe(1);
+    expect(await c.servico<any>(URL_SERVICO, { e: 1 })).toEqual({ status: '0', statusMessage: 'Outro erro' });
     expect(c.dormir).toHaveBeenCalledTimes(1);
+  });
+
+  it('serviço do ERP: leitura recusada é repetida uma vez só', async () => {
+    const recusa = () => json(200, { status: '0', statusMessage: 'Falha passageira' });
+    const { c } = montarCliente([
+      recusa,
+      () => json(200, { status: '1', responseBody: { n: 1 } }),
+      recusa,
+      recusa,
+    ]);
+    expect((await c.servico<any>(URL_SERVICO, { a: 1 }, { leitura: true })).status).toBe('1');
+    expect((await c.servico<any>(URL_SERVICO, { b: 1 }, { leitura: true })).status).toBe('0');
+  });
+
+  describe('vagas do serviço do ERP', () => {
+    /** Cliente cujas chamadas só terminam quando o teste manda. */
+    function controlado() {
+      const { c } = montarCliente([]);
+      const abertas: { corpo: any; fim: (erro?: Error) => void }[] = [];
+      const ordem: any[] = [];
+      jest.spyOn(c, 'consultar').mockImplementation((_u, corpo) => {
+        ordem.push(corpo);
+        return new Promise((ok, falha) =>
+          abertas.push({ corpo, fim: (e) => (e ? falha(e) : ok({ status: '1' } as any)) }),
+        );
+      });
+      const passo = () => new Promise((r) => setImmediate(r));
+      return { c, abertas, ordem, passo };
+    }
+
+    it('diferentes rodam juntas até 4; idênticas, uma depois da outra', async () => {
+      const { c, abertas, ordem, passo } = controlado();
+      const todas = ['a', 'a', 'b', 'c', 'd', 'e'].map((x) => c.servico(URL_SERVICO, x));
+      await passo();
+      expect(ordem).toEqual(['a', 'b', 'c', 'd']);
+      abertas[0].fim();
+      await passo();
+      expect(ordem.slice(4)).toEqual(['e']);
+      for (let i = 1; i < 6; i++) {
+        abertas[i].fim();
+        await passo();
+      }
+      await Promise.all(todas);
+      expect(ordem).toEqual(['a', 'b', 'c', 'd', 'e', 'a']);
+    });
+
+    it('leitura pesada usa 2 vagas e cede a vez à loja; erro solta a vaga', async () => {
+      const { c, abertas, ordem, passo } = controlado();
+      const pesadas = [1, 2, 3].map((x) => c.servico(URL_SERVICO, x, { fundo: true }));
+      const falhou = expect(pesadas[0]).rejects.toThrow('caiu');
+      const loja = ['a', 'b', 'c'].map((x) => c.servico(URL_SERVICO, x));
+      await passo();
+      expect(ordem).toEqual([1, 2, 'a', 'b']);
+      abertas[0].fim(new Error('caiu'));
+      await passo();
+      expect(ordem.slice(4)).toEqual(['c']);
+      for (let i = 1; i < 6; i++) {
+        abertas[i].fim();
+        await passo();
+      }
+      await falhou;
+      await Promise.all([...pesadas.slice(1), ...loja]);
+      expect(ordem.slice(5)).toEqual([3]);
+    });
   });
 
   it('serviço do ERP: desiste depois de várias recusas por concorrência', async () => {

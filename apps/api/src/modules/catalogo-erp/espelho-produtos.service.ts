@@ -377,6 +377,7 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
     for (let n = 0; ; n++) {
       const { linhas, temMais } = await this.lr.pagina(
         {
+          fundo: true,
           entidade: 'Produto',
           campos: CAMPOS_PRODUTO,
           expressao: `this.ATIVO = 'S' AND this.USOPROD = 'R' AND this.CODPROD > ?`,
@@ -448,6 +449,7 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
     for (;;) {
       const { linhas, temMais } = await this.lr.pagina(
         {
+          fundo: true,
           entidade: 'Produto',
           campos: CAMPOS_PRODUTO,
           expressao: `${condicao} AND this.CODPROD > ?`,
@@ -567,6 +569,7 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
       for (;;) {
         const r = await this.lr.pagina(
           {
+            fundo: true,
             entidade: 'Estoque',
             campos: 'CODPROD,CODEMP,CODLOCAL,ESTOQUE,RESERVADO',
             expressao: '(this.ESTOQUE <> 0 OR this.RESERVADO <> 0) AND this.CODPROD > ?',
