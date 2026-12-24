@@ -31,6 +31,8 @@ export type ConsultaLR = {
   expressao: string;
   parametros?: ParametroLR[];
   ordem: string;
+  /** Leitura pesada (sincronização, indicadores): cede a vez à loja. */
+  fundo?: boolean;
 };
 
 /** Linha com os nomes do serviço: `CODPARC`, `Cidade_NOMECID`. Vazio vira null. */
@@ -77,7 +79,7 @@ export class LoadRecordsService {
           entity,
         },
       },
-    });
+    }, { leitura: true, fundo: c.fundo });
     if (r?.status !== '1') {
       throw new GatewayError(
         200,

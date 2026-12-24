@@ -48,6 +48,11 @@ export const LIMITE_POR_MINUTO = 900;
 const TIMEOUT_MS = 130_000;
 /** Esperas ao repetir um serviço recusado por concorrência na sessão do ERP. */
 const ESPERAS_CONCORRENCIA_MS = [150, 300, 600, 1000, 1500, 2500];
+/** Serviços do ERP ao mesmo tempo, e quantos deles podem ser leitura pesada. */
+const VAGAS = 4;
+const VAGAS_FUNDO = 2;
+/** Espera antes de repetir uma leitura que o ERP recusou. */
+const ESPERA_RECUSA_MS = 500;
 const ESPERAS_REPETICAO_MS = [500, 2_000];
 const REPETIVEIS = new Set([429, 502, 503, 504]);
 
@@ -57,8 +62,8 @@ const REPETIVEIS = new Set([429, 502, 503, 504]);
  * - OAuth2 client_credentials + `X-Token`. O token fica em cache até perto de
  *   vencer, e só um login roda por vez.
  * - 401/403 descarta o token e tenta de novo uma vez.
- * - 429 repete com espera (respeita `Retry-After`); 502–504 e falha de rede
- *   repetem só em GET, para não duplicar pedido.
+ * - 429 repete com espera (respeita `Retry-After`); 500, 502–504 e falha de
+ *   rede repetem só em leitura, para não duplicar pedido.
  * - Até {@link LIMITE_POR_MINUTO} chamadas por minuto; acima disso espera.
  * - Lista sem registros vem como 404 `RESOURCE_NOT_FOUND`: {@link listar}
  *   devolve vazio.
@@ -73,8 +78,12 @@ export class GatewayClient implements OnModuleDestroy {
 
   /** Trocável nos testes. */
   fetch: typeof globalThis.fetch = (...a) => globalThis.fetch(...a);
-  /** Fila dos serviços `service.sbr`: um por vez (ver `servico`). */
-  private filaServico: Promise<void> = Promise.resolve();
+  /** Última chamada em andamento de cada serviço com o mesmo corpo (ver `servico`). */
+  private readonly iguais = new Map<string, Promise<void>>();
+  private ocupadas = 0;
+  private ocupadasFundo = 0;
+  private readonly esperaLoja: (() => void)[] = [];
+  private readonly esperaFundo: (() => void)[] = [];
   dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   agora = () => Date.now();
 
@@ -122,31 +131,81 @@ export class GatewayClient implements OnModuleDestroy {
   /**
    * Serviço do ERP pelo Gateway (`service.sbr`: loadRecords, simulador...).
    *
-   * O Gateway usa UMA sessão no ERP por integração, e o ERP cancela a segunda
-   * chamada simultânea nela ("O serviço foi cancelado por situação de
-   * concorrência"): medido no sandbox, 3 de 6 leituras paralelas caíram.
-   * Aqui elas vão uma por vez dentro da API, e a recusa por concorrência (que
-   * pode vir de outro processo com a mesma integração) é repetida.
-   * Devolve a resposta crua: `status` '0' com outra mensagem fica para quem chamou.
+   * O ERP recusa ("O serviço foi cancelado por situação de concorrência") só a
+   * chamada IDÊNTICA a outra que ainda roda na mesma sessão; as diferentes
+   * rodam juntas. Então as idênticas vão uma depois da outra, e as demais
+   * dividem {@link VAGAS} vagas. Leitura pesada (`fundo`) usa no máximo
+   * {@link VAGAS_FUNDO} e só entra quando ninguém da loja espera.
+   *
+   * A recusa por concorrência (pode vir de outro processo com a mesma
+   * integração) é repetida. Com `leitura`, qualquer outra recusa também é
+   * repetida uma vez, porque pode ser passageira; depois disso a resposta
+   * volta crua, com `status` '0', para quem chamou.
    */
   async servico<T extends { status?: string; statusMessage?: string }>(
     caminho: string,
     body: unknown,
+    { fundo = false, leitura = false }: { fundo?: boolean; leitura?: boolean } = {},
   ): Promise<T> {
-    const anterior = this.filaServico;
+    const chave = `${caminho}\n${JSON.stringify(body)}`;
+    const anterior = this.iguais.get(chave);
     let liberar!: () => void;
-    this.filaServico = new Promise<void>((r) => (liberar = r));
+    const minha = new Promise<void>((r) => (liberar = r));
+    this.iguais.set(chave, minha);
     await anterior;
     try {
-      for (let tentativa = 0; ; tentativa++) {
-        const r = await this.consultar<T>(caminho, body);
-        const concorrencia =
-          r?.status !== '1' && /concorr[êe]ncia/i.test(r?.statusMessage ?? '');
-        if (!concorrencia || tentativa >= ESPERAS_CONCORRENCIA_MS.length) return r;
-        await this.dormir(ESPERAS_CONCORRENCIA_MS[tentativa] + Math.floor(Math.random() * 100));
+      let concorrencias = 0;
+      let repetiu = false;
+      for (;;) {
+        await this.ocuparVaga(fundo);
+        let r: T;
+        try {
+          r = await this.consultar<T>(caminho, body);
+        } finally {
+          this.soltarVaga(fundo);
+        }
+        if (r?.status === '1') return r;
+        if (/concorr[êe]ncia/i.test(r?.statusMessage ?? '')) {
+          if (concorrencias >= ESPERAS_CONCORRENCIA_MS.length) return r;
+          await this.dormir(ESPERAS_CONCORRENCIA_MS[concorrencias++] + Math.floor(Math.random() * 100));
+          continue;
+        }
+        if (!leitura || repetiu) return r;
+        repetiu = true;
+        this.logger.warn(`Leitura recusada pelo ERP; tentando de novo: ${r?.statusMessage ?? 'sem mensagem'}`);
+        await this.dormir(ESPERA_RECUSA_MS);
       }
     } finally {
       liberar();
+      if (this.iguais.get(chave) === minha) this.iguais.delete(chave);
+    }
+  }
+
+  private temVaga(fundo: boolean): boolean {
+    return this.ocupadas < VAGAS && (!fundo || this.ocupadasFundo < VAGAS_FUNDO);
+  }
+
+  private async ocuparVaga(fundo: boolean): Promise<void> {
+    if (!this.temVaga(fundo)) {
+      // Quem solta a vaga já a passa ocupada para quem espera.
+      return new Promise<void>((r) => (fundo ? this.esperaFundo : this.esperaLoja).push(r));
+    }
+    this.ocupadas++;
+    if (fundo) this.ocupadasFundo++;
+  }
+
+  private soltarVaga(fundo: boolean): void {
+    this.ocupadas--;
+    if (fundo) this.ocupadasFundo--;
+    for (const [fila, ehFundo] of [
+      [this.esperaLoja, false],
+      [this.esperaFundo, true],
+    ] as const) {
+      while (fila.length && this.temVaga(ehFundo)) {
+        this.ocupadas++;
+        if (ehFundo) this.ocupadasFundo++;
+        fila.shift()!();
+      }
     }
   }
 
@@ -245,7 +304,7 @@ export class GatewayClient implements OnModuleDestroy {
         continue;
       }
 
-      const repete = res.status === 429 || (idempotente && REPETIVEIS.has(res.status));
+      const repete = res.status === 429 || (idempotente && (res.status === 500 || REPETIVEIS.has(res.status)));
       if (repete && tentativa < ESPERAS_REPETICAO_MS.length) {
         const retryAfter = Number(res.headers.get('retry-after'));
         await this.dormir(
