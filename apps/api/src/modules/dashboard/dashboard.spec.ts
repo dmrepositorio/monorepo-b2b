@@ -86,18 +86,12 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     resumoCliente: jest.fn(),
     /** TGFMET: null quando o vendedor não tem linha com PREVREC > 0. */
     metaVendedor: jest.fn(async () => metaCadastrada),
-    metasDoMes: jest.fn(async () => [
-      { codvend: 9, valor: 330000, editavel: true },
-      { codvend: 414, valor: 100000, editavel: false },
-    ]),
     esquecerMetas: jest.fn(),
   };
+  const METAS_2025 = { ano: 2025, primeiro_mes_editavel: 13, vendedores: [] };
   const metasErp = {
-    gravar: jest.fn(async (codvend: number, _p: unknown, m: { valor: number }) => ({
-      codvend,
-      valor: m.valor,
-      editavel: true,
-    })),
+    doAno: jest.fn(async () => METAS_2025),
+    gravarAno: jest.fn(async () => METAS_2025),
   };
   const clientesErp = {
     daCarteira: jest.fn(async () => true),
@@ -279,7 +273,9 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     ultimosCheckins = [];
     prisma.checkins.groupBy.mockClear();
     erp.metaVendedor.mockClear();
-    erp.metasDoMes.mockClear();
+    metasErp.doAno.mockClear();
+    metasErp.gravarAno.mockClear();
+    erp.esquecerMetas.mockClear();
     erp.movimentoVendedor.mockClear();
     erp.resumoCliente.mockReset();
     clientesErp.carteiraAtiva.mockClear();
@@ -299,54 +295,51 @@ describe('GET /dashboard/seller — filtro por mês (B2B-13) e isolamento por ve
     return token ? req.set('Authorization', `Bearer ${token}`) : req;
   };
 
-  describe('GET /dashboard/metas (metas do mês)', () => {
-    it('lista a meta de cada vendedor no mês, lida do ERP', async () => {
-      const res = await get('/dashboard/metas?mes=2025-06', TOKEN_GESTOR).expect(200);
-      expect(erp.metasDoMes).toHaveBeenCalledWith({ ano: 2025, mes: 6 });
-      expect(res.body.data).toEqual([
-        { codvend: 9, mes: '2025-06', valor: 330000, editavel: true },
-        { codvend: 414, mes: '2025-06', valor: 100000, editavel: false },
-      ]);
+  describe('/dashboard/metas/:ano', () => {
+    it('lê o ano no ERP', async () => {
+      const res = await get('/dashboard/metas/2025', TOKEN_GESTOR).expect(200);
+      expect(metasErp.doAno).toHaveBeenCalledWith(2025);
+      expect(res.body.data).toEqual(METAS_2025);
     });
 
-    it('exige admin.usuarios.ver: vendedor só com dashboard.ver recebe 403', async () => {
-      await get('/dashboard/metas?mes=2025-06', TOKEN_VENDEDOR).expect(403);
-      expect(erp.metasDoMes).not.toHaveBeenCalled();
+    it('vendedor só com dashboard.ver recebe 403; ano inválido, 400', async () => {
+      await get('/dashboard/metas/2025', TOKEN_VENDEDOR).expect(403);
+      await get('/dashboard/metas/1999', TOKEN_GESTOR).expect(400);
+      await get('/dashboard/metas/junho', TOKEN_GESTOR).expect(400);
+      expect(metasErp.doAno).not.toHaveBeenCalled();
     });
 
-    it.each(['', '?mes=2025-13', '?mes=junho'])('mês ausente ou inválido (%s) dá 400', async (q) => {
-      await get(`/dashboard/metas${q}`, TOKEN_GESTOR).expect(400);
-      expect(erp.metasDoMes).not.toHaveBeenCalled();
-    });
-
-    const put = (token: string, corpo: object, mes = '2025-06') =>
+    const put = (token: string, metas: unknown, ano = '2025') =>
       request(app.getHttpServer())
-        .put(`/dashboard/metas/414/${mes}`)
+        .put(`/dashboard/metas/${ano}`)
         .set('X-API-KEY', API_KEY)
         .set('Authorization', `Bearer ${token}`)
-        .send(corpo);
+        .send({ metas });
+    const META = { codvend: 414, mes: 6, valor: 1500.5, anterior: 0 };
 
-    it('grava a meta no ERP com quem mudou e limpa o cache', async () => {
-      const res = await put(TOKEN_GESTOR, { valor: 1500.5, anterior: 0 }).expect(200);
-      expect(metasErp.gravar).toHaveBeenCalledWith(
-        414,
-        { ano: 2025, mes: 6 },
-        { valor: 1500.5, anterior: 0 },
-        { id: 5, nome: 'Gestor' },
-      );
-      expect(res.body.data).toEqual({ codvend: 414, mes: '2025-06', valor: 1500.5, editavel: true });
-      expect(erp.esquecerMetas).toHaveBeenCalled();
+    it('grava no ERP com quem mudou e limpa o cache, mesmo se falhar', async () => {
+      await put(TOKEN_GESTOR, [META]).expect(200);
+      expect(metasErp.gravarAno).toHaveBeenCalledWith(2025, [META], { id: 5, nome: 'Gestor' });
+      expect(erp.esquecerMetas).toHaveBeenCalledTimes(1);
+      metasErp.gravarAno.mockRejectedValueOnce(new Error('caiu'));
+      await put(TOKEN_GESTOR, [META]);
+      expect(erp.esquecerMetas).toHaveBeenCalledTimes(2);
     });
 
-    it('recusa vendedor sem permissão, valor inválido e mês inválido', async () => {
-      metasErp.gravar.mockClear();
-      await put(TOKEN_VENDEDOR, { valor: 1, anterior: 0 }).expect(403);
-      for (const corpo of [{ valor: -1, anterior: 0 }, { valor: 1.234, anterior: 0 }, { valor: 1 }]) {
-        const r = await put(TOKEN_GESTOR, corpo);
+    it('recusa sem permissão e corpo inválido', async () => {
+      await put(TOKEN_VENDEDOR, [META]).expect(403);
+      for (const m of [
+        [],
+        [{ ...META, valor: -1 }],
+        [{ ...META, valor: 1.234 }],
+        [{ ...META, mes: 13 }],
+        [{ ...META, anterior: undefined }],
+      ]) {
+        const r = await put(TOKEN_GESTOR, m);
         expect([400, 412, 422]).toContain(r.status);
       }
-      await put(TOKEN_GESTOR, { valor: 1, anterior: 0 }, '2025-13').expect(400);
-      expect(metasErp.gravar).not.toHaveBeenCalled();
+      await put(TOKEN_GESTOR, [META], '1999').expect(400);
+      expect(metasErp.gravarAno).not.toHaveBeenCalled();
     });
   });
 

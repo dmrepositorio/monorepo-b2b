@@ -84,3 +84,31 @@ describe('DatasetSaveService.incluir', () => {
     await expect(ds.incluir('Contato', { CODPARC: 1 })).rejects.toBeInstanceOf(DatasetSaveError);
   });
 });
+
+describe('DatasetSaveService.gravarVarios', () => {
+  it('altera e inclui na mesma chamada, cada um só com os campos que traz', async () => {
+    const { ds, gateway } = montar({ status: '1', responseBody: {} });
+    await ds.gravarVarios('MetaAtual', ['CODMETA', 'CODVEND', 'MARCA'], [
+      { chave: { CODMETA: 1, CODVEND: 9, MARCA: ' ' }, campos: { PERCENTUAL: 25 } },
+      { chave: { CODMETA: 1, CODVEND: 12 }, campos: { PREVREC: 10, PERCENTUAL: 75 }, incluir: true },
+    ]);
+    const body = (gateway.post.mock.calls[0] as any[])[1].requestBody;
+    expect(body.fields).toEqual(['CODMETA', 'CODVEND', 'MARCA', 'PERCENTUAL', 'PREVREC']);
+    expect(body.records).toEqual([
+      { pk: { CODMETA: '1', CODVEND: '9', MARCA: ' ' }, values: { '3': '25' } },
+      { values: { '0': '1', '1': '12', '3': '75', '4': '10' } },
+    ]);
+  });
+
+  it('chave incompleta não sai daqui; lista vazia não chama o ERP; recusa vira erro', async () => {
+    const { ds, gateway } = montar({ status: '0', statusMessage: 'não' });
+    await expect(
+      ds.gravarVarios('MetaAtual', ['A', 'B'], [{ chave: { A: 1 }, campos: { X: 1 } }]),
+    ).rejects.toThrow('chave sem B');
+    await ds.gravarVarios('MetaAtual', ['A'], []);
+    expect(gateway.post).not.toHaveBeenCalled();
+    await expect(
+      ds.gravarVarios('MetaAtual', ['A'], [{ chave: { A: 1 }, campos: { X: 1 } }]),
+    ).rejects.toBeInstanceOf(DatasetSaveError);
+  });
+});

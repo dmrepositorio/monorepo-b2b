@@ -659,6 +659,70 @@ fieldset {
   min-width: 160px;
 }
 
+/* Seleção com busca: o rótulo fica fora da lista, para o clique não voltar ao campo. */
+.campo-busca {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+
+.campo-busca > label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.toolbar .campo-busca {
+  flex: 1 1 240px;
+  max-width: 340px;
+}
+
+/* Grade de metas: 12 meses, com o nome preso à esquerda. */
+.tabela-metas th,
+.tabela-metas td {
+  padding: 10px 6px;
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabela-metas th:first-child,
+.tabela-metas td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 150px;
+  max-width: 230px;
+  padding-left: 16px;
+  background: var(--surface);
+  font-size: 14px;
+  text-align: left;
+  white-space: normal;
+}
+
+.tabela-metas th:last-child,
+.tabela-metas td:last-child {
+  padding-right: 16px;
+}
+
+.tabela-metas tbody tr {
+  cursor: pointer;
+}
+
+.tabela-metas tbody tr:hover td {
+  background: var(--surface-2);
+}
+
+.tabela-metas .mes-atual {
+  background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+}
+
+.tabela-metas tfoot td {
+  border-top: 1px solid var(--border);
+  font-weight: 600;
+}
+
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -768,6 +832,16 @@ fieldset {
 }
 
 @media (max-width: 760px) {
+  /* No celular ficam o nome e o total do ano; os meses abrem ao tocar. */
+  .tabela-metas .col-mes {
+    display: none;
+  }
+
+  .toolbar .campo-busca {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
   .tabela-cartoes thead {
     position: absolute;
     width: 1px;

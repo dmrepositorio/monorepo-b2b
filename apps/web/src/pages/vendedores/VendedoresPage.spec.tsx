@@ -81,6 +81,18 @@ describe('VendedoresPage', () => {
   const filtrar = (campo: string, value: string) =>
     fireEvent.change(screen.getByLabelText(campo), { target: { value } });
 
+  it('a busca filtra pelo texto e também deixa escolher na lista', async () => {
+    renderizar();
+    await waitFor(() => expect(nomes()).toEqual(['VEND9', 'VEND20']));
+    const campo = screen.getByRole('combobox', { name: 'Buscar' });
+    fireEvent.change(campo, { target: { value: 'vend' } });
+    expect(screen.getAllByRole('option', { name: /^VEND/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('option', { name: /^VEND20/ }));
+    expect(nomes()).toEqual(['VEND20']);
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar Buscar' }));
+    expect(nomes()).toEqual(['VEND9', 'VEND20']);
+  });
+
   it('começa nos ativos e filtra por tipo, situação, acesso, carteira e empresa', async () => {
     renderizar();
     await screen.findByText('maria@exemplo.com');

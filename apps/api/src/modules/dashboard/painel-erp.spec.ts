@@ -46,7 +46,7 @@ function montar(
       { nunota: 8, dtneg: '2026-11-03', vlrnota: 20, statusnota: 'L' },
     ]),
   };
-  const metas = { ler: jest.fn() };
+  const metas = { doVendedor: jest.fn() };
   const svc = new PainelErpService(lr as any, pedidos as any, metas as any);
   return { svc, lr, pedidos, metas, consultas };
 }
@@ -216,16 +216,16 @@ describe('PainelErpService.resumoCliente', () => {
 describe('PainelErpService: metas', () => {
   it('meta zerada é "sem meta"; o cache cai quando uma meta é gravada', async () => {
     const { svc, metas } = montar([[]]);
-    metas.ler.mockResolvedValueOnce([{ codvend: 9, valor: 0, editavel: true }]);
+    metas.doVendedor.mockResolvedValueOnce(0);
     expect(await svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBeNull();
-    metas.ler.mockResolvedValue([{ codvend: 9, valor: 500, editavel: true }]);
+    metas.doVendedor.mockResolvedValue(500);
     expect(await svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBeNull();
     svc.esquecerMetas();
     expect(await svc.metaVendedor(9, { ano: 2026, mes: 12 })).toBe(500);
-    expect(metas.ler).toHaveBeenCalledTimes(2);
+    expect(metas.doVendedor).toHaveBeenCalledTimes(2);
     svc.agora = () => Date.now() + VALIDADE_PAINEL_MS + 1;
     await svc.metaVendedor(9, { ano: 2026, mes: 12 });
-    expect(metas.ler).toHaveBeenCalledTimes(3);
+    expect(metas.doVendedor).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -26,7 +26,8 @@ import {
 import { podeVer } from '../../lib/menu';
 import { useAuthStore } from '../../store/auth.store';
 import { confirmar } from '@/lib/dialogos';
-import { TIPOS_VENDEDOR as TIPOS } from '@/lib/vendedores';
+import { SelecaoBusca, semAcento } from '@/components/ui/selecao-busca';
+import { opcaoVendedor, TIPOS_VENDEDOR as TIPOS } from '@/lib/vendedores';
 
 const SITUACOES: { valor: SituacaoVendedor; label: string }[] = [
   { valor: 'ativos', label: 'Ativos' },
@@ -64,6 +65,7 @@ export default function VendedoresPage() {
   const podeGerenciar = podeVer(user, 'admin.usuarios.gerenciar');
   const qc = useQueryClient();
   const [busca, setBusca] = useState('');
+  const [escolhido, setEscolhido] = useState<number | null>(null);
   const [tipo, setTipo] = useState('');
   const [situacao, setSituacao] = useState<SituacaoVendedor>('ativos');
   const [filtroAcesso, setFiltroAcesso] = useState<FiltroAcesso>('');
@@ -156,15 +158,11 @@ export default function VendedoresPage() {
     [todos],
   );
 
-  const termo = busca.trim().toLocaleUpperCase('pt-BR');
-  const linhas = todos.filter((v) => {
+  const termo = semAcento(busca);
+  // A lista da busca oferece só quem passa pelos outros filtros.
+  const candidatos = todos.filter((v) => {
     const a = acessoPor.get(v.codvend);
     return (
-      (!termo ||
-        [v.codvend, v.nome, v.nome_parceiro, v.email, v.email_usuario, v.nome_usuario, a?.email]
-          .join(' ')
-          .toLocaleUpperCase('pt-BR')
-          .includes(termo)) &&
       naSituacao(v, situacao) &&
       (!tipo || String(v.tipo ?? 0) === tipo) &&
       (!empresa || String(v.codemp ?? 0) === empresa) &&
@@ -175,12 +173,21 @@ export default function VendedoresPage() {
           : (a?.situacao ?? 'sem_acesso') === filtroAcesso))
     );
   });
+  const linhas = candidatos.filter((v) =>
+    escolhido !== null
+      ? v.codvend === escolhido
+      : !termo ||
+        semAcento(
+          [v.codvend, v.nome, v.nome_parceiro, v.email, v.email_usuario, v.nome_usuario, acessoPor.get(v.codvend)?.email].join(' '),
+        ).includes(termo),
+  );
   const indevidos = todos.filter((v) => acessoIndevido(v, acessoPor.get(v.codvend)));
   const filtrando =
-    !!termo || !!tipo || situacao !== 'ativos' || !!filtroAcesso || !!filtroCarteira || !!empresa;
+    !!termo || escolhido !== null || !!tipo || situacao !== 'ativos' || !!filtroAcesso || !!filtroCarteira || !!empresa;
 
   function limpar() {
     setBusca('');
+    setEscolhido(null);
     setTipo('');
     setSituacao('ativos');
     setFiltroAcesso('');
@@ -259,14 +266,15 @@ export default function VendedoresPage() {
       {aviso ? <p className="status-ok" role="status">{aviso}</p> : null}
 
       <div className="toolbar filtros card">
-        <label>
-          Buscar
-          <input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Nome, código ou e-mail"
-          />
-        </label>
+        <SelecaoBusca
+          rotulo="Buscar"
+          opcoes={candidatos.map(opcaoVendedor)}
+          valor={escolhido}
+          aoMudar={setEscolhido}
+          texto={busca}
+          aoDigitar={setBusca}
+          dica="Nome, código ou e-mail"
+        />
         <label>
           Tipo
           <select value={tipo} onChange={(e) => setTipo(e.target.value)}>
