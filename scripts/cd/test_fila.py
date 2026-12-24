@@ -25,6 +25,7 @@ class GitHub:
     def __init__(self):
         self.cabeca, self.atras, self.conflito = A, 0, False
         self.draft = False
+        self.mensagem = f'Merge\n\nPela fila: {A}'
         self.commits = {A: ([M], 'pessoa'), B: ([A, M], 'web-flow'), NOVO: ([A], 'pessoa')}
         self.envios = [envio(A, '10:00')]
         self.ci = {A: ('completed', 'success')}
@@ -38,7 +39,8 @@ class GitHub:
             return [do_main] if M in caminho else [{**do_main, 'merge_commit_sha': B, 'base': {'ref': 'outro'}}]
         if caminho.startswith('commits/'):
             pais, quem = self.commits[caminho.split('/')[1]]
-            return {'parents': [{'sha': p} for p in pais], 'committer': {'login': quem}, 'commit': {'verification': {'verified': True}}}
+            return {'parents': [{'sha': p} for p in pais], 'committer': {'login': quem},
+                    'commit': {'verification': {'verified': True}, 'message': self.mensagem}}
         if caminho.startswith('compare/main...'):
             return {'behind_by': self.atras}
         if caminho.startswith('activity?'):
@@ -54,7 +56,7 @@ class GitHub:
         if sha not in self.ci:
             return []
         status, conclusao = self.ci[sha]
-        return [{'head_sha': sha, 'head_branch': 'feat/x', 'head_repository': {'full_name': REPOSITORIO}, 'run_number': 1,
+        return [{'head_sha': sha, 'head_branch': 'feat/x', 'head_repository': {'full_name': REPOSITORIO}, 'run_number': 1, 'run_started_at': '10:30',
                  'run_attempt': 1, 'status': status, 'conclusion': conclusao}]
 
     def escrever(self, caminho, *opcoes):
@@ -88,7 +90,8 @@ class FilaDeMerge(unittest.TestCase):
 
     def test_merge_so_da_versao_conferida(self):
         self.assertEqual(self.passo(), 'merge feito')
-        self.assertEqual(self.gh.escritas, [('pulls/7/merge', '-X', 'PUT', '-f', f'sha={A}', '-f', 'merge_method=merge')])
+        self.assertEqual(self.gh.escritas, [('pulls/7/merge', '-X', 'PUT', '-f', f'sha={A}', '-f', 'merge_method=merge',
+                                            '-f', f'commit_message=Pela fila: {A}')])
 
     def test_etiqueta_retirada_ou_reposta_durante_a_conferencia_nao_faz_merge(self):
         for historico in ([evento('labeled'), evento('unlabeled')], [evento('labeled'), evento('unlabeled'), evento('labeled', '11:30')]):
@@ -155,7 +158,7 @@ class FilaDeMerge(unittest.TestCase):
         self.recusa('PR pronto')
 
     def test_publicar_exige_a_etiqueta_do_dono_na_versao(self):
-        pr = {'number': 7, 'head': {'sha': A, 'ref': 'feat/x'}}
+        pr = {'number': 7, 'merged_at': '11:40', 'head': {'sha': A, 'ref': 'feat/x'}}
         self.assertEqual(autorizacao.falta_da_etiqueta(pr), [])
         for historico in (
             [],
@@ -168,11 +171,22 @@ class FilaDeMerge(unittest.TestCase):
                 self.assertEqual(len(autorizacao.falta_da_etiqueta(pr)), 1)
 
     def test_conferencia_da_vps_inclui_a_etiqueta(self):
-        pr = {'number': 7, 'merged_at': '1', 'merge_commit_sha': B, 'base': {'ref': 'main'}, 'head': {'sha': A, 'ref': 'feat/x'}}
+        pr = {'number': 7, 'merged_at': '11:40', 'merge_commit_sha': B, 'base': {'ref': 'main'}, 'head': {'sha': A, 'ref': 'feat/x'}}
         with mock.patch.object(autorizacao, 'github', lambda c, *o: [pr] if c.endswith('/pulls') else self.gh.ler(c)):
             self.assertEqual(autorizacao.conferir_commit(B), [])
+            for mensagem in ('Merge pull request #7', f'Pela fila: {NOVO}'):
+                with self.subTest(mensagem):
+                    self.gh.mensagem = mensagem
+                    self.assertIn('fora da fila', ' '.join(autorizacao.conferir_commit(B)))
+            self.gh.mensagem = f'Pela fila: {A}'
             self.gh.historico = []
             self.assertEqual(len(autorizacao.conferir_commit(B)), 1)
+
+    def test_etiqueta_posta_depois_do_merge_nao_autoriza(self):
+        for merge, faltas in (('10:30', 1), ('11:00', 1), ('11:01', 0)):
+            with self.subTest(merge):
+                pr = {'number': 7, 'merged_at': merge, 'head': {'sha': A, 'ref': 'feat/x'}}
+                self.assertEqual(len(autorizacao.falta_da_etiqueta(pr)), faltas)
 
     def test_quem_volta_para_a_fila_ganha_tentativas_novas(self):
         self.gh.qa = {}

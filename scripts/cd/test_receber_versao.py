@@ -111,11 +111,16 @@ class Recebedor(unittest.TestCase):
 
     def test_segredo_e_dado_do_banco_nao_saem_da_vps(self):
         comando = ['docker', 'run', '-e', 'DATABASE_URL=postgresql://ensaio:SENHA@banco/ensaio']
-        for erro in (subprocess.TimeoutExpired(comando, 300, stderr=b'CLIENTE'), subprocess.CalledProcessError(1, comando, stderr='CLIENTE')):
+        for erro in (
+            subprocess.TimeoutExpired(comando, 300, stderr=b'CLIENTE'),
+            subprocess.CalledProcessError(1, comando, stderr='CLIENTE'),
+            ValueError('linha inesperada: CLIENTE'),
+        ):
             with self.subTest(erro), tempfile.TemporaryDirectory() as p:
                 with (
                     mock.patch.object(rv, 'AQUI', pathlib.Path(p)),
                     mock.patch.object(rv, 'executar', side_effect=erro),
+                    mock.patch.object(rv, 'conferir_chave', create=True),
                     mock.patch.object(rv.signal, 'signal'),
                     mock.patch.dict(rv.os.environ, {'SSH_ORIGINAL_COMMAND': f'publicar {A}'}),
                     contextlib.redirect_stdout(io.StringIO()) as tela,
@@ -125,6 +130,52 @@ class Recebedor(unittest.TestCase):
                 self.assertNotIn('SENHA', tela.getvalue() + registro)
                 self.assertNotIn('CLIENTE', tela.getvalue())
                 self.assertIn('CLIENTE', registro)
+
+    def test_segredo_erro_da_copia_do_banco_fica_na_vps(self):
+        with tempfile.TemporaryDirectory() as p:
+            programa = (
+                'import sys, pathlib; sys.path.insert(0, sys.argv[1]); import receber_versao as rv\n'
+                'rv.AQUI = pathlib.Path(sys.argv[2])\n'
+                "rv.banco = lambda *a: ('sh', '-c', 'echo CLIENTE >&2; exit 1')\n"
+                "try: rv.copiar_banco(rv.AQUI / 'c.gz')\n"
+                'except rv.Recusado as e: print(e)\n'
+            )
+            r = subprocess.run([sys.executable, '-B', '-c', programa, str(pathlib.Path(rv.__file__).parent), p], capture_output=True, text=True)
+            self.assertIn('banco falhou', r.stdout)
+            self.assertNotIn('CLIENTE', r.stdout + r.stderr)
+            self.assertIn('CLIENTE', (pathlib.Path(p) / 'publicacoes.log').read_text())
+
+    def test_chave_de_publicacao_so_roda_o_recebedor(self):
+        chave = 'ssh-ed25519 AAAAchave'
+        with tempfile.TemporaryDirectory() as p:
+            aqui = pathlib.Path(p)
+            certa = f'restrict,command="{aqui}/receber_versao.py" {chave} cd'
+            (aqui / 'chave.pub').write_text(f'{chave} cd\n')
+            lista = aqui / 'authorized_keys'
+            with mock.patch.multiple(rv, AQUI=aqui, CHAVES=lista, create=True):
+                lista.write_text(f'ssh-ed25519 AAAAoutra pessoa\n{certa}\n')
+                rv.conferir_chave()
+                for ruim in ('', f'{chave} cd', f'{certa}\n{chave} de novo', f'command="{aqui}/receber_versao.py" {chave}',
+                             f'restrict,pty,command="{aqui}/receber_versao.py" {chave}', f'restrict,command="bash" {chave}'):
+                    with self.subTest(ruim), self.assertRaises(Recusado):
+                        lista.write_text(ruim + '\n')
+                        rv.conferir_chave()
+
+    def test_chave_frouxa_impede_qualquer_comando(self):
+        for acao in ('conferir', 'publicar'):
+            passos = {n: mock.Mock(return_value=()) for n in ('conferir', 'executar')}
+            with (
+                self.subTest(acao),
+                mock.patch.multiple(rv, avisar=mock.Mock(), **passos),
+                mock.patch.object(rv, 'conferir_chave', side_effect=Recusado('chave'), create=True),
+                mock.patch.object(rv.signal, 'signal'),
+                mock.patch.object(rv, 'open', mock.mock_open(), create=True),
+                mock.patch.object(rv.fcntl, 'flock'),
+                mock.patch.dict(rv.os.environ, {'SSH_ORIGINAL_COMMAND': f'{acao} {A}'}),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(rv.principal(), 1)
+                self.assertFalse(passos['conferir'].called or passos['executar'].called)
 
     def test_confere_a_autorizacao_de_novo_depois_do_ensaio(self):
         for segunda, publica in ((('api',), True), ((), False), (Recusado('sem etiqueta'), False)):
@@ -139,13 +190,14 @@ class Recebedor(unittest.TestCase):
                 trocas['ensaiar'].assert_called_once()
                 self.assertEqual(trocas['publicar'].called, publica)
 
-    def trocar(self, falhar_em, abrir=open):
+    def trocar(self, falhar_em, abrir=open, falhas=99, subidas=None):
         """Roda a troca com o docker simulado e devolve as etiquetas latest no fim."""
-        latest = {}
+        latest, erros = {}, []
 
         def docker(*cmd, **_):
             if cmd[:2] == ('docker', 'tag') and cmd[3].endswith(':latest'):
-                if cmd[2].startswith(falhar_em):
+                if cmd[2].startswith(falhar_em) and len(erros) < falhas:
+                    erros.append(cmd)
                     raise subprocess.CalledProcessError(1, cmd)
                 latest[cmd[3]] = cmd[2]
 
@@ -155,23 +207,41 @@ class Recebedor(unittest.TestCase):
                 (raiz / d).mkdir()
             (raiz / 'cd/no-ar').write_text('antiga')
             (raiz / 'c.gz').write_bytes(b'x')
-            subir = mock.Mock()
+            subir = mock.Mock(side_effect=subidas)
             with (
                 mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, saida=lambda *a, **k: 'id', subir_versao=subir),
                 mock.patch.object(rv.subprocess, 'run'),
                 mock.patch.object(rv.signal, 'signal'),
                 mock.patch.object(rv, 'open', abrir, create=True),
-                self.assertRaises(Recusado),
+                mock.patch.object(rv.time, 'sleep'),
+                self.assertRaises(Recusado) as recusa,
             ):
                 rv.publicar(A, raiz / 'c.gz', rv.SERVICOS)
             self.assertEqual((raiz / 'cd/no-ar').read_text(), 'antiga')
-            subir.assert_called_once()
+            self.assertTrue(subir.called)
+            self.motivo = str(recusa.exception)
         return latest
 
     ANTERIORES = {f'b2b-svassistec-{s}:latest': f'b2b-svassistec-{s}:antes-cd' for s in rv.SERVICOS}
 
     def test_falha_no_meio_da_troca_devolve_todas_as_etiquetas(self):
         self.assertEqual(self.trocar('b2b-cd-painel'), self.ANTERIORES)
+
+    def test_volta_insiste_quando_o_disco_enche_no_meio_dela(self):
+        # Uma falha na troca (painel novo) e duas na volta (painel anterior): as outras voltam e ela também.
+        self.assertEqual(self.trocar(('b2b-cd-painel', 'b2b-svassistec-painel'), falhas=3), self.ANTERIORES)
+        self.assertIn('Versão anterior no ar', self.motivo)
+
+    def test_volta_segue_com_os_outros_e_avisa_quando_um_nao_volta(self):
+        latest = self.trocar(('b2b-cd-painel', 'b2b-svassistec-painel'))
+        for s in ('api', 'loja'):
+            self.assertEqual(latest[f'b2b-svassistec-{s}:latest'], f'b2b-svassistec-{s}:antes-cd')
+        self.assertIn('VOLTA INCOMPLETA', self.motivo)
+        self.assertIn('painel', self.motivo)
+
+    def test_volta_tenta_subir_de_novo(self):
+        self.trocar('b2b-cd-painel', subidas=[Recusado('não respondeu'), None])
+        self.assertIn('Versão anterior no ar', self.motivo)
 
     def test_disco_cheio_no_registro_nao_impede_a_volta(self):
         def abrir(caminho, *a, **k):

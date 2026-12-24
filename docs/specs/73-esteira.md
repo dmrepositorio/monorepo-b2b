@@ -3,19 +3,19 @@
 O código é feito e testado no alone. A VPS é a produção e só recebe o que passou pelo CI, pelo QA e pela autorização da pessoa responsável.
 
 ### CA-01: sem CI verde e QA aprovado no SHA exato, nada avança
-A fila não faz o merge e a VPS não aceita a versão. Vale a execução mais recente do CI e o último parecer do QA.
+A fila não faz o merge e a VPS não aceita a versão. Vale a execução do CI que começou por último, mesmo que seja a repetição de uma antiga, e o último parecer do QA.
 
 **Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k ci_ -k parecer -k aprovacao -k libera_com -k atras_do_main -k reprovacao_durante`
 
 ### CA-02: sem a etiqueta `fila` da pessoa responsável naquela versão, nada avança
-Código que entra depois da etiqueta não herda a autorização. Merge feito fora da fila não é publicado.
+A etiqueta precisa ser anterior ao merge. Código que entra depois dela não herda a autorização. Merge feito fora da fila não é publicado.
 
 **Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k etiqueta -k juncao -k versao_antiga -k so_o_dono`
 
 ### CA-03: a VPS só aceita o pacote que o CD gerou, pelos dois comandos permitidos
-A chave de publicação não abre terminal nem entrega outro conteúdo.
+A chave de publicação não abre terminal nem entrega outro conteúdo. Se a restrição dela for afrouxada na VPS, nenhum comando roda.
 
-**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k comandos_exatos -k imagens_esperadas -k recusa -k conteudo_diferente`
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k comandos_exatos -k imagens_esperadas -k conteudo_diferente -k impressao -k chave`
 
 ### CA-04: o ensaio não muda a produção
 No modo ensaio, a versão é testada numa rede isolada, com uma cópia do banco, e para aí. No modo real, só publica depois desse ensaio e de conferir tudo de novo.
@@ -23,9 +23,9 @@ No modo ensaio, a versão é testada numa rede isolada, com uma cópia do banco,
 **Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k ensaio`
 
 ### CA-05: se a troca falhar, a versão anterior volta sozinha
-Vale também com o disco cheio.
+Vale também com o disco cheio, inclusive durante a volta: um passo que falha é repetido e não impede os outros. Se algo não voltar, o aviso diz o quê.
 
-**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k troca -k disco_cheio`
+**Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k troca -k volta -k disco_cheio`
 
 ### CA-06: senha e dado de cliente não saem da VPS
 A saída que vai para o GitHub traz só o resumo. O detalhe fica no registro da VPS.

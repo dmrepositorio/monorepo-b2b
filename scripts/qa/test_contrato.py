@@ -22,12 +22,13 @@ class Contrato(unittest.TestCase):
         self.assertEqual([(c['id'], len(c['provas'])) for c in ler_criterios(BOA)], [('CA-01', 1), ('CA-02', 2)])
 
     def test_recusa_criterio_sem_prova_fora_de_ordem_ou_repetido(self):
-        for ruim in ('# vazia', BOA.replace('**Prova:** `true`', '', 1), BOA.replace('CA-02', 'CA-03'), BOA.replace('CA-02', 'CA-01')):
+        for ruim in ('# vazia', BOA.replace('**Prova:** `true`', '', 1), BOA.replace('CA-02', 'CA-03'), BOA.replace('CA-02', 'CA-01'),
+                     BOA.replace('`false`', '`   `'), BOA.replace('`false`', 'sem comando'), BOA + '\n### CA-3: mal escrito\n'):
             with self.subTest(ruim), self.assertRaises(ContratoInvalido):
                 ler_criterios(ruim)
 
     def test_prova_que_falha_ou_nao_roda_teste_nenhum_nao_passa(self):
-        for comando, passa in (('true', True), ('false', False), ('echo "Ran 0 tests in 0s"', False), ('comando-que-nao-existe', False)):
+        for comando, passa in (('true', True), ('false', False), ('echo "Ran 0 tests in 0s"', False), ('comando-que-nao-existe', False), ('  ', False)):
             with self.subTest(comando):
                 self.assertEqual(rodar_prova(comando)['passou'], passa)
 

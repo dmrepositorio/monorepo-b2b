@@ -66,12 +66,14 @@ def do_ramo(execucoes, ramo):
 
 
 def ci_verde(execucoes, sha, ramo):
-    """Vale a execução mais recente desta versão no ramo; um resultado bom antigo ou de outro PR não serve."""
+    """Vale a execução que começou por último nesta versão do ramo, com nenhuma ainda rodando.
+
+    Repetir uma execução antiga mantém o número dela e muda a hora: por isso o que conta é a hora.
+    """
     desta = [e for e in do_ramo(execucoes, ramo) if e['head_sha'] == sha]
-    if not desta:
+    if not desta or any(e['status'] != 'completed' for e in desta):
         return False
-    ultima = max(desta, key=lambda e: (e['run_number'], e['run_attempt']))
-    return ultima['status'] == 'completed' and ultima['conclusion'] == 'success'
+    return max(desta, key=lambda e: (e['run_started_at'], e['run_number'], e['run_attempt']))['conclusion'] == 'success'
 
 
 def pendencias(sha, pr, execucoes, comentarios):
@@ -152,11 +154,22 @@ def autorizada(sha, ramo, quando):
 
 
 def falta_da_etiqueta(pr):
-    """Merge feito fora da fila não basta: publicar exige a etiqueta do dono naquela versão."""
+    """Publicar exige a etiqueta do dono naquela versão, posta antes do merge."""
     posta = etiquetado(pr['number'])
-    if posta and posta[1] == DONO and autorizada(pr['head']['sha'], pr['head']['ref'], posta[0]):
+    if posta and posta[1] == DONO and posta[0] < pr['merged_at'] and autorizada(pr['head']['sha'], pr['head']['ref'], posta[0]):
         return []
     return [f"PR {pr['number']}: a etiqueta {ETIQUETA} não autoriza {pr['head']['sha'][:7]}"]
+
+
+def marca_da_fila(sha):
+    """Texto que a fila deixa no merge. O botão do GitHub não deixa: assim um merge por fora não é publicado."""
+    return f'Pela fila: {sha}'
+
+
+def falta_da_fila(sha, pr):
+    if marca_da_fila(pr['head']['sha']) in github(f'commits/{sha}')['commit']['message'].splitlines():
+        return []
+    return [f"PR {pr['number']}: merge feito fora da fila"]
 
 
 def impressao_do_cd(sha):
@@ -187,7 +200,7 @@ def conferir_commit(sha):
         return pendencias(sha, None, [], [])
     pr = achados[0]
     comentarios = lista_completa(f"issues/{pr['number']}/comments")
-    return falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
+    return falta_da_fila(sha, pr) + falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
 
 
 def exigir_aprovacao(versao, commits):

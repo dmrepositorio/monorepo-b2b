@@ -1,6 +1,8 @@
+import io
 import pathlib
 import sys
 import unittest
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -15,8 +17,8 @@ def dito(corpo, login=DONO, editado='1'):
     return {'body': corpo, 'user': {'login': login}, 'created_at': '1', 'updated_at': editado}
 
 
-def rodada(numero, conclusao, ramo='feat/x', tentativa=1, repo=REPOSITORIO, sha=A):
-    return {'head_sha': sha, 'run_number': numero, 'run_attempt': tentativa, 'status': 'completed' if conclusao else 'in_progress',
+def rodada(numero, conclusao, ramo='feat/x', tentativa=1, repo=REPOSITORIO, sha=A, quando=None):
+    return {'head_sha': sha, 'run_started_at': quando or f'{numero + 9}:0{tentativa}', 'run_number': numero, 'run_attempt': tentativa, 'status': 'completed' if conclusao else 'in_progress',
             'conclusion': conclusao, 'head_branch': ramo, 'head_repository': {'full_name': repo}}
 
 
@@ -63,6 +65,39 @@ class Autorizacao(unittest.TestCase):
         ):
             with self.subTest(ruins):
                 self.assertFalse(ci_verde(ruins, A, 'feat/x'))
+
+    def test_ci_antigo_repetido_depois_e_que_vale(self):
+        antigo = [rodada(2, 'success', quando='10:00'), rodada(1, 'failure', tentativa=2, quando='11:00')]
+        self.assertFalse(ci_verde(antigo, A, 'feat/x'))
+        antigo[1].update(status='in_progress', conclusion=None)
+        self.assertFalse(ci_verde(antigo, A, 'feat/x'))
+
+    def impressao(self, rodadas, anexos, texto='f' * 64):
+        zipado = io.BytesIO()
+        with zipfile.ZipFile(zipado, 'w') as z:
+            z.writestr('impressao.txt', texto + '\n')
+        pedidos = []
+
+        def ler(caminho):
+            pedidos.append(caminho)
+            return {'workflow_runs': rodadas} if 'cd.yml/runs' in caminho else {'artifacts': anexos}
+
+        with mock.patch.multiple(autorizacao, github=ler, github_bruto=lambda c: pedidos.append(c) or zipado.getvalue()):
+            return autorizacao.impressao_do_cd(A), pedidos
+
+    def test_impressao_vem_so_da_execucao_do_cd_desta_versao(self):
+        valor, pedidos = self.impressao([{'id': 5}], [{'id': 8}, {'id': 9}])
+        self.assertEqual(valor, 'f' * 64)
+        self.assertEqual(pedidos, [
+            f'actions/workflows/cd.yml/runs?head_sha={A}&event=workflow_run&status=in_progress',
+            f'actions/runs/5/artifacts?name=impressao-{A}',
+            'actions/artifacts/9/zip',
+        ])
+
+    def test_impressao_ausente_ou_invalida_e_recusada(self):
+        for caso in (([], []), ([{'id': 5}], []), ([{'id': 5}], [{'id': 9}], 'qualquer coisa')):
+            with self.subTest(caso), self.assertRaises(autorizacao.Recusado):
+                self.impressao(*caso)
 
     def test_le_todas_as_paginas(self):
         paginas = {'1': [0] * 100, '2': [1]}

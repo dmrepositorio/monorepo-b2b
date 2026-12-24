@@ -8,6 +8,7 @@ não troca nada; `real` publica depois desse mesmo ensaio.
 Comandos aceitos: `conferir <commit>`, que diz se está aprovado e quais imagens gerar, e
 `publicar <commit>`, que confere de novo e lê essas imagens (docker save + zstd) da entrada padrão.
 """
+import contextlib
 import datetime
 import fcntl
 import gzip
@@ -24,6 +25,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import traceback
 
 from autorizacao import SERVICOS, Recusado, exigir_aprovacao, imagens_afetadas, impressao_do_cd
 
@@ -34,6 +36,7 @@ MAXIMO = 4 * 1024**3
 LIVRE_MINIMO = 8 * 1024**3
 MIGRAR = 'prisma/migrations/aplicar-manuais.js'
 MIGRACAO = 'b2b-cd-migracao'
+CHAVES = pathlib.Path.home() / '.ssh/authorized_keys'
 
 
 def interpretar(comando):
@@ -42,6 +45,15 @@ def interpretar(comando):
     if not m:
         raise Recusado('Comando não permitido.')
     return m.groups()
+
+
+def conferir_chave():
+    """A chave de publicação (chave.pub, ao lado) só pode abrir este programa. Se alguém afrouxar isso, nada roda."""
+    tipo, chave = (AQUI / 'chave.pub').read_text().split()[:2]
+    linhas = [l for l in CHAVES.read_text().splitlines() if chave in l]
+    certa = f'restrict,command="{AQUI}/receber_versao.py" {tipo} {chave}'
+    if not linhas or any(l != certa and not l.startswith(certa + ' ') for l in linhas):
+        raise Recusado('A chave de publicação não está restrita a este programa.')
 
 
 def nomes_no_pacote(caminho):
@@ -156,7 +168,7 @@ def receber(commit, pasta, novas):
     pacote = pasta / 'versao.tar'
     impressao = hashlib.sha256()
     with open(pacote, 'wb') as destino:
-        p = subprocess.Popen(['zstd', '-dcq'], stdin=sys.stdin.buffer, stdout=subprocess.PIPE)
+        p = subprocess.Popen(['zstd', '-dcq'], stdin=sys.stdin.buffer, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         total = 0
         while bloco := p.stdout.read(1 << 20):
             total += len(bloco)
@@ -181,10 +193,13 @@ def banco(*args):
 
 def copiar_banco(destino):
     comando = banco('pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
-    with gzip.open(destino, 'wb') as f:
-        p = subprocess.Popen(comando, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    # O erro do pg_dump pode citar dados: sem a captura, iria direto para o GitHub pela conexão.
+    with gzip.open(destino, 'wb') as f, tempfile.TemporaryFile() as erros:
+        p = subprocess.Popen(comando, stdout=subprocess.PIPE, stderr=erros, stdin=subprocess.DEVNULL)
         shutil.copyfileobj(p.stdout, f)
         if p.wait():
+            erros.seek(0)
+            avisar('O pg_dump falhou.', erros.read().decode(errors='replace'))
             raise Recusado('A cópia do banco falhou.')
     with gzip.open(destino, 'rb') as f:
         if b'PostgreSQL database dump complete' not in f.read()[-400:]:
@@ -287,6 +302,32 @@ def subir_versao():
     esperar(lambda: no_ar_responde(ambiente()['DOMINIO']), 90, 'endereços públicos')
 
 
+def insistir(acao, vezes=3):
+    """Tenta algumas vezes e diz se conseguiu, sem nunca interromper quem chama."""
+    for tentativa in range(vezes):
+        if tentativa:
+            time.sleep(3)
+        try:
+            acao()
+            return True
+        except Exception as erro:
+            avisar(f'Volta, tentativa {tentativa + 1}: {resumo(erro)}', detalhe_de(erro))
+    return False
+
+
+def voltar(copia):
+    """Devolve a versão anterior. Um passo que falha não impede os outros. Devolve o que não voltou."""
+    with contextlib.suppress(OSError):
+        copia.unlink()  # já está em backups/: abre espaço se o problema for disco cheio
+    faltou = [s for s in SERVICOS
+              if not insistir(lambda s=s: rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest'))]
+    # Uma migração que passou do prazo continuaria rodando sozinha.
+    insistir(lambda: rodar('docker', 'rm', '-f', MIGRACAO, check=False), 1)
+    if not insistir(subir_versao, 2):
+        faltou.append('subida dos serviços')
+    return faltou
+
+
 def publicar(commit, copia, novas):
     curto = commit[:12]
     guardada = INSTANCIA / 'backups' / f'b2b-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.sql.gz'
@@ -309,12 +350,10 @@ def publicar(commit, copia, novas):
     except Exception as erro:
         # Primeiro volta, depois conta: nada que possa falhar vem antes de restaurar, nem um segundo pedido de parada.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        for s in SERVICOS:
-            rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest')
-        # Uma migração que passou do prazo continuaria rodando sozinha.
-        rodar('docker', 'rm', '-f', MIGRACAO, check=False)
-        subir_versao()
+        faltou = voltar(copia)
         avisar(f'A troca falhou: {resumo(erro)}', detalhe_de(erro))
+        if faltou:
+            raise Recusado(f'VOLTA INCOMPLETA: {", ".join(faltou)}. Confira a VPS agora. Cópia do banco: {guardada.name}') from erro
         raise Recusado(f'Versão anterior no ar de novo. Cópia do banco: {guardada.name}') from erro
     avisar(f'No ar: {commit}. Cópia do banco: {guardada.name}')
 
@@ -357,6 +396,7 @@ def principal():
     # Interrompido por fora: passa pelas limpezas em vez de deixar sobras.
     signal.signal(signal.SIGTERM, interromper)
     try:
+        conferir_chave()
         acao, commit = interpretar(os.environ.get('SSH_ORIGINAL_COMMAND'))
         if acao == 'conferir':
             novas = conferir(commit)
@@ -375,6 +415,9 @@ def principal():
         avisar(f'RECUSADO: {erro}')
     except (subprocess.SubprocessError, OSError) as erro:
         avisar(f'FALHOU: {resumo(erro)}', detalhe_de(erro))
+    except Exception as erro:
+        # Sem isto, o Python mandaria o erro inteiro pela conexão.
+        avisar(f'FALHOU: {type(erro).__name__}', f'{erro}\n' + ''.join(traceback.format_tb(erro.__traceback__)))
     return 1
 
 

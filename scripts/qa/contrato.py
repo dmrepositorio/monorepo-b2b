@@ -33,11 +33,15 @@ def spec_dos_commits(mensagens):
 
 def ler_criterios(texto):
     partes = CRITERIO.split(texto)[1:]
+    if len(partes) // 3 != len(re.findall(r'^#+ *CA\b', texto, re.M)):
+        raise ContratoInvalido('Há critério mal escrito. Use "### CA-NN: título".')
     criterios = []
     for codigo, titulo, corpo in zip(partes[::3], partes[1::3], partes[2::3]):
-        provas = PROVA.findall(corpo.split('\n## ')[0])
-        if not provas:
-            raise ContratoInvalido(f'{codigo} não tem prova.')
+        corpo = corpo.split('\n## ')[0]
+        provas = [p.strip() for p in PROVA.findall(corpo)]
+        # Prova vazia ou mal escrita passaria sem conferir nada.
+        if not provas or not all(provas) or len(provas) != corpo.count('**Prova:**'):
+            raise ContratoInvalido(f'{codigo} não tem prova, ou tem prova vazia ou mal escrita.')
         criterios.append({'id': codigo, 'titulo': titulo, 'provas': provas})
     esperados = [f'CA-{n:02}' for n in range(1, len(criterios) + 1)]
     if not criterios or [c['id'] for c in criterios] != esperados:
@@ -54,6 +58,8 @@ def contrato(base):
 
 
 def rodar_prova(comando):
+    if not comando.strip():
+        return {'comando': comando, 'passou': False, 'saida': 'Prova vazia.'}
     try:
         r = subprocess.run(['bash', '-c', comando], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=PRAZO)
     except subprocess.TimeoutExpired:

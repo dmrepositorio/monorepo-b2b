@@ -11,7 +11,7 @@ import time
 
 from autorizacao import (
     DONO, ETIQUETA, REPOSITORIO, Recusado, autorizada, ci_verde, do_ramo, etiquetado, execucoes_do_ci, github, github_bruto,
-    lista_completa, parecer,
+    lista_completa, marca_da_fila, parecer,
 )
 
 INTERVALO = 20
@@ -64,7 +64,7 @@ def avancar(numero, quando, quem, pedir_qa):
         juntar_com_main(numero, sha)
         return 'juntando com o main'
     execucoes = do_ramo(execucoes_do_ci(sha, 'pull_request'), ramo)
-    if not execucoes or max(execucoes, key=lambda e: (e['run_number'], e['run_attempt']))['status'] != 'completed':
+    if not execucoes or any(e['status'] != 'completed' for e in execucoes):
         return 'esperando o CI'
     if not ci_verde(execucoes, sha, ramo):
         raise ForaDaFila(f'O CI falhou em {sha[:7]}.')
@@ -79,7 +79,8 @@ def avancar(numero, quando, quem, pedir_qa):
         return 'com a etiqueta mudada; confiro de novo'
     if parecer(lista_completa(f'issues/{numero}/comments'), sha) != 'APROVADO':
         return 'com o parecer do QA mudado; confiro de novo'
-    github_bruto(f'pulls/{numero}/merge', '-X', 'PUT', '-f', f'sha={sha}', '-f', 'merge_method=merge')
+    github_bruto(f'pulls/{numero}/merge', '-X', 'PUT', '-f', f'sha={sha}', '-f', 'merge_method=merge',
+                 '-f', f'commit_message={marca_da_fila(sha)}')
     return 'merge feito'
 
 
