@@ -1,0 +1,111 @@
+"""Decide, na VPS, se uma versão do main pode ser publicada e quais imagens mudaram.
+
+Roda na cópia instalada fora do repositório: um PR não consegue afrouxar a própria aprovação.
+"""
+import concurrent.futures
+import json
+import re
+import subprocess
+
+REPOSITORIO = 'alfredo-maia/monorepo-b2b'
+DONO = REPOSITORIO.split('/')[0]
+SERVICOS = ('api', 'painel', 'loja')
+PARECER = re.compile(r'QA: (APROVADO|REPROVADO) ([0-9a-f]{40})[ \r]*(?:\n|$)')
+
+# Pastas que só entram em uma imagem. O que não estiver aqui nem em SEM_IMAGEM refaz as três.
+SO_DE_UM = {
+    'apps/api/': 'api',
+    'Dockerfile': 'api',
+    'apps/web/': 'painel',
+    'Dockerfile.web': 'painel',
+    'apps/front/': 'loja',
+    'Dockerfile.front': 'loja',
+}
+SEM_IMAGEM = ('.github/', 'docs/', 'scripts/ci/', 'scripts/cd/', 'eslint.config.mjs', '.prettierrc.json', '.gitignore')
+
+
+class Recusado(Exception):
+    pass
+
+
+def imagens_afetadas(arquivos):
+    """Serviços cuja imagem muda com esses arquivos, na ordem de SERVICOS."""
+    afetados = set()
+    for arquivo in arquivos:
+        if any(arquivo == p or (p.endswith('/') and arquivo.startswith(p)) for p in SEM_IMAGEM):
+            continue
+        # Os package.json entram na instalação de todas as imagens.
+        donos = [] if arquivo.endswith('package.json') else [
+            s for p, s in SO_DE_UM.items() if arquivo == p or (p.endswith('/') and arquivo.startswith(p))
+        ]
+        afetados.update(donos or SERVICOS)
+    return tuple(s for s in SERVICOS if s in afetados)
+
+
+def parecer(comentarios, sha):
+    """Último parecer do QA para a versão exata: primeira linha de um comentário do dono, nunca editado."""
+    ultimo = None
+    for c in comentarios:
+        if (c.get('user') or {}).get('login') != DONO or c['created_at'] != c['updated_at']:
+            continue
+        m = PARECER.match(c.get('body') or '')
+        if m and m.group(2) == sha:
+            ultimo = m.group(1)
+    return ultimo
+
+
+def ci_verde(execucoes, ramo):
+    """Vale a execução mais recente do ramo; um resultado bom antigo ou de outro PR não serve."""
+    do_ramo = [e for e in execucoes if e['head_branch'] == ramo and e['head_repository']['full_name'] == REPOSITORIO]
+    if not do_ramo:
+        return False
+    ultima = max(do_ramo, key=lambda e: (e['run_number'], e['run_attempt']))
+    return ultima['status'] == 'completed' and ultima['conclusion'] == 'success'
+
+
+def pendencias(sha, pr, execucoes, comentarios):
+    """Motivos para não publicar um commit do main. Vazio = liberado."""
+    if not pr:
+        return [f'{sha[:7]} entrou no main sem PR']
+    cabeca = pr['head']['sha']
+    faltas = []
+    if not ci_verde(execucoes, pr['head']['ref']):
+        faltas.append(f"PR {pr['number']}: CI não está verde em {cabeca[:7]}")
+    qa = parecer(comentarios, cabeca)
+    if qa != 'APROVADO':
+        faltas.append(f"PR {pr['number']}: QA {'reprovou' if qa else 'não avaliou'} {cabeca[:7]}")
+    return faltas
+
+
+def github(caminho, *opcoes):
+    r = subprocess.run(['gh', 'api', *opcoes, f'repos/{REPOSITORIO}/{caminho}'],
+                       capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise Recusado(f'Não consegui conferir no GitHub: {r.stderr.strip()[-200:]}')
+    return json.loads(r.stdout)
+
+
+def execucoes_do_ci(sha, evento):
+    return github(f'actions/workflows/ci.yml/runs?head_sha={sha}&event={evento}&per_page=100')['workflow_runs']
+
+
+def conferir_commit(sha):
+    achados = [p for p in github(f'commits/{sha}/pulls')
+               if p['merged_at'] and p['merge_commit_sha'] == sha and p['base']['ref'] == 'main']
+    if not achados:
+        return pendencias(sha, None, [], [])
+    pr = achados[0]
+    paginas = github(f"issues/{pr['number']}/comments?per_page=100", '--paginate', '--slurp')
+    comentarios = [c for pagina in paginas for c in pagina]
+    return pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
+
+
+def exigir_aprovacao(versao, commits):
+    """CI verde da própria versão no main e, para cada mudança ainda não publicada, CI e QA do PR."""
+    with concurrent.futures.ThreadPoolExecutor(8) as fila:
+        do_main = fila.submit(execucoes_do_ci, versao, 'push')
+        faltas = [f for lista in fila.map(conferir_commit, commits) for f in lista]
+    if not ci_verde(do_main.result(), 'main'):
+        faltas.append(f'O CI do main não está verde em {versao[:7]}')
+    if faltas:
+        raise Recusado('Falta aprovação:\n  ' + '\n  '.join(faltas))

@@ -5,7 +5,8 @@ A cópia em uso fica fora do repositório (instancias/svassistec/cd) e só muda 
 quem o recebe. O arquivo `modo` ao lado dela decide: `ensaio` testa tudo numa cópia isolada do banco e
 não troca nada; `real` publica depois desse mesmo ensaio.
 
-Comandos aceitos: `versao` e `publicar <commit>` (imagens em docker save + zstd na entrada padrão).
+Comandos aceitos: `conferir <commit>`, que diz se está aprovado e quais imagens gerar, e
+`publicar <commit>`, que confere de novo e lê essas imagens (docker save + zstd) da entrada padrão.
 """
 import datetime
 import fcntl
@@ -23,27 +24,22 @@ import tarfile
 import tempfile
 import time
 
+from autorizacao import SERVICOS, Recusado, exigir_aprovacao, imagens_afetadas
+
 AQUI = pathlib.Path(__file__).resolve().parent
 INSTANCIA = AQUI.parent
 REPO = INSTANCIA.parent.parent / 'monorepo-b2b'
-SERVICOS = ('api', 'painel', 'loja')
 MAXIMO = 4 * 1024**3
 LIVRE_MINIMO = 8 * 1024**3
 MIGRAR = 'prisma/migrations/aplicar-manuais.js'
 
 
-class Recusado(Exception):
-    pass
-
-
 def interpretar(comando):
     """Só duas formas exatas; qualquer outra coisa é recusada."""
-    if comando == 'versao':
-        return 'versao', None
-    m = re.fullmatch(r'publicar ([0-9a-f]{40})', comando or '')
+    m = re.fullmatch(r'(conferir|publicar) ([0-9a-f]{40})', comando or '')
     if not m:
         raise Recusado('Comando não permitido.')
-    return 'publicar', m.group(1)
+    return m.groups()
 
 
 def nomes_no_pacote(caminho):
@@ -69,11 +65,11 @@ def nomes_no_pacote(caminho):
     return nomes
 
 
-def conferir_pacote(caminho, commit):
-    esperado = {f'b2b-cd-{s}:{commit}' for s in SERVICOS}
+def conferir_pacote(caminho, commit, novas):
+    esperado = {f'b2b-cd-{s}:{commit}' for s in novas}
     achado = nomes_no_pacote(caminho)
     if achado != esperado:
-        raise Recusado(f'O pacote deveria ter só as três imagens desta versão; veio {sorted(achado)}')
+        raise Recusado(f'O pacote deveria ter só {sorted(esperado)}; veio {sorted(achado)}')
 
 
 def rodar(*cmd, **kw):
@@ -87,12 +83,16 @@ def saida(*cmd, **kw):
 
 
 def avisar(texto):
+    """Nunca interrompe o trabalho: disco cheio ou conexão caída não podem impedir a volta."""
     linha = f'{datetime.datetime.now():%H:%M:%S} {texto}'
-    with open(AQUI / 'publicacoes.log', 'a') as f:
-        f.write(linha + '\n')
+    try:
+        with open(AQUI / 'publicacoes.log', 'a') as f:
+            f.write(linha + '\n')
+    except OSError:
+        pass
     try:
         print(linha, flush=True)
-    except BrokenPipeError:  # a conexão caiu; o trabalho continua
+    except OSError:
         sys.stdout = open(os.devnull, 'w')
 
 
@@ -105,17 +105,33 @@ def versao_no_ar():
     return (AQUI / 'no-ar').read_text().strip()
 
 
-def conferir_historia(commit):
-    rodar('git', '-C', REPO, 'fetch', '-q', 'origin', 'main', timeout=120)
-    for velho, novo, erro in (
-        (commit, 'origin/main', 'A versão não está no main.'),
-        (versao_no_ar(), commit, 'A versão é mais antiga que a que está no ar.'),
-    ):
-        if rodar('git', '-C', REPO, 'merge-base', '--is-ancestor', velho, novo, check=False).returncode:
-            raise Recusado(erro)
+def git(*args, **kw):
+    return rodar('git', '-C', REPO, *args, **kw)
 
 
-def receber(commit, pasta):
+def conferir(commit):
+    """Imagens que mudaram desde a versão no ar, só se tudo estiver aprovado. Vazio = nada a publicar."""
+    no_ar = versao_no_ar()
+    git('fetch', '-q', 'origin', 'main', timeout=120)
+    if git('merge-base', '--is-ancestor', commit, 'origin/main', check=False).returncode:
+        raise Recusado('A versão não está no main.')
+    if git('merge-base', '--is-ancestor', no_ar, commit, check=False).returncode:
+        raise Recusado('A versão é mais antiga que a que está no ar.')
+    if commit == no_ar:
+        avisar('Esta versão já está no ar.')
+        return ()
+    if git('rev-parse', 'origin/main').stdout.strip() != commit:
+        avisar('O main já andou; quem publica é o CI da versão mais nova.')
+        return ()
+    commits = git('rev-list', '--first-parent', f'{no_ar}..{commit}').stdout.split()
+    exigir_aprovacao(commit, commits)
+    arquivos = git('diff', '--name-only', '--no-renames', '-z', no_ar, commit).stdout.split('\0')
+    novas = imagens_afetadas([a for a in arquivos if a])
+    avisar(f'Aprovada: {len(commits)} mudança(s) com CI e QA. Imagens novas: {", ".join(novas) or "nenhuma"}.')
+    return novas
+
+
+def receber(commit, pasta, novas):
     if shutil.disk_usage(INSTANCIA).free < LIVRE_MINIMO:
         raise Recusado('Pouco espaço livre na VPS.')
     pacote = pasta / 'versao.tar'
@@ -130,10 +146,10 @@ def receber(commit, pasta):
             destino.write(bloco)
         if p.wait():
             raise Recusado('O pacote chegou incompleto.')
-    conferir_pacote(pacote, commit)
+    conferir_pacote(pacote, commit, novas)
     rodar('docker', 'load', '-q', '-i', pacote, timeout=600)
     pacote.unlink()
-    avisar(f'Recebido: {total // 1024**2} MB, três imagens conferidas.')
+    avisar(f'Recebido: {total // 1024**2} MB, {len(novas)} imagem(ns) conferida(s).')
 
 
 def banco(*args):
@@ -161,8 +177,13 @@ def esperar(tentativa, segundos, o_que):
     raise Recusado(f'Não respondeu: {o_que}')
 
 
-def ensaiar(commit, copia):
+def imagem_atual(servico):
+    return saida('docker', 'inspect', f'b2b-svassistec-{servico}-1', '--format', '{{.Image}}')
+
+
+def ensaiar(commit, copia, novas):
     """Sobe a versão nova numa rede sem internet, com uma cópia do banco. A produção não participa."""
+    imagens = {s: f'b2b-cd-{s}:{commit}' if s in novas else imagem_atual(s) for s in SERVICOS}
     env = ambiente()
     marca = f'b2b-ensaio-{commit[:12]}'
     senha = secrets.token_hex(12)
@@ -190,7 +211,7 @@ def ensaiar(commit, copia):
         if r.returncode:
             raise Recusado('A cópia do banco não abriu no ensaio: ' + r.stderr.decode()[-300:])
         r = rodar('docker', 'run', '--rm', '--network', marca, '--label', f'ensaio={marca}', '-e', f'DATABASE_URL={url}',
-                  '--entrypoint', 'node', f'b2b-cd-api:{commit}', MIGRAR, check=False, timeout=300)
+                  '--entrypoint', 'node', imagens['api'], MIGRAR, check=False, timeout=300)
         if r.returncode:
             raise Recusado('Migração falhou no ensaio:\n' + (r.stdout + r.stderr)[-1500:])
         avisar('Ensaio: migrações aplicadas na cópia do banco.')
@@ -203,7 +224,7 @@ def ensaiar(commit, copia):
         for servico in SERVICOS:
             # As variáveis vão pelo ambiente do processo, para não aparecerem na lista de processos.
             itens = [p for nome in variaveis[servico] for p in ('-e', nome)]
-            rodar(*subir, '--name', f'{marca}-{servico}', '--network-alias', servico, *itens, f'b2b-cd-{servico}:{commit}',
+            rodar(*subir, '--name', f'{marca}-{servico}', '--network-alias', servico, *itens, imagens[servico],
                   env={**os.environ, **variaveis[servico]})
             if servico == 'api':
                 esperar(lambda: responde(f'{marca}-api', 'http://127.0.0.1:8000/api/health'), 120, 'API do ensaio')
@@ -241,7 +262,7 @@ def subir_versao():
     esperar(lambda: no_ar_responde(ambiente()['DOMINIO']), 90, 'endereços públicos')
 
 
-def publicar(commit, copia):
+def publicar(commit, copia, novas):
     curto = commit[:12]
     guardada = INSTANCIA / 'backups' / f'b2b-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.sql.gz'
     shutil.copyfile(copia, guardada)
@@ -249,20 +270,19 @@ def publicar(commit, copia):
     with open(INSTANCIA / 'logs' / f'api-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.log', 'w') as f:
         subprocess.run(['docker', 'logs', 'b2b-svassistec-api-1'], stdout=f, stderr=subprocess.STDOUT, check=False)
     for s in SERVICOS:
-        atual = saida('docker', 'inspect', f'b2b-svassistec-{s}-1', '--format', '{{.Image}}')
-        rodar('docker', 'tag', atual, f'b2b-svassistec-{s}:antes-cd')
+        rodar('docker', 'tag', imagem_atual(s), f'b2b-svassistec-{s}:antes-cd')
     try:
         # Dentro da proteção: falhar no meio deixaria serviços de versões diferentes.
-        for s in SERVICOS:
+        for s in novas:
             rodar('docker', 'tag', f'b2b-cd-{s}:{commit}', f'b2b-svassistec-{s}:latest')
         compor('run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'api', MIGRAR, timeout=300)
         subir_versao()
-    except (Recusado, subprocess.SubprocessError) as erro:
-        detalhe = getattr(erro, 'stderr', None) or str(erro)
-        avisar(f'Falhou; voltando para a versão anterior. {detalhe[-800:]}')
+    except Exception as erro:
+        # Primeiro volta, depois conta: nada que possa falhar vem antes de restaurar.
         for s in SERVICOS:
             rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest')
         subir_versao()
+        avisar(f'A troca falhou: {(getattr(erro, "stderr", None) or str(erro))[-800:]}')
         raise Recusado(f'Versão anterior no ar de novo. Cópia do banco: {guardada.name}') from erro
     (AQUI / 'no-ar').write_text(commit + '\n')
     avisar(f'No ar: {commit}. Cópia do banco: {guardada.name}')
@@ -272,20 +292,22 @@ def executar(commit):
     modo = (AQUI / 'modo').read_text().strip()
     if modo not in ('ensaio', 'real'):
         raise Recusado('Modo inválido na VPS.')
+    novas = conferir(commit)
+    if not novas:
+        return
     with tempfile.TemporaryDirectory(dir=AQUI) as t:
         pasta = pathlib.Path(t)
-        conferir_historia(commit)
         try:
-            receber(commit, pasta)
+            receber(commit, pasta, novas)
             copia = pasta / 'banco.sql.gz'
             copiar_banco(copia)
-            ensaiar(commit, copia)
+            ensaiar(commit, copia, novas)
             if modo == 'real':
-                publicar(commit, copia)
+                publicar(commit, copia, novas)
             else:
                 avisar('ENSAIO APROVADO. Nada foi trocado na produção.')
         finally:
-            for s in SERVICOS:
+            for s in novas:
                 rodar('docker', 'rmi', f'b2b-cd-{s}:{commit}', check=False)
 
 
@@ -295,13 +317,17 @@ def interromper(*_):
 
 def principal():
     os.umask(0o077)
+    # A conexão restrita não carrega o perfil, e o gh fica na pasta do usuário.
+    os.environ['PATH'] = f"{pathlib.Path.home()}/.local/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     # Interrompido por fora: passa pelas limpezas em vez de deixar sobras.
     signal.signal(signal.SIGTERM, interromper)
     try:
         acao, commit = interpretar(os.environ.get('SSH_ORIGINAL_COMMAND'))
-        if acao == 'versao':
-            print(versao_no_ar())
+        if acao == 'conferir':
+            novas = conferir(commit)
+            # O CD lê esta linha; as outras são só para quem acompanha.
+            print('IMAGENS:', *novas)
             return 0
         with open(AQUI / 'trava', 'w') as trava:
             try:
@@ -313,8 +339,8 @@ def principal():
         return 0
     except Recusado as erro:
         avisar(f'RECUSADO: {erro}')
-    except subprocess.SubprocessError as erro:
-        avisar(f'FALHOU: {erro.cmd[:3]} {(getattr(erro, "stderr", "") or "")[-800:]}')
+    except (subprocess.SubprocessError, OSError) as erro:
+        avisar(f'FALHOU: {getattr(erro, "cmd", erro)} {(getattr(erro, "stderr", "") or "")[-800:]}')
     return 1
 
 

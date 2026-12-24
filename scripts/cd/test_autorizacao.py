@@ -1,0 +1,76 @@
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from autorizacao import DONO, REPOSITORIO, SERVICOS, ci_verde, imagens_afetadas, parecer, pendencias  # noqa: E402
+
+A, B = 'a' * 40, 'b' * 40
+PR = {'number': 7, 'head': {'sha': A, 'ref': 'feat/x'}}
+
+
+def dito(corpo, login=DONO, editado='1'):
+    return {'body': corpo, 'user': {'login': login}, 'created_at': '1', 'updated_at': editado}
+
+
+def rodada(numero, conclusao, ramo='feat/x', tentativa=1, repo=REPOSITORIO):
+    return {'run_number': numero, 'run_attempt': tentativa, 'status': 'completed' if conclusao else 'in_progress',
+            'conclusion': conclusao, 'head_branch': ramo, 'head_repository': {'full_name': repo}}
+
+
+VERDE = [rodada(1, 'success')]
+SIM, NAO = dito(f'QA: APROVADO {A}\n\nok'), dito(f'QA: REPROVADO {A}')
+
+
+class Autorizacao(unittest.TestCase):
+    def test_libera_com_ci_e_qa_na_versao_exata(self):
+        self.assertEqual(pendencias(B, PR, VERDE, [SIM]), [])
+
+    def test_aprovacao_que_nao_vale(self):
+        for c in (
+            dito(f'QA: APROVADO {B}'),
+            dito(f'QA: APROVADO {A}', 'outro'),
+            dito(f'QA: APROVADO {A}', editado='2'),
+            dito(f'> QA: APROVADO {A}'),
+            dito(f'Exemplo:\n```\nQA: APROVADO {A}\n```'),
+            dito('QA: APROVADO'),
+        ):
+            with self.subTest(c['body']):
+                self.assertEqual(len(pendencias(B, PR, VERDE, [c])), 1)
+
+    def test_vale_o_ultimo_parecer(self):
+        self.assertEqual(parecer([SIM, NAO], A), 'REPROVADO')
+        self.assertEqual(parecer([NAO, SIM], A), 'APROVADO')
+
+    def test_ci_vale_o_mais_recente_do_proprio_ramo(self):
+        self.assertTrue(ci_verde([rodada(1, 'failure'), rodada(2, 'success')], 'feat/x'))
+        for ruins in (
+            [],
+            [rodada(1, 'success'), rodada(2, 'failure')],
+            [rodada(1, 'success'), rodada(2, None)],
+            [rodada(1, 'success'), rodada(1, 'failure', tentativa=2)],
+            [rodada(1, 'success', ramo='outro')],
+            [rodada(1, 'success', repo='outro/copia')],
+        ):
+            with self.subTest(ruins):
+                self.assertFalse(ci_verde(ruins, 'feat/x'))
+
+    def test_commit_sem_pr(self):
+        self.assertEqual(len(pendencias(B, None, [], [])), 1)
+
+    def test_so_as_imagens_que_mudaram(self):
+        for arquivos, esperado in (
+            (['apps/web/src/a.tsx'], ('painel',)),
+            (['apps/api/src/a.ts', 'apps/front/src/b.tsx'], ('api', 'loja')),
+            (['docs/a.md', 'scripts/cd/x.py', '.github/workflows/cd.yml'], ()),
+            (['Dockerfile.web'], ('painel',)),
+            (['pnpm-lock.yaml'], SERVICOS),
+            (['apps/web/package.json'], SERVICOS),
+            (['pasta-nova/a.ts'], SERVICOS),
+        ):
+            with self.subTest(arquivos):
+                self.assertEqual(imagens_afetadas(arquivos), esperado)
+
+
+if __name__ == '__main__':
+    unittest.main()

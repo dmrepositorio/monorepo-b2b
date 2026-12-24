@@ -43,7 +43,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          node --test scripts/ci/*.test.mjs scripts/cd/*.test.mjs
+          node --test scripts/ci/*.test.mjs
           python3 -m unittest discover -s scripts/cd -p 'test_*.py'
           node scripts/ci/regras.mjs
           bash scripts/ci/formato.sh "$BASE"

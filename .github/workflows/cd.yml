@@ -1,7 +1,7 @@
 name: CD
 
-# Publica a ponta do main quando o CI dela passa. Só segue se TODOS os PRs ainda não publicados
-# tiverem CI verde e QA aprovado na versão exata. Se é ensaio ou publicação de verdade quem decide é a VPS.
+# Leva a ponta do main à VPS quando o CI dela passa. Quem confere CI e QA de cada PR, diz quais imagens
+# mudaram e escolhe entre ensaio e publicação é a VPS, com um programa fora do repositório.
 on:
   workflow_run:
     workflows: [CI]
@@ -22,16 +22,12 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
-      issues: read
     env:
       VERSAO: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Preparar a chave de publicação
@@ -49,31 +45,42 @@ jobs:
           printf '%s\n' "$IDENTIDADE" > ~/.ssh/cd_hosts
           printf 'Host vps\n HostName %s\n Port %s\n User %s\n IdentityFile ~/.ssh/cd\n IdentitiesOnly yes\n BatchMode yes\n StrictHostKeyChecking yes\n UserKnownHostsFile ~/.ssh/cd_hosts\n ConnectTimeout 15\n ConnectionAttempts 3\n ServerAliveInterval 20\n' "$SERVIDOR" "$PORTA" "$USUARIO" > ~/.ssh/config
 
-      - name: Conferir CI e QA de tudo que ainda não foi publicado
-        id: ok
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: node scripts/cd/autorizar.mjs "$(ssh vps versao)" "$VERSAO"
+      - name: Perguntar à VPS se está aprovada e o que mudou
+        id: vps
+        run: |
+          resposta="$(ssh vps "conferir $VERSAO")" || { echo "$resposta"; exit 1; }
+          echo "$resposta"
+          ultima="$(tail -n 1 <<< "$resposta")"
+          [[ "$ultima" =~ ^IMAGENS:(\ (api|painel|loja))*$ ]]
+          echo "novas=${ultima#IMAGENS:}" >> "$GITHUB_OUTPUT"
 
-      - name: Gerar as três imagens
-        if: steps.ok.outputs.seguir == 'sim'
+      - name: Gerar só as imagens que mudaram
+        if: steps.vps.outputs.novas != ''
         env:
           API_KEY: ${{ secrets.SV_API_KEY }}
           DOMINIO: ${{ vars.SV_DOMINIO }}
+          NOVAS: ${{ steps.vps.outputs.novas }}
         run: |
           [[ -n "$API_KEY" && -n "$DOMINIO" ]]
-          docker build -q -t "b2b-cd-api:$VERSAO" . & a=$!
-          docker build -q -f Dockerfile.web --build-arg VITE_API_KEY="$API_KEY" --build-arg VITE_API_URL=/api -t "b2b-cd-painel:$VERSAO" . & b=$!
-          docker build -q -f Dockerfile.front --build-arg API_KEY="$API_KEY" --build-arg API_URL=http://api:8000/api \
-            --build-arg NEXT_PUBLIC_SITE_URL="https://$DOMINIO" -t "b2b-cd-loja:$VERSAO" . & c=$!
-          wait $a; wait $b; wait $c
+          gerar() {
+            case $1 in
+              api) docker build -q -t "b2b-cd-api:$VERSAO" . ;;
+              painel) docker build -q -f Dockerfile.web --build-arg VITE_API_KEY="$API_KEY" --build-arg VITE_API_URL=/api -t "b2b-cd-painel:$VERSAO" . ;;
+              loja) docker build -q -f Dockerfile.front --build-arg API_KEY="$API_KEY" --build-arg API_URL=http://api:8000/api \
+                --build-arg NEXT_PUBLIC_SITE_URL="https://$DOMINIO" -t "b2b-cd-loja:$VERSAO" . ;;
+            esac
+          }
+          ids=(); for s in $NOVAS; do gerar "$s" & ids+=($!); done
+          for id in "${ids[@]}"; do wait "$id"; done
 
       - name: Entregar à VPS
-        if: steps.ok.outputs.seguir == 'sim'
+        if: steps.vps.outputs.novas != ''
+        env:
+          NOVAS: ${{ steps.vps.outputs.novas }}
         run: |
           set -o pipefail
-          docker save "b2b-cd-api:$VERSAO" "b2b-cd-painel:$VERSAO" "b2b-cd-loja:$VERSAO" | zstd -q -T0 -6 | ssh vps "publicar $VERSAO"
+          nomes=(); for s in $NOVAS; do nomes+=("b2b-cd-$s:$VERSAO"); done
+          docker save "${nomes[@]}" | zstd -q -T0 -6 | ssh vps "publicar $VERSAO"
 
       - name: Apagar a chave
         if: always()

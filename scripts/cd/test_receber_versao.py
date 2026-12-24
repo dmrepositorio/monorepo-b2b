@@ -34,15 +34,16 @@ def pacote(pasta, tags, indice=None):
 
 class Recebedor(unittest.TestCase):
     def test_comandos_exatos(self):
-        self.assertEqual(interpretar('versao'), ('versao', None))
-        self.assertEqual(interpretar(f'publicar {A}'), ('publicar', A))
-        for ruim in (None, '', 'bash', f'publicar {A}; id', f'publicar {A}\nid', f'publicar {A}\n', 'publicar ../x', f'publicar {"A" * 40}'):
+        for acao in ('conferir', 'publicar'):
+            self.assertEqual(interpretar(f'{acao} {A}'), (acao, A))
+        for ruim in (None, '', 'bash', 'versao', f'publicar {A}; id', f'publicar {A}\nid', f'publicar {A}\n', 'publicar ../x', f'publicar {"A" * 40}'):
             with self.subTest(ruim), self.assertRaises(Recusado):
                 interpretar(ruim)
 
-    def test_aceita_so_as_tres_imagens(self):
+    def test_aceita_so_as_imagens_esperadas(self):
         with tempfile.TemporaryDirectory() as p:
-            conferir_pacote(pacote(p, CERTAS, CERTAS), A)
+            conferir_pacote(pacote(p, CERTAS, CERTAS), A, rv.SERVICOS)
+            conferir_pacote(pacote(p, CERTAS[1:2]), A, ('painel',))
             for tags, indice in (
                 (CERTAS[:2], None),
                 (CERTAS + ['postgres:16-alpine'], None),
@@ -50,14 +51,15 @@ class Recebedor(unittest.TestCase):
                 ([f'b2b-cd-api:{"b" * 40}', *CERTAS[1:]], None),
             ):
                 with self.subTest(tags=tags, indice=indice), self.assertRaises(Recusado):
-                    conferir_pacote(pacote(p, tags, indice), A)
+                    conferir_pacote(pacote(p, tags, indice), A, rv.SERVICOS)
 
-    def test_falha_no_meio_da_troca_devolve_todas_as_etiquetas(self):
+    def trocar(self, falhar_em, abrir=open):
+        """Roda a troca com o docker simulado e devolve as etiquetas latest no fim."""
         latest = {}
 
         def docker(*cmd, **_):
             if cmd[:2] == ('docker', 'tag') and cmd[3].endswith(':latest'):
-                if cmd[2].startswith('b2b-cd-painel'):
+                if cmd[2].startswith(falhar_em):
                     raise subprocess.CalledProcessError(1, cmd)
                 latest[cmd[3]] = cmd[2]
 
@@ -67,14 +69,30 @@ class Recebedor(unittest.TestCase):
                 (raiz / d).mkdir()
             (raiz / 'cd/no-ar').write_text('antiga')
             (raiz / 'c.gz').write_bytes(b'x')
+            subir = mock.Mock()
             with (
-                mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, saida=lambda *a, **k: 'id', subir_versao=mock.DEFAULT),
+                mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, saida=lambda *a, **k: 'id', subir_versao=subir),
                 mock.patch.object(rv.subprocess, 'run'),
+                mock.patch.object(rv, 'open', abrir, create=True),
                 self.assertRaises(Recusado),
             ):
-                rv.publicar(A, raiz / 'c.gz')
+                rv.publicar(A, raiz / 'c.gz', rv.SERVICOS)
             self.assertEqual((raiz / 'cd/no-ar').read_text(), 'antiga')
-        self.assertEqual(latest, {f'b2b-svassistec-{s}:latest': f'b2b-svassistec-{s}:antes-cd' for s in rv.SERVICOS})
+            subir.assert_called_once()
+        return latest
+
+    ANTERIORES = {f'b2b-svassistec-{s}:latest': f'b2b-svassistec-{s}:antes-cd' for s in rv.SERVICOS}
+
+    def test_falha_no_meio_da_troca_devolve_todas_as_etiquetas(self):
+        self.assertEqual(self.trocar('b2b-cd-painel'), self.ANTERIORES)
+
+    def test_disco_cheio_no_registro_nao_impede_a_volta(self):
+        def abrir(caminho, *a, **k):
+            if str(caminho).endswith('publicacoes.log'):
+                raise OSError(28, 'No space left on device')
+            return open(caminho, *a, **k)
+
+        self.assertEqual(self.trocar('b2b-cd-painel', abrir), self.ANTERIORES)
 
 
 if __name__ == '__main__':
