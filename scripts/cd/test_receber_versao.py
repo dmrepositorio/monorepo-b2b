@@ -2,11 +2,14 @@ import io
 import json
 import pathlib
 import sys
+import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import receber_versao as rv  # noqa: E402
 from receber_versao import Recusado, conferir_pacote, interpretar  # noqa: E402
 
 A = 'a' * 40
@@ -48,6 +51,30 @@ class Recebedor(unittest.TestCase):
             ):
                 with self.subTest(tags=tags, indice=indice), self.assertRaises(Recusado):
                     conferir_pacote(pacote(p, tags, indice), A)
+
+    def test_falha_no_meio_da_troca_devolve_todas_as_etiquetas(self):
+        latest = {}
+
+        def docker(*cmd, **_):
+            if cmd[:2] == ('docker', 'tag') and cmd[3].endswith(':latest'):
+                if cmd[2].startswith('b2b-cd-painel'):
+                    raise subprocess.CalledProcessError(1, cmd)
+                latest[cmd[3]] = cmd[2]
+
+        with tempfile.TemporaryDirectory() as p:
+            raiz = pathlib.Path(p)
+            for d in ('backups', 'logs', 'cd'):
+                (raiz / d).mkdir()
+            (raiz / 'cd/no-ar').write_text('antiga')
+            (raiz / 'c.gz').write_bytes(b'x')
+            with (
+                mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, saida=lambda *a, **k: 'id', subir_versao=mock.DEFAULT),
+                mock.patch.object(rv.subprocess, 'run'),
+                self.assertRaises(Recusado),
+            ):
+                rv.publicar(A, raiz / 'c.gz')
+            self.assertEqual((raiz / 'cd/no-ar').read_text(), 'antiga')
+        self.assertEqual(latest, {f'b2b-svassistec-{s}:latest': f'b2b-svassistec-{s}:antes-cd' for s in rv.SERVICOS})
 
 
 if __name__ == '__main__':

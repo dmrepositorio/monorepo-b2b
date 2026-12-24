@@ -251,8 +251,10 @@ def publicar(commit, copia):
     for s in SERVICOS:
         atual = saida('docker', 'inspect', f'b2b-svassistec-{s}-1', '--format', '{{.Image}}')
         rodar('docker', 'tag', atual, f'b2b-svassistec-{s}:antes-cd')
-        rodar('docker', 'tag', f'b2b-cd-{s}:{commit}', f'b2b-svassistec-{s}:latest')
     try:
+        # Dentro da proteção: falhar no meio deixaria serviços de versões diferentes.
+        for s in SERVICOS:
+            rodar('docker', 'tag', f'b2b-cd-{s}:{commit}', f'b2b-svassistec-{s}:latest')
         compor('run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'api', MIGRAR, timeout=300)
         subir_versao()
     except (Recusado, subprocess.SubprocessError) as erro:

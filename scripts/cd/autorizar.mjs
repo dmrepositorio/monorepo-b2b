@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 const COMMIT = /^[0-9a-f]{40}$/;
 
-/** Último parecer do QA para a versão exata, escrito pelo dono do repositório. */
+/** Último parecer do QA para a versão exata: primeira linha de um comentário do dono do repositório. */
 export function parecer(comentarios, sha, dono) {
   const achados = comentarios
     .filter((c) => c.user?.login === dono && c.created_at === c.updated_at)
-    .map((c) => /^QA: (APROVADO|REPROVADO) ([0-9a-f]{40})\s*$/m.exec(c.body ?? ''))
+    .map((c) => /^QA: (APROVADO|REPROVADO) ([0-9a-f]{40})[ \r]*(?:\n|$)/.exec(c.body ?? ''))
     .filter((m) => m?.[2] === sha);
   return achados.at(-1)?.[1] ?? null;
 }

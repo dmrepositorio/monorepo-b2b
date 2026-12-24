@@ -23,6 +23,7 @@ test('aprovação de outra versão, de outra pessoa ou editada não vale', () =>
     dito(`QA: APROVADO ${A}`, 'outro'),
     dito(`QA: APROVADO ${A}`, 'dono', '2'),
     dito(`> citando QA: APROVADO ${A}`),
+    dito(`Exemplo:\n\`\`\`\nQA: APROVADO ${A}\n\`\`\``),
     dito('QA: APROVADO'),
   ])
     assert.equal(pendencias({ ...base, comentarios: [c] }).length, 1);
