@@ -1,8 +1,10 @@
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import autorizacao  # noqa: E402
 from autorizacao import DONO, REPOSITORIO, SERVICOS, ci_verde, imagens_afetadas, parecer, pendencias  # noqa: E402
 
 A, B = 'a' * 40, 'b' * 40
@@ -55,6 +57,11 @@ class Autorizacao(unittest.TestCase):
         ):
             with self.subTest(ruins):
                 self.assertFalse(ci_verde(ruins, A, 'feat/x'))
+
+    def test_le_todas_as_paginas(self):
+        paginas = {'1': [0] * 100, '2': [1]}
+        with mock.patch.object(autorizacao, 'github', lambda c: paginas[c.rsplit('=', 1)[1]]):
+            self.assertEqual(len(autorizacao.lista_completa('issues/7/comments')), 101)
 
     def test_commit_sem_pr(self):
         self.assertEqual(len(pendencias(B, None, [], [])), 1)

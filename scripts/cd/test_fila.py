@@ -30,7 +30,7 @@ class GitHub:
         if caminho.startswith('compare/'):
             return {'status': 'identical' if caminho == f'compare/{M}...main' else 'diverged'}
         if '/comments' in caminho:
-            return [[{'body': f'QA: {p} {s}', 'user': {'login': DONO}, 'created_at': '1', 'updated_at': '1'} for s, p in self.qa.items()]]
+            return [{'body': f'QA: {p} {s}', 'user': {'login': DONO}, 'created_at': '1', 'updated_at': '1'} for s, p in self.qa.items()]
         return {'draft': self.draft, 'base': {'ref': 'main'},
                 'head': {'sha': self.cabeca, 'ref': 'feat/x', 'repo': {'full_name': REPOSITORIO}}}
 
@@ -51,7 +51,7 @@ class GitHub:
 class FilaDeMerge(unittest.TestCase):
     def setUp(self):
         self.gh = GitHub()
-        p = mock.patch.multiple(fila, github=self.gh.ler, github_bruto=self.gh.escrever, execucoes_do_ci=self.gh.execucoes, avisar=mock.Mock())
+        p = mock.patch.multiple(fila, github=self.gh.ler, lista_completa=self.gh.ler, github_bruto=self.gh.escrever, execucoes_do_ci=self.gh.execucoes, avisar=mock.Mock())
         p.start()
         self.addCleanup(p.stop)
         self.qa = mock.Mock()

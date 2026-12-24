@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from autorizacao import DONO, REPOSITORIO, Recusado, ci_verde, execucoes_do_ci, github, github_bruto, parecer
+from autorizacao import DONO, REPOSITORIO, Recusado, ci_verde, execucoes_do_ci, github, github_bruto, lista_completa, parecer
 
 ETIQUETA = 'fila'
 INTERVALO = 20
@@ -25,14 +25,9 @@ def avisar(texto):
     print(f'{datetime.datetime.now():%d/%m %H:%M:%S} {texto}', flush=True)
 
 
-def comentarios(numero):
-    return [c for pagina in github(f'issues/{numero}/comments?per_page=100', '--paginate', '--slurp') for c in pagina]
-
-
 def etiquetado(numero):
     """Última vez que a etiqueta foi posta: (quando, por quem)."""
-    paginas = github(f'issues/{numero}/timeline?per_page=100', '--paginate', '--slurp')
-    postas = [e for p in paginas for e in p if e.get('event') == 'labeled' and e['label']['name'] == ETIQUETA]
+    postas = [e for e in lista_completa(f'issues/{numero}/timeline') if e.get('event') == 'labeled' and e['label']['name'] == ETIQUETA]
     if not postas:
         raise Recusado(f'PR {numero}: o GitHub ainda não mostra quem pôs a etiqueta.')
     return postas[-1]['created_at'], postas[-1]['actor']['login']
@@ -95,7 +90,7 @@ def avancar(numero, quando, quem, pedir_qa):
         return 'esperando o CI'
     if not ci_verde(execucoes, sha, ramo):
         raise ForaDaFila(f'O CI falhou em {sha[:7]}.')
-    qa = parecer(comentarios(numero), sha)
+    qa = parecer(lista_completa(f'issues/{numero}/comments'), sha)
     if qa == 'REPROVADO':
         raise ForaDaFila(f'O QA reprovou {sha[:7]}. O parecer está nos comentários.')
     if qa is None:

@@ -92,6 +92,17 @@ def github(caminho, *opcoes):
     return json.loads(github_bruto(caminho, *opcoes))
 
 
+def lista_completa(caminho):
+    """Todas as páginas de uma lista. O --slurp do gh não existe nas versões mais antigas."""
+    itens, pagina = [], 1
+    while True:
+        lote = github(f"{caminho}?per_page=100&page={pagina}")
+        itens += lote
+        if len(lote) < 100:
+            return itens
+        pagina += 1
+
+
 def impressao_do_cd(sha):
     """SHA-256 do pacote, anotado pela execução do CD que o gerou.
 
@@ -119,8 +130,7 @@ def conferir_commit(sha):
     if not achados:
         return pendencias(sha, None, [], [])
     pr = achados[0]
-    paginas = github(f"issues/{pr['number']}/comments?per_page=100", '--paginate', '--slurp')
-    comentarios = [c for pagina in paginas for c in pagina]
+    comentarios = lista_completa(f"issues/{pr['number']}/comments")
     return pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
 
 
