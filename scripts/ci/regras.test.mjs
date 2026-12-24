@@ -19,7 +19,7 @@ test('mede linhas, complexidade e nomes por arquivo', () => {
   ]);
   assert.deepEqual(medidas, {
     'max-lines a.ts': 700,
-    'complexity a.ts': 31,
+    'complexity a.ts#x': 31,
     'id-denylist a.ts': 2,
   });
   assert.equal(erros.length, 1);
@@ -30,6 +30,14 @@ test('antigo no teto passa; antigo que cresce e arquivo novo reprovam', () => {
   assert.deepEqual(acimaDoTeto({ 'max-lines a.ts': 700 }, teto), []);
   assert.equal(acimaDoTeto({ 'max-lines a.ts': 701 }, teto).length, 1);
   assert.equal(acimaDoTeto({ 'max-lines novo.ts': 501 }, teto).length, 1);
+});
+
+test('melhorar uma função antiga não libera outra nova', () => {
+  const funcao = (nome, n) =>
+    aviso('complexity', `Function '${nome}' has a complexity of ${n}. Maximum allowed is 20.`);
+  const antes = medir([{ arquivo: 'a.ts', messages: [funcao('antiga', 23)] }]).medidas;
+  const depois = medir([{ arquivo: 'a.ts', messages: [funcao('nova', 22)] }]).medidas;
+  assert.equal(acimaDoTeto(depois, antes).length, 1);
 });
 
 test('atualizar só baixa e nunca aceita novidade', () => {

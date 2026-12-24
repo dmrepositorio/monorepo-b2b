@@ -1,5 +1,5 @@
 // Confere as regras de código. Uso: node scripts/ci/regras.mjs [--atualizar]
-// O teto é por regra e arquivo: arquivo grande antigo não trava o PR, mas também não cresce.
+// O teto é por regra e arquivo (e por função, quando a regra é de função): arquivo grande antigo não trava o PR, mas também não cresce.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,12 @@ export function tamanho({ ruleId, message }) {
   return ruleId === 'id-denylist' ? 1 : Number(padrao.exec(message)?.[1] ?? 1);
 }
 
+/** Funções têm teto próprio: melhorar uma antiga não abre espaço para outra nova acima do limite. */
+export function chaveDe({ ruleId, message }, arquivo) {
+  if (ruleId !== 'complexity' && ruleId !== 'max-lines-per-function') return `${ruleId} ${arquivo}`;
+  return `${ruleId} ${arquivo}#${/'([^']+)'/.exec(message)?.[1] ?? 'anônima'}`;
+}
+
 export function medir(resultados) {
   const erros = [];
   const medidas = {};
@@ -20,7 +26,7 @@ export function medir(resultados) {
     for (const m of messages) {
       if (m.severity === 2) erros.push(`${arquivo}:${m.line} ${m.message}`);
       else {
-        const chave = `${m.ruleId} ${arquivo}`;
+        const chave = chaveDe(m, arquivo);
         medidas[chave] = (medidas[chave] ?? 0) + tamanho(m);
       }
     }

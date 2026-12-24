@@ -56,9 +56,10 @@ def parecer(comentarios, sha):
     return ultimo
 
 
-def ci_verde(execucoes, ramo):
-    """Vale a execução mais recente do ramo; um resultado bom antigo ou de outro PR não serve."""
-    do_ramo = [e for e in execucoes if e['head_branch'] == ramo and e['head_repository']['full_name'] == REPOSITORIO]
+def ci_verde(execucoes, sha, ramo):
+    """Vale a execução mais recente desta versão no ramo; um resultado bom antigo ou de outro PR não serve."""
+    do_ramo = [e for e in execucoes if e['head_sha'] == sha and e['head_branch'] == ramo
+                and e['head_repository']['full_name'] == REPOSITORIO]
     if not do_ramo:
         return False
     ultima = max(do_ramo, key=lambda e: (e['run_number'], e['run_attempt']))
@@ -71,7 +72,7 @@ def pendencias(sha, pr, execucoes, comentarios):
         return [f'{sha[:7]} entrou no main sem PR']
     cabeca = pr['head']['sha']
     faltas = []
-    if not ci_verde(execucoes, pr['head']['ref']):
+    if not ci_verde(execucoes, cabeca, pr['head']['ref']):
         faltas.append(f"PR {pr['number']}: CI não está verde em {cabeca[:7]}")
     qa = parecer(comentarios, cabeca)
     if qa != 'APROVADO':
@@ -128,7 +129,7 @@ def exigir_aprovacao(versao, commits):
     with concurrent.futures.ThreadPoolExecutor(8) as fila:
         do_main = fila.submit(execucoes_do_ci, versao, 'push')
         faltas = [f for lista in fila.map(conferir_commit, commits) for f in lista]
-    if not ci_verde(do_main.result(), 'main'):
+    if not ci_verde(do_main.result(), versao, 'main'):
         faltas.append(f'O CI do main não está verde em {versao[:7]}')
     if faltas:
         raise Recusado('Falta aprovação:\n  ' + '\n  '.join(faltas))

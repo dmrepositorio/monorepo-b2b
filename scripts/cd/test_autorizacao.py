@@ -13,8 +13,8 @@ def dito(corpo, login=DONO, editado='1'):
     return {'body': corpo, 'user': {'login': login}, 'created_at': '1', 'updated_at': editado}
 
 
-def rodada(numero, conclusao, ramo='feat/x', tentativa=1, repo=REPOSITORIO):
-    return {'run_number': numero, 'run_attempt': tentativa, 'status': 'completed' if conclusao else 'in_progress',
+def rodada(numero, conclusao, ramo='feat/x', tentativa=1, repo=REPOSITORIO, sha=A):
+    return {'head_sha': sha, 'run_number': numero, 'run_attempt': tentativa, 'status': 'completed' if conclusao else 'in_progress',
             'conclusion': conclusao, 'head_branch': ramo, 'head_repository': {'full_name': repo}}
 
 
@@ -43,7 +43,7 @@ class Autorizacao(unittest.TestCase):
         self.assertEqual(parecer([NAO, SIM], A), 'APROVADO')
 
     def test_ci_vale_o_mais_recente_do_proprio_ramo(self):
-        self.assertTrue(ci_verde([rodada(1, 'failure'), rodada(2, 'success')], 'feat/x'))
+        self.assertTrue(ci_verde([rodada(1, 'failure'), rodada(2, 'success')], A, 'feat/x'))
         for ruins in (
             [],
             [rodada(1, 'success'), rodada(2, 'failure')],
@@ -51,9 +51,10 @@ class Autorizacao(unittest.TestCase):
             [rodada(1, 'success'), rodada(1, 'failure', tentativa=2)],
             [rodada(1, 'success', ramo='outro')],
             [rodada(1, 'success', repo='outro/copia')],
+            [rodada(1, 'success', sha=B)],
         ):
             with self.subTest(ruins):
-                self.assertFalse(ci_verde(ruins, 'feat/x'))
+                self.assertFalse(ci_verde(ruins, A, 'feat/x'))
 
     def test_commit_sem_pr(self):
         self.assertEqual(len(pendencias(B, None, [], [])), 1)
