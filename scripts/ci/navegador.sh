@@ -24,7 +24,7 @@ done | psql -q -v ON_ERROR_STOP=1 "$DATABASE_URL"
 export CI_SENHA="$(node -p 'require("crypto").randomBytes(12).toString("hex")')"
 NODE_PATH=apps/api/node_modules node scripts/criar-admin.js admin@ci.local "$CI_SENHA" 'Admin do CI' >/dev/null
 (cd apps/api && exec env NODE_ENV=production PORT=8101 API_PUBLIC_URL=http://127.0.0.1:8101/api MINIO_ENDPOINT="$CI_S3" MINIO_REGION=us-east-1 \
-  MINIO_PATH_STYLE=true MINIO_ACCESS_KEY="$CI_S3_USUARIO" MINIO_SECRET_KEY="$CI_S3_SENHA" MINIO_BUCKET=ci node dist/main.js) >"$T/api.log" 2>&1 & pids+=($!)
+  MINIO_PATH_STYLE=true MINIO_ACCESS_KEY="$CI_S3_USUARIO" MINIO_SECRET_KEY="$CI_S3_SENHA" MINIO_BUCKET=b2b-ci node dist/main.js) >"$T/api.log" 2>&1 & pids+=($!)
 (cd apps/web && exec env B2B_API_PORT=8101 "$R/node_modules/.bin/vite" preview --host 127.0.0.1 --port 4301 --strictPort) >"$T/painel.log" 2>&1 & pids+=($!)
 L=apps/front/.next-prod
 cp -r "$L/static" "$L/standalone/apps/front/.next-prod/"; cp -r apps/front/public "$L/standalone/apps/front/"

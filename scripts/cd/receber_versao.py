@@ -287,9 +287,15 @@ def executar(commit):
                 rodar('docker', 'rmi', f'b2b-cd-{s}:{commit}', check=False)
 
 
+def interromper(*_):
+    raise Recusado('Interrompido.')
+
+
 def principal():
     os.umask(0o077)
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    # Interrompido por fora: passa pelas limpezas em vez de deixar sobras.
+    signal.signal(signal.SIGTERM, interromper)
     try:
         acao, commit = interpretar(os.environ.get('SSH_ORIGINAL_COMMAND'))
         if acao == 'versao':
