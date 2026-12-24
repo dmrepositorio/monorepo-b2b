@@ -38,7 +38,8 @@ try {
   const falhas = new Set();
   contexto.on('response', (r) => {
     // 503 é o esperado sem Sankhya, que o CI não tem.
-    if (r.status() >= 500 && r.status() !== 503) falhas.add(`${r.status()} ${new URL(r.url()).pathname}`);
+    if (r.status() >= 500 && r.status() !== 503)
+      falhas.add(`${r.status()} ${new URL(r.url()).pathname}`);
   });
 
   const painel = await contexto.newPage();
