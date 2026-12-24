@@ -22,6 +22,16 @@ export const RequireAnyPermission = (...permissoes: Permissao[]) =>
 /** Exige sessão válida, sem cobrar permissão específica. */
 export const Autenticado = () => SetMetadata(AUTENTICADO_KEY, true);
 
+export const SOMENTE_ADMIN_KEY = 'somenteAdmin';
+
+/**
+ * Só o perfil admin (o fornecedor): licença e credenciais de integração.
+ *
+ * Fora do catálogo de permissões de propósito: quem gerencia usuários no
+ * cliente não consegue dar esse acesso a ninguém, nem a si.
+ */
+export const SomenteAdmin = () => SetMetadata(SOMENTE_ADMIN_KEY, true);
+
 export const IGNORA_SESSAO_KEY = 'ignoraSessao';
 
 /**

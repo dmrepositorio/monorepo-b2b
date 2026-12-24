@@ -42,7 +42,7 @@ import {
   VerificarAppVersaoDto,
 } from './settings.dto';
 import { Public } from '../../common/decorators/public.decorator';
-import { RequirePermission } from '../../common/auth/session.decorator';
+import { RequirePermission, SomenteAdmin } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { LicencaService } from '../../common/licenca/licenca.service';
 import { RECURSOS } from '../../common/licenca/recursos.catalog';
@@ -102,7 +102,7 @@ export class SettingsController {
   // Antes de `:slug`, senão `agente` cai na rota de arquivo.
   @Get('agente')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Modelo do agente e se a chave está configurada.' })
   async agente() {
     return this.settingsService.agente();
@@ -110,7 +110,7 @@ export class SettingsController {
 
   @Patch('agente')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Grava a chave do OpenRouter e o modelo do agente.' })
   async salvarAgente(@Body() body: SalvarAgenteDto) {
     return this.settingsService.salvarAgente(body);
@@ -118,7 +118,7 @@ export class SettingsController {
 
   @Get('google-geocoding')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Chave do Google Geocoding (só o final dela).' })
   async googleGeocoding() {
     return this.settingsService.googleGeocoding();
@@ -126,7 +126,7 @@ export class SettingsController {
 
   @Patch('google-geocoding')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Valida no Google e grava a chave do Geocoding.' })
   async salvarGoogleGeocoding(@Body() body: SalvarGoogleGeocodingDto) {
     return this.settingsService.salvarGoogleGeocoding(body.chave);
@@ -134,7 +134,7 @@ export class SettingsController {
 
   @Get('erp')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Empresa padrão do ERP gravada no painel (null: vale o .env ou 1).' })
   async erpConfig() {
     return this.erp.ver();
@@ -142,7 +142,7 @@ export class SettingsController {
 
   @Patch('erp')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Grava a empresa padrão do ERP, conferida pela API Gateway.' })
   async salvarErp(@Body() body: SalvarErpDto) {
     return this.erp.salvar(body);
@@ -150,7 +150,7 @@ export class SettingsController {
 
   @Get('erp/gateway')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Credenciais da API Gateway do Sankhya (sem os segredos) e nota modelo.' })
   async gatewayConfig() {
     return this.gateway.ver();
@@ -158,7 +158,7 @@ export class SettingsController {
 
   @Patch('erp/gateway')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Testa um login e grava as credenciais da API Gateway e a nota modelo.' })
   async salvarGateway(@Body() body: SalvarGatewayDto) {
     return this.gateway.salvar(body);
@@ -166,7 +166,7 @@ export class SettingsController {
 
   @Post('erp/gateway/teste')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Login na API Gateway e consulta da empresa padrão.' })
   async testarGateway() {
     return this.gateway.testar();
@@ -174,7 +174,7 @@ export class SettingsController {
 
   @Get('armazenamento')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Integração de armazenamento S3 (sem a chave secreta).' })
   async armazenamentoConfig() {
     return this.armazenamento.ver();
@@ -182,7 +182,7 @@ export class SettingsController {
 
   @Patch('armazenamento')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Grava a integração de armazenamento S3.' })
   async salvarArmazenamento(@Body() body: SalvarArmazenamentoDto) {
     return this.armazenamento.salvar(body);
@@ -190,7 +190,7 @@ export class SettingsController {
 
   @Post('armazenamento/teste')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({
     summary: 'Envia uma foto de teste, abre o link público e apaga a foto.',
   })
@@ -200,7 +200,7 @@ export class SettingsController {
 
   @Get('smtp')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Servidor de e-mail (sem a senha).' })
   async smtp() {
     return this.settingsService.smtp();
@@ -208,7 +208,7 @@ export class SettingsController {
 
   @Patch('smtp')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Grava o servidor de e-mail.' })
   async salvarSmtp(@Body() body: SalvarSmtpDto) {
     return this.settingsService.salvarSmtp(body);
@@ -216,7 +216,7 @@ export class SettingsController {
 
   @Get('smtp-ordem')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Qual servidor de e-mail envia primeiro.' })
   async ordemSmtp() {
     return this.settingsService.ordemSmtp();
@@ -224,7 +224,7 @@ export class SettingsController {
 
   @Patch('smtp-ordem')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Define qual servidor de e-mail envia primeiro.' })
   async salvarOrdemSmtp(@Body() body: SalvarOrdemSmtpDto) {
     return this.settingsService.salvarOrdemSmtp(body.primeiro);
@@ -232,7 +232,7 @@ export class SettingsController {
 
   @Get('email-bloqueio')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Bloqueio de códigos seguidos para o mesmo e-mail.' })
   async bloqueioEmail() {
     return this.settingsService.bloqueioEmail();
@@ -240,7 +240,7 @@ export class SettingsController {
 
   @Patch('email-bloqueio')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Liga/desliga o bloqueio e define o intervalo.' })
   async salvarBloqueioEmail(@Body() body: SalvarBloqueioEmailDto) {
     return this.settingsService.salvarBloqueioEmail(body);
@@ -248,7 +248,7 @@ export class SettingsController {
 
   @Get('smtp-reserva')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Servidor de e-mail de reserva (sem a senha).' })
   async smtpReserva() {
     return this.settingsService.smtp('reserva');
@@ -256,7 +256,7 @@ export class SettingsController {
 
   @Patch('smtp-reserva')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Grava o servidor de e-mail de reserva (SendPulse).' })
   async salvarSmtpReserva(@Body() body: SalvarSmtpDto) {
     return this.settingsService.salvarSmtp(body, 'reserva');
@@ -274,7 +274,7 @@ export class SettingsController {
 
   @Get('app-versao')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Regra de atualização obrigatória do app.' })
   async appVersao() {
     return this.settingsService.appVersao();
@@ -282,7 +282,7 @@ export class SettingsController {
 
   @Patch('app-versao')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Grava a regra de atualização do app.' })
   async salvarAppVersao(@Body() body: SalvarAppVersaoDto) {
     return this.settingsService.salvarAppVersao(body);
@@ -290,7 +290,7 @@ export class SettingsController {
 
   @Get('mercadopago')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({
     summary: 'Configuração do Mercado Pago no painel (sem segredos em claro).',
   })
@@ -300,7 +300,7 @@ export class SettingsController {
 
   @Patch('mercadopago')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({
     summary: 'Grava credenciais e CODTIPVENDA do Mercado Pago (validados no ERP).',
   })

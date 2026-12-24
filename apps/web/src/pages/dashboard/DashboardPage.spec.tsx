@@ -111,7 +111,7 @@ describe('Início', () => {
   });
 
   it('sem a permissão, mostra só as telas da pessoa e não consulta', async () => {
-    abrir('gestor', ['admin.fichas.ver']);
+    abrir('supervisor', ['admin.fichas.ver']);
     expect(screen.getByRole('link', { name: 'Fichas de visita' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Usuários' })).toBeNull();
     expect(api.getInicioVendas).not.toHaveBeenCalled();

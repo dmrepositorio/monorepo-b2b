@@ -10,6 +10,7 @@ import {
   Database,
   FileText,
   Home,
+  KeyRound,
   Image,
   LogIn,
   LogOut,
@@ -22,6 +23,12 @@ import {
   ClipboardList,
   type LucideIcon,
 } from 'lucide-react';
+
+/**
+ * Só o perfil admin (o fornecedor). Não existe no catálogo de permissões, então
+ * nenhuma marcação de usuário libera — igual ao `@SomenteAdmin` da API.
+ */
+export const SO_ADMIN = 'perfil:admin';
 
 type ItemMenu = {
   to: string;
@@ -75,6 +82,7 @@ export const MENU_PAINEL: ItemMenu[] = [
     icone: Settings,
     permissao: 'admin.config.gerenciar',
   },
+  { to: '/licenca', label: 'Licenciamento', icone: KeyRound, permissao: SO_ADMIN },
 ];
 
 export function podeVer(

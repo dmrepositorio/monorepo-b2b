@@ -39,7 +39,7 @@ type MockUser = {
   token: string;
   sid: string;
   userId: number;
-  role: 'empresa' | 'vendedor' | 'admin' | 'gestor';
+  role: 'empresa' | 'vendedor' | 'admin' | 'supervisor';
   codvend: number | null;
   codempDados: number | null;
   codempMeta?: number | null;
@@ -626,7 +626,7 @@ describe('AcessoService.empresa — regras diretas', () => {
   });
 
   it('permite qualquer codemp para gestor/admin', () => {
-    expect(acesso.empresa({ ...baseSessao, perfil: 'gestor' }, 50)).toBe(50);
+    expect(acesso.empresa({ ...baseSessao, perfil: 'supervisor' }, 50)).toBe(50);
     expect(acesso.empresa({ ...baseSessao, perfil: 'admin' }, 50)).toBe(50);
   });
 });

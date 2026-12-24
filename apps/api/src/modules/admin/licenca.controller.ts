@@ -1,7 +1,7 @@
-import { Body, Controller, ForbiddenException, Get, Put } from '@nestjs/common';
+import { Body, Controller, Get, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsString } from 'class-validator';
-import { Autenticado, UsuarioLogado, type Sessao } from '../../common/auth/session.decorator';
+import { SomenteAdmin } from '../../common/auth/session.decorator';
 import { LicencaService } from '../../common/licenca/licenca.service';
 
 export class SalvarLicencaDto {
@@ -20,28 +20,20 @@ export class SalvarLicencaDto {
  */
 @ApiTags('admin')
 @ApiBearerAuth()
-@Autenticado()
+@SomenteAdmin()
 @Controller('admin/licenca')
 export class LicencaController {
   constructor(private readonly licenca: LicencaService) {}
 
   @Get()
   @ApiOperation({ summary: 'Recursos da instância e quais estão liberados.' })
-  async ver(@UsuarioLogado() usuario: Sessao) {
-    somenteAdmin(usuario);
+  async ver() {
     return this.licenca.ver();
   }
 
   @Put()
   @ApiOperation({ summary: 'Grava os recursos desligados da instância.' })
-  async salvar(@UsuarioLogado() usuario: Sessao, @Body() body: SalvarLicencaDto) {
-    somenteAdmin(usuario);
+  async salvar(@Body() body: SalvarLicencaDto) {
     return this.licenca.salvar(body.desligados);
-  }
-}
-
-function somenteAdmin(usuario: Sessao) {
-  if (usuario?.perfil !== 'admin') {
-    throw new ForbiddenException('Só o administrador do fornecedor altera a licença.');
   }
 }

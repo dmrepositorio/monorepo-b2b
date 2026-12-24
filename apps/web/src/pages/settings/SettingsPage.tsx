@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import {
   apiErrorMessage,
   getSettings,
@@ -51,6 +52,18 @@ import {
   validarCnpj,
 } from '../../lib/cnpj';
 import { confirmar } from '@/lib/dialogos';
+import { useAuthStore } from '../../store/auth.store';
+
+const ABAS = [
+  ['vitrine', 'Vitrine'],
+  ['agente', 'Agente IA'],
+  ['email', 'E-mail'],
+  ['app', 'App'],
+  ['google', 'Google'],
+  ['mercadopago', 'Mercado Pago'],
+  ['integracoes', 'Integrações'],
+] as const;
+type Aba = (typeof ABAS)[number][0];
 
 /**
  * Configurações da vitrine.
@@ -66,9 +79,14 @@ import { confirmar } from '@/lib/dialogos';
 export default function SettingsPage() {
   const qc = useQueryClient();
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<
-    'vitrine' | 'agente' | 'email' | 'app' | 'google' | 'mercadopago' | 'integracoes'
-  >('vitrine');
+  // O supervisor cuida da marca e do contato; integração e credencial são do
+  // administrador (a API responde 403 para os demais).
+  const ehAdmin = useAuthStore((s) => s.user?.perfil === 'admin');
+  // Na URL, para o aviso do Início abrir direto na aba certa.
+  const [params, setParams] = useSearchParams();
+  const pedida = ABAS.find(([id]) => id === params.get('aba'))?.[0];
+  const aba: Aba = (ehAdmin && pedida) || 'vitrine';
+  const setAba = (id: Aba) => setParams(id === 'vitrine' ? {} : { aba: id }, { replace: true });
 
   const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings });
 
@@ -97,62 +115,26 @@ export default function SettingsPage() {
       <header className="page-header row">
         <div>
           <h1>Configurações</h1>
-          <p className="muted">Ajustes que valem para a vitrine inteira</p>
+          <p className="muted">{ehAdmin ? 'Marca da loja, aplicativo e integrações' : 'Marca, contato e redes sociais da loja'}</p>
         </div>
       </header>
 
-      <div className="admin-layout">
-      <nav className="tabs" aria-label="Seções">
-        <button
-          type="button"
-          className={aba === 'vitrine' ? 'tab active' : 'tab'}
-          onClick={() => setAba('vitrine')}
-        >
-          Vitrine
-        </button>
-        <button
-          type="button"
-          className={aba === 'agente' ? 'tab active' : 'tab'}
-          onClick={() => setAba('agente')}
-        >
-          Agente IA
-        </button>
-        <button
-          type="button"
-          className={aba === 'email' ? 'tab active' : 'tab'}
-          onClick={() => setAba('email')}
-        >
-          E-mail
-        </button>
-        <button
-          type="button"
-          className={aba === 'app' ? 'tab active' : 'tab'}
-          onClick={() => setAba('app')}
-        >
-          App
-        </button>
-        <button
-          type="button"
-          className={aba === 'google' ? 'tab active' : 'tab'}
-          onClick={() => setAba('google')}
-        >
-          Google
-        </button>
-        <button
-          type="button"
-          className={aba === 'mercadopago' ? 'tab active' : 'tab'}
-          onClick={() => setAba('mercadopago')}
-        >
-          Mercado Pago
-        </button>
-        <button
-          type="button"
-          className={aba === 'integracoes' ? 'tab active' : 'tab'}
-          onClick={() => setAba('integracoes')}
-        >
-          Integrações
-        </button>
-      </nav>
+      <div className={ehAdmin ? 'admin-layout' : undefined}>
+      {ehAdmin ? (
+        <nav className="tabs" aria-label="Seções">
+          {ABAS.map(([id, nome]) => (
+            <button
+              key={id}
+              type="button"
+              className={aba === id ? 'tab active' : 'tab'}
+              aria-current={aba === id ? 'page' : undefined}
+              onClick={() => setAba(id)}
+            >
+              {nome}
+            </button>
+          ))}
+        </nav>
+      ) : null}
 
       <div className="admin-content">
       {aba === 'agente' ? <CartaoAgente /> : null}
@@ -250,6 +232,29 @@ export default function SettingsPage() {
 }
 
 /**
+ * Enquanto não leu, ou se a leitura falhou, o cartão não mostra o formulário:
+ * em branco e com "Salvar" ativo, gravar apagaria o que está configurado.
+ */
+function CartaoSemDados({ leitura, nome }: { leitura: UseQueryResult<unknown>; nome: string }) {
+  return (
+    <section className="card">
+      {leitura.isError ? (
+        <>
+          <p className="error" role="alert">
+            {apiErrorMessage(leitura.error, `Não foi possível ler ${nome}`)}
+          </p>
+          <button type="button" className="btn" onClick={() => void leitura.refetch()}>
+            Tentar de novo
+          </button>
+        </>
+      ) : (
+        <p className="muted">Carregando {nome}…</p>
+      )}
+    </section>
+  );
+}
+
+/**
  * Agente de orçamento do vendedor: chave do OpenRouter e modelo.
  *
  * A chave nunca volta do servidor — só o final, para saber qual está gravada.
@@ -285,6 +290,8 @@ function CartaoAgente() {
   });
 
   const dados = config.data;
+
+  if (!config.data) return <CartaoSemDados leitura={config} nome="o agente de orçamento" />;
 
   return (
     <form
@@ -421,6 +428,8 @@ function CartaoAppVersao() {
       setAviso(null);
     };
 
+  if (!config.data) return <CartaoSemDados leitura={config} nome="a atualização do app" />;
+
   return (
     <form
       className="card"
@@ -524,6 +533,8 @@ function CartaoGoogleGeocoding() {
   const d = config.data;
   const u = uso.data;
   const fmt = (n: number) => n.toLocaleString('pt-BR');
+
+  if (!config.data) return <CartaoSemDados leitura={config} nome="o Google Geocoding" />;
 
   return (
     <form
@@ -1191,6 +1202,8 @@ function CartaoOrdemSmtp() {
     },
   });
 
+  if (!ordem.data) return <CartaoSemDados leitura={ordem} nome="o servidor de envio" />;
+
   return (
     <div className="card">
       <h2 style={{ marginTop: 0 }}>Servidor de envio</h2>
@@ -1248,6 +1261,8 @@ function CartaoBloqueioEmail() {
       setErro(apiErrorMessage(e, 'Não foi possível salvar'));
     },
   });
+
+  if (!config.data) return <CartaoSemDados leitura={config} nome="o bloqueio de envios" />;
 
   return (
     <form
@@ -1376,6 +1391,8 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
     setForm((f) => ({ ...f, [campo]: e.target.value }));
     setAviso(null);
   };
+
+  if (!config.data) return <CartaoSemDados leitura={config} nome="o servidor de e-mail" />;
 
   return (
     <form
@@ -1533,6 +1550,8 @@ function CartaoErp() {
     },
   });
 
+  if (!config.data) return <CartaoSemDados leitura={config} nome="a empresa padrão" />;
+
   return (
     <form
       className="card"
@@ -1668,6 +1687,8 @@ function CartaoGateway() {
     setAviso(null);
   };
   const mesmoCliente = !!d?.client_id && d.client_id === form.clientId.trim();
+
+  if (!config.data) return <CartaoSemDados leitura={config} nome="a API Gateway" />;
 
   return (
     <form
@@ -1874,6 +1895,8 @@ function CartaoArmazenamento() {
     setAviso(null);
   };
 
+  if (!config.data) return <CartaoSemDados leitura={config} nome="o armazenamento" />;
+
   return (
     <form
       className="card"
@@ -1942,7 +1965,7 @@ function CartaoArmazenamento() {
         </label>
       </div>
 
-      <h3>Fotos de produto</h3>
+      <h3 style={{ marginTop: 24 }}>Fotos de produto</h3>
       <p className="muted">
         Nome de cada foto: CODIGO_NUMERO.png (ex.: 240_1.png).
       </p>
@@ -2039,6 +2062,8 @@ function CartaoFotosErp() {
   const d = fotos.data;
   const u = d?.ultima;
   const hora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR') : '');
+
+  if (!fotos.data) return <CartaoSemDados leitura={fotos} nome="as fotos do ERP" />;
 
   return (
     <section className="card" style={{ marginTop: 16 }}>
@@ -2202,13 +2227,7 @@ function CartaoTextos() {
     );
   }
 
-  if (textos.isLoading) {
-    return (
-      <section className="card">
-        <p className="muted">Carregando marca, contato e redes…</p>
-      </section>
-    );
-  }
+  if (!textos.data) return <CartaoSemDados leitura={textos} nome="a marca e o contato" />;
 
   return (
     <form
@@ -2231,7 +2250,7 @@ function CartaoTextos() {
 
       <h2 style={{ marginTop: textos.data?.marca?.length ? 24 : 0 }}>Contato</h2>
       <p className="muted">
-        Aparece no rodapé do front. Campo em branco não aparece.
+        Aparece no rodapé da loja. Campo em branco não aparece.
       </p>
       <div className="form-grid">{textos.data?.contato.map(campo)}</div>
 
@@ -2306,6 +2325,7 @@ function LinhaImagem({
             {arquivo ? 'Trocar' : 'Enviar'}
             <input
               type="file"
+              aria-label={`${arquivo ? 'Trocar' : 'Enviar'} ${titulo.toLowerCase()}`}
               accept="image/png,image/svg+xml,image/webp,image/jpeg,.ico"
               disabled={ocupado}
               onChange={(e) => {
@@ -2319,6 +2339,7 @@ function LinhaImagem({
             <button
               type="button"
               className="btn btn-danger"
+              aria-label={`Remover ${titulo.toLowerCase()}`}
               disabled={ocupado}
               onClick={async () => {
                 const sim = await confirmar({ titulo: `Remover ${titulo.toLowerCase()}?`, acao: 'Remover', perigo: true });

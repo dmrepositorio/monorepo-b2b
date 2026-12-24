@@ -11,7 +11,8 @@ import { InicialMarca } from '@/components/layout/LogoMarca';
  * Não há foto de campanha na API — o fundo fica no token `dark-2`.
  */
 export async function PainelEntrar({ children }: { children: ReactNode }) {
-  const { nome, slogan, textos, propria } = await carregarMarca();
+  const { nome, slogan, textos, propria, recursos } = await carregarMarca();
+  const soVendedor = recursos.acesso_cliente === false;
   // O h1 do design quebra depois da vírgula ("Peça hoje,<br>receba amanhã").
   const [linha1, linha2] = textos.login.titulo.split(/,\s+([\s\S]+)/);
   return (
@@ -44,7 +45,7 @@ export async function PainelEntrar({ children }: { children: ReactNode }) {
               </span>
             </div>
             <p className="font-mono text-[11px] font-bold uppercase tracking-[0.20em] text-accent">
-              Área do cliente PJ
+              {soVendedor ? 'Portal do vendedor' : 'Área do cliente PJ'}
             </p>
             <h1 className="mt-3 text-[36px] font-black italic uppercase leading-[1.05] tracking-[-0.01em] loja:text-[42px]">
               {linha2 ? (
@@ -58,7 +59,9 @@ export async function PainelEntrar({ children }: { children: ReactNode }) {
               )}
             </h1>
             <p className="mt-4 max-w-[420px] text-[14px] leading-relaxed text-white/65">
-              {textos.login.texto}
+              {soVendedor
+                ? 'Entre para atender a sua carteira, montar pedidos e acompanhar as suas metas.'
+                : textos.login.texto}
             </p>
           </div>
 

@@ -2,10 +2,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPage from './SettingsPage';
+import { MemoryRouter } from 'react-router-dom';
 import * as api from '../../lib/api';
+import { useAuthStore } from '../../store/auth.store';
 import { formatarMascaraCnpj, validarCnpj } from '../../lib/cnpj';
 
-function renderSettings() {
+function renderSettings(perfil = 'admin') {
+  useAuthStore.setState({ user: { perfil, permissoes: ['admin.config.gerenciar'] } as unknown as api.AdminUser });
   const qc = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -14,7 +17,9 @@ function renderSettings() {
   });
   return render(
     <QueryClientProvider client={qc}>
-      <SettingsPage />
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -91,6 +96,14 @@ describe('SettingsPage — seção Mercado Pago (modo teste)', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('o supervisor vê só a vitrine, sem as abas de integração', async () => {
+    renderSettings('supervisor');
+    expect(await screen.findByRole('heading', { name: 'Imagens' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Seções' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Integrações' })).toBeNull();
+    expect(api.getMercadoPagoConfig).not.toHaveBeenCalled();
   });
 
   it('exibe interruptor desligado, modo Teste somente leitura, segredos mascarados, produção recolhida/desabilitada e URL do webhook', async () => {
@@ -570,6 +583,15 @@ describe('SettingsPage — API Gateway do Sankhya', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
     await screen.findByDisplayValue('cliente-123');
   }
+
+  it('se a leitura falhar, não mostra formulário em branco para salvar por cima', async () => {
+    cleanup();
+    vi.spyOn(api, 'getGatewayConfig').mockRejectedValue(new Error('fora do ar'));
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Integrações' }));
+    expect(await screen.findByText(/fora do ar/)).toBeTruthy();
+    expect(screen.queryByLabelText('Client ID')).toBeNull();
+  });
 
   it('mostra Client ID e nota modelo, sem preencher os segredos', async () => {
     await abrir();

@@ -14,6 +14,7 @@ export function ExigePermissao({
   if (podeVer(user, permissao)) return <>{children}</>;
   return (
     <div className="page">
+      <h1>Sem acesso</h1>
       <p className="card muted">
         Seu acesso não inclui esta tela. Fale com o administrador.
       </p>

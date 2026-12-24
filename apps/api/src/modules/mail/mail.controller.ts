@@ -2,8 +2,7 @@ import { BadRequestException, Body, Controller, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { MailService } from './mail.service';
 import { TestarSmtpDto } from '../settings/settings.dto';
-import { RequirePermission } from '../../common/auth/session.decorator';
-import { PERMISSOES } from '../admin/permissions.catalog';
+import { SomenteAdmin } from '../../common/auth/session.decorator';
 
 /** Fica aqui, e não em settings, porque settings não pode depender de mail. */
 @ApiTags('settings')
@@ -13,7 +12,7 @@ export class MailController {
 
   @Post('teste')
   @ApiBearerAuth()
-  @RequirePermission(PERMISSOES.ADMIN_CONFIG_GERENCIAR)
+  @SomenteAdmin()
   @ApiOperation({ summary: 'Envia um e-mail de teste pelo servidor escolhido (principal ou reserva).' })
   async testar(@Body() body: TestarSmtpDto) {
     try {

@@ -5,7 +5,9 @@ import {
   apiErrorMessage,
   getPermissionsCatalog,
   getUser,
+  NOME_PERFIL,
   PERFIS,
+  perfisQuePodeDar,
   setUserPermissions,
   updateUser,
 } from '../../lib/api';
@@ -14,12 +16,14 @@ import {
   defaultPermissionsForProfile,
   PermissionsEditor,
 } from '../../components/users/PermissionsEditor';
+import { useAuthStore } from '../../store/auth.store';
 import { confirmar } from '@/lib/dialogos';
 
 export default function UserDetailPage() {
   const { id } = useParams();
   const userId = Number(id);
   const qc = useQueryClient();
+  const meuPerfil = useAuthStore((s) => s.user?.perfil);
   const [tab, setTab] = useState<'dados' | 'permissoes'>('dados');
   const [accountError, setAccountError] = useState('');
   const [permError, setPermError] = useState('');
@@ -144,9 +148,9 @@ export default function UserDetailPage() {
             <label>
               Perfil
               <select name="role" defaultValue={user.perfil}>
-                {PERFIS.map((p) => (
+                {(user.perfil === 'admin' ? PERFIS : perfisQuePodeDar(meuPerfil)).map((p) => (
                   <option key={p} value={p}>
-                    {p}
+                    {NOME_PERFIL[p]}
                   </option>
                 ))}
               </select>
@@ -231,9 +235,8 @@ export default function UserDetailPage() {
         <div className="form-card card">
           {isAdmin ? (
             <p className="muted">
-              Perfil <strong>admin</strong> ignora permissões granulares — acesso total ao
-              painel e ao app. Para limitar os menus do painel, troque o perfil para{' '}
-              <strong>gestor</strong> e desmarque o que ele não deve ver.
+              O <strong>administrador</strong> vê tudo, inclusive a licença e as integrações. Para limitar os menus do painel, troque o perfil para{' '}
+              <strong>Supervisor</strong> e desmarque o que ele não deve ver.
             </p>
           ) : (
             <>

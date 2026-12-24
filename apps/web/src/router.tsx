@@ -5,6 +5,7 @@ import { ErroTela } from './components/layout/ErroTela';
 import { MainLayout } from './components/layout/MainLayout';
 import { ExigePermissao } from './components/layout/ExigePermissao';
 import LoginPage from './pages/auth/LoginPage';
+import { SO_ADMIN } from './lib/menu';
 import SignUpPage from './pages/auth/SignUpPage';
 
 // Cada tela só é baixada quando aberta; a espera fica no MainLayout.
@@ -19,6 +20,7 @@ const FichasPage = lazy(() => import('./pages/fichas/FichasPage'));
 const BannersPage = lazy(() => import('./pages/banners/BannersPage'));
 const MailingPage = lazy(() => import('./pages/mailing/MailingPage'));
 const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'));
+const LicencaPage = lazy(() => import('./pages/licenca/LicencaPage'));
 const ExclusaoDadosPage = lazy(() => import('./pages/exclusao/ExclusaoDadosPage'));
 const PaginasPage = lazy(() => import('./pages/paginas/PaginasPage'));
 const PaginaEditorPage = lazy(() => import('./pages/paginas/PaginaEditorPage'));
@@ -180,6 +182,14 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
                 element: (
                   <ExigePermissao permissao="admin.config.gerenciar">
                     <SettingsPage />
+                  </ExigePermissao>
+                ),
+              },
+              {
+                path: 'licenca',
+                element: (
+                  <ExigePermissao permissao={SO_ADMIN}>
+                    <LicencaPage />
                   </ExigePermissao>
                 ),
               },

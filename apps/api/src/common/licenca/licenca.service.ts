@@ -54,8 +54,14 @@ export class LicencaService {
   }
 
   async ver() {
-    const desligados = await this.desligados();
+    const [desligados, empresa, vendedor] = await Promise.all([
+      this.desligados(),
+      this.prisma.users.count({ where: { role: 'empresa', released: true } }),
+      this.prisma.users.count({ where: { role: 'vendedor', released: true } }),
+    ]);
     return {
+      /** Contas liberadas que perdem o acesso se o recurso do perfil for desligado. */
+      contas: { acesso_cliente: empresa, acesso_vendedor: vendedor },
       recursos: CATALOGO_RECURSOS.map((r) => ({
         chave: r.chave,
         nome: r.nome,

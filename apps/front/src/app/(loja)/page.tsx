@@ -9,6 +9,7 @@ import type {
   UsuarioSessao,
 } from '@/lib/api/types';
 import { getSession } from '@/features/auth/session';
+import { exigirCatalogo } from '@/features/auth/exigir-catalogo';
 import { ProductCard } from '@/components/product/ProductCard';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Suspense } from 'react';
@@ -122,6 +123,7 @@ function Vitrine({
 
 export default async function HomePage() {
   const sessao = await getSession();
+  await exigirCatalogo(sessao);
   const [categorias, produtos, { textos, propria }] = await Promise.all([
     carregarCategorias(),
     carregarProdutos(sessao),

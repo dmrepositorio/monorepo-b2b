@@ -5,6 +5,7 @@ import { apiServer } from '@/lib/api/server';
 import type { ListaProdutos, Produto, UsuarioSessao } from '@/lib/api/types';
 import { produtoVitrineOk } from '@/lib/api/produto-vitrine';
 import { getSession } from '@/features/auth/session';
+import { exigirCatalogo } from '@/features/auth/exigir-catalogo';
 import { ProductCard } from '@/components/product/ProductCard';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { BannerCampanha } from '../_home/banner-campanha';
@@ -104,6 +105,7 @@ function Secao({
 
 export default async function CampanhasPage() {
   const sessao = await getSession();
+  await exigirCatalogo(sessao, '/campanhas');
   const [ofertas, { textos, propria }] = await Promise.all([carregarOfertas(sessao), carregarMarca()]);
   const destaques = ofertas.slice(0, 12);
   const linha = ofertas.slice(12, 48);

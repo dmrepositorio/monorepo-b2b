@@ -142,7 +142,7 @@ export const CATALOGO_PERMISSOES: {
       },
       {
         chave: PERMISSOES.ADMIN_CONFIG_GERENCIAR,
-        descricao: 'Alterar as configurações da vitrine (logo, contato, redes)',
+        descricao: 'Alterar a marca, o contato e o frete da loja',
       },
       {
         chave: PERMISSOES.ADMIN_MAILING_VER,
@@ -168,7 +168,7 @@ export const CATALOGO_PERMISSOES: {
   },
 ];
 
-export const PERFIS = ['admin', 'gestor', 'vendedor', 'empresa'] as const;
+export const PERFIS = ['admin', 'supervisor', 'vendedor', 'empresa'] as const;
 export type Perfil = (typeof PERFIS)[number];
 
 /**
@@ -178,13 +178,16 @@ export type Perfil = (typeof PERFIS)[number];
  * e o que vale é `user_permissions`. Mudar um conjunto aqui não mexe em quem
  * já está cadastrado.
  *
+ * `supervisor` é o responsável no cliente: cuida de usuários, vendedores e da
+ * loja. Licença e credenciais de integração são só do admin (`@SomenteAdmin`).
+ *
  * `admin` fica vazio de propósito — ele não depende de linha nenhuma, o guard
  * libera pelo papel. Assim não existe o cenário de o último admin se trancar
  * para fora desmarcando a própria permissão.
  */
 export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
   admin: [],
-  gestor: [
+  supervisor: [
     PERMISSOES.CATALOGO_VER,
     PERMISSOES.CLIENTES_VER,
     PERMISSOES.PEDIDOS_VER,
@@ -195,6 +198,7 @@ export const PERMISSOES_DO_PERFIL: Record<Perfil, Permissao[]> = {
     PERMISSOES.NEGOCIACOES_VER,
     PERMISSOES.ORCAMENTO_AGENTE_USAR,
     PERMISSOES.ADMIN_USUARIOS_VER,
+    PERMISSOES.ADMIN_USUARIOS_GERENCIAR,
     PERMISSOES.ADMIN_CHECKINS_VER,
     PERMISSOES.ADMIN_FICHAS_VER,
     PERMISSOES.ADMIN_CATALOGO_GERENCIAR,

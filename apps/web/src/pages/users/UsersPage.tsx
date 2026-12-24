@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { listUsers, PERFIS } from '../../lib/api';
+import { listUsers, NOME_PERFIL, PERFIS } from '../../lib/api';
 
 export default function UsersPage() {
   const [busca, setBusca] = useState('');
@@ -44,7 +44,7 @@ export default function UsersPage() {
             <option value="">Todos</option>
             {PERFIS.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {NOME_PERFIL[p]}
               </option>
             ))}
           </select>
