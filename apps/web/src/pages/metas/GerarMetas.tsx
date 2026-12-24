@@ -7,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { MESES, repartir } from '@/lib/metas';
+import { dividirMes, MESES } from '@/lib/metas';
 import { moeda } from '@/lib/moeda';
 import { apiErrorMessage, type AlteracaoMeta } from '../../lib/api';
 import { calcular, CamposGerar, formGerarInicial } from './CamposGerar';
@@ -38,27 +38,36 @@ export function GerarMetas({
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
-  const alvo = MESES.map((_, i) => i).filter((i) => i + 1 >= form.primeiro);
+  const alvo = MESES.map((_, i) => i).filter((i) => i + 1 >= form.primeiro && i + 1 <= form.ultimo);
   const quem = linhas.filter((l) => alvo.every((i) => l.meses[i].editavel));
   const divididas = linhas.length - quem.length;
-  const temPercentual = alvo.every((i) => quem.some((l) => l.meses[i].percentual > 0));
+  const livre = (l: LinhaMetas, i: number) => !form.manter || l.meses[i].valor <= 0;
+  // Só conta o percentual de quem vai receber meta nova.
+  const temPercentual =
+    quem.length > 0 &&
+    alvo.every((i) => {
+      const livres = quem.filter((l) => livre(l, i));
+      return !livres.length || livres.some((l) => l.meses[i].percentual > 0);
+    }) &&
+    alvo.some((i) => quem.some((l) => livre(l, i)));
   const modo = temPercentual ? divisao : 'igual';
   const calculo = calcular(form);
 
-  const metas: AlteracaoMeta[] = [];
-  if ('meses' in calculo && quem.length) {
-    for (const i of alvo) {
-      const partes = repartir(
-        calculo.meses[i] ?? 0,
-        quem.map((l) => (modo === 'igual' ? 1 : l.meses[i].percentual)),
-      );
-      quem.forEach((l, n) => {
-        if (partes[n] !== l.meses[i].valor) {
-          metas.push({ codvend: l.codvend, mes: i + 1, valor: partes[n], anterior: l.meses[i].valor });
-        }
-      });
-    }
-  }
+  const previa =
+    'meses' in calculo && quem.length
+      ? alvo.map((i) => {
+          const total = calculo.meses[i] ?? 0;
+          return { i, total, ...dividirMes(total, quem.map((l) => l.meses[i]), modo, form.manter) };
+        })
+      : [];
+  const metas: AlteracaoMeta[] = previa.flatMap(({ i, valores }) =>
+    quem.flatMap((l, n) =>
+      valores[n] === l.meses[i].valor
+        ? []
+        : [{ codvend: l.codvend, mes: i + 1, valor: valores[n], anterior: l.meses[i].valor }],
+    ),
+  );
+  const temMantido = previa.some((p) => p.mantido > 0);
   const trocadas = metas.filter((m) => m.anterior > 0).length;
   const foraComMeta = foraDaLista.filter((l) => alvo.some((i) => l.meses[i].valor > 0)).length;
 
@@ -69,15 +78,21 @@ export function GerarMetas({
       return;
     }
     if (!metas.length) {
-      setErro('As metas já estão com esses valores.');
+      setErro(
+        temMantido
+          ? 'Nada a gravar: as metas já cadastradas cobrem esse total, ou todos já têm meta nesses meses.'
+          : 'As metas já estão com esses valores.',
+      );
       return;
     }
     setErro(null);
     setSalvando(true);
     try {
       await gravar(ano, metas);
+      const n = new Set(metas.map((m) => m.codvend)).size;
+      const ate = form.ultimo > form.primeiro ? ` a ${MESES[form.ultimo - 1].toLowerCase()}` : '';
       aoGravar(
-        `Metas de ${MESES[form.primeiro - 1].toLowerCase()}${form.primeiro < 12 ? ' a dezembro' : ''} de ${ano} gravadas no Sankhya para ${quem.length} ${quem.length === 1 ? 'vendedor' : 'vendedores'}.`,
+        `Metas de ${MESES[form.primeiro - 1].toLowerCase()}${ate} de ${ano} gravadas no Sankhya para ${n} ${n === 1 ? 'vendedor' : 'vendedores'}.`,
       );
     } catch (err) {
       setErro(apiErrorMessage(err, 'Não foi possível gravar as metas'));
@@ -129,7 +144,7 @@ export function GerarMetas({
             </label>
           </fieldset>
 
-          {'meses' in calculo && quem.length ? (
+          {previa.length ? (
             <div
               className="table-wrap max-sm:[&_td]:px-2 max-sm:[&_td]:text-[13px] max-sm:[&_th]:px-2"
               tabIndex={0}
@@ -141,21 +156,29 @@ export function GerarMetas({
                   <tr>
                     <th>Mês</th>
                     <th>Meta da equipe</th>
-                    <th>{modo === 'igual' ? 'Para cada um' : 'Do menor ao maior'}</th>
+                    {temMantido ? <th>Já cadastrado</th> : null}
+                    <th>
+                      {temMantido ? 'Para quem está sem meta' : modo === 'igual' ? 'Para cada um' : 'Do menor ao maior'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {alvo.map((i) => {
-                    const total = calculo.meses[i] ?? 0;
-                    const p = repartir(total, quem.map((l) => (modo === 'igual' ? 1 : l.meses[i].percentual)));
+                  {previa.map(({ i, total, mantido, novos }) => {
+                    const menor = Math.min(...novos);
+                    const maior = Math.max(...novos);
                     return (
                       <tr key={i}>
                         <td>{MESES[i]}</td>
                         <td>{moeda(total)}</td>
+                        {temMantido ? <td>{mantido > 0 ? moeda(mantido) : '–'}</td> : null}
                         <td>
-                          {modo === 'igual'
-                            ? moeda(Math.min(...p))
-                            : `${moeda(Math.min(...p))} a ${moeda(Math.max(...p))}`}
+                          {!novos.length || maior <= 0 ? (
+                            <span className="muted">Nada muda</span>
+                          ) : modo === 'igual' ? (
+                            moeda(menor)
+                          ) : (
+                            `${moeda(menor)} a ${moeda(maior)}`
+                          )}
                         </td>
                       </tr>
                     );

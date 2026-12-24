@@ -8,18 +8,19 @@ export type Aumento = 'nenhum' | 'valor' | 'percentual';
 const cent = (v: number) => Math.round(v * 100) / 100;
 
 /**
- * Metas de `primeiro` (1 a 12) até dezembro, com a conta do assistente das
- * Metas Simplificadas do Sankhya. Meses anteriores ficam null.
+ * Metas de `primeiro` a `ultimo` (1 a 12), com a conta do assistente das
+ * Metas Simplificadas do Sankhya. Meses fora do período ficam null.
  */
 export function gerarMeses(p: {
   primeiro: number;
+  ultimo: number;
   valor: number;
   aumento: Aumento;
   acrescimo: number;
 }): (number | null)[] {
   return MESES.map((_, i) => {
     const n = i + 1 - p.primeiro;
-    if (n < 0) return null;
+    if (n < 0 || i + 1 > p.ultimo) return null;
     if (p.aumento === 'valor') return cent(p.valor + n * p.acrescimo);
     if (p.aumento === 'percentual') return cent(p.valor * (1 + p.acrescimo / 100) ** n);
     return cent(p.valor);
@@ -42,4 +43,27 @@ export function repartir(total: number, pesos: number[]): number[] {
     sobra--;
   }
   return partes.map((p) => p / 100);
+}
+
+/**
+ * Divide a meta da equipe num mês. Com `manter`, quem já tem meta fica como
+ * está e só o que falta para o total é dividido entre os demais.
+ */
+export function dividirMes(
+  total: number,
+  atuais: { valor: number; percentual: number }[],
+  modo: 'igual' | 'atual',
+  manter: boolean,
+): { valores: number[]; mantido: number; novos: number[] } {
+  const fica = atuais.map((m) => manter && m.valor > 0);
+  const mantido = cent(atuais.reduce((s, m, i) => s + (fica[i] ? m.valor : 0), 0));
+  const partes = repartir(
+    Math.max(0, cent(total - mantido)),
+    atuais.map((m, i) => (fica[i] ? 0 : modo === 'igual' ? 1 : m.percentual)),
+  );
+  return {
+    mantido,
+    valores: atuais.map((m, i) => (fica[i] ? m.valor : partes[i])),
+    novos: partes.filter((_, i) => !fica[i]),
+  };
 }

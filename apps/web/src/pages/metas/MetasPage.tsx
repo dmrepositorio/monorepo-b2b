@@ -10,6 +10,7 @@ import { useAuthStore } from '../../store/auth.store';
 import { GerarMetas } from './GerarMetas';
 import { anoAtual, curto, limitesAno, type LinhaMetas } from './linhas';
 import { MetasVendedor } from './MetasVendedor';
+import { NovaMeta } from './NovaMeta';
 
 const SEM_META: MetaMes[] = MESES.map(() => ({ valor: 0, percentual: 0, editavel: true }));
 
@@ -28,6 +29,7 @@ export default function MetasPage() {
   const [comMeta, setComMeta] = useState<'todos' | 'com' | 'sem'>('todos');
   const [aberto, setAberto] = useState<LinhaMetas | null>(null);
   const [gerando, setGerando] = useState(false);
+  const [nova, setNova] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const [min, max] = limitesAno();
 
@@ -103,9 +105,10 @@ export default function MetasPage() {
           </p>
         </div>
         {podeEditar && primeiro <= 12 ? (
+          <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn"
             disabled={!linhas.length || !vendedores.data}
             onClick={() => {
               setAviso(null);
@@ -114,6 +117,18 @@ export default function MetasPage() {
           >
             Gerar metas
           </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!vendedores.data}
+            onClick={() => {
+              setAviso(null);
+              setNova(true);
+            }}
+          >
+            Nova meta
+          </button>
+          </div>
         ) : null}
       </header>
 
@@ -294,6 +309,20 @@ export default function MetasPage() {
           podeEditar={podeEditar}
           gravar={gravarAno}
           aoFechar={() => setAberto(null)}
+        />
+      ) : null}
+      {nova ? (
+        <NovaMeta
+          ano={ano}
+          primeiroEditavel={primeiro}
+          linhas={todas.filter((l) => l.ativo)}
+          inicial={linhas.length === 1 ? linhas[0].codvend : null}
+          gravar={gravarAno}
+          aoFechar={() => setNova(false)}
+          aoGravar={(m) => {
+            setNova(false);
+            setAviso(m);
+          }}
         />
       ) : null}
       {gerando ? (

@@ -191,6 +191,59 @@ describe('MetasPage', () => {
     ]);
   });
 
+  it('gera só um mês e mantém o que já está cadastrado', async () => {
+    const salvar = vi.spyOn(api, 'salvarMetas').mockResolvedValue(ano(2026, 11, {}));
+    vi.mocked(api.listMetas).mockResolvedValue(ano(2026, 11, { 9: { 11: { valor: 70 } } }));
+    renderizar();
+    await screen.findByText('ANA');
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar metas' }));
+    const j = within(await screen.findByRole('dialog'));
+    fireEvent.change(j.getByLabelText('Até'), { target: { value: '11' } });
+    expect(j.queryByLabelText('Aumento a cada mês')).toBeNull();
+    fireEvent.change(j.getByLabelText(/Meta da equipe/), { target: { value: '100' } });
+    fireEvent.click(j.getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(await screen.findByText(/Metas de novembro de 2026 gravadas no Sankhya para 1 vendedor\./)).toBeTruthy();
+    expect(salvar.mock.calls[0][0].metas).toEqual([{ codvend: 12, mes: 11, valor: 30, anterior: 0 }]);
+  });
+
+  it('no vendedor, gerar não mexe nos meses que já têm meta', async () => {
+    renderizar();
+    const j = await abrir('ANA');
+    fireEvent.click(await j.findByRole('button', { name: 'Gerar metas' }));
+    fireEvent.change(j.getByLabelText('Meta do primeiro mês (R$)'), { target: { value: '10' } });
+    fireEvent.click(j.getByRole('button', { name: 'Preencher meses' }));
+    expect((j.getByLabelText('Novembro') as HTMLInputElement).value).toBe('150.000,00');
+    expect((j.getByLabelText('Dezembro') as HTMLInputElement).value).toBe('10,00');
+    fireEvent.click(j.getByRole('button', { name: 'Desfazer' }));
+    fireEvent.click(j.getByRole('button', { name: 'Gerar metas' }));
+    fireEvent.change(j.getByLabelText('Até'), { target: { value: '11' } });
+    fireEvent.change(j.getByLabelText('Meta do primeiro mês (R$)'), { target: { value: '10' } });
+    fireEvent.click(j.getByRole('button', { name: 'Preencher meses' }));
+    expect(j.getByRole('alert').textContent).toMatch(/já têm meta/);
+    fireEvent.click(j.getByLabelText('Manter as metas já cadastradas'));
+    fireEvent.click(j.getByRole('button', { name: 'Preencher meses' }));
+    expect((j.getByLabelText('Novembro') as HTMLInputElement).value).toBe('10,00');
+  });
+
+  it('nova meta: um vendedor, um mês; avisa quando já existe', async () => {
+    const salvar = vi.spyOn(api, 'salvarMetas').mockResolvedValue(ano(2026, 11, {}));
+    renderizar();
+    await screen.findByText('ANA');
+    fireEvent.click(screen.getByRole('button', { name: 'Nova meta' }));
+    const j = within(await screen.findByRole('dialog'));
+    fireEvent.click(j.getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(j.getByRole('alert').textContent).toBe('Escolha o vendedor.');
+    fireEvent.click(j.getByRole('combobox', { name: 'Vendedor' }));
+    fireEvent.click(j.getByRole('option', { name: /BRUNO/ }));
+    expect(j.getByRole('status').textContent).toMatch(/50\.000,00 em novembro/);
+    fireEvent.change(j.getByLabelText('Mês'), { target: { value: '12' } });
+    expect(j.queryByRole('status')).toBeNull();
+    fireEvent.change(j.getByLabelText('Meta (R$)'), { target: { value: '1.500' } });
+    fireEvent.click(j.getByRole('button', { name: 'Gravar no Sankhya' }));
+    expect(await screen.findByText(/Meta de BRUNO em dezembro de 2026/)).toBeTruthy();
+    expect(salvar.mock.calls[0][0]).toEqual({ ano: 2026, metas: [{ codvend: 12, mes: 12, valor: 1500, anterior: 0 }] });
+  });
+
   it('sem permissão de metas, só consulta', async () => {
     renderizar('gestor', ['admin.usuarios.ver']);
     const j = await abrir('ANA');
