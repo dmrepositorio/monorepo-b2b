@@ -125,6 +125,10 @@ class FilaDeMerge(unittest.TestCase):
         self.gh.envios = [envio(A, '12:00'), envio(NOVO, '10:30'), envio(A, '10:00')]
         self.recusa('depois da etiqueta')
 
+    def test_envio_no_mesmo_segundo_da_etiqueta_nao_vale(self):
+        self.gh.envios = [envio(A, '12:00'), envio(NOVO, '11:00'), envio(A, '10:00')]
+        self.recusa('depois da etiqueta')
+
     def test_juncao_falsa_nao_vale_como_do_github(self):
         self.chega(B)
         self.gh.qa[B], self.gh.ci[B] = 'APROVADO', ('completed', 'success')

@@ -138,7 +138,8 @@ def autorizada(sha, ramo, quando):
     if sha not in [e['after'] for e in envios]:
         return None
     anteriores = [e for e in envios if e['timestamp'] < quando]
-    if not anteriores:
+    # Envio no mesmo segundo da etiqueta: não dá para saber qual veio antes, então não vale.
+    if not anteriores or any(e['timestamp'] == quando for e in envios):
         return False
     etiquetada = max(anteriores, key=lambda e: e['timestamp'])['after']
     while sha and sha != etiquetada:
