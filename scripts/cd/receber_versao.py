@@ -311,6 +311,9 @@ def executar(commit):
             copiar_banco(copia)
             ensaiar(commit, copia, novas)
             if modo == 'real':
+                # O envio e o ensaio levam minutos: a etiqueta pode ter saído ou o main, andado.
+                if conferir(commit) != novas:
+                    return
                 publicar(commit, copia, novas)
             else:
                 avisar('ENSAIO APROVADO. Nada foi trocado na produção.')

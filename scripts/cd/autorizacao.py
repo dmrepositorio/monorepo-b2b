@@ -108,14 +108,11 @@ def lista_completa(caminho):
 
 
 def etiquetado(numero):
-    """(quando, por quem) a etiqueta que está no PR foi posta. None se saiu ou se o ramo foi reescrito depois dela."""
+    """(quando, por quem) a etiqueta que está no PR foi posta. None se não está."""
     posta = None
     for e in lista_completa(f'issues/{numero}/timeline'):
         if e.get('event') in ('labeled', 'unlabeled') and e['label']['name'] == ETIQUETA:
             posta = (e['created_at'], e['actor']['login']) if e['event'] == 'labeled' else None
-        elif e.get('event') == 'head_ref_force_pushed':
-            # Voltar a um commit antigo traria de volta o horário do CI dele.
-            posta = None
     return posta
 
 
@@ -124,21 +121,29 @@ def veio_do_main(sha):
     return any(p['merged_at'] and p['merge_commit_sha'] == sha and p['base']['ref'] == 'main' for p in github(f'commits/{sha}/pulls'))
 
 
-def autorizada(sha, ramo, quando):
-    """A etiqueta vale para o que já estava no PR e para as junções com o main feitas pelo GitHub depois.
-
-    None = o CI desta versão ainda não apareceu, então não dá para saber quando ela chegou.
-    """
+def juncao_com_o_main(sha):
+    """Se o commit é o main trazido para o PR pelo próprio GitHub, devolve a versão de antes. Senão, None."""
     commit = github(f'commits/{sha}')
     pais = [p['sha'] for p in commit['parents']]
     pelo_github = (commit.get('committer') or {}).get('login') == 'web-flow' and commit['commit']['verification']['verified']
-    if pelo_github and len(pais) == 2 and veio_do_main(pais[1]):
-        if autorizada(pais[0], ramo, quando):
-            return True
-    execucoes = do_ramo(execucoes_do_ci(sha, 'pull_request'), ramo)
-    if not execucoes:
+    return pais[0] if pelo_github and len(pais) == 2 and veio_do_main(pais[1]) else None
+
+
+def autorizada(sha, ramo, quando):
+    """A etiqueta vale para a versão que estava no ramo quando foi posta e para as junções dela com o main.
+
+    Usa o histórico de envios do GitHub, que traz a versão e a hora exatas. None = ele ainda não mostra esta versão.
+    """
+    envios = github(f'activity?ref=refs/heads/{ramo}&per_page=100')
+    if sha not in [e['after'] for e in envios]:
         return None
-    return min(e['created_at'] for e in execucoes) <= quando
+    anteriores = [e for e in envios if e['timestamp'] < quando]
+    if not anteriores:
+        return False
+    etiquetada = max(anteriores, key=lambda e: e['timestamp'])['after']
+    while sha and sha != etiquetada:
+        sha = juncao_com_o_main(sha)
+    return sha == etiquetada
 
 
 def falta_da_etiqueta(pr):

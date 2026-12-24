@@ -15,6 +15,10 @@ def evento(tipo, quando='11:00', quem=DONO):
     return {'event': tipo, 'label': {'name': 'fila'}, 'created_at': quando, 'actor': {'login': quem}}
 
 
+def envio(sha, quando):
+    return {'after': sha, 'timestamp': quando}
+
+
 class GitHub:
     """GitHub de mentira: um PR (A) na frente do main (M), com CI e QA em ordem."""
 
@@ -22,7 +26,8 @@ class GitHub:
         self.cabeca, self.atras, self.conflito = A, 0, False
         self.draft = False
         self.commits = {A: ([M], 'pessoa'), B: ([A, M], 'web-flow'), NOVO: ([A], 'pessoa')}
-        self.ci = {A: ('10:00', 'completed', 'success')}
+        self.envios = [envio(A, '10:00')]
+        self.ci = {A: ('completed', 'success')}
         self.qa = {A: 'APROVADO'}
         self.escritas = []
         self.historico = [evento('labeled')]
@@ -36,6 +41,8 @@ class GitHub:
             return {'parents': [{'sha': p} for p in pais], 'committer': {'login': quem}, 'commit': {'verification': {'verified': True}}}
         if caminho.startswith('compare/main...'):
             return {'behind_by': self.atras}
+        if caminho.startswith('activity?'):
+            return self.envios
         if caminho.endswith('/timeline'):
             return self.historico
         if '/comments' in caminho:
@@ -46,9 +53,9 @@ class GitHub:
     def execucoes(self, sha, _):
         if sha not in self.ci:
             return []
-        criada, status, conclusao = self.ci[sha]
+        status, conclusao = self.ci[sha]
         return [{'head_sha': sha, 'head_branch': 'feat/x', 'head_repository': {'full_name': REPOSITORIO}, 'run_number': 1,
-                 'run_attempt': 1, 'status': status, 'conclusion': conclusao, 'created_at': criada}]
+                 'run_attempt': 1, 'status': status, 'conclusion': conclusao}]
 
     def escrever(self, caminho, *opcoes):
         if caminho.endswith('update-branch') and self.conflito:
@@ -69,6 +76,10 @@ class FilaDeMerge(unittest.TestCase):
 
     def passo(self, quem=DONO):
         return fila.avancar(7, '11:00', quem, self.qa)
+
+    def chega(self, sha, quando='12:00'):
+        self.gh.cabeca = sha
+        self.gh.envios.insert(0, envio(sha, quando))
 
     def recusa(self, trecho, **k):
         with self.assertRaisesRegex(fila.ForaDaFila, trecho):
@@ -96,22 +107,27 @@ class FilaDeMerge(unittest.TestCase):
         self.recusa('Conflito')
 
     def test_juncao_do_github_continua_autorizada_e_pede_ci_e_qa_novos(self):
-        self.gh.cabeca = B
+        self.chega(B)
         self.assertEqual(self.passo(), 'esperando o CI')
-        self.gh.ci[B] = ('12:00', 'completed', 'success')
+        self.gh.ci[B] = ('completed', 'success')
         self.assertEqual(self.passo(), 'QA pedido')
         self.qa.assert_called_once_with(7, B)
         self.gh.qa[B] = 'APROVADO'
         self.assertEqual(self.passo(), 'merge feito')
 
     def test_codigo_novo_depois_da_etiqueta_nao_passa(self):
-        self.gh.cabeca, self.gh.qa[NOVO] = NOVO, 'APROVADO'
-        self.assertEqual(self.passo(), 'esperando o CI começar')
-        self.gh.ci[NOVO] = ('12:00', 'completed', 'success')
+        self.gh.cabeca, self.gh.qa[NOVO], self.gh.ci[NOVO] = NOVO, 'APROVADO', ('completed', 'success')
+        self.assertEqual(self.passo(), 'esperando o GitHub registrar a versão')
+        self.chega(NOVO)
+        self.recusa('depois da etiqueta')
+
+    def test_voltar_a_versao_antiga_ja_testada_nao_passa(self):
+        self.gh.envios = [envio(A, '12:00'), envio(NOVO, '10:30'), envio(A, '10:00')]
         self.recusa('depois da etiqueta')
 
     def test_juncao_falsa_nao_vale_como_do_github(self):
-        self.gh.cabeca, self.gh.qa[B], self.gh.ci[B] = B, 'APROVADO', ('12:00', 'completed', 'success')
+        self.chega(B)
+        self.gh.qa[B], self.gh.ci[B] = 'APROVADO', ('completed', 'success')
         for pais, quem in (([A, M], 'pessoa'), ([A, NOVO], 'web-flow'), ([NOVO, M], 'web-flow')):
             with self.subTest(pais=pais, quem=quem):
                 self.gh.commits[B] = (pais, quem)
@@ -120,7 +136,7 @@ class FilaDeMerge(unittest.TestCase):
     def test_ci_ou_qa_ruim_sai_da_fila(self):
         self.gh.qa[A] = 'REPROVADO'
         self.recusa('QA reprovou')
-        self.gh.ci[A] = ('10:00', 'completed', 'failure')
+        self.gh.ci[A] = ('completed', 'failure')
         self.recusa('CI falhou')
 
     def test_so_o_dono_autoriza_e_rascunho_nao_entra(self):
@@ -136,7 +152,6 @@ class FilaDeMerge(unittest.TestCase):
             [evento('labeled', quem='outro')],
             [evento('labeled'), evento('unlabeled')],
             [evento('labeled', '09:00')],
-            [evento('labeled'), {'event': 'head_ref_force_pushed'}],
         ):
             with self.subTest(historico):
                 self.gh.historico = historico

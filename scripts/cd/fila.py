@@ -57,7 +57,7 @@ def avancar(numero, quando, quem, pedir_qa):
     sha, ramo = pr['head']['sha'], pr['head']['ref']
     liberada = autorizada(sha, ramo, quando)
     if liberada is None:
-        return 'esperando o CI começar'
+        return 'esperando o GitHub registrar a versão'
     if not liberada:
         raise ForaDaFila('O código mudou depois da etiqueta.')
     if github(f'compare/main...{sha}')['behind_by']:

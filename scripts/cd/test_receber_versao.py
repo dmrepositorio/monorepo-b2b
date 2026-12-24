@@ -72,6 +72,19 @@ class Recebedor(unittest.TestCase):
                             rv.receber(A, pathlib.Path(p), rv.SERVICOS)
                     self.assertEqual(docker.called, carrega)
 
+    def test_confere_a_autorizacao_de_novo_depois_do_ensaio(self):
+        for segunda, publica in ((('api',), True), ((), False), (Recusado('sem etiqueta'), False)):
+            with self.subTest(segunda), tempfile.TemporaryDirectory() as p:
+                (pathlib.Path(p) / 'modo').write_text('real')
+                trocas = {n: mock.Mock() for n in ('receber', 'copiar_banco', 'ensaiar', 'publicar', 'rodar')}
+                with mock.patch.multiple(rv, AQUI=pathlib.Path(p), conferir=mock.Mock(side_effect=[('api',), segunda]), **trocas):
+                    try:
+                        rv.executar(A)
+                    except Recusado:
+                        self.assertFalse(publica)
+                trocas['ensaiar'].assert_called_once()
+                self.assertEqual(trocas['publicar'].called, publica)
+
     def trocar(self, falhar_em, abrir=open):
         """Roda a troca com o docker simulado e devolve as etiquetas latest no fim."""
         latest = {}
