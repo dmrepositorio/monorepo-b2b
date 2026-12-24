@@ -21,5 +21,10 @@ O que CI e QA conferem vem da SPEC, e a SPEC vai no mesmo commit que o código. 
 - O que não está na SPEC vira observação, não reprovação. Se importa, entra como critério novo.
 - O que está em "Limites aceitos" na SPEC não reprova.
 
+## Revisão seguinte
+- Todas as provas rodam de novo, sempre.
+- O QA reavalia os critérios reprovados e o que mudou desde a última revisão.
+- Critério já aprovado só reabre se a prova falhar, se o texto dele mudar ou se um arquivo alterado desde então o quebrar. O QA diz qual arquivo. Sem isso, o apontamento vira observação.
+
 ## Limite
 Uma devolução por entrega. Na segunda reprovação o QA não roda de novo até a pessoa responsável decidir.

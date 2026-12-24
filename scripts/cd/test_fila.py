@@ -133,6 +133,19 @@ class FilaDeMerge(unittest.TestCase):
         self.gh.envios = [envio(A, '12:00'), envio(NOVO, '10:30'), envio(A, '10:00')]
         self.recusa('depois da etiqueta')
 
+    def test_versao_antiga_devolvida_com_o_historico_atrasado_nao_passa(self):
+        # A saiu, NOVO recebeu a etiqueta e A voltou à força. O histórico de envios ainda só mostra o primeiro A.
+        for quando in ('11:00', '12:00'):
+            with self.subTest(quando):
+                self.gh.historico = [evento('labeled'), {'event': 'head_ref_force_pushed', 'created_at': quando, 'actor': {'login': DONO}}]
+                self.recusa('depois da etiqueta')
+                pr = {'number': 7, 'merged_at': '12:40', 'head': {'sha': A, 'ref': 'feat/x'}}
+                self.assertEqual(len(autorizacao.falta_da_etiqueta(pr)), 1)
+
+    def test_etiqueta_posta_depois_do_envio_forcado_vale(self):
+        self.gh.historico.insert(0, {'event': 'head_ref_force_pushed', 'created_at': '10:00', 'actor': {'login': DONO}})
+        self.assertEqual(self.passo(), 'merge feito')
+
     def test_envio_no_mesmo_segundo_da_etiqueta_nao_vale(self):
         self.gh.envios = [envio(A, '12:00'), envio(NOVO, '11:00'), envio(A, '10:00')]
         self.recusa('depois da etiqueta')

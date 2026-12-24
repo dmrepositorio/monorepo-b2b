@@ -82,6 +82,33 @@ class Autorizacao(unittest.TestCase):
         with mock.patch.object(autorizacao, 'github', ler):
             self.assertFalse(ci_verde(autorizacao.execucoes_do_ci(A, 'pull_request'), A, 'feat/x'))
 
+    def test_ci_do_main_precisa_estar_verde_na_propria_versao(self):
+        def main(*r, **k):
+            return [rodada(*r, ramo='main', sha=B, **k)]
+
+        for runs, passa in ((main(1, 'success'), True), (main(1, 'failure'), False), (main(1, None), False), ([], False),
+                            ([rodada(1, 'success', ramo='main')], False)):
+            pedidos = []
+
+            def do_ci(sha, evento, runs=runs, pedidos=pedidos):
+                pedidos.append((sha, evento))
+                return runs
+
+            with self.subTest(runs), mock.patch.multiple(autorizacao, execucoes_do_ci=do_ci, conferir_commit=lambda _: []):
+                if passa:
+                    autorizacao.exigir_aprovacao(B, [B])
+                else:
+                    with self.assertRaisesRegex(autorizacao.Recusado, 'CI do main'):
+                        autorizacao.exigir_aprovacao(B, [B])
+                self.assertEqual(pedidos, [(B, 'push')])
+
+    def test_aprovacao_exigida_de_cada_mudanca_ainda_nao_publicada(self):
+        faltas = {A: ['PR 7: QA não avaliou'], B: []}
+        with mock.patch.multiple(autorizacao, execucoes_do_ci=lambda *_: [rodada(1, 'success', ramo='main', sha=B)], conferir_commit=faltas.get):
+            autorizacao.exigir_aprovacao(B, [B])
+            with self.assertRaisesRegex(autorizacao.Recusado, 'PR 7'):
+                autorizacao.exigir_aprovacao(B, [B, A])
+
     def impressao(self, rodadas, anexos, texto='f' * 64):
         zipado = io.BytesIO()
         with zipfile.ZipFile(zipado, 'w') as z:

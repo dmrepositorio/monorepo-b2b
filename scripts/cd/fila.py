@@ -55,7 +55,7 @@ def avancar(numero, quando, quem, pedir_qa):
     if pr['draft'] or pr['base']['ref'] != 'main' or pr['head']['repo']['full_name'] != REPOSITORIO:
         raise ForaDaFila('Só entra PR pronto, deste repositório, para o `main`.')
     sha, ramo = pr['head']['sha'], pr['head']['ref']
-    liberada = autorizada(sha, ramo, quando)
+    liberada = autorizada(numero, sha, ramo, quando)
     if liberada is None:
         return 'esperando o GitHub registrar a versão'
     if not liberada:

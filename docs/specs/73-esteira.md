@@ -8,7 +8,7 @@ A fila não faz o merge e a VPS não aceita a versão. Vale a execução do CI q
 **Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k ci_ -k parecer -k aprovacao -k libera_com -k atras_do_main -k reprovacao_durante`
 
 ### CA-02: sem a etiqueta `fila` da pessoa responsável naquela versão, nada avança
-A etiqueta precisa ser anterior ao merge. Código que entra depois dela não herda a autorização. Merge pelo botão do GitHub não é publicado, porque não leva a marca que a fila deixa.
+A etiqueta precisa ser anterior ao merge. Código que entra depois dela não herda a autorização, nem uma versão antiga que volta por envio forçado. Merge pelo botão do GitHub não é publicado, porque não leva a marca que a fila deixa.
 
 **Prova:** `python3 -B -m unittest discover -s scripts/cd -p "test_*.py" -k etiqueta -k juncao -k versao_antiga -k so_o_dono`
 

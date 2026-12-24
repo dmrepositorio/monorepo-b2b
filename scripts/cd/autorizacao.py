@@ -136,11 +136,19 @@ def juncao_com_o_main(sha):
     return pais[0] if pelo_github and len(pais) == 2 and veio_do_main(pais[1]) else None
 
 
-def autorizada(sha, ramo, quando):
+def forcado_depois(numero, quando):
+    """Houve envio forçado depois da etiqueta. É o único jeito de uma versão antiga voltar ao PR."""
+    return any(e.get('event') == 'head_ref_force_pushed' and e['created_at'] >= quando for e in lista_completa(f'issues/{numero}/timeline'))
+
+
+def autorizada(numero, sha, ramo, quando):
     """A etiqueta vale para a versão que estava no ramo quando foi posta e para as junções dela com o main.
 
     Usa o histórico de envios do GitHub, que traz a versão e a hora exatas. None = ele ainda não mostra esta versão.
     """
+    # O histórico de envios pode atrasar e mostrar só a primeira passagem de uma versão que saiu e voltou.
+    if forcado_depois(numero, quando):
+        return False
     envios = github(f'activity?ref=refs/heads/{ramo}&per_page=100')
     if sha not in [e['after'] for e in envios]:
         return None
@@ -157,7 +165,7 @@ def autorizada(sha, ramo, quando):
 def falta_da_etiqueta(pr):
     """Publicar exige a etiqueta do dono naquela versão, posta antes do merge."""
     posta = etiquetado(pr['number'])
-    if posta and posta[1] == DONO and posta[0] < pr['merged_at'] and autorizada(pr['head']['sha'], pr['head']['ref'], posta[0]):
+    if posta and posta[1] == DONO and posta[0] < pr['merged_at'] and autorizada(pr['number'], pr['head']['sha'], pr['head']['ref'], posta[0]):
         return []
     return [f"PR {pr['number']}: a etiqueta {ETIQUETA} não autoriza {pr['head']['sha'][:7]}"]
 

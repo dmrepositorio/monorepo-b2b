@@ -109,6 +109,72 @@ class Recebedor(unittest.TestCase):
                 self.assertNotIn('-v', c)
         self.assertEqual(chamadas[-1], ('docker', 'network', 'rm', rede))
 
+    def ensaio(self, sem_resposta=None):
+        """Roda o ensaio inteiro com o docker simulado; `sem_resposta` é o endereço que não responde."""
+        chamadas = []
+
+        def docker(*cmd, **kw):
+            chamadas.append((cmd, kw.get('env') or {}))
+            mudo = sem_resposta and cmd[:2] == ('docker', 'exec') and cmd[-1] == sem_resposta
+            return mock.Mock(returncode=1 if mudo else 0, stdout='', stderr='')
+
+        relogio = iter(range(0, 10**6, 20))
+        with tempfile.TemporaryDirectory() as p:
+            copia = pathlib.Path(p) / 'c.gz'
+            copia.write_bytes(gzip.compress(b'select 1;'))
+            with (
+                mock.patch.multiple(rv, rodar=docker, avisar=mock.Mock(), imagem_atual=lambda s: f'atual-{s}',
+                                    ambiente=lambda: {'API_KEY': 'k', 'DOMINIO': 'loja.exemplo', 'DATABASE_URL': 'postgresql://PRODUCAO'}),
+                mock.patch.object(rv.subprocess, 'run', return_value=mock.Mock(returncode=0)),
+                mock.patch.object(rv, 'time', mock.Mock(monotonic=lambda: next(relogio))),
+            ):
+                if sem_resposta:
+                    with self.assertRaisesRegex(Recusado, 'Não respondeu'):
+                        rv.ensaiar(A, copia, ('api', 'loja'))
+                else:
+                    rv.ensaiar(A, copia, ('api', 'loja'))
+        return chamadas
+
+    def conferir_isolamento(self, chamadas):
+        rede = f'b2b-ensaio-{A[:12]}'
+        comandos = [c for c, _ in chamadas]
+        self.assertIn(('docker', 'network', 'create', '--internal', rede), comandos)
+        self.assertEqual(comandos[-1], ('docker', 'network', 'rm', rede))
+        for cmd, env in chamadas:
+            self.assertNotIn('compose', cmd)
+            self.assertFalse([p for p in cmd if 'b2b-svassistec' in str(p)], 'o ensaio não pode tocar na produção')
+            if cmd[:2] == ('docker', 'run'):
+                self.assertEqual([cmd[i + 1] for i, p in enumerate(cmd) if p == '--network'], [rede])
+                self.assertFalse({'-v', '--volume', '--mount', '-p', '--publish', '-P'} & set(cmd))
+                self.assertNotIn('PRODUCAO', ' '.join(map(str, cmd)) + env.get('DATABASE_URL', ''))
+
+    def test_ensaio_sobe_api_painel_e_loja_isolados_e_limpa(self):
+        chamadas = self.ensaio()
+        self.conferir_isolamento(chamadas)
+        subidas = {c[c.index('--network-alias') + 1]: (c, env) for c, env in chamadas if '--network-alias' in c}
+        self.assertEqual({s: subidas[s][0][-1] for s in rv.SERVICOS},
+                         {'api': f'b2b-cd-api:{A}', 'painel': 'atual-painel', 'loja': f'b2b-cd-loja:{A}'})
+        self.assertRegex(subidas['api'][1]['DATABASE_URL'], r'^postgresql://ensaio:\w+@banco:5432/ensaio$')
+        self.assertEqual(subidas['loja'][1]['API_URL'], 'http://api:8000/api')
+        ouvidos = [c[-1] for c, _ in chamadas if 'wget' in c]
+        self.assertEqual(ouvidos, ['http://127.0.0.1:8000/api/health', 'http://painel/', 'http://loja:3000/'])
+
+    def test_ensaio_reprova_e_limpa_se_api_painel_ou_loja_nao_responde(self):
+        for url in ('http://127.0.0.1:8000/api/health', 'http://painel/', 'http://loja:3000/'):
+            with self.subTest(url):
+                self.conferir_isolamento(self.ensaio(url))
+
+    def git_do_main(self, *args, **_):
+        return mock.Mock(returncode=0, stdout={'rev-parse': A, 'rev-list': A, 'diff': 'apps/api/a.ts\0'}.get(args[0], ''))
+
+    def test_aprovacao_e_ci_do_main_sao_exigidos_ao_conferir(self):
+        exigir = mock.Mock(side_effect=[None, Recusado('O CI do main não está verde')])
+        with mock.patch.multiple(rv, versao_no_ar=lambda: 'b' * 40, git=self.git_do_main, avisar=mock.Mock(), exigir_aprovacao=exigir):
+            self.assertEqual(rv.conferir(A), ('api',))
+            with self.assertRaisesRegex(Recusado, 'CI do main'):
+                rv.conferir(A)
+        self.assertEqual(exigir.call_args_list, [mock.call(A, [A])] * 2)
+
     def test_segredo_e_dado_do_banco_nao_saem_da_vps(self):
         comando = ['docker', 'run', '-e', 'DATABASE_URL=postgresql://ensaio:SENHA@banco/ensaio']
         for erro in (
@@ -193,7 +259,7 @@ class Recebedor(unittest.TestCase):
     modo = 'real'
     migracao_presa = False
 
-    def trocar(self, falhar_em, abrir=open, falhas=99, subidas=None):
+    def trocar(self, falhar_em, abrir=open, falhas=99, subidas=None, reserva_presa=0, renomear_falha=False):
         """Roda a troca com o docker simulado e devolve as etiquetas latest no fim."""
         latest, erros = {}, []
 
@@ -222,18 +288,37 @@ class Recebedor(unittest.TestCase):
                     raise erro
 
             subir = mock.Mock(side_effect=subir_versao)
+            presa = iter([OSError(5, 'Input/output error')] * reserva_presa)
+            apagar, renomear = pathlib.Path.unlink, pathlib.Path.replace
+
+            def apagar_simulado(caminho, *a, **k):
+                erro = next(presa, None) if caminho.name == 'reserva' else None
+                if erro:
+                    raise erro
+                apagar(caminho, *a, **k)
+
+            def renomear_simulado(caminho, destino):
+                if renomear_falha and caminho.name == 'no-ar.novo':
+                    raise OSError(28, 'No space left on device')
+                return renomear(caminho, destino)
+
             with (
                 mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, imagem_atual=lambda _: 'id', subir_versao=subir, RESERVA=4096),
                 mock.patch.object(rv.subprocess, 'run'),
                 mock.patch.object(rv.signal, 'signal'),
                 mock.patch.object(rv, 'open', abrir, create=True),
                 mock.patch.object(rv.time, 'sleep'),
+                mock.patch.object(pathlib.Path, 'unlink', apagar_simulado),
+                mock.patch.object(pathlib.Path, 'replace', renomear_simulado),
                 self.assertRaises(Recusado) as recusa,
             ):
                 rv.publicar(A, raiz / 'c.gz', rv.SERVICOS)
             self.assertEqual((raiz / 'cd/no-ar').read_text(), 'antiga')
             self.assertTrue(subir.called)
-            self.assertFalse(any(espaco), 'a volta precisa liberar a reserva antes de subir')
+            # Só a subida da versão nova acontece com a reserva ainda guardada.
+            da_volta = espaco[1:] if renomear_falha else espaco
+            self.assertTrue(da_volta)
+            self.assertEqual(any(da_volta), reserva_presa >= 3, 'a volta precisa liberar a reserva antes de subir')
             self.motivo = str(recusa.exception)
         return latest
 
@@ -314,6 +399,19 @@ class Recebedor(unittest.TestCase):
                 self.assertRaisesRegex(Recusado, 'Ensaio reprovado'),
             ):
                 rv.ensaiar(A, copia, rv.SERVICOS)
+
+    def test_volta_insiste_para_liberar_a_reserva(self):
+        self.assertEqual(self.trocar('b2b-cd-painel', reserva_presa=2), self.ANTERIORES)
+        self.assertIn('Versão anterior no ar', self.motivo)
+
+    def test_volta_avisa_se_a_reserva_nao_sai_e_segue_com_o_resto(self):
+        self.assertEqual(self.trocar('b2b-cd-painel', reserva_presa=99), self.ANTERIORES)
+        self.assertIn('VOLTA INCOMPLETA', self.motivo)
+        self.assertIn('reserva', self.motivo)
+
+    def test_volta_mesmo_depois_de_a_versao_nova_subir(self):
+        self.assertEqual(self.trocar('nada', renomear_falha=True), self.ANTERIORES)
+        self.assertIn('Versão anterior no ar', self.motivo)
 
     def test_volta_tenta_subir_de_novo(self):
         self.trocar('b2b-cd-painel', subidas=[Recusado('não respondeu'), None])

@@ -8,7 +8,6 @@ não troca nada; `real` publica depois desse mesmo ensaio.
 Comandos aceitos: `conferir <commit>`, que diz se está aprovado e quais imagens gerar, e
 `publicar <commit>`, que confere de novo e lê essas imagens (docker save + zstd) da entrada padrão.
 """
-import contextlib
 import datetime
 import fcntl
 import gzip
@@ -329,10 +328,9 @@ def encerrar_migracao():
 def voltar(copia):
     """Devolve a versão anterior. Um passo que falha não impede os outros. Devolve o que não voltou."""
     # Recriar contêiner exige espaço: com o disco cheio, a reserva é o que permite voltar.
-    with contextlib.suppress(OSError):
-        copia.with_name('reserva').unlink()
-    faltou = [s for s in SERVICOS
-              if not insistir(lambda s=s: rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest'))]
+    faltou = [] if insistir(lambda: copia.with_name('reserva').unlink(missing_ok=True)) else ['reserva de disco não liberada']
+    faltou += [s for s in SERVICOS
+               if not insistir(lambda s=s: rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest'))]
     if not insistir(encerrar_migracao):
         faltou.append('migração ainda rodando')
     if not insistir(subir_versao, 2):
