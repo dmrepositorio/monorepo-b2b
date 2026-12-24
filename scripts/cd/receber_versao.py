@@ -235,6 +235,11 @@ def ensaiar(commit, copia, novas):
             rodar('docker', 'rm', '-fv', *ids, check=False)
         rodar('docker', 'network', 'rm', marca, check=False)
 
+    def guardar_log(servico):
+        r = rodar('docker', 'logs', '--tail', '25', f'{marca}-{servico}', check=False)
+        if r.returncode == 0:
+            avisar(f'Log do ensaio: {servico}', r.stdout + r.stderr)
+
     limpar()
     try:
         rodar('docker', 'network', 'create', '--internal', marca)
@@ -274,12 +279,10 @@ def ensaiar(commit, copia, novas):
         avisar('Ensaio: API, painel e loja responderam.')
     except (Recusado, subprocess.SubprocessError):
         for s in SERVICOS:
-            r = rodar('docker', 'logs', '--tail', '25', f'{marca}-{s}', check=False)
-            if r.returncode == 0:
-                avisar(f'Log do ensaio: {s}', r.stdout + r.stderr)
+            insistir(lambda s=s: guardar_log(s), 1)
         raise
     finally:
-        limpar()
+        insistir(limpar, 1)
 
 
 def responde(conteiner, url):
@@ -312,7 +315,7 @@ def insistir(acao, vezes=3):
             acao()
             return True
         except Exception as erro:
-            avisar(f'Volta, tentativa {tentativa + 1}: {resumo(erro)}', detalhe_de(erro))
+            avisar(f'Tentativa {tentativa + 1}: {resumo(erro)}', detalhe_de(erro))
     return False
 
 
@@ -384,7 +387,7 @@ def executar(commit):
     novas = conferir(commit)
     if not novas:
         return
-    with tempfile.TemporaryDirectory(dir=AQUI) as t:
+    with tempfile.TemporaryDirectory(dir=AQUI, ignore_cleanup_errors=True) as t:
         pasta = pathlib.Path(t)
         try:
             receber(commit, pasta, novas)
@@ -399,8 +402,9 @@ def executar(commit):
             else:
                 avisar('ENSAIO APROVADO. Nada foi trocado na produção.')
         finally:
+            # A limpeza nunca esconde o motivo da falha.
             for s in novas:
-                rodar('docker', 'rmi', f'b2b-cd-{s}:{commit}', check=False)
+                insistir(lambda s=s: rodar('docker', 'rmi', f'b2b-cd-{s}:{commit}', check=False), 1)
 
 
 def interromper(*_):

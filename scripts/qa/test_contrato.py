@@ -53,6 +53,14 @@ class Contrato(unittest.TestCase):
             with self.subTest(ruim), self.assertRaises(ContratoInvalido):
                 ler_criterios(ruim)
 
+    def test_recusa_titulo_ou_prova_em_outro_formato(self):
+        for linha in ('  ### CA-03: recuado', '## CA-03: outro nível', '### ca-03: minúsculo', '**CA-03:** negrito', '- CA-03: lista'):
+            with self.subTest(linha), self.assertRaises(ContratoInvalido):
+                ler_criterios(f'{BOA}\n{linha}\ntexto\n')
+        for linha in ('  **Prova:** `true`', '**prova:** `true`', 'Prova: `true`', '- **Prova:** `true`'):
+            with self.subTest(linha), self.assertRaises(ContratoInvalido):
+                ler_criterios(BOA.replace('**Prova:** `false`', linha))
+
     def test_prova_que_falha_ou_nao_roda_teste_nenhum_nao_passa(self):
         for comando, passa in (('true', True), ('false', False), ('echo "Ran 0 tests in 0s"', False), ('comando-que-nao-existe', False), ('  ', False)):
             with self.subTest(comando):

@@ -280,6 +280,41 @@ class Recebedor(unittest.TestCase):
         with mock.patch.object(rv.os, 'posix_fallocate', side_effect=OSError(28, 'No space left on device')), self.assertRaises(OSError):
             self.trocar('nada')
 
+    def test_volta_limpeza_travada_nao_esconde_o_que_falhou(self):
+        def travado(*cmd, **_):
+            raise subprocess.TimeoutExpired(cmd, 180)
+
+        with tempfile.TemporaryDirectory() as p:
+            (pathlib.Path(p) / 'modo').write_text('real')
+            passos = {n: mock.Mock() for n in ('receber', 'copiar_banco', 'ensaiar')}
+            falha = mock.Mock(side_effect=Recusado('VOLTA INCOMPLETA: api'))
+            with (
+                mock.patch.multiple(rv, AQUI=pathlib.Path(p), avisar=mock.Mock(), conferir=lambda _: ('api',), publicar=falha, rodar=travado, **passos),
+                self.assertRaisesRegex(Recusado, 'VOLTA INCOMPLETA: api'),
+            ):
+                rv.executar(A)
+
+    def test_ensaio_limpeza_travada_nao_esconde_o_que_falhou(self):
+        falhou = []
+
+        def docker(*cmd, **_):
+            if rv.MIGRAR in cmd:
+                falhou.append(cmd)
+                return mock.Mock(returncode=1, stdout='', stderr='')
+            if falhou:
+                raise subprocess.TimeoutExpired(cmd, 180)
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        with tempfile.TemporaryDirectory() as p:
+            copia = pathlib.Path(p) / 'c.gz'
+            copia.write_bytes(gzip.compress(b'select 1;'))
+            with (
+                mock.patch.multiple(rv, rodar=docker, avisar=mock.Mock(), imagem_atual=lambda _: 'id', ambiente=lambda: {}),
+                mock.patch.object(rv.subprocess, 'run', return_value=mock.Mock(returncode=0)),
+                self.assertRaisesRegex(Recusado, 'Ensaio reprovado'),
+            ):
+                rv.ensaiar(A, copia, rv.SERVICOS)
+
     def test_volta_tenta_subir_de_novo(self):
         self.trocar('b2b-cd-painel', subidas=[Recusado('não respondeu'), None])
         self.assertIn('Versão anterior no ar', self.motivo)

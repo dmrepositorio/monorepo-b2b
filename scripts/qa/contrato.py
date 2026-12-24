@@ -12,6 +12,9 @@ import sys
 CRITERIO = re.compile(r'^### (CA-\d{2}): (.+)$', re.M)
 PROVA = re.compile(r'^\*\*Prova:\*\* `(.+)`$', re.M)
 CAMINHO = re.compile(r'docs/specs/\d+-[a-z0-9-]+\.md')
+# Qualquer linha que pareça critério ou prova. Se não estiver no formato exato, seria ignorada em silêncio.
+PARECE_CRITERIO = re.compile(r'^[^\w\n]*CA[^\w\n]*\d', re.M | re.I)
+PARECE_PROVA = re.compile(r'^[^\w\n]*prova\b', re.M | re.I)
 PRAZO = 600
 
 
@@ -32,14 +35,14 @@ def spec_dos_commits(mensagens):
 
 def ler_criterios(texto):
     partes = CRITERIO.split(texto)[1:]
-    if len(partes) // 3 != len(re.findall(r'^#+ *CA\b', texto, re.M)):
+    if len(partes) // 3 != len(PARECE_CRITERIO.findall(texto)):
         raise ContratoInvalido('Há critério mal escrito. Use "### CA-NN: título".')
     criterios = []
     for codigo, titulo, corpo in zip(partes[::3], partes[1::3], partes[2::3]):
         corpo = corpo.split('\n## ')[0]
         provas = [p.strip() for p in PROVA.findall(corpo)]
         # Prova vazia ou mal escrita passaria sem conferir nada.
-        if not provas or not all(provas) or len(provas) != corpo.count('**Prova:**'):
+        if not provas or not all(provas) or len(provas) != len(PARECE_PROVA.findall(corpo)):
             raise ContratoInvalido(f'{codigo} não tem prova, ou tem prova vazia ou mal escrita.')
         criterios.append({'id': codigo, 'titulo': titulo, 'provas': provas})
     esperados = [f'CA-{n:02}' for n in range(1, len(criterios) + 1)]
