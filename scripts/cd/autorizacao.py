@@ -3,9 +3,11 @@
 Roda na cópia instalada fora do repositório: um PR não consegue afrouxar a própria aprovação.
 """
 import concurrent.futures
+import io
 import json
 import re
 import subprocess
+import zipfile
 
 REPOSITORIO = 'alfredo-maia/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
@@ -77,12 +79,33 @@ def pendencias(sha, pr, execucoes, comentarios):
     return faltas
 
 
-def github(caminho, *opcoes):
+def github_bruto(caminho, *opcoes):
     r = subprocess.run(['gh', 'api', *opcoes, f'repos/{REPOSITORIO}/{caminho}'],
-                       capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+                       capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
     if r.returncode:
-        raise Recusado(f'Não consegui conferir no GitHub: {r.stderr.strip()[-200:]}')
-    return json.loads(r.stdout)
+        raise Recusado(f'Não consegui conferir no GitHub: {r.stderr.decode().strip()[-200:]}')
+    return r.stdout
+
+
+def github(caminho, *opcoes):
+    return json.loads(github_bruto(caminho, *opcoes))
+
+
+def impressao_do_cd(sha):
+    """SHA-256 do pacote, anotado pela execução do CD que o gerou.
+
+    A chave de publicação não escreve no GitHub: sozinha, ela não consegue entregar outro conteúdo.
+    """
+    rodadas = github(f'actions/workflows/cd.yml/runs?head_sha={sha}&event=workflow_run&status=in_progress')['workflow_runs']
+    for rodada in rodadas:
+        anexos = github(f"actions/runs/{rodada['id']}/artifacts?name=impressao-{sha}")['artifacts']
+        if anexos:
+            ultimo = max(anexos, key=lambda a: a['id'])
+            with zipfile.ZipFile(io.BytesIO(github_bruto(f"actions/artifacts/{ultimo['id']}/zip"))) as z:
+                texto = z.read('impressao.txt').decode().strip()
+            if re.fullmatch(r'[0-9a-f]{64}', texto):
+                return texto
+    raise Recusado('Nenhuma execução do CD em andamento gerou este pacote.')
 
 
 def execucoes_do_ci(sha, evento):

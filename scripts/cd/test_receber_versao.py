@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import pathlib
@@ -52,6 +53,24 @@ class Recebedor(unittest.TestCase):
             ):
                 with self.subTest(tags=tags, indice=indice), self.assertRaises(Recusado):
                     conferir_pacote(pacote(p, tags, indice), A, rv.SERVICOS)
+
+    def test_conteudo_diferente_do_que_o_cd_gerou_nao_carrega(self):
+        with tempfile.TemporaryDirectory() as p:
+            corpo = pacote(p, CERTAS, CERTAS).read_bytes()
+            comprimido = subprocess.run(['zstd', '-qc'], input=corpo, capture_output=True, check=True).stdout
+            for impressao, carrega in ((hashlib.sha256(corpo).hexdigest(), True), ('0' * 64, False)):
+                entrada = pathlib.Path(p) / 'entrada'
+                entrada.write_bytes(comprimido)
+                docker = mock.Mock()
+                with self.subTest(carrega), entrada.open('rb') as f, mock.patch.multiple(
+                    rv, INSTANCIA=pathlib.Path(p), rodar=docker, avisar=mock.Mock(), impressao_do_cd=lambda _: impressao, LIVRE_MINIMO=0
+                ), mock.patch.object(rv.sys, 'stdin', mock.Mock(buffer=f)):
+                    if carrega:
+                        rv.receber(A, pathlib.Path(p), rv.SERVICOS)
+                    else:
+                        with self.assertRaises(Recusado):
+                            rv.receber(A, pathlib.Path(p), rv.SERVICOS)
+                    self.assertEqual(docker.called, carrega)
 
     def trocar(self, falhar_em, abrir=open):
         """Roda a troca com o docker simulado e devolve as etiquetas latest no fim."""

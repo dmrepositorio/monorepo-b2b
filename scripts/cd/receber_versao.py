@@ -11,6 +11,7 @@ Comandos aceitos: `conferir <commit>`, que diz se está aprovado e quais imagens
 import datetime
 import fcntl
 import gzip
+import hashlib
 import json
 import os
 import pathlib
@@ -24,7 +25,7 @@ import tarfile
 import tempfile
 import time
 
-from autorizacao import SERVICOS, Recusado, exigir_aprovacao, imagens_afetadas
+from autorizacao import SERVICOS, Recusado, exigir_aprovacao, imagens_afetadas, impressao_do_cd
 
 AQUI = pathlib.Path(__file__).resolve().parent
 INSTANCIA = AQUI.parent
@@ -135,6 +136,7 @@ def receber(commit, pasta, novas):
     if shutil.disk_usage(INSTANCIA).free < LIVRE_MINIMO:
         raise Recusado('Pouco espaço livre na VPS.')
     pacote = pasta / 'versao.tar'
+    impressao = hashlib.sha256()
     with open(pacote, 'wb') as destino:
         p = subprocess.Popen(['zstd', '-dcq'], stdin=sys.stdin.buffer, stdout=subprocess.PIPE)
         total = 0
@@ -143,9 +145,12 @@ def receber(commit, pasta, novas):
             if total > MAXIMO:
                 p.kill()
                 raise Recusado('Pacote grande demais.')
+            impressao.update(bloco)
             destino.write(bloco)
         if p.wait():
             raise Recusado('O pacote chegou incompleto.')
+    if impressao.hexdigest() != impressao_do_cd(commit):
+        raise Recusado('O conteúdo não é o que o CD gerou.')
     conferir_pacote(pacote, commit, novas)
     rodar('docker', 'load', '-q', '-i', pacote, timeout=600)
     pacote.unlink()
@@ -269,6 +274,9 @@ def publicar(commit, copia, novas):
     guardada.chmod(0o600)
     with open(INSTANCIA / 'logs' / f'api-{datetime.datetime.now():%Y%m%d-%H%M%S}-antes-{curto}.log', 'w') as f:
         subprocess.run(['docker', 'logs', 'b2b-svassistec-api-1'], stdout=f, stderr=subprocess.STDOUT, check=False)
+    # Escrito antes da troca: depois dela só falta renomear, o que não depende de espaço em disco.
+    registro = AQUI / 'no-ar.novo'
+    registro.write_text(commit + '\n')
     for s in SERVICOS:
         rodar('docker', 'tag', imagem_atual(s), f'b2b-svassistec-{s}:antes-cd')
     try:
@@ -277,6 +285,7 @@ def publicar(commit, copia, novas):
             rodar('docker', 'tag', f'b2b-cd-{s}:{commit}', f'b2b-svassistec-{s}:latest')
         compor('run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'api', MIGRAR, timeout=300)
         subir_versao()
+        registro.replace(AQUI / 'no-ar')
     except Exception as erro:
         # Primeiro volta, depois conta: nada que possa falhar vem antes de restaurar.
         for s in SERVICOS:
@@ -284,7 +293,6 @@ def publicar(commit, copia, novas):
         subir_versao()
         avisar(f'A troca falhou: {(getattr(erro, "stderr", None) or str(erro))[-800:]}')
         raise Recusado(f'Versão anterior no ar de novo. Cópia do banco: {guardada.name}') from erro
-    (AQUI / 'no-ar').write_text(commit + '\n')
     avisar(f'No ar: {commit}. Cópia do banco: {guardada.name}')
 
 

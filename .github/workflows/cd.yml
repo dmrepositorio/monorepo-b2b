@@ -73,14 +73,31 @@ jobs:
           ids=(); for s in $NOVAS; do gerar "$s" & ids+=($!); done
           for id in "${ids[@]}"; do wait "$id"; done
 
-      - name: Entregar à VPS
+      - name: Empacotar e tirar a impressão digital
         if: steps.vps.outputs.novas != ''
         env:
           NOVAS: ${{ steps.vps.outputs.novas }}
         run: |
-          set -o pipefail
           nomes=(); for s in $NOVAS; do nomes+=("b2b-cd-$s:$VERSAO"); done
-          docker save "${nomes[@]}" | zstd -q -T0 -6 | ssh vps "publicar $VERSAO"
+          docker save -o "$RUNNER_TEMP/versao.tar" "${nomes[@]}"
+          sha256sum "$RUNNER_TEMP/versao.tar" | cut -d' ' -f1 > "$RUNNER_TEMP/impressao.txt"
+
+      # A VPS busca este anexo no GitHub e só aceita o pacote com o mesmo conteúdo.
+      - name: Registrar a impressão digital
+        if: steps.vps.outputs.novas != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: impressao-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/impressao.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      - name: Entregar à VPS
+        if: steps.vps.outputs.novas != ''
+        run: |
+          set -o pipefail
+          zstd -q -T0 -6 -c "$RUNNER_TEMP/versao.tar" | ssh vps "publicar $VERSAO"
 
       - name: Apagar a chave
         if: always()
