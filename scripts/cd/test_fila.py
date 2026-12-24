@@ -1,0 +1,131 @@
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import fila  # noqa: E402
+from autorizacao import DONO, REPOSITORIO, Recusado  # noqa: E402
+
+A, B, M, NOVO = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 40
+
+
+class GitHub:
+    """GitHub de mentira: um PR (A) na frente do main (M), com CI e QA em ordem."""
+
+    def __init__(self):
+        self.cabeca, self.atras, self.conflito = A, 0, False
+        self.draft = False
+        self.commits = {A: ([M], 'pessoa'), B: ([A, M], 'web-flow'), NOVO: ([A], 'pessoa')}
+        self.ci = {A: ('10:00', 'completed', 'success')}
+        self.qa = {A: 'APROVADO'}
+        self.escritas = []
+
+    def ler(self, caminho, *_):
+        if caminho.startswith('commits/'):
+            pais, quem = self.commits[caminho.split('/')[1]]
+            return {'parents': [{'sha': p} for p in pais], 'committer': {'login': quem}, 'commit': {'verification': {'verified': True}}}
+        if caminho.startswith('compare/main...'):
+            return {'behind_by': self.atras}
+        if caminho.startswith('compare/'):
+            return {'status': 'identical' if caminho == f'compare/{M}...main' else 'diverged'}
+        if '/comments' in caminho:
+            return [[{'body': f'QA: {p} {s}', 'user': {'login': DONO}, 'created_at': '1', 'updated_at': '1'} for s, p in self.qa.items()]]
+        return {'draft': self.draft, 'base': {'ref': 'main'},
+                'head': {'sha': self.cabeca, 'ref': 'feat/x', 'repo': {'full_name': REPOSITORIO}}}
+
+    def execucoes(self, sha, _):
+        if sha not in self.ci:
+            return []
+        criada, status, conclusao = self.ci[sha]
+        return [{'head_sha': sha, 'head_branch': 'feat/x', 'head_repository': {'full_name': REPOSITORIO}, 'run_number': 1,
+                 'run_attempt': 1, 'status': status, 'conclusion': conclusao, 'created_at': criada}]
+
+    def escrever(self, caminho, *opcoes):
+        if caminho.endswith('update-branch') and self.conflito:
+            raise Recusado('merge conflict between base and head (HTTP 422)')
+        self.escritas.append((caminho, *opcoes))
+        return b'{}'
+
+
+class FilaDeMerge(unittest.TestCase):
+    def setUp(self):
+        self.gh = GitHub()
+        p = mock.patch.multiple(fila, github=self.gh.ler, github_bruto=self.gh.escrever, execucoes_do_ci=self.gh.execucoes, avisar=mock.Mock())
+        p.start()
+        self.addCleanup(p.stop)
+        self.qa = mock.Mock()
+
+    def passo(self, quem=DONO):
+        return fila.avancar(7, '11:00', quem, self.qa)
+
+    def recusa(self, trecho, **k):
+        with self.assertRaisesRegex(fila.ForaDaFila, trecho):
+            self.passo(**k)
+        self.assertFalse([e for e in self.gh.escritas if e[0].endswith('/merge')])
+
+    def test_merge_so_da_versao_conferida(self):
+        self.assertEqual(self.passo(), 'merge feito')
+        self.assertEqual(self.gh.escritas, [('pulls/7/merge', '-X', 'PUT', '-f', f'sha={A}', '-f', 'merge_method=merge')])
+
+    def test_atras_do_main_junta_antes(self):
+        self.gh.atras = 1
+        self.assertEqual(self.passo(), 'juntando com o main')
+        self.assertEqual(self.gh.escritas, [('pulls/7/update-branch', '-X', 'PUT', '-f', f'expected_head_sha={A}')])
+
+    def test_conflito_sai_da_fila(self):
+        self.gh.atras, self.gh.conflito = 1, True
+        self.recusa('Conflito')
+
+    def test_juncao_do_github_continua_autorizada_e_pede_ci_e_qa_novos(self):
+        self.gh.cabeca = B
+        self.assertEqual(self.passo(), 'esperando o CI')
+        self.gh.ci[B] = ('12:00', 'completed', 'success')
+        self.assertEqual(self.passo(), 'QA pedido')
+        self.qa.assert_called_once_with(7, B)
+        self.gh.qa[B] = 'APROVADO'
+        self.assertEqual(self.passo(), 'merge feito')
+
+    def test_codigo_novo_depois_da_etiqueta_nao_passa(self):
+        self.gh.cabeca, self.gh.qa[NOVO] = NOVO, 'APROVADO'
+        self.assertEqual(self.passo(), 'esperando o CI começar')
+        self.gh.ci[NOVO] = ('12:00', 'completed', 'success')
+        self.recusa('depois da etiqueta')
+
+    def test_juncao_falsa_nao_vale_como_do_github(self):
+        self.gh.cabeca, self.gh.qa[B], self.gh.ci[B] = B, 'APROVADO', ('12:00', 'completed', 'success')
+        for pais, quem in (([A, M], 'pessoa'), ([A, NOVO], 'web-flow'), ([NOVO, M], 'web-flow')):
+            with self.subTest(pais=pais, quem=quem):
+                self.gh.commits[B] = (pais, quem)
+                self.recusa('depois da etiqueta')
+
+    def test_ci_ou_qa_ruim_sai_da_fila(self):
+        self.gh.qa[A] = 'REPROVADO'
+        self.recusa('QA reprovou')
+        self.gh.ci[A] = ('10:00', 'completed', 'failure')
+        self.recusa('CI falhou')
+
+    def test_so_o_dono_autoriza_e_rascunho_nao_entra(self):
+        self.recusa('precisa ser posta', quem='outro')
+        self.gh.draft = True
+        self.recusa('PR pronto')
+
+    def test_um_por_vez_e_retirada_com_motivo(self):
+        ordem = [('11:00', DONO, 7), ('11:05', DONO, 8)]
+        self.gh.qa[A] = 'REPROVADO'
+        with mock.patch.object(fila, 'em_ordem', return_value=ordem):
+            fila.Fila([]).rodada()
+        self.assertEqual([e[0] for e in self.gh.escritas], ['issues/7/labels/fila', 'issues/7/comments'])
+
+    def test_qa_sem_parecer_nao_prende_a_fila(self):
+        f = fila.Fila(['qa'])
+        with mock.patch.object(fila.subprocess, 'run') as rodar:
+            f.pedir_qa(7, A)
+            f.pedir_qa(7, A)
+            with self.assertRaises(fila.ForaDaFila):
+                f.pedir_qa(7, A)
+        self.assertEqual(rodar.call_count, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
