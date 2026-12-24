@@ -77,6 +77,8 @@ def avancar(numero, quando, quem, pedir_qa):
     # As consultas levam tempo: quem tirou a etiqueta nesse meio não pode ver o merge sair.
     if etiquetado(numero) != (quando, quem):
         return 'com a etiqueta mudada; confiro de novo'
+    if parecer(lista_completa(f'issues/{numero}/comments'), sha) != 'APROVADO':
+        return 'com o parecer do QA mudado; confiro de novo'
     github_bruto(f'pulls/{numero}/merge', '-X', 'PUT', '-f', f'sha={sha}', '-f', 'merge_method=merge')
     return 'merge feito'
 

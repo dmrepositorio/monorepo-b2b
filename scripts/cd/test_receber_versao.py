@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import io
 import json
@@ -72,6 +73,23 @@ class Recebedor(unittest.TestCase):
                             rv.receber(A, pathlib.Path(p), rv.SERVICOS)
                     self.assertEqual(docker.called, carrega)
 
+    def test_segredo_e_dado_do_banco_nao_saem_da_vps(self):
+        comando = ['docker', 'run', '-e', 'DATABASE_URL=postgresql://ensaio:SENHA@banco/ensaio']
+        for erro in (subprocess.TimeoutExpired(comando, 300, stderr=b'CLIENTE'), subprocess.CalledProcessError(1, comando, stderr='CLIENTE')):
+            with self.subTest(erro), tempfile.TemporaryDirectory() as p:
+                with (
+                    mock.patch.object(rv, 'AQUI', pathlib.Path(p)),
+                    mock.patch.object(rv, 'executar', side_effect=erro),
+                    mock.patch.object(rv.signal, 'signal'),
+                    mock.patch.dict(rv.os.environ, {'SSH_ORIGINAL_COMMAND': f'publicar {A}'}),
+                    contextlib.redirect_stdout(io.StringIO()) as tela,
+                ):
+                    self.assertEqual(rv.principal(), 1)
+                registro = (pathlib.Path(p) / 'publicacoes.log').read_text()
+                self.assertNotIn('SENHA', tela.getvalue() + registro)
+                self.assertNotIn('CLIENTE', tela.getvalue())
+                self.assertIn('CLIENTE', registro)
+
     def test_confere_a_autorizacao_de_novo_depois_do_ensaio(self):
         for segunda, publica in ((('api',), True), ((), False), (Recusado('sem etiqueta'), False)):
             with self.subTest(segunda), tempfile.TemporaryDirectory() as p:
@@ -105,6 +123,7 @@ class Recebedor(unittest.TestCase):
             with (
                 mock.patch.multiple(rv, INSTANCIA=raiz, AQUI=raiz / 'cd', rodar=docker, saida=lambda *a, **k: 'id', subir_versao=subir),
                 mock.patch.object(rv.subprocess, 'run'),
+                mock.patch.object(rv.signal, 'signal'),
                 mock.patch.object(rv, 'open', abrir, create=True),
                 self.assertRaises(Recusado),
             ):

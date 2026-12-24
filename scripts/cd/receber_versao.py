@@ -33,6 +33,7 @@ REPO = INSTANCIA.parent.parent / 'monorepo-b2b'
 MAXIMO = 4 * 1024**3
 LIVRE_MINIMO = 8 * 1024**3
 MIGRAR = 'prisma/migrations/aplicar-manuais.js'
+MIGRACAO = 'b2b-cd-migracao'
 
 
 def interpretar(comando):
@@ -76,6 +77,7 @@ def conferir_pacote(caminho, commit, novas):
 def rodar(*cmd, **kw):
     kw.setdefault('check', True)
     kw.setdefault('stdin', subprocess.DEVNULL)
+    kw.setdefault('timeout', 180)
     return subprocess.run([str(c) for c in cmd], text=True, capture_output=True, **kw)
 
 
@@ -83,12 +85,28 @@ def saida(*cmd, **kw):
     return rodar(*cmd, **kw).stdout.strip()
 
 
-def avisar(texto):
-    """Nunca interrompe o trabalho: disco cheio ou conexão caída não podem impedir a volta."""
+def resumo(erro):
+    """O erro sem os argumentos do comando, que podem ter senha."""
+    comando = getattr(erro, 'cmd', None)
+    return f'{type(erro).__name__} em {" ".join(map(str, comando[:2]))}' if comando else str(erro)
+
+
+def detalhe_de(erro):
+    texto = getattr(erro, 'stderr', None) or ''
+    return texto.decode(errors='replace') if isinstance(texto, bytes) else texto
+
+
+def avisar(texto, detalhe=''):
+    """O texto vai para o GitHub; o detalhe, que pode ter dado de cliente, fica só no registro da VPS.
+
+    Nunca interrompe o trabalho: disco cheio ou conexão caída não podem impedir a volta.
+    """
+    if detalhe:
+        texto += ' (detalhe em cd/publicacoes.log, na VPS)'
     linha = f'{datetime.datetime.now():%H:%M:%S} {texto}'
     try:
         with open(AQUI / 'publicacoes.log', 'a') as f:
-            f.write(linha + '\n')
+            f.write(linha + '\n' + (detalhe[-3000:] + '\n' if detalhe else ''))
     except OSError:
         pass
     try:
@@ -212,13 +230,15 @@ def ensaiar(commit, copia, novas):
         with gzip.open(copia, 'rb') as f:
             # Dono e permissões da produção não existem aqui; o resto precisa entrar sem erro.
             sql = re.sub(rb'^ALTER .* OWNER TO .*;$', b'', f.read(), flags=re.M)
-        r = subprocess.run([*psql, '-v', 'ON_ERROR_STOP=1'], input=sql, capture_output=True)
+        r = subprocess.run([*psql, '-v', 'ON_ERROR_STOP=1'], input=sql, capture_output=True, timeout=600)
         if r.returncode:
-            raise Recusado('A cópia do banco não abriu no ensaio: ' + r.stderr.decode()[-300:])
+            avisar('A cópia do banco não abriu no ensaio.', r.stderr.decode(errors='replace'))
+            raise Recusado('Ensaio reprovado.')
         r = rodar('docker', 'run', '--rm', '--network', marca, '--label', f'ensaio={marca}', '-e', f'DATABASE_URL={url}',
                   '--entrypoint', 'node', imagens['api'], MIGRAR, check=False, timeout=300)
         if r.returncode:
-            raise Recusado('Migração falhou no ensaio:\n' + (r.stdout + r.stderr)[-1500:])
+            avisar('Migração falhou no ensaio.', r.stdout + r.stderr)
+            raise Recusado('Ensaio reprovado.')
         avisar('Ensaio: migrações aplicadas na cópia do banco.')
         variaveis = {
             'api': {'NODE_ENV': 'production', 'HOST': '0.0.0.0', 'PORT': '8000', 'API_KEY': env['API_KEY'], 'DATABASE_URL': url,
@@ -240,7 +260,7 @@ def ensaiar(commit, copia, novas):
         for s in SERVICOS:
             r = rodar('docker', 'logs', '--tail', '25', f'{marca}-{s}', check=False)
             if r.returncode == 0:
-                avisar(f'[{s}] ' + (r.stdout + r.stderr)[-1500:])
+                avisar(f'Log do ensaio: {s}', r.stdout + r.stderr)
         raise
     finally:
         limpar()
@@ -283,15 +303,18 @@ def publicar(commit, copia, novas):
         # Dentro da proteção: falhar no meio deixaria serviços de versões diferentes.
         for s in novas:
             rodar('docker', 'tag', f'b2b-cd-{s}:{commit}', f'b2b-svassistec-{s}:latest')
-        compor('run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'api', MIGRAR, timeout=300)
+        compor('run', '--rm', '--name', MIGRACAO, '--no-deps', '-T', '--entrypoint', 'node', 'api', MIGRAR, timeout=300)
         subir_versao()
         registro.replace(AQUI / 'no-ar')
     except Exception as erro:
-        # Primeiro volta, depois conta: nada que possa falhar vem antes de restaurar.
+        # Primeiro volta, depois conta: nada que possa falhar vem antes de restaurar, nem um segundo pedido de parada.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         for s in SERVICOS:
             rodar('docker', 'tag', f'b2b-svassistec-{s}:antes-cd', f'b2b-svassistec-{s}:latest')
+        # Uma migração que passou do prazo continuaria rodando sozinha.
+        rodar('docker', 'rm', '-f', MIGRACAO, check=False)
         subir_versao()
-        avisar(f'A troca falhou: {(getattr(erro, "stderr", None) or str(erro))[-800:]}')
+        avisar(f'A troca falhou: {resumo(erro)}', detalhe_de(erro))
         raise Recusado(f'Versão anterior no ar de novo. Cópia do banco: {guardada.name}') from erro
     avisar(f'No ar: {commit}. Cópia do banco: {guardada.name}')
 
@@ -351,7 +374,7 @@ def principal():
     except Recusado as erro:
         avisar(f'RECUSADO: {erro}')
     except (subprocess.SubprocessError, OSError) as erro:
-        avisar(f'FALHOU: {getattr(erro, "cmd", erro)} {(getattr(erro, "stderr", "") or "")[-800:]}')
+        avisar(f'FALHOU: {resumo(erro)}', detalhe_de(erro))
     return 1
 
 

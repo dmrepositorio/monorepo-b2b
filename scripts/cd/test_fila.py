@@ -97,6 +97,11 @@ class FilaDeMerge(unittest.TestCase):
                 self.assertIn('etiqueta mudada', self.passo())
                 self.assertEqual(self.gh.escritas, [])
 
+    def test_reprovacao_durante_a_conferencia_nao_faz_merge(self):
+        with mock.patch.object(fila, 'parecer', side_effect=['APROVADO', 'REPROVADO']):
+            self.assertIn('parecer do QA mudado', self.passo())
+        self.assertEqual(self.gh.escritas, [])
+
     def test_atras_do_main_junta_antes(self):
         self.gh.atras = 1
         self.assertEqual(self.passo(), 'juntando com o main')
