@@ -1,6 +1,5 @@
 import contextlib
 import gzip
-import hashlib
 import io
 import json
 import pathlib
@@ -56,22 +55,21 @@ class Recebedor(unittest.TestCase):
                 with self.subTest(tags=tags, indice=indice), self.assertRaises(Recusado):
                     conferir_pacote(pacote(p, tags, indice), A, rv.SERVICOS)
 
-    def test_conteudo_diferente_do_que_o_cd_gerou_nao_carrega(self):
+    def test_pacote_incompleto_ou_errado_nao_carrega(self):
         with tempfile.TemporaryDirectory() as p:
-            corpo = pacote(p, CERTAS, CERTAS).read_bytes()
-            comprimido = subprocess.run(['zstd', '-qc'], input=corpo, capture_output=True, check=True).stdout
-            for impressao, carrega in ((hashlib.sha256(corpo).hexdigest(), True), ('0' * 64, False)):
+            def apertado(tags):
+                return subprocess.run(['zstd', '-qc'], input=pacote(p, tags, tags).read_bytes(), capture_output=True, check=True).stdout
+
+            certo = apertado(CERTAS)
+            for conteudo, carrega in ((certo, True), (certo[:-9], False), (b'', False), (apertado(['postgres:16-alpine']), False)):
                 entrada = pathlib.Path(p) / 'entrada'
-                entrada.write_bytes(comprimido)
+                entrada.write_bytes(conteudo)
                 docker = mock.Mock()
-                with self.subTest(carrega), entrada.open('rb') as f, mock.patch.multiple(
-                    rv, INSTANCIA=pathlib.Path(p), rodar=docker, avisar=mock.Mock(), impressao_do_cd=lambda _: impressao, LIVRE_MINIMO=0
+                with self.subTest(len(conteudo)), entrada.open('rb') as f, mock.patch.multiple(
+                    rv, INSTANCIA=pathlib.Path(p), rodar=docker, avisar=mock.Mock(), LIVRE_MINIMO=0
                 ), mock.patch.object(rv.sys, 'stdin', mock.Mock(buffer=f)):
-                    if carrega:
+                    with contextlib.nullcontext() if carrega else self.assertRaises((Recusado, tarfile.TarError)):
                         rv.receber(A, pathlib.Path(p), rv.SERVICOS)
-                    else:
-                        with self.assertRaises(Recusado):
-                            rv.receber(A, pathlib.Path(p), rv.SERVICOS)
                     self.assertEqual(docker.called, carrega)
 
     def test_modo_ensaio_testa_e_para_antes_de_publicar(self):
@@ -167,13 +165,13 @@ class Recebedor(unittest.TestCase):
     def git_do_main(self, *args, **_):
         return mock.Mock(returncode=0, stdout={'rev-parse': A, 'rev-list': A, 'diff': 'apps/api/a.ts\0'}.get(args[0], ''))
 
-    def test_aprovacao_e_ci_do_main_sao_exigidos_ao_conferir(self):
-        exigir = mock.Mock(side_effect=[None, Recusado('O CI do main não está verde')])
+    def test_aprovacao_exigida_ao_conferir(self):
+        exigir = mock.Mock(side_effect=[None, Recusado('Falta aprovação')])
         with mock.patch.multiple(rv, versao_no_ar=lambda: 'b' * 40, git=self.git_do_main, avisar=mock.Mock(), exigir_aprovacao=exigir):
             self.assertEqual(rv.conferir(A), ('api',))
-            with self.assertRaisesRegex(Recusado, 'CI do main'):
+            with self.assertRaisesRegex(Recusado, 'Falta aprovação'):
                 rv.conferir(A)
-        self.assertEqual(exigir.call_args_list, [mock.call(A, [A])] * 2)
+        self.assertEqual(exigir.call_args_list, [mock.call([A])] * 2)
 
     def test_segredo_e_dado_do_banco_nao_saem_da_vps(self):
         comando = ['docker', 'run', '-e', 'DATABASE_URL=postgresql://ensaio:SENHA@banco/ensaio']

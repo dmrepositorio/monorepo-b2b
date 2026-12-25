@@ -1,8 +1,6 @@
-import io
 import pathlib
 import sys
 import unittest
-import zipfile
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -80,61 +78,14 @@ class Autorizacao(unittest.TestCase):
             return {'workflow_runs': runs[(pagina - 1) * 100:pagina * 100]}
 
         with mock.patch.object(autorizacao, 'github', ler):
-            self.assertFalse(ci_verde(autorizacao.execucoes_do_ci(A, 'pull_request'), A, 'feat/x'))
-
-    def test_ci_do_main_precisa_estar_verde_na_propria_versao(self):
-        def main(*r, **k):
-            return [rodada(*r, ramo='main', sha=B, **k)]
-
-        for runs, passa in ((main(1, 'success'), True), (main(1, 'failure'), False), (main(1, None), False), ([], False),
-                            ([rodada(1, 'success', ramo='main')], False)):
-            pedidos = []
-
-            def do_ci(sha, evento, runs=runs, pedidos=pedidos):
-                pedidos.append((sha, evento))
-                return runs
-
-            with self.subTest(runs), mock.patch.multiple(autorizacao, execucoes_do_ci=do_ci, conferir_commit=lambda _: []):
-                if passa:
-                    autorizacao.exigir_aprovacao(B, [B])
-                else:
-                    with self.assertRaisesRegex(autorizacao.Recusado, 'CI do main'):
-                        autorizacao.exigir_aprovacao(B, [B])
-                self.assertEqual(pedidos, [(B, 'push')])
+            self.assertFalse(ci_verde(autorizacao.execucoes_do_ci(A), A, 'feat/x'))
 
     def test_aprovacao_exigida_de_cada_mudanca_ainda_nao_publicada(self):
         faltas = {A: ['PR 7: QA não avaliou'], B: []}
-        with mock.patch.multiple(autorizacao, execucoes_do_ci=lambda *_: [rodada(1, 'success', ramo='main', sha=B)], conferir_commit=faltas.get):
-            autorizacao.exigir_aprovacao(B, [B])
+        with mock.patch.object(autorizacao, 'conferir_commit', faltas.get):
+            autorizacao.exigir_aprovacao([B])
             with self.assertRaisesRegex(autorizacao.Recusado, 'PR 7'):
-                autorizacao.exigir_aprovacao(B, [B, A])
-
-    def impressao(self, rodadas, anexos, texto='f' * 64):
-        zipado = io.BytesIO()
-        with zipfile.ZipFile(zipado, 'w') as z:
-            z.writestr('impressao.txt', texto + '\n')
-        pedidos = []
-
-        def ler(caminho):
-            pedidos.append(caminho)
-            return {'workflow_runs': rodadas} if 'cd.yml/runs' in caminho else {'artifacts': anexos}
-
-        with mock.patch.multiple(autorizacao, github=ler, github_bruto=lambda c: pedidos.append(c) or zipado.getvalue()):
-            return autorizacao.impressao_do_cd(A), pedidos
-
-    def test_impressao_vem_so_da_execucao_do_cd_desta_versao(self):
-        valor, pedidos = self.impressao([{'id': 5}], [{'id': 8}, {'id': 9}])
-        self.assertEqual(valor, 'f' * 64)
-        self.assertEqual(pedidos, [
-            f'actions/workflows/cd.yml/runs?head_sha={A}&event=workflow_run&status=in_progress',
-            f'actions/runs/5/artifacts?name=impressao-{A}',
-            'actions/artifacts/9/zip',
-        ])
-
-    def test_impressao_ausente_ou_invalida_e_recusada(self):
-        for caso in (([], []), ([{'id': 5}], []), ([{'id': 5}], [{'id': 9}], 'qualquer coisa')):
-            with self.subTest(caso), self.assertRaises(autorizacao.Recusado):
-                self.impressao(*caso)
+                autorizacao.exigir_aprovacao([B, A])
 
     def test_le_todas_as_paginas(self):
         paginas = {'1': [0] * 100, '2': [1]}
@@ -148,7 +99,7 @@ class Autorizacao(unittest.TestCase):
         for arquivos, esperado in (
             (['apps/web/src/a.tsx'], ('painel',)),
             (['apps/api/src/a.ts', 'apps/front/src/b.tsx'], ('api', 'loja')),
-            (['docs/a.md', 'scripts/cd/x.py', '.github/workflows/cd.yml'], ()),
+            (['docs/a.md', 'scripts/cd/x.py', 'scripts/qa/y.py', '.github/workflows/ci.yml'], ()),
             (['Dockerfile.web'], ('painel',)),
             (['pnpm-lock.yaml'], SERVICOS),
             (['apps/web/package.json'], SERVICOS),

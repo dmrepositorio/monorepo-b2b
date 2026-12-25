@@ -1,5 +1,6 @@
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -26,6 +27,7 @@ class GitHub:
         self.cabeca, self.atras, self.conflito = A, 0, False
         self.draft = False
         self.mensagem = f'Merge\n\nPela fila: {A}'
+        self.arvores = {}
         self.commits = {A: ([M], 'pessoa'), B: ([A, M], 'web-flow'), NOVO: ([A], 'pessoa')}
         self.envios = [envio(A, '10:00')]
         self.ci = {A: ('completed', 'success')}
@@ -37,10 +39,13 @@ class GitHub:
         if caminho.endswith('/pulls'):
             do_main = {'merged_at': '1', 'merge_commit_sha': M, 'base': {'ref': 'main'}}
             return [do_main] if M in caminho else [{**do_main, 'merge_commit_sha': B, 'base': {'ref': 'outro'}}]
+        if caminho == 'commits/main':
+            return {'sha': B, 'commit': {'message': self.mensagem}}
         if caminho.startswith('commits/'):
             pais, quem = self.commits[caminho.split('/')[1]]
             return {'parents': [{'sha': p} for p in pais], 'committer': {'login': quem},
-                    'commit': {'verification': {'verified': True}, 'message': self.mensagem}}
+                    'commit': {'verification': {'verified': True}, 'message': self.mensagem,
+                               'tree': {'sha': self.arvores.get(caminho.split('/')[1], 'igual')}}}
         if caminho.startswith('compare/main...'):
             return {'behind_by': self.atras}
         if caminho.startswith('activity?'):
@@ -52,7 +57,7 @@ class GitHub:
         return {'draft': self.draft, 'base': {'ref': 'main'},
                 'head': {'sha': self.cabeca, 'ref': 'feat/x', 'repo': {'full_name': REPOSITORIO}}}
 
-    def execucoes(self, sha, _):
+    def execucoes(self, sha):
         if sha not in self.ci:
             return []
         status, conclusao = self.ci[sha]
@@ -87,6 +92,42 @@ class FilaDeMerge(unittest.TestCase):
         with self.assertRaisesRegex(fila.ForaDaFila, trecho):
             self.passo(**k)
         self.assertFalse([e for e in self.gh.escritas if e[0].endswith('/merge')])
+
+    def fila_sem_entrega(self):
+        f = fila.Fila('b2b')
+        f.entregar_o_main = mock.Mock()
+        return f
+
+    def entregas(self, anterior, codigo=0):
+        """Duas rodadas com o main em B; devolve os comandos rodados e os comentários."""
+        with tempfile.TemporaryDirectory() as p, mock.patch.object(fila, 'ENTREGUE', pathlib.Path(p) / 'entregue'):
+            if anterior:
+                fila.ENTREGUE.write_text(anterior)
+            resposta = mock.Mock(returncode=codigo, stdout='resumo da VPS')
+            pr = [{'number': 7, 'merge_commit_sha': B}]
+            with mock.patch.object(fila, 'github', lambda c: pr if c.endswith('/pulls') else self.gh.ler(c)), mock.patch.object(
+                fila, 'em_ordem', return_value=[]
+            ), mock.patch.object(fila.subprocess, 'run', return_value=resposta) as rodar:
+                fila.Fila('b2b').rodada()
+                fila.Fila('b2b').rodada()
+            self.assertEqual(fila.ENTREGUE.read_text().strip(), B)
+            return [c.args[0] for c in rodar.call_args_list], [e[-1] for e in self.gh.escritas]
+
+    def test_entrega_o_merge_da_fila_uma_vez_mesmo_depois_de_uma_queda(self):
+        comandos, comentarios = self.entregas(M)
+        self.assertEqual(comandos, [['b2b', 'publicar']])
+        self.assertIn('Entregue à VPS', comentarios[0])
+
+    def test_entrega_que_falha_avisa_no_pr(self):
+        comandos, comentarios = self.entregas(M, codigo=1)
+        self.assertEqual(len(comandos), 1)
+        self.assertIn('a entrega falhou', comentarios[0])
+        self.assertIn('resumo da VPS', comentarios[0])
+
+    def test_entrega_nada_de_merge_por_fora_nem_na_primeira_vez(self):
+        self.assertEqual(self.entregas(None), ([], []))
+        self.gh.mensagem = 'Merge pull request #7'
+        self.assertEqual(self.entregas(M), ([], []))
 
     def test_merge_so_da_versao_conferida(self):
         self.assertEqual(self.passo(), 'merge feito')
@@ -135,16 +176,12 @@ class FilaDeMerge(unittest.TestCase):
 
     def test_versao_antiga_devolvida_com_o_historico_atrasado_nao_passa(self):
         # A saiu, NOVO recebeu a etiqueta e A voltou à força. O histórico de envios ainda só mostra o primeiro A.
-        for quando in ('11:00', '12:00'):
+        for quando in ('10:00', '11:00', '12:00'):
             with self.subTest(quando):
                 self.gh.historico = [evento('labeled'), {'event': 'head_ref_force_pushed', 'created_at': quando, 'actor': {'login': DONO}}]
                 self.recusa('depois da etiqueta')
                 pr = {'number': 7, 'merged_at': '12:40', 'head': {'sha': A, 'ref': 'feat/x'}}
                 self.assertEqual(len(autorizacao.falta_da_etiqueta(pr)), 1)
-
-    def test_etiqueta_posta_depois_do_envio_forcado_vale(self):
-        self.gh.historico.insert(0, {'event': 'head_ref_force_pushed', 'created_at': '10:00', 'actor': {'login': DONO}})
-        self.assertEqual(self.passo(), 'merge feito')
 
     def test_envio_no_mesmo_segundo_da_etiqueta_nao_vale(self):
         self.gh.envios = [envio(A, '12:00'), envio(NOVO, '11:00'), envio(A, '10:00')]
@@ -192,6 +229,9 @@ class FilaDeMerge(unittest.TestCase):
                     self.gh.mensagem = mensagem
                     self.assertIn('fora da fila', ' '.join(autorizacao.conferir_commit(B)))
             self.gh.mensagem = f'Pela fila: {A}'
+            self.gh.arvores = {B: 'outra'}
+            self.assertIn('diferente do que o CI testou', ' '.join(autorizacao.conferir_commit(B)))
+            self.gh.arvores = {}
             self.gh.historico = []
             self.assertEqual(len(autorizacao.conferir_commit(B)), 1)
 
@@ -203,15 +243,15 @@ class FilaDeMerge(unittest.TestCase):
 
     def test_quem_volta_para_a_fila_ganha_tentativas_novas(self):
         self.gh.qa = {}
-        f = fila.Fila(['qa'])
-        with mock.patch.object(fila, 'em_ordem', return_value=[('11:00', DONO, 7)]), mock.patch.object(fila.subprocess, 'run') as rodar:
+        f = self.fila_sem_entrega()
+        with mock.patch.object(fila, 'em_ordem', return_value=[('11:00', DONO, 7)]), mock.patch.object(fila.subprocess, 'Popen'), mock.patch.object(fila.subprocess, 'run') as rodar:
             for _ in range(4):
                 f.rodada()
         self.assertEqual(rodar.call_count, 3)
 
     def test_recusa_repetida_do_github_nao_prende_a_fila(self):
         recusa = mock.Mock(side_effect=Recusado('merge bloqueado'))
-        f = fila.Fila([])
+        f = self.fila_sem_entrega()
         with mock.patch.object(fila, 'em_ordem', return_value=[('11:00', DONO, 7)]), mock.patch.object(fila, 'avancar', recusa):
             f.rodada()
             self.assertEqual(self.gh.escritas, [])
@@ -223,12 +263,12 @@ class FilaDeMerge(unittest.TestCase):
         ordem = [('11:00', DONO, 7), ('11:05', DONO, 8)]
         self.gh.qa[A] = 'REPROVADO'
         with mock.patch.object(fila, 'em_ordem', return_value=ordem):
-            fila.Fila([]).rodada()
+            self.fila_sem_entrega().rodada()
         self.assertEqual([e[0] for e in self.gh.escritas], ['issues/7/labels/fila', 'issues/7/comments'])
 
     def test_qa_sem_parecer_nao_prende_a_fila(self):
-        f = fila.Fila(['qa'])
-        with mock.patch.object(fila.subprocess, 'run') as rodar:
+        f = self.fila_sem_entrega()
+        with mock.patch.object(fila.subprocess, 'Popen'), mock.patch.object(fila.subprocess, 'run') as rodar:
             f.pedir_qa(7, A)
             f.pedir_qa(7, A)
             with self.assertRaises(fila.ForaDaFila):

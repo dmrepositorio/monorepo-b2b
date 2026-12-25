@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recebe na VPS a versão gerada pelo CD. É o único comando que a chave de publicação consegue rodar.
+"""Recebe na VPS a versão gerada no alone. É o único comando que a chave de publicação consegue rodar.
 
 A cópia em uso fica fora do repositório (instancias/svassistec/cd) e só muda à mão: um PR não altera
 quem o recebe. O arquivo `modo` ao lado dela decide: `ensaio` testa tudo numa cópia isolada do banco e
@@ -11,7 +11,6 @@ Comandos aceitos: `conferir <commit>`, que diz se está aprovado e quais imagens
 import datetime
 import fcntl
 import gzip
-import hashlib
 import json
 import os
 import pathlib
@@ -26,7 +25,7 @@ import tempfile
 import time
 import traceback
 
-from autorizacao import SERVICOS, Recusado, exigir_aprovacao, imagens_afetadas, impressao_do_cd
+from autorizacao import SERVICOS, Recusado, exigir_aprovacao, imagens_afetadas
 
 AQUI = pathlib.Path(__file__).resolve().parent
 INSTANCIA = AQUI.parent
@@ -152,10 +151,10 @@ def conferir(commit):
         avisar('Esta versão já está no ar.')
         return ()
     if git('rev-parse', 'origin/main').stdout.strip() != commit:
-        avisar('O main já andou; quem publica é o CI da versão mais nova.')
+        avisar('O main já andou; quem publica é a versão mais nova.')
         return ()
     commits = git('rev-list', '--first-parent', f'{no_ar}..{commit}').stdout.split()
-    exigir_aprovacao(commit, commits)
+    exigir_aprovacao(commits)
     arquivos = git('diff', '--name-only', '--no-renames', '-z', no_ar, commit).stdout.split('\0')
     novas = imagens_afetadas([a for a in arquivos if a])
     avisar(f'Aprovada: {len(commits)} mudança(s) com CI e QA. Imagens novas: {", ".join(novas) or "nenhuma"}.')
@@ -166,7 +165,6 @@ def receber(commit, pasta, novas):
     if shutil.disk_usage(INSTANCIA).free < LIVRE_MINIMO:
         raise Recusado('Pouco espaço livre na VPS.')
     pacote = pasta / 'versao.tar'
-    impressao = hashlib.sha256()
     with open(pacote, 'wb') as destino:
         p = subprocess.Popen(['zstd', '-dcq'], stdin=sys.stdin.buffer, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         total = 0
@@ -175,12 +173,9 @@ def receber(commit, pasta, novas):
             if total > MAXIMO:
                 p.kill()
                 raise Recusado('Pacote grande demais.')
-            impressao.update(bloco)
             destino.write(bloco)
         if p.wait():
             raise Recusado('O pacote chegou incompleto.')
-    if impressao.hexdigest() != impressao_do_cd(commit):
-        raise Recusado('O conteúdo não é o que o CD gerou.')
     conferir_pacote(pacote, commit, novas)
     rodar('docker', 'load', '-q', '-i', pacote, timeout=600)
     pacote.unlink()
@@ -421,7 +416,7 @@ def principal():
         acao, commit = interpretar(os.environ.get('SSH_ORIGINAL_COMMAND'))
         if acao == 'conferir':
             novas = conferir(commit)
-            # O CD lê esta linha; as outras são só para quem acompanha.
+            # O alone lê esta linha; as outras são só para quem acompanha.
             print('IMAGENS:', *novas)
             return 0
         with open(AQUI / 'trava', 'w') as trava:

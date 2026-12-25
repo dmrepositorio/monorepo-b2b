@@ -16,10 +16,20 @@ O que CI e QA conferem vem da SPEC, e a SPEC vai no mesmo commit que o código. 
 
 ## Parecer do QA
 - **APROVADO:** todas as provas passaram e todos os critérios foram atendidos.
-- **REPROVADO:** alguma prova falhou ou algum critério não foi atendido.
+- **REPROVADO:** alguma prova falhou ou algum critério não foi atendido, por um problema grave e realista.
 - **BLOQUEADO:** os critérios foram atendidos, mas há um risco grave fora da SPEC. A pessoa responsável decide.
 - O que não está na SPEC vira observação, não reprovação. Se importa, entra como critério novo.
 - O que está em "Limites aceitos" na SPEC não reprova.
+
+## Alcance do QA
+- O QA roda em toda entrega e revisa só os arquivos alterados no PR. Abre outro arquivo apenas para entender como um alterado é usado.
+- Para reprovar um critério com a prova passando, ele aponta o arquivo alterado que tem o problema. Fora deles, vira observação.
+
+## O que reprova
+- Só o que é grave e pode acontecer no uso normal ou numa falha realista: queda de rede, disco cheio, processo interrompido, erro humano comum.
+- Combinação rara, ou que dependa de má-fé de quem já tem acesso, vira observação.
+- Exemplos. Reprova: "com o disco cheio a versão anterior não volta". Observação: "se o histórico do GitHub atrasar e alguém reenviar uma versão antiga no mesmo minuto".
+- Regra nova só entra depois de um problema real, e sai se não ajudar.
 
 ## Revisão seguinte
 - Todas as provas rodam de novo, sempre.

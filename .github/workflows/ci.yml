@@ -4,22 +4,20 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
 
 permissions:
   contents: read
 
-# Um envio novo cancela o teste antigo do mesmo PR. O do main nunca é cancelado: o CD espera por ele.
+# O main não é testado de novo: a fila só faz o merge do que já está igual ao resultado final.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   qualidade:
     name: Qualidade
     # PR de cópia (fork) não roda nesta máquina.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, b2b-ci]
     timeout-minutes: 25
     env:
@@ -40,7 +38,7 @@ jobs:
 
       - name: Contrato, regras de código e formato
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 scripts/qa/contrato.py conferir "$BASE"
           python3 -m unittest discover -s scripts/qa -p 'test_*.py'

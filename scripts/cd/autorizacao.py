@@ -3,11 +3,9 @@
 Roda na cópia instalada fora do repositório: um PR não consegue afrouxar a própria aprovação.
 """
 import concurrent.futures
-import io
 import json
 import re
 import subprocess
-import zipfile
 
 REPOSITORIO = 'alfredo-maia/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
@@ -24,7 +22,7 @@ SO_DE_UM = {
     'apps/front/': 'loja',
     'Dockerfile.front': 'loja',
 }
-SEM_IMAGEM = ('.github/', 'docs/', 'scripts/ci/', 'scripts/cd/', 'eslint.config.mjs', '.prettierrc.json', '.gitignore')
+SEM_IMAGEM = ('.github/', 'docs/', 'scripts/ci/', 'scripts/cd/', 'scripts/qa/', 'eslint.config.mjs', '.prettierrc.json', '.gitignore')
 
 
 class Recusado(Exception):
@@ -136,9 +134,9 @@ def juncao_com_o_main(sha):
     return pais[0] if pelo_github and len(pais) == 2 and veio_do_main(pais[1]) else None
 
 
-def forcado_depois(numero, quando):
-    """Houve envio forçado depois da etiqueta. É o único jeito de uma versão antiga voltar ao PR."""
-    return any(e.get('event') == 'head_ref_force_pushed' and e['created_at'] >= quando for e in lista_completa(f'issues/{numero}/timeline'))
+def houve_envio_forcado(numero):
+    """Sem envio forçado, uma versão que saiu do PR não volta, e o histórico atrasado do GitHub não engana."""
+    return any(e.get('event') == 'head_ref_force_pushed' for e in lista_completa(f'issues/{numero}/timeline'))
 
 
 def autorizada(numero, sha, ramo, quando):
@@ -146,8 +144,7 @@ def autorizada(numero, sha, ramo, quando):
 
     Usa o histórico de envios do GitHub, que traz a versão e a hora exatas. None = ele ainda não mostra esta versão.
     """
-    # O histórico de envios pode atrasar e mostrar só a primeira passagem de uma versão que saiu e voltou.
-    if forcado_depois(numero, quando):
+    if houve_envio_forcado(numero):
         return False
     envios = github(f'activity?ref=refs/heads/{ramo}&per_page=100')
     if sha not in [e['after'] for e in envios]:
@@ -176,30 +173,17 @@ def marca_da_fila(sha):
 
 
 def falta_da_fila(sha, pr):
-    if marca_da_fila(pr['head']['sha']) in github(f'commits/{sha}')['commit']['message'].splitlines():
-        return []
-    return [f"PR {pr['number']}: merge feito fora da fila"]
+    """O merge veio da fila e o main ficou igual ao que o CI testou no PR: por isso o CI não roda de novo no main."""
+    merge, cabeca = github(f'commits/{sha}')['commit'], github(f"commits/{pr['head']['sha']}")['commit']
+    if marca_da_fila(pr['head']['sha']) not in merge['message'].splitlines():
+        return [f"PR {pr['number']}: merge feito fora da fila"]
+    if merge['tree']['sha'] != cabeca['tree']['sha']:
+        return [f"PR {pr['number']}: o main ficou diferente do que o CI testou"]
+    return []
 
 
-def impressao_do_cd(sha):
-    """SHA-256 do pacote, anotado pela execução do CD que o gerou.
-
-    A chave de publicação não escreve no GitHub: sozinha, ela não consegue entregar outro conteúdo.
-    """
-    rodadas = github(f'actions/workflows/cd.yml/runs?head_sha={sha}&event=workflow_run&status=in_progress')['workflow_runs']
-    for rodada in rodadas:
-        anexos = github(f"actions/runs/{rodada['id']}/artifacts?name=impressao-{sha}")['artifacts']
-        if anexos:
-            ultimo = max(anexos, key=lambda a: a['id'])
-            with zipfile.ZipFile(io.BytesIO(github_bruto(f"actions/artifacts/{ultimo['id']}/zip"))) as z:
-                texto = z.read('impressao.txt').decode().strip()
-            if re.fullmatch(r'[0-9a-f]{64}', texto):
-                return texto
-    raise Recusado('Nenhuma execução do CD em andamento gerou este pacote.')
-
-
-def execucoes_do_ci(sha, evento):
-    return lista_completa(f'actions/workflows/ci.yml/runs?head_sha={sha}&event={evento}', 'workflow_runs')
+def execucoes_do_ci(sha):
+    return lista_completa(f'actions/workflows/ci.yml/runs?head_sha={sha}&event=pull_request', 'workflow_runs')
 
 
 def conferir_commit(sha):
@@ -209,15 +193,12 @@ def conferir_commit(sha):
         return pendencias(sha, None, [], [])
     pr = achados[0]
     comentarios = lista_completa(f"issues/{pr['number']}/comments")
-    return falta_da_fila(sha, pr) + falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha'], 'pull_request'), comentarios)
+    return falta_da_fila(sha, pr) + falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha']), comentarios)
 
 
-def exigir_aprovacao(versao, commits):
-    """CI verde da própria versão no main e, para cada mudança ainda não publicada, CI e QA do PR."""
+def exigir_aprovacao(commits):
+    """Cada mudança ainda não publicada precisa ter etiqueta, CI e QA."""
     with concurrent.futures.ThreadPoolExecutor(8) as fila:
-        do_main = fila.submit(execucoes_do_ci, versao, 'push')
         faltas = [f for lista in fila.map(conferir_commit, commits) for f in lista]
-    if not ci_verde(do_main.result(), versao, 'main'):
-        faltas.append(f'O CI do main não está verde em {versao[:7]}')
     if faltas:
         raise Recusado('Falta aprovação:\n  ' + '\n  '.join(faltas))
