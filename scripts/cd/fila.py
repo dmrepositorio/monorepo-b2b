@@ -111,19 +111,22 @@ class Fila:
         subprocess.run([self.programa, 'qa', str(numero)], stdin=subprocess.DEVNULL, check=False, timeout=1200)
 
     def entregar_o_main(self):
-        """Entrega a ponta do main, se ainda não foi tentada. Só o merge feito pela fila é publicado."""
+        """Entrega a ponta do main. Só o merge feito pela fila é publicado, e só conta como entregue depois do aviso no PR."""
         ponta = github('commits/main')
         sha, anterior = ponta['sha'], ENTREGUE.read_text().strip() if ENTREGUE.exists() else None
         if sha == anterior:
             return
         if anterior and marca_da_fila('') in ponta['commit']['message']:
+            prs = [pr['number'] for pr in github(f'commits/{sha}/pulls') if pr['merge_commit_sha'] == sha]
+            if not prs:
+                # Sem o PR à vista, a VPS recusaria e não haveria onde avisar. Tento na próxima rodada.
+                avisar(f'Esperando o GitHub mostrar o PR de {sha[:7]}')
+                return
             avisar(f'Entregando {sha[:7]}')
             r = subprocess.run([self.programa, 'publicar'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3000)
             avisar(r.stdout.strip())
             corpo = f"{'**Entregue à VPS.**' if r.returncode == 0 else '**O merge foi feito, mas a entrega falhou.** Para repetir: `./b2b publicar`.'}\n\n```\n{r.stdout.strip()[-1500:]}\n```"
-            for pr in github(f'commits/{sha}/pulls'):
-                if pr['merge_commit_sha'] == sha:
-                    github_bruto(f"issues/{pr['number']}/comments", '-X', 'POST', '-f', f'body={corpo}')
+            github_bruto(f'issues/{prs[0]}/comments', '-X', 'POST', '-f', f'body={corpo}')
         ENTREGUE.write_text(sha + '\n')
 
     def rodada(self):

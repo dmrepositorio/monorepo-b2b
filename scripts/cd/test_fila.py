@@ -124,6 +124,27 @@ class FilaDeMerge(unittest.TestCase):
         self.assertIn('a entrega falhou', comentarios[0])
         self.assertIn('resumo da VPS', comentarios[0])
 
+    def test_entrega_espera_o_github_mostrar_o_pr_e_repete_se_nao_conseguiu_avisar(self):
+        pr = [{'number': 7, 'merge_commit_sha': B}]
+        # Rodadas: o GitHub não mostra o PR; mostra, mas o aviso falha; mostra e avisa; nada mais a fazer.
+        mostra = iter([[], pr, pr])
+        avisos = mock.Mock(side_effect=[Recusado('fora do ar'), b'{}'])
+        with tempfile.TemporaryDirectory() as p, mock.patch.object(fila, 'ENTREGUE', pathlib.Path(p) / 'entregue'):
+            fila.ENTREGUE.write_text(M)
+            ler = lambda c: next(mostra) if c.endswith('/pulls') else self.gh.ler(c)  # noqa: E731
+            with mock.patch.multiple(fila, github=ler, github_bruto=avisos), mock.patch.object(
+                fila.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout='ok')
+            ) as rodar:
+                f = fila.Fila('b2b')
+                f.entregar_o_main()
+                self.assertEqual((rodar.call_count, fila.ENTREGUE.read_text()), (0, M))
+                with self.assertRaises(Recusado):
+                    f.entregar_o_main()
+                self.assertEqual(fila.ENTREGUE.read_text(), M)
+                f.entregar_o_main()
+                f.entregar_o_main()
+            self.assertEqual((rodar.call_count, avisos.call_count, fila.ENTREGUE.read_text().strip()), (2, 2, B))
+
     def test_entrega_nada_de_merge_por_fora_nem_na_primeira_vez(self):
         self.assertEqual(self.entregas(None), ([], []))
         self.gh.mensagem = 'Merge pull request #7'
