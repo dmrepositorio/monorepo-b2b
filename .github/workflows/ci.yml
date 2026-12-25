@@ -1,0 +1,54 @@
+name: CI
+
+# Roda no computador de desenvolvimento, num contêiner sem acesso às pastas, aos dados nem às chaves.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# O main não é testado de novo: a fila só faz o merge do que já está igual ao resultado final.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  qualidade:
+    name: Qualidade
+    # PR de cópia (fork) não roda nesta máquina.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, b2b-ci]
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      NX_DAEMON: 'false'
+      # O generate do Prisma exige a variável, mas não conecta.
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Instalar
+        run: |
+          pnpm install --frozen-lockfile
+          (cd apps/api && node_modules/.bin/prisma generate --schema=./prisma/schema.prisma)
+
+      - name: Contrato, regras de código e formato
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 scripts/qa/contrato.py conferir "$BASE"
+          python3 -m unittest discover -s scripts/qa -p 'test_*.py'
+          node --test scripts/ci/*.test.mjs
+          python3 -m unittest discover -s scripts/cd -p 'test_*.py'
+          node scripts/ci/regras.mjs
+          bash scripts/ci/formato.sh "$BASE"
+
+      - name: Tipos, testes e build
+        run: bash scripts/ci/testes.sh
+
+      - name: Navegador, com banco descartável
+        run: bash scripts/ci/navegador.sh
