@@ -1,0 +1,69 @@
+name: Fluxo de engenharia
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft, closed]
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Número do PR para conferir integração ou validação
+        required: true
+        type: number
+  workflow_call:
+    inputs:
+      pr:
+        required: true
+        type: number
+    outputs:
+      papel:
+        value: ${{ jobs.encaminhar.outputs.papel }}
+      etapa:
+        value: ${{ jobs.encaminhar.outputs.etapa }}
+      liberado:
+        value: ${{ jobs.encaminhar.outputs.liberado }}
+      fluxo:
+        value: ${{ jobs.encaminhar.outputs.fluxo }}
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  checks: read
+
+jobs:
+  encaminhar:
+    name: Evidências da entrega
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      papel: ${{ steps.fluxo.outputs.papel }}
+      etapa: ${{ steps.fluxo.outputs.etapa }}
+      liberado: ${{ steps.fluxo.outputs.liberado }}
+      fluxo: ${{ steps.fluxo.outputs.fluxo }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          sparse-checkout: .github/fluxo
+          persist-credentials: false
+      - name: Avaliar e indicar o próximo papel
+        id: fluxo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOLICITADO: ${{ inputs.pr }}
+          ISSUE: ${{ github.event.issue.number }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ -n "$SOLICITADO" ]]; then
+            python3 -B .github/fluxo/executar.py --pr "$SOLICITADO" --fase integracao
+          elif [[ "$GITHUB_EVENT_NAME" == issues ]]; then
+            python3 -B .github/fluxo/executar.py --issue "$ISSUE"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request_review ]]; then
+            python3 -B .github/fluxo/executar.py --pr "$PR" --fase integracao
+          else
+            python3 -B .github/fluxo/executar.py --pr "$PR"
+          fi

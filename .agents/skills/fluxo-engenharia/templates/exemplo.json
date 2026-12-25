@@ -1,0 +1,44 @@
+{
+  "ficha": {
+    "nivel": "atividade",
+    "feature": 12,
+    "tipo": "bug",
+    "objetivo": "Rejeitar dia 32",
+    "abordagem": "Reusar a regra do calendário",
+    "limites": "Preservar o dia 31",
+    "responsavel": "ana",
+    "impacto": "local",
+    "riscos": [],
+    "dependencias": [],
+    "causa": "A condição inclui o dia 32",
+    "criterios": {
+      "AC-01": "Recusar 32 e aceitar 31"
+    }
+  },
+  "pr": {
+    "numero": 9,
+    "issue": 7,
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "autor": "ana",
+    "rascunho": true,
+    "evidencias": {
+      "issue": 7,
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "participantes": [
+        "ana",
+        "bia"
+      ],
+      "red": "Teste do limite falhou porque 32 foi aceito",
+      "green": "O mesmo teste recusou 32 e aceitou 31",
+      "provas": {
+        "AC-01": {
+          "oraculo": "Calendário definido no contrato v2",
+          "observado": "HTTP 422 para 32 e HTTP 200 para 31",
+          "fonte": "Execução 17, teste de limite",
+          "resultado": "passou",
+          "metodo": "integracao"
+        }
+      }
+    }
+  }
+}

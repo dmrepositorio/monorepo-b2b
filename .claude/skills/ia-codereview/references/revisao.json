@@ -1,0 +1,41 @@
+{
+  "repositorio": "<projeto e PR ou MR quando aplicável>",
+  "base": "<branch base>",
+  "alvo": "<branch alvo>",
+  "sha_base": "<SHA completo>",
+  "sha_alvo": "<SHA completo>",
+  "escopo": "<comparação, tipo, opções e número de commits>",
+  "etapas": {
+    "Contexto": "<evidência ou motivo de inaplicabilidade>",
+    "Diff": "<evidência ou motivo de inaplicabilidade>",
+    "Histórico": "<evidência ou motivo de inaplicabilidade>",
+    "Escopo": "<evidência ou motivo de inaplicabilidade>",
+    "Impacto": "<evidência ou motivo de inaplicabilidade>",
+    "Arquitetura": "<evidência ou motivo de inaplicabilidade>",
+    "Código": "<evidência ou motivo de inaplicabilidade>",
+    "Testes": "<evidência ou motivo de inaplicabilidade>",
+    "Documentação e reúso": "<evidência ou motivo de inaplicabilidade>",
+    "Manutenção": "<evidência ou motivo de inaplicabilidade>",
+    "Segurança": "<evidência ou motivo de inaplicabilidade>",
+    "Plano": "<evidência ou motivo de inaplicabilidade>",
+    "Regras": "<evidência ou motivo de inaplicabilidade>",
+    "Consolidação": "<evidência ou motivo de inaplicabilidade>",
+    "Veredito": "<evidência ou motivo de inaplicabilidade>"
+  },
+  "achados": [
+    {
+      "gravidade": "<nível>",
+      "local": "<arquivo e símbolo>",
+      "evidencia": "<fato observado>",
+      "impacto": "<consequência>",
+      "recomendacao": "<ação recomendada>"
+    }
+  ],
+  "contagens": {
+    "BLOQUEANTE": 0,
+    "MAIOR": 0,
+    "MENOR": 0,
+    "ESTILO": 0
+  },
+  "veredito": "<PASS ou FAIL>"
+}
