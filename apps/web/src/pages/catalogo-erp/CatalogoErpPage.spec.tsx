@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dialogos } from '../../components/ui/dialogos';
 import CatalogoErpPage from './CatalogoErpPage';
 import * as api from '../../lib/api';
+import * as catalogoApi from '../../lib/catalogo-erp-api';
 
 const ULTIMA: api.StatusEspelho = {
   rodando: false,
@@ -42,6 +43,7 @@ describe('CatalogoErpPage', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getEspelhoProdutos').mockResolvedValue(ESPELHO);
     vi.spyOn(api, 'getLocaisVenda').mockResolvedValue({ todos: true, locais: [] });
+    vi.spyOn(catalogoApi, 'getGruposLiberados').mockResolvedValue({ todos: false, grupos: [] });
   });
   afterEach(() => {
     cleanup();
