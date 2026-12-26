@@ -144,7 +144,6 @@
  "max-lines apps/api/src/modules/admin/admin-panel.service.ts": 516,
  "max-lines apps/api/src/modules/carrier/frete.service.ts": 551,
  "max-lines apps/api/src/modules/catalogo-erp/catalogo-erp.service.ts": 661,
- "max-lines apps/api/src/modules/catalogo-erp/espelho-produtos.service.ts": 587,
  "max-lines apps/api/src/modules/mercadopago/mercadopago.service.ts": 1602,
  "max-lines apps/api/src/modules/orcamento/orcamento-pdf.builder.ts": 642,
  "max-lines apps/api/src/modules/orcamento/orcamento.service.ts": 534,
