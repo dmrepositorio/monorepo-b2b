@@ -10,12 +10,8 @@ import {
   idsValidos,
 } from './catalogo-erp.service';
 import { erroAmigavel } from './erro-erp';
-import {
-  EspelhoProdutosService,
-  dataHoraErp,
-  linhaEspelho,
-  somarEstoque,
-} from './espelho-produtos.service';
+import { dataHoraErp, linhaEspelho, somarEstoque } from './espelho-produtos.service';
+import { CargaProdutosService } from './carga-produtos.service';
 import { escaparLike, limparCodigo, normalizar, palavrasDaBusca } from './normalizar';
 import { instanteDe } from '../sync/sync.service';
 import { faixaDoGrupo } from '../product/product.service';
@@ -265,7 +261,7 @@ describe('erroAmigavel (Gateway → HTTP)', () => {
   });
 });
 
-describe('EspelhoProdutosService: alterações desde o marco', () => {
+describe('CargaProdutosService: alterações desde o marco', () => {
   it('lê DTALTER e preço alterado (DHALTREG) em consultas separadas, sem repetir produto, e tira quem saiu', async () => {
     const produto = (cod: number, ativo = 'S'): Linha => ({
       CODPROD: String(cod),
@@ -287,7 +283,7 @@ describe('EspelhoProdutosService: alterações desde o marco', () => {
       $executeRaw: jest.fn(async () => 1),
       erp_produtos: { deleteMany: jest.fn(async () => ({ count: 1 })) },
     };
-    const svc = new EspelhoProdutosService(prisma as any, lr as any, erp as any);
+    const svc = new CargaProdutosService(prisma as any, lr as any, erp as any);
     jest.spyOn(svc, 'codigosDe').mockResolvedValue(new Map());
     const s = { lidos: 0, removidos: 0 } as any;
 
