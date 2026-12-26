@@ -1,0 +1,6 @@
+# Travas do kit: o Codex pergunta antes. Só valem depois que a pessoa confia na pasta do projeto.
+# O Codex compara o começo do comando. Por isso toda edição de PR pergunta, não só a etiqueta "fila".
+prefix_rule(pattern=["gh", "pr", "merge"], decision="prompt", justification="Merge precisa de autorização e pode publicar.")
+prefix_rule(pattern=["gh", "pr", "edit"], decision="prompt", justification="A etiqueta fila leva o PR à publicação.")
+prefix_rule(pattern=["git", "push", "origin", ["main", "HEAD:main", "main:main"]], decision="prompt", justification="Envio direto ao ramo principal.")
+prefix_rule(pattern=["git", "push", ["-u", "--set-upstream", "-f", "--force", "--force-with-lease"], "origin", ["main", "HEAD:main", "main:main"]], decision="prompt", justification="Envio direto ao ramo principal.")
