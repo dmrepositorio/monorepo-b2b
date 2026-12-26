@@ -11,5 +11,4 @@ coverage/
 .nx/workspace-data
 package-lock.json
 *.tsbuildinfo
-CLAUDE.md
 __pycache__/
