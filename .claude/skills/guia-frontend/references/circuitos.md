@@ -1,0 +1,62 @@
+# Circuitos práticos
+
+Cada circuito comprova uma ferramenta ou um pilar no próprio projeto. Rode o comando e relate o resultado da sua execução, não o publicado. Comando geral: `npm run circuits -- <ID>`.
+
+- **FER-VITE** · Vite e React: páginas estáticas e JavaScript só nas partes interativas — `npm run circuits -- FER-VITE`
+- **FER-ASTRYX** · Astryx: pacote íntegro, tema inventariado e uso no site inteiro — `npm run circuits -- FER-ASTRYX`
+- **FER-DIALOGO** · Diálogos do Astryx: foco preso, Esc e foco devolvido — `npm run circuits -- FER-DIALOGO`
+- **FER-TAILWIND** · Tailwind CSS: tokens da identidade e CSS final — `npm run circuits -- FER-TAILWIND`
+- **FER-LUCIDE** · Lucide: ícones locais, tree-shaking e aria-hidden — `npm run circuits -- FER-LUCIDE`
+- **FER-STORYBOOK** · Storybook: histórias construídas e axe em cada uma — `npm run circuits -- FER-STORYBOOK`
+- **FER-AXE** · axe-core: todas as rotas sem violações — `npm run circuits -- FER-AXE`
+- **SKL-001** · Skills guia-*: instruções para IA empacotadas e referenciadas — `npm run circuits -- SKL-001`
+- **FER-PWMCP** · Playwright MCP: o agente navega e lê uma rota do portal — `npm run circuits -- FER-PWMCP`
+- **FER-ANIMATEUI** · Animate UI: microinteração na abertura do detalhe SEC — `npm run circuits -- FER-ANIMATEUI`
+- **FER-PENPOT** · Penpot: protótipo e biblioteca em instância própria — `indisponível até existir a instância (PENPOT_URL)`
+- **FER-PENPOT-MCP** · Penpot MCP: agente lê o quadro aprovado — `indisponível até existir a instância (PENPOT_URL)`
+- **UX-01** · UX-01 aplicado: encontrar a regra de sessão e levá-la ao agente — `npm run circuits -- UX-01`
+- **UX-02** · UX-02 aplicado: inventário de componentes por tela — `npm run circuits -- UX-02`
+- **UX-03** · UX-03 aplicado: HTML semântico e estados da busca local — `npm run circuits -- UX-03`
+- **UX-04** · UX-04 aplicado: teclado, celular, computador e zoom — `npm run circuits -- UX-04`
+- **UI-SEC-001** · UI-SEC-001 aplicado: origem dos pacotes e do código copiado — `npm run circuits -- UI-SEC-001`
+- **UI-SEC-002** · UI-SEC-002 aplicado: versões exatas, integridade e hash — `npm run circuits -- UI-SEC-002`
+- **UI-SEC-003** · UI-SEC-003 aplicado: avisos de segurança e revisão do código — `npm run circuits -- UI-SEC-003`
+- **UI-SEC-004** · UI-SEC-004 aplicado: scripts de instalação e mudanças locais — `npm run circuits -- UI-SEC-004`
+- **UI-SEC-005** · UI-SEC-005 aplicado: rede e telemetria — `npm run circuits -- UI-SEC-005`
+- **UI-SEC-006** · UI-SEC-006 aplicado: licenças — `npm run circuits -- UI-SEC-006`
+- **UI-SEC-007** · UI-SEC-007 aplicado: MCP com escopo mínimo — `npm run circuits -- UI-SEC-007`
+- **UI-SEC-008** · UI-SEC-008 aplicado: antes e depois da microinteração — `npm run circuits -- UI-SEC-008`
+- **UI-SEC-009** · UI-SEC-009 aplicado: inventário completo — `npm run circuits -- UI-SEC-009`
+- **UI-SEC-010** · UI-SEC-010 aplicado: decisão de entrega — `npm run circuits -- UI-SEC-010`
+- **UX-001** · Lei de Hick — `npm run circuits -- UX-001`
+- **UX-002** · Lei de Fitts · tamanho — `npm run circuits -- UX-002`
+- **UX-003** · Lei de Jakob — `npm run circuits -- UX-003`
+- **UX-004** · Lei da proximidade — `npm run circuits -- UX-004`
+- **UX-005** · Lei de Miller — `npm run circuits -- UX-005`
+- **UX-006** · Limiar de Doherty — `npm run circuits -- UX-006`
+- **UX-007** · Efeito Von Restorff — `npm run circuits -- UX-007`
+- **UX-008** · Lei de Fitts · distância — `npm run circuits -- UX-008`
+- **UX-009** · Efeito de posição serial — `npm run circuits -- UX-009`
+- **UX-010** · Regra do pico-fim — `npm run circuits -- UX-010`
+- **UX-011** · Efeito Zeigarnik — `npm run circuits -- UX-011`
+- **UX-012** · Navalha de Occam — `npm run circuits -- UX-012`
+- **UX-013** · Lei de Tesler — `npm run circuits -- UX-013`
+- **UX-014** · Lei de Postel — `npm run circuits -- UX-014`
+- **UX-015** · Lei de Murphy — `npm run circuits -- UX-015`
+- **UX-016** · Lei da semelhança — `npm run circuits -- UX-016`
+- **UX-017** · Conectividade uniforme — `npm run circuits -- UX-017`
+- **UX-018** · Lei de Parkinson — `npm run circuits -- UX-018`
+- **UX-019** · Carga cognitiva — `npm run circuits -- UX-019`
+- **UX-020** · Efeito gradiente de meta — `npm run circuits -- UX-020`
+- **UX-021** · Design ético — `npm run circuits -- UX-021`
+- **UX-022** · Privacidade desde a concepção — `npm run circuits -- UX-022`
+- **UX-023** · Segurança da interação — `npm run circuits -- UX-023`
+- **LAB-A-BASELINE** · Linha de base: diálogo de detalhe com shadcn/ui (Radix UI + Tailwind CSS) — `npm run circuits -- LAB-A-BASELINE`
+- **LAB-HEROUI** · Laboratório HeroUI v3: o mesmo diálogo de detalhe — `npm run circuits -- LAB-HEROUI`
+- **LAB-MANTINE** · Laboratório Mantine: o mesmo diálogo de detalhe — `npm run circuits -- LAB-MANTINE`
+- **LAB-BASEUI** · Laboratório Base UI: o mesmo diálogo de detalhe — `npm run circuits -- LAB-BASEUI`
+- **LAB-A-COMPARATIVO** · Comparativo: por que não adotamos HeroUI, Mantine e Base UI — `npm run circuits -- LAB-A-COMPARATIVO`
+- **LAB-ARK-UI** · Laboratório Ark UI: diálogo de detalhe SEC-003 contra o shadcn/ui do portal — `npm run circuits -- LAB-ARK-UI`
+- **LAB-MAGIC-UI** · Laboratório Magic UI: Border Beam no hero do Início — `npm run circuits -- LAB-MAGIC-UI`
+- **LAB-ACETERNITY-UI** · Laboratório Aceternity UI: Spotlight New no hero do Início — `npm run circuits -- LAB-ACETERNITY-UI`
+- **LAB-B-COMPARATIVO** · Comparativo: por que não adotamos Ark UI, Magic UI e Aceternity UI — `npm run circuits -- LAB-B-COMPARATIVO`

@@ -1,0 +1,39 @@
+{
+  "id": "task-001",
+  "title": "Filtrar rascunhos por título",
+  "description": "Permitir busca por título na lista de rascunhos conforme o passo 1 do plano de filtros.",
+  "nature": "ui",
+  "doc_reference": {
+    "path": "docs/agents/architect/2026-12-13-filtro.md",
+    "section": "Passos de implementação",
+    "quote": "1. Filtrar rascunhos por título sem alterar a ordem original ao limpar a busca."
+  },
+  "acceptance_criteria": [
+    {
+      "id": "ac-1",
+      "description": "Exibir somente títulos correspondentes.",
+      "validation_command": "Com os rascunhos Lua e Sol, digite Sol no filtro e confira que somente Sol aparece."
+    },
+    {
+      "id": "ac-2",
+      "description": "Preservar a ordem original.",
+      "validation_command": "Limpe o filtro e confira que Lua e Sol aparecem nessa ordem."
+    },
+    {
+      "id": "ac-3",
+      "description": "Garantir acesso por teclado, rótulo e contraste.",
+      "validation_command": "Use Tab até o filtro, confira foco visível e nome acessível Filtrar por título. Meça o contraste do texto normal e confirme pelo menos 4,5 para 1."
+    }
+  ],
+  "files_expected": [
+    "src/ui/FiltroRascunhos.tsx"
+  ],
+  "depends_on": [],
+  "priority": "P2",
+  "owner": null,
+  "status": "pending",
+  "claimed_at": null,
+  "completed_at": null,
+  "completion_notes": null,
+  "blocked_reason": null
+}
