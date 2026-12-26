@@ -279,7 +279,7 @@ function CartaoAgente() {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () => saveAgenteConfig({ chave: chave.trim() || undefined, modelo }),
+    mutationFn: (v: { chave?: string; modelo: string }) => saveAgenteConfig(v),
     onSuccess: () => {
       setErro(null);
       setChave('');
@@ -298,7 +298,7 @@ function CartaoAgente() {
       className="card"
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate({ chave: chave.trim() || undefined, modelo });
       }}
     >
       <h2 style={{ marginTop: 0 }}>Agente de orçamento</h2>
@@ -403,13 +403,13 @@ function CartaoAppVersao() {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () =>
+    mutationFn: (f: typeof form) =>
       saveAppVersaoConfig({
-        versao_minima: form.versao_minima.trim(),
-        versao_atual: form.versao_atual.trim(),
-        loja_url: form.loja_url.trim(),
-        mensagem: form.mensagem.trim(),
-        forcar: form.forcar,
+        versao_minima: f.versao_minima.trim(),
+        versao_atual: f.versao_atual.trim(),
+        loja_url: f.loja_url.trim(),
+        mensagem: f.mensagem.trim(),
+        forcar: f.forcar,
       }),
     onSuccess: () => {
       setErro(null);
@@ -435,7 +435,7 @@ function CartaoAppVersao() {
       className="card"
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate(form);
       }}
     >
       <h2 style={{ marginTop: 0 }}>Atualização do app</h2>
@@ -1250,7 +1250,7 @@ function CartaoBloqueioEmail() {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () => saveBloqueioEmail({ ativo, minutos: Number(minutos) || 10 }),
+    mutationFn: (v: { ativo: boolean; minutos: number }) => saveBloqueioEmail(v),
     onSuccess: () => {
       setErro(null);
       setAviso('Salvo.');
@@ -1270,7 +1270,7 @@ function CartaoBloqueioEmail() {
       style={{ marginTop: 16 }}
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate({ ativo, minutos: Number(minutos) || 10 });
       }}
     >
       <h2 style={{ marginTop: 0 }}>Bloquear envios seguidos</h2>
@@ -1356,14 +1356,14 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () =>
+    mutationFn: (f: typeof form) =>
       saveSmtpConfig({
-        host: form.host.trim(),
-        porta: form.porta ? Number(form.porta) : undefined,
-        usuario: form.usuario.trim(),
-        senha: form.senha.trim() || undefined,
-        remetente_email: form.remetente_email.trim(),
-        remetente_nome: form.remetente_nome.trim(),
+        host: f.host.trim(),
+        porta: f.porta ? Number(f.porta) : undefined,
+        usuario: f.usuario.trim(),
+        senha: f.senha.trim() || undefined,
+        remetente_email: f.remetente_email.trim(),
+        remetente_nome: f.remetente_nome.trim(),
       }, servidor),
     onSuccess: () => {
       setErro(null);
@@ -1375,10 +1375,10 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
   });
 
   const testar = useMutation({
-    mutationFn: () => testSmtp(teste.trim(), servidor),
-    onSuccess: () => {
+    mutationFn: (email: string) => testSmtp(email, servidor),
+    onSuccess: (_r, email) => {
       setErro(null);
-      setAviso(`E-mail de teste enviado para ${teste.trim()}.`);
+      setAviso(`E-mail de teste enviado para ${email}.`);
     },
     onError: (e: unknown) => {
       setAviso(null);
@@ -1400,7 +1400,7 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
       style={{ marginTop: 16 }}
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate(form);
       }}
     >
       <h2 style={{ marginTop: 0 }}>
@@ -1512,7 +1512,7 @@ function CartaoSmtp({ servidor }: { servidor: ServidorSmtp }) {
           type="button"
           className="btn"
           disabled={testar.isPending || !teste.trim()}
-          onClick={() => testar.mutate()}
+          onClick={() => testar.mutate(teste.trim())}
         >
           {testar.isPending ? 'Enviando…' : 'Enviar teste'}
         </button>
@@ -1538,7 +1538,7 @@ function CartaoErp() {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () => saveErpConfig({ codemp: codemp.trim() ? Number(codemp) : null }),
+    mutationFn: (valor: string) => saveErpConfig({ codemp: valor.trim() ? Number(valor) : null }),
     onSuccess: (d) => {
       setErro(null);
       setAviso('Salvo.');
@@ -1557,7 +1557,7 @@ function CartaoErp() {
       className="card"
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate(codemp);
       }}
     >
       <h2 style={{ marginTop: 0 }}>Empresa padrão do ERP</h2>
@@ -1641,19 +1641,19 @@ function CartaoGateway() {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () => {
-      const clientId = form.clientId.trim();
+    mutationFn: (f: typeof form) => {
+      const clientId = f.clientId.trim();
       return saveGatewayConfig({
         clientId,
         ...(clientId
           ? {
-              clientSecret: form.clientSecret.trim() || undefined,
-              xToken: form.xToken.trim() || undefined,
-              ambiente: form.ambiente || undefined,
-              confirmar: form.confirmar.trim() || undefined,
+              clientSecret: f.clientSecret.trim() || undefined,
+              xToken: f.xToken.trim() || undefined,
+              ambiente: f.ambiente || undefined,
+              confirmar: f.confirmar.trim() || undefined,
             }
           : {}),
-        notaModelo: form.notaModelo.trim() ? Number(form.notaModelo) : null,
+        notaModelo: f.notaModelo.trim() ? Number(f.notaModelo) : null,
       });
     },
     onSuccess: () => {
@@ -1695,7 +1695,7 @@ function CartaoGateway() {
       className="card"
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate(form);
       }}
     >
       <h2 style={{ marginTop: 0 }}>API Gateway do Sankhya</h2>
@@ -1853,16 +1853,16 @@ function CartaoArmazenamento() {
   }, [config.data]);
 
   const salvar = useMutation({
-    mutationFn: () =>
+    mutationFn: (f: typeof form) =>
       saveArmazenamentoConfig({
-        endpoint: form.endpoint.trim(),
-        regiao: form.regiao.trim(),
-        path_style: form.path_style,
-        access_key: form.access_key.trim(),
-        secret_key: form.secret_key.trim() || undefined,
-        bucket_produtos: form.bucket_produtos.trim(),
-        prefixo_produtos: form.prefixo_produtos.trim(),
-        url_publica_produtos: form.url_publica_produtos.trim(),
+        endpoint: f.endpoint.trim(),
+        regiao: f.regiao.trim(),
+        path_style: f.path_style,
+        access_key: f.access_key.trim(),
+        secret_key: f.secret_key.trim() || undefined,
+        bucket_produtos: f.bucket_produtos.trim(),
+        prefixo_produtos: f.prefixo_produtos.trim(),
+        url_publica_produtos: f.url_publica_produtos.trim(),
       }),
     onSuccess: () => {
       setErro(null);
@@ -1903,7 +1903,7 @@ function CartaoArmazenamento() {
       style={{ marginTop: 16 }}
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate(form);
       }}
     >
       <h2 style={{ marginTop: 0 }}>Armazenamento de arquivos (S3)</h2>
@@ -2161,7 +2161,7 @@ function CartaoTextos() {
   }, [textos.data]);
 
   const salvar = useMutation({
-    mutationFn: () => saveSettingsTexts(valores),
+    mutationFn: (v: Record<string, string>) => saveSettingsTexts(v),
     onSuccess: () => {
       setErro(null);
       setSalvo(true);
@@ -2234,7 +2234,7 @@ function CartaoTextos() {
       className="card"
       onSubmit={(e) => {
         e.preventDefault();
-        salvar.mutate();
+        salvar.mutate(valores);
       }}
     >
       {textos.data?.marca?.length ? (
