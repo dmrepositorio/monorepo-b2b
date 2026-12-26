@@ -21,7 +21,7 @@ const FUSO_ERP = process.env.GATEWAY_FUSO || 'America/Sao_Paulo';
 
 export type StatusEspelho = {
   rodando: boolean;
-  tipo: 'completa' | 'alteracoes' | null;
+  tipo: 'completa' | 'alteracoes' | 'escopo' | null;
   iniciado_em: string | null;
   terminado_em: string | null;
   lidos: number;

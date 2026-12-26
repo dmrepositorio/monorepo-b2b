@@ -1515,7 +1515,7 @@ export async function getInicioProdutos(params: Periodo) {
 
 export type StatusEspelho = {
   rodando: boolean;
-  tipo: 'completa' | 'alteracoes' | null;
+  tipo: 'completa' | 'alteracoes' | 'escopo' | null;
   iniciado_em: string | null;
   terminado_em: string | null;
   lidos: number;
@@ -1541,7 +1541,7 @@ export async function getEspelhoProdutos() {
   return unwrap(res);
 }
 
-export async function sincronizarEspelho(opcoes: { completa?: boolean; estoque?: boolean } = {}) {
+export async function sincronizarEspelho(opcoes: { completa?: boolean; estoque?: boolean; codprod?: number; codgrupoprod?: number; marca?: string } = {}) {
   const res = await http.post<ApiSuccess<EspelhoProdutos>>('/erp/catalogo/espelho', opcoes);
   return unwrap(res);
 }

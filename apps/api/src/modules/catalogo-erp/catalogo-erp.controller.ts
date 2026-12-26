@@ -1,9 +1,28 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Put } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Put,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { RequirePermission } from '../../common/auth/session.decorator';
 import { PERMISSOES } from '../admin/permissions.catalog';
 import { CatalogoConfigService } from './catalogo-config.service';
+import { EscopoCarga } from './carga-produtos.service';
 import { EspelhoProdutosService } from './espelho-produtos.service';
 import { GruposLiberadosService } from './grupos-liberados.service';
 
@@ -17,6 +36,42 @@ export class SincronizarEspelhoDto {
   @IsOptional()
   @IsBoolean({ message: 'estoque deve ser verdadeiro ou falso' })
   estoque?: boolean;
+
+  /** Carga avulsa de um produto. */
+  @IsOptional()
+  @IsInt({ message: 'codprod deve ser inteiro' })
+  @Min(1, { message: 'codprod deve ser inteiro' })
+  codprod?: number;
+
+  /** Carga avulsa de um grupo (com a subárvore). */
+  @IsOptional()
+  @IsInt({ message: 'codgrupoprod deve ser inteiro' })
+  @Min(1, { message: 'codgrupoprod deve ser inteiro' })
+  codgrupoprod?: number;
+
+  /** Carga avulsa de uma marca. */
+  @IsOptional()
+  @IsString({ message: 'marca deve ser texto' })
+  @MaxLength(100, { message: 'marca longa demais' })
+  marca?: string;
+}
+
+/** Um só escopo por vez, e nunca junto de carga completa ou de saldo. */
+export function montarEscopo(body: SincronizarEspelhoDto): EscopoCarga | undefined {
+  const marca = body.marca?.trim();
+  const escopos: EscopoCarga[] = [
+    ...(body.codprod != null ? [{ codprod: body.codprod }] : []),
+    ...(body.codgrupoprod != null ? [{ codgrupoprod: body.codgrupoprod }] : []),
+    ...(marca ? [{ marca }] : []),
+  ];
+  if (escopos.length > 1) {
+    throw new BadRequestException('Escolha um só escopo: produto, grupo ou marca.');
+  }
+  const escopo = escopos[0];
+  if (escopo && (body.completa === true || body.estoque === true)) {
+    throw new BadRequestException('O escopo não combina com carga completa ou de saldo.');
+  }
+  return escopo;
 }
 
 export class LocaisVendaDto {
@@ -62,9 +117,14 @@ export class CatalogoErpController {
   @Post('espelho')
   @HttpCode(HttpStatus.ACCEPTED)
   @RequirePermission(PERMISSOES.ADMIN_CATALOGO_GERENCIAR)
-  @ApiOperation({ summary: 'Sincroniza agora, em segundo plano (completa: true força a carga completa; estoque: true relê o saldo).' })
+  @ApiOperation({ summary: 'Sincroniza agora, em segundo plano. completa: carga completa; estoque: relê o saldo; codprod/codgrupoprod/marca: carga avulsa do escopo.' })
   async sincronizar(@Body() body: SincronizarEspelhoDto) {
-    return this.espelho.iniciar({ completa: body?.completa === true, estoque: body?.estoque === true });
+    const escopo = montarEscopo(body);
+    return this.espelho.iniciar({
+      completa: body?.completa === true,
+      estoque: body?.estoque === true,
+      escopo,
+    });
   }
 
   @Get('locais-venda')

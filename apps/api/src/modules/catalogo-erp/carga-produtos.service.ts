@@ -1,11 +1,11 @@
-import { Logger } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { configGateway } from '../erp-gateway/gateway-config.store';
 import { LinhaLR, LoadRecordsService } from '../erp-gateway/load-records.service';
 import { origemGateway } from '../erp-gateway/vendedores-gateway.service';
 import { CatalogoErpService, idsValidos } from './catalogo-erp.service';
-import { GruposLiberadosService } from './grupos-liberados.service';
+import { descendentes, GruposLiberadosService } from './grupos-liberados.service';
 import {
   ativoRevenda,
   dataHoraErp,
@@ -27,6 +27,21 @@ const PAGINAS_POR_PONTO = 10;
 const CAMPOS_PRODUTO =
   'CODPROD,DESCRPROD,REFERENCIA,REFFORN,MARCA,CODVOL,AGRUPMIN,USAIMPAGRUPMIN,ATIVO,USOPROD,CODGRUPOPROD,DTALTER,' +
   'PESOBRUTO,PESOLIQ,ALTURA,LARGURA,ESPESSURA';
+
+const ATIVO_REVENDA_SQL = "this.ATIVO = 'S' AND this.USOPROD = 'R'";
+
+/** Escopo de uma carga avulsa: um produto, um grupo (subárvore) ou uma marca. */
+export type EscopoCarga =
+  | { codprod: number }
+  | { codgrupoprod: number }
+  | { marca: string };
+
+/** Como ler e limpar um escopo: a condição no ERP e a remoção restrita no espelho. */
+type PlanoEscopo = {
+  condicao: string;
+  parametros: { valor: string | number; tipo: 'S' | 'I' }[];
+  limpar: (origem: string, inicio: Date) => Promise<number>;
+};
 
 /**
  * Motor da carga dos produtos no espelho (`erp_produtos`), alimentado pela API
@@ -99,6 +114,104 @@ export class CargaProdutosService {
       });
     }
     return this.execucao;
+  }
+
+  /** Carga avulsa de um escopo (produto, grupo ou marca). Divide o mutex com a carga completa. */
+  sincronizarEscopo(escopo: EscopoCarga): Promise<StatusEspelho> {
+    if (!this.execucao) {
+      this.execucao = this.rodarEscopo(escopo).finally(() => {
+        this.execucao = null;
+      });
+    }
+    return this.execucao;
+  }
+
+  /**
+   * Relê só o escopo e grava (upsert). Remove apenas dentro do escopo o que não
+   * veio nesta rodada (sincronizado_em < inicio): nunca a limpeza global, então
+   * os produtos de fora do escopo ficam intactos. Não mexe nos marcos da carga
+   * completa/alterações.
+   */
+  private async rodarEscopo(escopo: EscopoCarga): Promise<StatusEspelho> {
+    const s: StatusEspelho = {
+      ...VAZIO,
+      tipo: 'escopo',
+      rodando: true,
+      iniciado_em: new Date().toISOString(),
+    };
+    this.status = s;
+    // TIMESTAMP(0): ver a carga completa de produtos.
+    const inicio = semMilissegundos(new Date());
+    try {
+      const origem = origemGateway();
+      if (!origem) throw new Error('API Gateway do Sankhya não configurada.');
+      this.permitidos = (await this.grupos?.permitidos()) ?? null;
+      const plano = await this.planoDoEscopo(escopo);
+      await this.porCursor(plano.condicao, plano.parametros, (linhas) =>
+        this.gravarPagina(origem, linhas, s),
+      );
+      s.removidos += await plano.limpar(origem, inicio);
+      this.logger.log(
+        `Espelho de produtos (escopo): ${s.lidos} lidos, ${s.gravados} gravados, ${s.removidos} removidos`,
+      );
+    } catch (e) {
+      s.erro = e instanceof Error ? e.message : String(e);
+      throw e;
+    } finally {
+      s.rodando = false;
+      s.terminado_em = new Date().toISOString();
+      await salvarChave(this.prisma, ESPELHO_PRODUTOS.ultima, JSON.stringify(s)).catch(
+        () => undefined,
+      );
+    }
+    return s;
+  }
+
+  /** Monta a condição de leitura no ERP e a remoção restrita ao escopo. */
+  private async planoDoEscopo(escopo: EscopoCarga): Promise<PlanoEscopo> {
+    if ('codprod' in escopo) {
+      const cod = escopo.codprod;
+      return {
+        condicao: `${ATIVO_REVENDA_SQL} AND this.CODPROD = ?`,
+        parametros: [{ valor: cod, tipo: 'I' }],
+        limpar: (origem, inicio) => this.apagarEscopo(origem, inicio, Prisma.sql`codprod = ${cod}`),
+      };
+    }
+    if ('marca' in escopo) {
+      const marca = escopo.marca;
+      return {
+        condicao: `${ATIVO_REVENDA_SQL} AND this.MARCA = ?`,
+        parametros: [{ valor: marca, tipo: 'S' }],
+        limpar: (origem, inicio) => this.apagarEscopo(origem, inicio, Prisma.sql`marca = ${marca}`),
+      };
+    }
+    const codigos = await this.codigosDoGrupo(escopo.codgrupoprod);
+    return {
+      condicao: `${ATIVO_REVENDA_SQL} AND this.CODGRUPOPROD IN (${codigos.join(',')})`,
+      parametros: [],
+      limpar: (origem, inicio) =>
+        this.apagarEscopo(origem, inicio, Prisma.sql`codgrupoprod = ANY(${codigos}::int[])`),
+    };
+  }
+
+  /** Subárvore do grupo; recusa grupo fora dos liberados. */
+  private async codigosDoGrupo(codgrupoprod: number): Promise<number[]> {
+    if (!this.grupos) return [codgrupoprod];
+    const permitidos = await this.grupos.permitidos();
+    if (!permitidos) return [...descendentes(await this.grupos.arvore(), [codgrupoprod])];
+    const sub = (await this.grupos.subarvore(codgrupoprod)) ?? [];
+    if (!sub.length) {
+      throw new BadRequestException('Grupo não está entre os liberados.');
+    }
+    return sub;
+  }
+
+  /** Remove do espelho só o que casa com o escopo e não veio nesta rodada. */
+  private async apagarEscopo(origem: string, inicio: Date, escopoSql: Prisma.Sql): Promise<number> {
+    const r = await this.prisma.$executeRaw`
+      DELETE FROM erp_produtos
+       WHERE origem = ${origem} AND ${escopoSql} AND sincronizado_em < ${inicio}`;
+    return Number(r);
   }
 
   private async rodar(forcarCompleta: boolean): Promise<StatusEspelho> {

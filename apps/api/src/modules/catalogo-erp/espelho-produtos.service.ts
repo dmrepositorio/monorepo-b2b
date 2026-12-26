@@ -6,7 +6,7 @@ import { LinhaLR, LoadRecordsService } from '../erp-gateway/load-records.service
 import { origemGateway } from '../erp-gateway/vendedores-gateway.service';
 import { CatalogoErpService } from './catalogo-erp.service';
 import { GruposLiberadosService } from './grupos-liberados.service';
-import { CargaProdutosService } from './carga-produtos.service';
+import { CargaProdutosService, EscopoCarga } from './carga-produtos.service';
 import { ESPELHO_PRODUTOS, semMilissegundos, somarEstoque, StatusEspelho, VAZIO } from './linha-espelho';
 import { lerChave, lerJson, salvarChave } from './espelho-produtos.settings';
 
@@ -111,11 +111,12 @@ export class EspelhoProdutosService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Botão do painel: começa em segundo plano. */
-  async iniciar(opcoes: { completa?: boolean; estoque?: boolean }) {
+  async iniciar(opcoes: { completa?: boolean; estoque?: boolean; escopo?: EscopoCarga }) {
     if (!configGateway()) {
       throw new BadRequestException('Configure a API Gateway do Sankhya antes.');
     }
-    if (opcoes.estoque) void this.sincronizarEstoque().catch(() => undefined);
+    if (opcoes.escopo) void this.cargaProdutos.sincronizarEscopo(opcoes.escopo).catch(() => undefined);
+    else if (opcoes.estoque) void this.sincronizarEstoque().catch(() => undefined);
     else void this.sincronizar(opcoes.completa === true).catch(() => undefined);
     return this.ver();
   }

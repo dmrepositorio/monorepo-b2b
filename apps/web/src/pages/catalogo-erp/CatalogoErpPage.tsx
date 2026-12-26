@@ -9,6 +9,7 @@ import {
   type StatusEspelho,
 } from '../../lib/api';
 import { confirmar } from '@/lib/dialogos';
+import CargaEscopoCard from './CargaEscopoCard';
 
 const dataHora = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -44,6 +45,7 @@ export default function CatalogoErpPage() {
         </p>
       </header>
       <CartaoEspelho />
+      <CargaEscopoCard />
       <CartaoLocaisVenda />
     </div>
   );
