@@ -54,17 +54,20 @@ locais, carga por grupo/produto) seguem iguais; nenhuma chamada de API muda.
 O estado da última carga aparece como `Badge` (`Atualizado`, `Carregando`,
 `Falhou`) junto do texto, para leitura rápida.
 
-**Prova:** no caso "mostra contagens, última carga e o erro do saldo", o teste
-encontra as etiquetas `Atualizado` e `Falhou`.
+**Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp/CatalogoErpPage.spec.tsx -t "última carga"`
+cobre o caso "mostra contagens, última carga e o erro do saldo", que encontra
+as etiquetas `Atualizado` (sem erro) e `Falhou` (saldo com erro 502).
 
 ### CA-04: acessibilidade
 
 Todo campo tem rótulo associado (`Label htmlFor` + `id`), e os controles são
 alcançáveis e operáveis por teclado.
 
-**Prova:** no vitest, `getByLabelText('Grupo')`, `getByLabelText(/Códigos dos
-locais/)`, `getByLabelText('Todos os locais')` resolvem pela associação do
-rótulo; conferência de foco e teclado na verificação no navegador (CA-06).
+**Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp`
+resolve os campos pelo rótulo associado: `getByLabelText('Grupo')`,
+`getByLabelText(/Código do produto/)`, `getByLabelText(/Códigos dos locais/)` e
+`getByLabelText('Todos os locais')`. Foco e teclado ficam na conferência no
+navegador (seção abaixo).
 
 ### CA-05: tipos e regras
 
@@ -73,17 +76,16 @@ Tipos do painel compilam e o arquivo segue dentro do limite de tamanho.
 **Prova:** `cd apps/web && ../../node_modules/.bin/tsc --noEmit -p tsconfig.app.json`
 sai 0; `node scripts/ci/regras.mjs` diz "ok".
 
-### CA-06: conferência no navegador
+## Conferência no navegador
 
-A tela abre no navegador em computador e celular, nos temas claro e escuro,
-com foco e teclado conferidos.
-
-**Prova:** conferido no painel real (via túnel para o ambiente do coringa),
-logado como admin:
+A regra do projeto pede abrir a tela no navegador em computador e celular, nos
+temas claro e escuro, e conferir acessibilidade. É uma conferência visual, não
+um critério com comando; fica registrada aqui. Conferido no painel real (via
+túnel para o ambiente do coringa), logado como admin:
 
 - **Computador, claro e escuro:** a tela renderiza com os componentes do design
   system — etiqueta verde `Atualizado`, variantes de botão, `NativeSelect`, e o
-  `Input` de "Códigos dos locais" que só aparece ao marcar "Alguns locais".
+  `Input` de "Códigos dos locais" que só aparece ao marcar "Só estes locais".
 - **Teclado:** foco visível ao tabular até "Salvar"; os controles respondem.
 - **Celular e tablet (390 / 768 / 1440, claro e escuro):** conferido em Chromium
   headless — a 390px o menu vira ☰, os blocos de número e a linha de botões
@@ -92,4 +94,4 @@ logado como admin:
 A conferência visual do celular num aparelho físico fica a cargo da pessoa
 responsável antes do merge. Um trilho E2E reutilizável (login pelo formulário,
 stack isolada, Visual/Funcional/Rede/Persistência, nos moldes do Aponta) está
-proposto em issue à parte.
+proposto na issue #84.
