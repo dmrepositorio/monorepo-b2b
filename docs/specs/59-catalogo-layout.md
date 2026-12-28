@@ -38,8 +38,10 @@ Os botões, campos de texto e seletores usam `@/components/ui` (`Button`,
 grupos de opção (radio) seguem nativos dentro de `<label>` — ver "Limites
 aceitos".
 
-**Prova:** `grep -rqs 'components/ui' apps/web/src/pages/catalogo-erp && ! grep -rqs 'className="btn' apps/web/src/pages/catalogo-erp`
-sai 0: os componentes do design system estão em uso e não há botão `.btn` cru.
+**Prova:** `cd apps/web/src/pages/catalogo-erp && grep -q components/ui CatalogoErpPage.tsx && grep -q components/ui CargaEscopoCard.tsx && ! grep -E 'className="btn|<select' CatalogoErpPage.tsx CargaEscopoCard.tsx && [ "$(grep -hE '<input' CatalogoErpPage.tsx CargaEscopoCard.tsx | wc -l)" = "$(grep -hE 'type="radio"' CatalogoErpPage.tsx CargaEscopoCard.tsx | wc -l)" ]`
+sai 0 só quando as duas telas usam `@/components/ui`, não há `className="btn"`
+nem `<select>` cru, e todo `<input>` cru é rádio (nº de `<input>` = nº de
+`type="radio"`). Trocar `NativeSelect` ou `Input` por nativo quebra a prova.
 
 ### CA-02: comportamento inalterado
 
@@ -55,8 +57,9 @@ O estado da última carga aparece como `Badge` (`Atualizado`, `Carregando`,
 `Falhou`) junto do texto, para leitura rápida.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp/CatalogoErpPage.spec.tsx -t "Carregando|saldo"`
-cobre os três estados: `Atualizado` e `Falhou` no caso do saldo com erro 502, e
-`Carregando` com uma carga em andamento. Tirar qualquer etiqueta quebra o teste.
+cobre os três estados (`Atualizado`, `Falhou`, `Carregando`) e confere que cada
+um é um `Badge` (classe base `rounded-md` + variante), não texto solto. Trocar o
+`Badge` por um `<span>` ou tirar um estado quebra o teste.
 
 ### CA-04: acessibilidade
 
