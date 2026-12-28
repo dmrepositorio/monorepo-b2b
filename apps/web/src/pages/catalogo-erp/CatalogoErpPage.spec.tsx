@@ -62,6 +62,16 @@ describe('CatalogoErpPage', () => {
     expect((screen.getByLabelText('Todos os locais') as HTMLInputElement).checked).toBe(true);
   });
 
+  it('mostra a etiqueta Carregando com uma carga em andamento', async () => {
+    vi.mocked(api.getEspelhoProdutos).mockResolvedValue({
+      ...ESPELHO,
+      ultima: { ...ULTIMA, rodando: true, terminado_em: null, erro: null },
+    });
+    renderizar();
+    // rodando → terceiro estado da etiqueta, além de Atualizado e Falhou (CA-03).
+    expect(await screen.findByText('Carregando')).toBeTruthy();
+  });
+
   it('dispara a carga de produtos, a completa e a do saldo', async () => {
     const sinc = vi.spyOn(api, 'sincronizarEspelho').mockResolvedValue(ESPELHO);
     renderizar();

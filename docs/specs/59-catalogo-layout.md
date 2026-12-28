@@ -31,15 +31,15 @@ grupos liberados. A marca segue prevista e inativa no painel.
 
 ## Critérios
 
-### CA-01: a tela usa o design system
+### CA-01: botões, campos e seleção no design system
 
-A tela e o cartão de carga por escopo usam `@/components/ui` e não resta
-`className="btn"` nem `<input>`/`<select>` cru.
+Os botões, campos de texto e seletores usam `@/components/ui` (`Button`,
+`Input`, `Label`, `NativeSelect`, `Badge`) e não resta `className="btn"`. Os
+grupos de opção (radio) seguem nativos dentro de `<label>` — ver "Limites
+aceitos".
 
-**Prova:** `grep -n "components/ui" apps/web/src/pages/catalogo-erp/*.tsx`
-lista `Button`, `Input`, `Label`, `NativeSelect`, `Badge`; e
-`grep -n "className=\"btn" apps/web/src/pages/catalogo-erp/*.tsx` não retorna
-nada.
+**Prova:** `grep -rqs 'components/ui' apps/web/src/pages/catalogo-erp && ! grep -rqs 'className="btn' apps/web/src/pages/catalogo-erp`
+sai 0: os componentes do design system estão em uso e não há botão `.btn` cru.
 
 ### CA-02: comportamento inalterado
 
@@ -47,27 +47,28 @@ As ações (atualizar, carga completa com confirmação, reler saldo, salvar
 locais, carga por grupo/produto) seguem iguais; nenhuma chamada de API muda.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp`
-→ os 10 casos passam.
+→ todos os casos passam.
 
 ### CA-03: estado da carga como etiqueta
 
 O estado da última carga aparece como `Badge` (`Atualizado`, `Carregando`,
 `Falhou`) junto do texto, para leitura rápida.
 
-**Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp/CatalogoErpPage.spec.tsx -t "última carga"`
-cobre o caso "mostra contagens, última carga e o erro do saldo", que encontra
-as etiquetas `Atualizado` (sem erro) e `Falhou` (saldo com erro 502).
+**Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp/CatalogoErpPage.spec.tsx -t "Carregando|saldo"`
+cobre os três estados: `Atualizado` e `Falhou` no caso do saldo com erro 502, e
+`Carregando` com uma carga em andamento. Tirar qualquer etiqueta quebra o teste.
 
 ### CA-04: acessibilidade
 
-Todo campo tem rótulo associado (`Label htmlFor` + `id`), e os controles são
-alcançáveis e operáveis por teclado.
+Todo campo tem rótulo associado — explícito (`Label htmlFor` + `id`) nos campos
+de texto e seleção, ou implícito (`<input>` dentro de `<label>`) nos grupos de
+opção — e os controles são alcançáveis e operáveis por teclado.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/catalogo-erp`
-resolve os campos pelo rótulo associado: `getByLabelText('Grupo')`,
-`getByLabelText(/Código do produto/)`, `getByLabelText(/Códigos dos locais/)` e
-`getByLabelText('Todos os locais')`. Foco e teclado ficam na conferência no
-navegador (seção abaixo).
+resolve os campos pelo rótulo: `getByLabelText('Grupo')`,
+`getByLabelText(/Código do produto/)`, `getByLabelText(/Códigos dos locais/)`,
+`getByLabelText('Todos os locais')` e `getByLabelText('Por produto')`. Foco e
+teclado ficam na conferência no navegador (seção abaixo).
 
 ### CA-05: tipos e regras
 
@@ -75,6 +76,15 @@ Tipos do painel compilam e o arquivo segue dentro do limite de tamanho.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/tsc --noEmit -p tsconfig.app.json`
 sai 0; `node scripts/ci/regras.mjs` diz "ok".
+
+## Limites aceitos
+
+- **Grupos de opção (radio) nativos.** "Por grupo / Por produto" e "Todos os
+  locais / Só estes locais" seguem como `<input type="radio">` dentro de
+  `<label>`. Não há componente de rádio no `@/components/ui`, e o aninhamento no
+  `<label>` dá associação de rótulo acessível (os testes os alcançam por
+  `getByLabelText`). Migrar para um primitivo novo fica para quando o design
+  system ganhar um rádio.
 
 ## Conferência no navegador
 
