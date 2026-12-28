@@ -615,6 +615,32 @@ fieldset {
   font-weight: 500;
 }
 
+.campo-estreito {
+  width: min(180px, 100%);
+}
+
+/* Interruptor + rótulo na mesma linha (publicada, mostrar no rodapé). */
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Prévia da página dentro do editor, antes de publicar. */
+.pagina-previa {
+  padding: 16px 20px;
+}
+
+.pagina-previa-conteudo {
+  margin-top: 8px;
+  line-height: 1.6;
+}
+
+.pagina-previa-conteudo img {
+  max-width: 100%;
+  height: auto;
+}
+
 /* Rótulo em cima do campo: pequeno, em negrito, apagado — o do 00board. */
 .form-grid label,
 .toolbar label,

@@ -1,6 +1,9 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { apiErrorMessage, listPaginas } from '../../lib/api';
+import { apiErrorMessage } from '../../lib/api';
+import { listPaginas } from '../../lib/paginas.api';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { urlDaLoja } from './loja';
 
 /** Páginas institucionais da loja: /privacidade e as que forem criadas. */
@@ -15,9 +18,9 @@ export default function PaginasPage() {
           <h1>Páginas</h1>
           <p className="muted">Páginas da loja, editadas aqui e publicadas em /endereço</p>
         </div>
-        <Link className="btn btn-primary" to="/paginas/nova">
-          Nova página
-        </Link>
+        <Button asChild>
+          <Link to="/paginas/nova">Nova página</Link>
+        </Button>
       </header>
 
       {paginas.isLoading ? <p className="muted">Carregando…</p> : null}
@@ -32,6 +35,7 @@ export default function PaginasPage() {
                 <th>Título</th>
                 <th>Endereço</th>
                 <th>Situação</th>
+                <th>Rodapé</th>
                 <th>Atualizada</th>
                 <th />
               </tr>
@@ -48,15 +52,22 @@ export default function PaginasPage() {
                     </a>
                   </td>
                   <td>
-                    <span className={p.publicada ? 'status-ok' : 'status-blocked'}>
+                    <Badge variant={p.publicada ? 'success' : 'secondary'}>
                       {p.publicada ? 'Publicada' : 'Rascunho'}
-                    </span>
+                    </Badge>
+                  </td>
+                  <td>
+                    {p.no_rodape ? (
+                      <Badge variant="outline">No rodapé · {p.ordem}</Badge>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
                   </td>
                   <td>{new Date(p.updated_at).toLocaleString('pt-BR')}</td>
                   <td>
-                    <Link className="btn" to={`/paginas/${p.id}`}>
-                      Editar
-                    </Link>
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`/paginas/${p.id}`}>Editar</Link>
+                    </Button>
                   </td>
                 </tr>
               ))}

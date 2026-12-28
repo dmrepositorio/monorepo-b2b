@@ -535,6 +535,8 @@ model paginas {
   titulo     String   @db.VarChar(160)
   conteudo   String   @default("")
   publicada  Boolean  @default(true)
+  no_rodape  Boolean  @default(false)
+  ordem      Int      @default(0) @db.SmallInt
   created_at DateTime @default(now()) @db.Timestamp(0)
   updated_at DateTime @default(now()) @db.Timestamp(0)
 }
