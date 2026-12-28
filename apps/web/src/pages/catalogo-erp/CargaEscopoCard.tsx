@@ -2,6 +2,10 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiErrorMessage, getEspelhoProdutos, sincronizarEspelho } from '../../lib/api';
 import { getGruposLiberados } from '../../lib/catalogo-erp-api';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { NativeSelect } from '@/components/ui/select';
 
 const inteiro = (n: number) => n.toLocaleString('pt-BR');
 
@@ -56,8 +60,8 @@ export default function CargaEscopoCard() {
   }
 
   return (
-    <section className="card" style={{ marginTop: 16 }}>
-      <h2 style={{ marginTop: 0 }}>Carga por grupo ou produto</h2>
+    <section className="card mt-4">
+      <h2 className="mt-0">Carga por grupo ou produto</h2>
       <p className="muted">
         Relê do ERP só o escopo escolhido, sem alterar nem remover os demais produtos.
       </p>
@@ -66,7 +70,7 @@ export default function CargaEscopoCard() {
           Não foi possível carregar os grupos: {apiErrorMessage(grupos.error, 'erro inesperado')}
         </p>
       ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="flex flex-col gap-2">
         <label className="inline-check">
           <input
             type="radio"
@@ -93,10 +97,11 @@ export default function CargaEscopoCard() {
         </label>
       </div>
       {tipo === 'grupo' ? (
-        <div className="form-grid" style={{ marginTop: 8 }}>
-          <label>
-            Grupo
-            <select
+        <div className="form-grid mt-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="escopo-grupo">Grupo</Label>
+            <NativeSelect
+              id="escopo-grupo"
               value={grupo}
               onChange={(e) => {
                 setGrupo(e.target.value);
@@ -109,17 +114,18 @@ export default function CargaEscopoCard() {
                   {g.nome ?? `Grupo ${g.codigo}`}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
             {!opcoes.length ? (
               <small className="muted">Nenhum grupo liberado; use a carga por produto.</small>
             ) : null}
-          </label>
+          </div>
         </div>
       ) : (
-        <div className="form-grid" style={{ marginTop: 8 }}>
-          <label>
-            Código do produto
-            <input
+        <div className="form-grid mt-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="escopo-codprod">Código do produto</Label>
+            <Input
+              id="escopo-codprod"
               value={codprod}
               inputMode="numeric"
               onChange={(e) => {
@@ -128,7 +134,7 @@ export default function CargaEscopoCard() {
               }}
               placeholder="Ex.: 1234"
             />
-          </label>
+          </div>
         </div>
       )}
       {erro ? (
@@ -139,10 +145,10 @@ export default function CargaEscopoCard() {
       {rodando && d?.ultima ? (
         <p className="muted">Carregando… ({inteiro(d.ultima.lidos)} lidos)</p>
       ) : null}
-      <div className="form-actions" style={{ justifyContent: 'flex-start' }}>
-        <button type="button" className="btn btn-primary" disabled={bloqueado} onClick={disparar}>
+      <div className="form-actions justify-start">
+        <Button type="button" disabled={bloqueado} onClick={disparar}>
           {carregar.isPending || rodando ? 'Carregando…' : 'Carregar escopo'}
-        </button>
+        </Button>
       </div>
     </section>
   );
