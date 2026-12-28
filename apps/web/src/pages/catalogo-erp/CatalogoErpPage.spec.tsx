@@ -59,6 +59,7 @@ describe('CatalogoErpPage', () => {
     // Estado como etiqueta Badge (não texto solto): classe base + variante (CA-03).
     expect(screen.getByText('Atualizado').className).toMatch(/rounded-md/);
     expect(screen.getByText('Atualizado').className).toMatch(/text-success/);
+    expect(screen.getByText('Falhou').className).toMatch(/rounded-md/);
     expect(screen.getByText('Falhou').className).toMatch(/bg-destructive/);
     expect((screen.getByLabelText('Todos os locais') as HTMLInputElement).checked).toBe(true);
   });

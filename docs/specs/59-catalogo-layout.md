@@ -38,10 +38,11 @@ Os botões, campos de texto e seletores usam `@/components/ui` (`Button`,
 grupos de opção (radio) seguem nativos dentro de `<label>` — ver "Limites
 aceitos".
 
-**Prova:** `cd apps/web/src/pages/catalogo-erp && grep -q components/ui CatalogoErpPage.tsx && grep -q components/ui CargaEscopoCard.tsx && ! grep -E 'className="btn|<select' CatalogoErpPage.tsx CargaEscopoCard.tsx && [ "$(grep -hE '<input' CatalogoErpPage.tsx CargaEscopoCard.tsx | wc -l)" = "$(grep -hE 'type="radio"' CatalogoErpPage.tsx CargaEscopoCard.tsx | wc -l)" ]`
-sai 0 só quando as duas telas usam `@/components/ui`, não há `className="btn"`
-nem `<select>` cru, e todo `<input>` cru é rádio (nº de `<input>` = nº de
-`type="radio"`). Trocar `NativeSelect` ou `Input` por nativo quebra a prova.
+**Prova:** `cd apps/web/src/pages/catalogo-erp && grep -q components/ui CatalogoErpPage.tsx && grep -q components/ui CargaEscopoCard.tsx && ! grep -E 'className="btn|<select|<button' CatalogoErpPage.tsx CargaEscopoCard.tsx && [ "$(grep -hE '<input' CatalogoErpPage.tsx CargaEscopoCard.tsx | wc -l)" = "$(grep -hE 'type="radio"' CatalogoErpPage.tsx CargaEscopoCard.tsx | wc -l)" ]`
+sai 0 só quando as duas telas usam `@/components/ui`, não há `className="btn"`,
+`<button>` nem `<select>` cru, e todo `<input>` cru é rádio (nº de `<input>` = nº
+de `type="radio"`). Trocar `Button`, `NativeSelect` ou `Input` por nativo quebra
+a prova.
 
 ### CA-02: comportamento inalterado
 
