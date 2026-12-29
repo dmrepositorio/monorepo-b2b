@@ -974,42 +974,10 @@ export async function concluirExclusao(id: number) {
   return unwrap(res);
 }
 
-export type PaginaResumo = {
-  id: number;
-  slug: string;
-  titulo: string;
-  publicada: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-export type Pagina = PaginaResumo & { conteudo: string };
-
-export type SalvarPagina = { slug: string; titulo: string; conteudo: string; publicada: boolean };
-
-export async function listPaginas() {
-  const res = await http.get<ApiSuccess<PaginaResumo[]>>('/paginas');
-  return unwrap(res);
-}
-
-export async function getPagina(id: number) {
-  const res = await http.get<ApiSuccess<Pagina>>(`/paginas/${id}`);
-  return unwrap(res);
-}
-
-export async function criarPagina(dados: SalvarPagina) {
-  const res = await http.post<ApiSuccess<Pagina>>('/paginas', dados);
-  return unwrap(res);
-}
-
-export async function atualizarPagina(id: number, dados: SalvarPagina) {
-  const res = await http.patch<ApiSuccess<Pagina>>(`/paginas/${id}`, dados);
-  return unwrap(res);
-}
-
-export async function removerPagina(id: number) {
-  await http.delete(`/paginas/${id}`);
-}
+// Cliente de Páginas extraído para lib/paginas.api.ts; reexportado aqui para
+// quem ainda importa de lib/api.
+export type { PaginaResumo, Pagina, SalvarPagina } from './paginas.api';
+export { listPaginas, getPagina, criarPagina, atualizarPagina, removerPagina } from './paginas.api';
 
 /** Vendedor do ERP espelhado pela API Gateway do Sankhya. */
 export type VendedorErp = {

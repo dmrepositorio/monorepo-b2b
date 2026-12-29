@@ -51,6 +51,8 @@ type Linha = {
   titulo: string;
   conteudo: string;
   publicada: boolean;
+  no_rodape: boolean;
+  ordem: number;
   created_at: Date;
   updated_at: Date;
 };
@@ -65,8 +67,20 @@ export class PaginasService {
     return { slug: p.slug, titulo: p.titulo, conteudo: p.conteudo, updated_at: p.updated_at };
   }
 
+  /** Páginas do rodapé da loja: publicadas e marcadas, na ordem definida. Público. */
+  async rodape() {
+    const linhas = await this.prisma.paginas.findMany({
+      where: { publicada: true, no_rodape: true },
+      orderBy: [{ ordem: 'asc' }, { titulo: 'asc' }],
+      select: { slug: true, titulo: true },
+    });
+    return linhas.map((l) => ({ slug: l.slug, titulo: l.titulo }));
+  }
+
   async listar() {
-    const linhas = await this.prisma.paginas.findMany({ orderBy: { titulo: 'asc' } });
+    const linhas = await this.prisma.paginas.findMany({
+      orderBy: [{ ordem: 'asc' }, { titulo: 'asc' }],
+    });
     return linhas.map(({ conteudo: _c, ...l }) => ({ ...l, id: Number(l.id) }));
   }
 
@@ -74,7 +88,14 @@ export class PaginasService {
     return this.format(await this.achar(id));
   }
 
-  async criar(dto: { slug: string; titulo: string; conteudo: string; publicada?: boolean }) {
+  async criar(dto: {
+    slug: string;
+    titulo: string;
+    conteudo: string;
+    publicada?: boolean;
+    no_rodape?: boolean;
+    ordem?: number;
+  }) {
     await this.conferirSlug(dto.slug);
     const p = await this.prisma.paginas.create({
       data: {
@@ -82,6 +103,8 @@ export class PaginasService {
         titulo: dto.titulo.trim(),
         conteudo: sanitizeHtml(dto.conteudo, LIMPEZA),
         publicada: dto.publicada ?? true,
+        no_rodape: dto.no_rodape ?? false,
+        ordem: dto.ordem ?? 0,
       },
     });
     return this.format(p);
@@ -89,7 +112,14 @@ export class PaginasService {
 
   async atualizar(
     id: number,
-    dto: { slug?: string; titulo?: string; conteudo?: string; publicada?: boolean },
+    dto: {
+      slug?: string;
+      titulo?: string;
+      conteudo?: string;
+      publicada?: boolean;
+      no_rodape?: boolean;
+      ordem?: number;
+    },
   ) {
     const atual = await this.achar(id);
     if (dto.slug && dto.slug !== atual.slug) await this.conferirSlug(dto.slug);
@@ -101,6 +131,8 @@ export class PaginasService {
         ...(dto.titulo ? { titulo: dto.titulo.trim() } : {}),
         ...(dto.conteudo !== undefined ? { conteudo: sanitizeHtml(dto.conteudo, LIMPEZA) } : {}),
         ...(dto.publicada !== undefined ? { publicada: dto.publicada } : {}),
+        ...(dto.no_rodape !== undefined ? { no_rodape: dto.no_rodape } : {}),
+        ...(dto.ordem !== undefined ? { ordem: dto.ordem } : {}),
         updated_at: new Date(),
       },
     });

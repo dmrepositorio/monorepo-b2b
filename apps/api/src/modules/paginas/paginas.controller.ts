@@ -9,7 +9,17 @@ import {
   Post,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { PartialType } from '@nestjs/swagger';
 import { PaginasService } from './paginas.service';
 import { RequirePermission } from '../../common/auth/session.decorator';
@@ -35,6 +45,16 @@ class SalvarPaginaDto {
   @IsOptional()
   @IsBoolean()
   publicada?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  no_rodape?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(32767)
+  ordem?: number;
 }
 
 class AtualizarPaginaDto extends PartialType(SalvarPaginaDto) {}
@@ -54,6 +74,12 @@ export class PaginasController {
   @ApiOperation({ summary: 'Página publicada, para a loja.' })
   async publica(@Param('slug') slug: string) {
     return this.service.publica(slug);
+  }
+
+  @Get('rodape')
+  @ApiOperation({ summary: 'Páginas marcadas para o rodapé da loja, na ordem. Público.' })
+  async rodape() {
+    return this.service.rodape();
   }
 
   @Get()

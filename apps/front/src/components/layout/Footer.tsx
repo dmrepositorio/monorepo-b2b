@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { LogoMarca } from '@/components/layout/LogoMarca';
 import { carregarMarca } from '@/lib/api/marca';
+import { carregarPaginasRodape } from '@/lib/api/paginas';
 import {
   Barcode,
   Clock,
@@ -86,6 +87,17 @@ export async function Footer({ variant = 'full' }: FooterProps) {
     );
   }
 
+  // Páginas institucionais marcadas no painel entram no rodapé, depois dos
+  // links fixos e sem repetir um endereço que já esteja ali.
+  const paginasRodape = await carregarPaginasRodape();
+  const ajudaFixaHrefs = new Set(AJUDA.map((a) => a.href));
+  const linksAjuda = [
+    ...AJUDA,
+    ...paginasRodape
+      .filter((p) => !ajudaFixaHrefs.has(`/${p.slug}`))
+      .map((p) => ({ label: p.titulo, href: `/${p.slug}` })),
+  ];
+
   return (
     <footer className="border-t border-line bg-white text-ink-2">
       <div className="mx-auto grid max-w-container gap-8 px-4 pt-8 sm:grid-cols-2 sm:px-6 loja:grid-cols-[1.35fr_1fr_1.15fr_1fr_1.2fr] loja:pt-[40px]">
@@ -105,7 +117,7 @@ export async function Footer({ variant = 'full' }: FooterProps) {
         <div>
           <div className={TITULO_COLUNA}>Ajuda</div>
           <div className="flex flex-col gap-[11px]">
-            {AJUDA.map((item) => (
+            {linksAjuda.map((item) => (
               <Link
                 key={item.label}
                 href={item.href}
