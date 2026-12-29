@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FichasPage from './FichasPage';
 import * as fichasApi from '../../lib/fichas.api';
@@ -118,15 +118,22 @@ describe('FichasPage — fichas de visita (#60)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ver ficha' }));
     await screen.findByText('cliente@exemplo.com');
 
-    // Antes de ampliar não há o diálogo da foto.
-    expect(screen.queryByText('Foto da ficha')).toBeNull();
+    // Antes de ampliar existe só o diálogo do detalhe ("Ficha de visita"),
+    // não o da foto.
+    expect(screen.getByRole('dialog', { name: 'Ficha de visita' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Foto da ficha' })).toBeNull();
 
-    // Clicar numa miniatura abre a foto ampliada num segundo diálogo (título
-    // próprio "Foto da ficha"), sem desmontar o detalhe atrás (o e-mail segue
-    // no DOM) — prova que é um diálogo à parte, não a imagem embutida no detalhe.
     fireEvent.click(screen.getAllByRole('button', { name: /Ampliar foto/ })[0]);
-    expect(await screen.findByAltText('Foto 9 ampliada')).toBeTruthy();
-    expect(screen.getByText('Foto da ficha')).toBeTruthy();
+
+    // A ampliação é um segundo diálogo distinto — localizado pelo papel e nome —
+    // e a imagem grande está dentro dele.
+    const dialogoFoto = await screen.findByRole('dialog', { name: 'Foto da ficha' });
+    expect(within(dialogoFoto).getByAltText('Foto 9 ampliada')).toBeTruthy();
+
+    // Os dados do detalhe (o e-mail) NÃO estão nesse diálogo da foto, mas
+    // seguem no DOM: o detalhe continua montado atrás, a foto abriu à parte —
+    // não embutida no primeiro diálogo.
+    expect(within(dialogoFoto).queryByText('cliente@exemplo.com')).toBeNull();
     expect(screen.getByText('cliente@exemplo.com')).toBeTruthy();
   });
 });
