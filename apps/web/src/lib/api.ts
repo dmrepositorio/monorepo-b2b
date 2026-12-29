@@ -323,22 +323,15 @@ export async function checkinFotoUrl(codchk: number): Promise<string> {
   return URL.createObjectURL(res.data);
 }
 
-export type FichaRow = {
-  id: number;
-  seller_code: number;
-  seller_name: string;
-  cnpj: string;
-  cidade: string;
-  regiao: string;
-  created_at: string;
-};
-
-export async function listFichas(params?: Record<string, string | number>) {
-  const res = await http.get<ApiSuccess<FichaRow[]>>('/admin/visit-registrations', {
-    params,
-  });
-  return unwrap(res);
-}
+// Fichas de visita: a fatia saiu para `lib/fichas.api.ts` (não crescer a api.ts).
+export type {
+  Vendedor,
+  FichaResumo,
+  FichaFoto,
+  FichaDetalhe,
+  FichaFiltros,
+} from './fichas.api';
+export { listFichas, getFicha } from './fichas.api';
 
 export type PermissionsCatalog = {
   areas: { area: string; itens: { chave: string; descricao: string }[] }[];
