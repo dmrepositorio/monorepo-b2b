@@ -61,8 +61,10 @@ describe('Páginas no rodapé (#60)', () => {
     paginas: {
       findMany: jest.fn(async ({ where, select }: any = {}) => {
         let rows = linhas.slice();
-        if (where?.publicada !== undefined) rows = rows.filter((r) => r.publicada === where.publicada);
-        if (where?.no_rodape !== undefined) rows = rows.filter((r) => r.no_rodape === where.no_rodape);
+        if (where?.publicada !== undefined)
+          rows = rows.filter((r) => r.publicada === where.publicada);
+        if (where?.no_rodape !== undefined)
+          rows = rows.filter((r) => r.no_rodape === where.no_rodape);
         rows.sort((a, b) => a.ordem - b.ordem || a.titulo.localeCompare(b.titulo));
         if (select) return rows.map((r) => ({ slug: r.slug, titulo: r.titulo }));
         return rows;
@@ -71,8 +73,9 @@ describe('Páginas no rodapé (#60)', () => {
         if (where.slug !== undefined) return linhas.find((r) => r.slug === where.slug) ?? null;
         return linhas.find((r) => r.id === BigInt(where.id)) ?? null;
       }),
-      findFirst: jest.fn(async ({ where }: any) =>
-        linhas.find((r) => r.slug === where.slug && r.publicada === where.publicada) ?? null,
+      findFirst: jest.fn(
+        async ({ where }: any) =>
+          linhas.find((r) => r.slug === where.slug && r.publicada === where.publicada) ?? null,
       ),
       create: jest.fn(async ({ data }: any) => base({ id: 99n, ...data })),
       update: jest.fn(async ({ where, data }: any) => {
@@ -83,8 +86,7 @@ describe('Páginas no rodapé (#60)', () => {
     },
     users: {
       findUnique: jest.fn(async ({ where }: any) => {
-        const permissoes =
-          where.id === 1n ? [PERMISSOES.ADMIN_PAGINAS_GERENCIAR] : [];
+        const permissoes = where.id === 1n ? [PERMISSOES.ADMIN_PAGINAS_GERENCIAR] : [];
         return {
           id: where.id,
           name: 'Operador',
@@ -129,10 +131,38 @@ describe('Páginas no rodapé (#60)', () => {
 
   beforeEach(() => {
     linhas = [
-      base({ id: 1n, slug: 'privacidade', titulo: 'Privacidade', publicada: true, no_rodape: true, ordem: 1 }),
-      base({ id: 2n, slug: 'quem-somos', titulo: 'Quem somos', publicada: true, no_rodape: true, ordem: 0 }),
-      base({ id: 3n, slug: 'rascunho', titulo: 'Rascunho', publicada: false, no_rodape: true, ordem: 0 }),
-      base({ id: 4n, slug: 'oculta', titulo: 'Oculta', publicada: true, no_rodape: false, ordem: 0 }),
+      base({
+        id: 1n,
+        slug: 'privacidade',
+        titulo: 'Privacidade',
+        publicada: true,
+        no_rodape: true,
+        ordem: 1,
+      }),
+      base({
+        id: 2n,
+        slug: 'quem-somos',
+        titulo: 'Quem somos',
+        publicada: true,
+        no_rodape: true,
+        ordem: 0,
+      }),
+      base({
+        id: 3n,
+        slug: 'rascunho',
+        titulo: 'Rascunho',
+        publicada: false,
+        no_rodape: true,
+        ordem: 0,
+      }),
+      base({
+        id: 4n,
+        slug: 'oculta',
+        titulo: 'Oculta',
+        publicada: true,
+        no_rodape: false,
+        ordem: 0,
+      }),
     ];
     jest.clearAllMocks();
   });

@@ -75,6 +75,8 @@ describe('Footer — páginas no rodapé (#60)', () => {
     carregarPaginasRodapeMock.mockResolvedValue([]);
     render(await Footer({}));
     expect(screen.queryByRole('link', { name: 'Quem somos' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Privacidade' }).getAttribute('href')).toBe('/privacidade');
+    expect(screen.getByRole('link', { name: 'Privacidade' }).getAttribute('href')).toBe(
+      '/privacidade',
+    );
   });
 });

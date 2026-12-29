@@ -26,7 +26,9 @@ const PAGINA: paginasApi.Pagina = {
 };
 
 function renderizar() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/paginas/5']}>
@@ -41,11 +43,14 @@ function renderizar() {
 describe('PaginaEditorPage — rodapé, ordem e prévia (#60)', () => {
   beforeEach(() => {
     // O jsdom não tem ResizeObserver, que o Switch do Radix usa.
-    vi.stubGlobal('ResizeObserver', class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     vi.spyOn(paginasApi, 'getPagina').mockResolvedValue(PAGINA);
     vi.spyOn(paginasApi, 'atualizarPagina').mockResolvedValue(PAGINA);
   });
