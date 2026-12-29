@@ -73,17 +73,67 @@ function ControleRodape({
   );
 }
 
-/** Prévia do conteúdo do editor antes de publicar. */
+/** Escapa texto para interpolar com segurança no HTML da prévia. */
+function escaparHtml(texto: string) {
+  return texto.replace(
+    /[&<>"]/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string,
+  );
+}
+
+/**
+ * Prévia do conteúdo antes de publicar. O editor aceita colar HTML cru e o
+ * servidor só sanitiza ao salvar; renderizar esse HTML direto (innerHTML) na
+ * sessão do admin deixaria `<script>` e `on*` rodarem ANTES de salvar. Por isso
+ * a prévia vai num iframe com `sandbox` vazio — sem `allow-scripts` e de origem
+ * opaca: o HTML aparece, mas nada ali executa JavaScript.
+ */
 function PaginaPrevia({ titulo, conteudo }: { titulo: string; conteudo: string }) {
+  const doc =
+    '<!doctype html><html lang="pt-br"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>body{font:15px/1.6 system-ui,sans-serif;color:#1a1a1a;margin:16px}' +
+    'img{max-width:100%;height:auto}</style></head><body>' +
+    `<h2>${escaparHtml(titulo || 'Sem título')}</h2>${conteudo}</body></html>`;
   return (
     <section className="pagina-previa card" role="region" aria-label="Prévia da página">
-      <h2>{titulo || 'Sem título'}</h2>
-      <div
-        className="pagina-previa-conteudo"
-        // A gravação ainda passa pelo sanitize-html no servidor antes da loja.
-        dangerouslySetInnerHTML={{ __html: conteudo }}
+      <iframe
+        className="pagina-previa-frame"
+        title="Prévia da página"
+        sandbox=""
+        referrerPolicy="no-referrer"
+        srcDoc={doc}
       />
     </section>
+  );
+}
+
+/** Apagar (só em página existente), Voltar e Salvar, no rodapé do formulário. */
+function AcoesEditor({
+  nova,
+  salvando,
+  removendo,
+  onApagar,
+}: {
+  nova: boolean;
+  salvando: boolean;
+  removendo: boolean;
+  onApagar: () => void;
+}) {
+  return (
+    <div className="form-actions">
+      {!nova ? (
+        <Button type="button" variant="destructive" disabled={removendo} onClick={onApagar}>
+          Apagar
+        </Button>
+      ) : null}
+      <Button asChild variant="outline">
+        <Link to="/paginas">Voltar</Link>
+      </Button>
+      <Button type="submit" disabled={salvando}>
+        {salvando ? 'Salvando…' : 'Salvar'}
+      </Button>
+    </div>
   );
 }
 
@@ -122,7 +172,8 @@ export default function PaginaEditorPage() {
   }, [pagina.data]);
 
   const salvar = useMutation({
-    mutationFn: (dados: SalvarPagina) => (nova ? criarPagina(dados) : atualizarPagina(Number(id), dados)),
+    mutationFn: (dados: SalvarPagina) =>
+      nova ? criarPagina(dados) : atualizarPagina(Number(id), dados),
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ['paginas'] });
       qc.setQueryData(['pagina', String(p.id)], p);
@@ -149,7 +200,12 @@ export default function PaginaEditorPage() {
   }
 
   if (!nova && pagina.isLoading) return <p className="muted">Carregando…</p>;
-  if (!nova && pagina.error) return <p className="error" role="alert">{apiErrorMessage(pagina.error)}</p>;
+  if (!nova && pagina.error)
+    return (
+      <p className="error" role="alert">
+        {apiErrorMessage(pagina.error)}
+      </p>
+    );
 
   return (
     <div className="page">
@@ -210,7 +266,12 @@ export default function PaginaEditorPage() {
           </Label>
         </div>
 
-        <ControleRodape noRodape={noRodape} setNoRodape={setNoRodape} ordem={ordem} setOrdem={setOrdem} />
+        <ControleRodape
+          noRodape={noRodape}
+          setNoRodape={setNoRodape}
+          ordem={ordem}
+          setOrdem={setOrdem}
+        />
 
         <RichEditor valor={conteudo} onChange={setConteudo} />
 
@@ -221,29 +282,21 @@ export default function PaginaEditorPage() {
         </div>
         {previa ? <PaginaPrevia titulo={titulo} conteudo={conteudo} /> : null}
 
-        {erro ? <p className="error" role="alert">{erro}</p> : null}
+        {erro ? (
+          <p className="error" role="alert">
+            {erro}
+          </p>
+        ) : null}
         {salvo ? <p className="status-ok">Página salva.</p> : null}
 
-        <div className="form-actions">
-          {!nova ? (
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={remover.isPending}
-              onClick={async () => {
-                if (await pedirApagar(titulo, slug)) remover.mutate();
-              }}
-            >
-              Apagar
-            </Button>
-          ) : null}
-          <Button asChild variant="outline">
-            <Link to="/paginas">Voltar</Link>
-          </Button>
-          <Button type="submit" disabled={salvar.isPending}>
-            {salvar.isPending ? 'Salvando…' : 'Salvar'}
-          </Button>
-        </div>
+        <AcoesEditor
+          nova={nova}
+          salvando={salvar.isPending}
+          removendo={remover.isPending}
+          onApagar={async () => {
+            if (await pedirApagar(titulo, slug)) remover.mutate();
+          }}
+        />
       </form>
     </div>
   );

@@ -63,6 +63,12 @@ describe('Footer — páginas no rodapé (#60)', () => {
     const link = screen.getByRole('link', { name: 'Quem somos' });
     expect(link.getAttribute('href')).toBe('/quem-somos');
 
+    // Entra DEPOIS dos links fixos: vem após o último fixo ("Exclusão de dados").
+    const ultimoFixo = screen.getByRole('link', { name: 'Exclusão de dados' });
+    expect(
+      ultimoFixo.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     // /privacidade já é link fixo; a página marcada com o mesmo endereço não
     // duplica — continua existindo só um link para /privacidade.
     const paraPrivacidade = screen

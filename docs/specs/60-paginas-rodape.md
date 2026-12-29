@@ -33,8 +33,8 @@ A migração `059` adiciona `no_rodape` e `ordem` à tabela `paginas` de forma
 aditiva (`ADD COLUMN IF NOT EXISTS`, com `DEFAULT`), e o schema do Prisma
 declara os dois campos.
 
-**Prova:** `cd apps/api && grep -qE 'ADD COLUMN IF NOT EXISTS no_rodape' prisma/migrations/manual/059_paginas_rodape.sql && grep -qE 'ADD COLUMN IF NOT EXISTS ordem' prisma/migrations/manual/059_paginas_rodape.sql && grep -q no_rodape prisma/schema.prisma && grep -q ordem prisma/schema.prisma`
-sai 0 só quando a migração traz as duas colunas de forma aditiva e o schema tem os campos.
+**Prova:** `cd apps/api && grep -qE 'ADD COLUMN IF NOT EXISTS no_rodape BOOLEAN NOT NULL DEFAULT false' prisma/migrations/manual/059_paginas_rodape.sql && grep -qE 'ADD COLUMN IF NOT EXISTS ordem SMALLINT NOT NULL DEFAULT 0' prisma/migrations/manual/059_paginas_rodape.sql && awk '/model paginas \{/,/^}/' prisma/schema.prisma | grep -qE 'no_rodape +Boolean +@default\(false\)' && awk '/model paginas \{/,/^}/' prisma/schema.prisma | grep -qE 'ordem +Int +@default\(0\)'`
+sai 0 só quando a migração traz as duas colunas aditivas **com o DEFAULT** e o model `paginas` (não outro) declara os dois campos com o padrão.
 
 ### CA-02: o painel grava e lista, e nega sem permissão
 
@@ -42,7 +42,7 @@ Quem tem a permissão de gerenciar páginas grava `no_rodape` e `ordem` e os
 recebe de volta na listagem; quem não tem é bloqueado com 403 e nada é criado.
 
 **Prova:** `cd apps/api && ../../node_modules/.bin/jest src/modules/paginas/paginas.spec.ts -t "grava e lista|bloqueia"`
-→ grava com os campos e lista de volta; sem permissão, responde 403 e não chama o `create`.
+→ cria a página (o mock guarda), relê o **registro recém-criado** na listagem com `no_rodape`/`ordem` e sem o conteúdo; sem permissão, responde 403 e não chama o `create`.
 
 ### CA-03: endpoint público do rodapé filtra e ordena
 
@@ -51,7 +51,7 @@ recebe de volta na listagem; quem não tem é bloqueado com 403 e nada é criado
 de fora.
 
 **Prova:** `cd apps/api && ../../node_modules/.bin/jest src/modules/paginas/paginas.spec.ts -t "rodapé pública"`
-→ a resposta traz só as duas publicadas e marcadas, na ordem, e exclui a não publicada e a não marcada.
+→ o mock honra o `orderBy` recebido e as linhas entram fora de ordem com empate de `ordem`; a resposta sai na ordem (asc e, no empate, título asc) e exclui a não publicada e a não marcada. Se o serviço largasse o `orderBy`, a ordem viria errada e a prova falharia.
 
 ### CA-04: a loja mostra as páginas marcadas no rodapé
 
@@ -62,14 +62,16 @@ os fixos.
 **Prova:** `cd apps/front && ../../node_modules/.bin/vitest run src/components/layout/Footer.spec.tsx`
 → a página marcada vira link `/slug`, um endereço já fixo não duplica, e sem páginas o rodapé segue com os fixos.
 
-### CA-05: a edição tem rodapé, ordem e prévia
+### CA-05: a edição tem rodapé, ordem e prévia isolada
 
 Na edição da página há o interruptor "Mostrar no rodapé da loja"; ligado, revela
-o campo "Ordem no rodapé"; e a prévia mostra o conteúdo antes de publicar. O
-salvar envia `no_rodape` e `ordem`.
+o campo "Ordem no rodapé"; e a prévia mostra o conteúdo **ainda não salvo**
+antes de publicar. A prévia roda num `iframe` com `sandbox` vazio (sem
+`allow-scripts`), para que HTML colado com `<script>`/`on*` não execute na sessão
+do admin antes do sanitize do servidor. O salvar envia `no_rodape` e `ordem`.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/paginas/PaginaEditorPage.spec.tsx`
-→ o interruptor revela a ordem, a prévia mostra o conteúdo e o salvar leva `no_rodape` e `ordem`.
+→ o interruptor revela a ordem; a prévia reflete a edição não salva dentro de um `iframe sandbox=""` (sem `allow-scripts`), isolando o payload; e o salvar leva `no_rodape` e `ordem`.
 
 ### CA-06: tipos e regras
 
@@ -77,8 +79,8 @@ Os tipos das três apps compilam e os arquivos seguem dentro do limite de
 tamanho (inclusive a `api.ts` do painel, que teve a fatia de Páginas extraída
 para `lib/paginas.api.ts` para não crescer).
 
-**Prova:** `cd apps/web && ../../node_modules/.bin/tsc --noEmit -p tsconfig.app.json && node ../../scripts/ci/regras.mjs`
-sai 0 e as regras dizem "ok".
+**Prova:** `cd apps/api && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json && cd ../web && ../../node_modules/.bin/tsc --noEmit -p tsconfig.app.json && cd ../front && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json && cd ../.. && node scripts/ci/regras.mjs`
+compila os tipos das **três** apps (como o CI: api e loja em `tsconfig.json`, painel em `tsconfig.app.json`) e as regras dizem "ok".
 
 ## Limites aceitos
 
@@ -87,6 +89,11 @@ sai 0 e as regras dizem "ok".
 - **Rádios/checkbox nativos.** Não há componente de rádio no `@/components/ui`;
   os interruptores de sim/não usam o `Switch` do design system, com `Label`
   associado.
+- **Prévia isolada em iframe.** Como o editor aceita colar HTML cru e o
+  servidor só sanitiza ao salvar, a prévia roda num `iframe sandbox=""` (sem
+  `allow-scripts`) em vez de `innerHTML`, para não executar script/evento na
+  sessão do admin antes de salvar. O estilo dentro da prévia é mínimo (não é o
+  CSS da loja); é prévia de conteúdo, não fidelidade visual da loja.
 
 ## Conferência no navegador
 
@@ -101,7 +108,7 @@ logado como admin:
   rodapé" (revelado quando ligado) e a prévia renderizam com os componentes do
   design system; no escuro o contraste se mantém.
 - **Prévia (390px):** o botão "Pré-visualizar" abre o cartão com título e
-  conteúdo da página antes de publicar.
+  conteúdo da página (num iframe isolado) antes de publicar.
 - **Lista de páginas (1440 e 390px):** colunas Situação e Rodapé como `Badge`
   (`No rodapé · N` ou `—`) e "Editar" por linha. No celular a tabela rola na
   horizontal — padrão de todas as listas do painel (`.table-wrap`), não uma

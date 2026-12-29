@@ -59,13 +59,33 @@ describe('Páginas no rodapé (#60)', () => {
 
   const prisma = {
     paginas: {
-      findMany: jest.fn(async ({ where, select }: any = {}) => {
+      findMany: jest.fn(async ({ where, select, orderBy }: any = {}) => {
         let rows = linhas.slice();
         if (where?.publicada !== undefined)
           rows = rows.filter((r) => r.publicada === where.publicada);
         if (where?.no_rodape !== undefined)
           rows = rows.filter((r) => r.no_rodape === where.no_rodape);
-        rows.sort((a, b) => a.ordem - b.ordem || a.titulo.localeCompare(b.titulo));
+        // Ordena EXATAMENTE pelo orderBy que o serviço pedir (lista de
+        // { campo: 'asc' | 'desc' }). Se o serviço não pedir ordenação, as
+        // linhas saem na ordem de inserção — e a prova de ordem falha. Sort
+        // estável + chaves ao contrário dá a ordenação multi-campo.
+        const ordens = Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : [];
+        for (const o of [...ordens].reverse()) {
+          const [campo, dir] = Object.entries(o)[0] as [keyof Linha, 'asc' | 'desc'];
+          rows.sort((a, b) => {
+            const av = a[campo] as string | number;
+            const bv = b[campo] as string | number;
+            const c =
+              typeof av === 'string'
+                ? av.localeCompare(bv as string)
+                : av < (bv as number)
+                  ? -1
+                  : av > (bv as number)
+                    ? 1
+                    : 0;
+            return dir === 'desc' ? -c : c;
+          });
+        }
         if (select) return rows.map((r) => ({ slug: r.slug, titulo: r.titulo }));
         return rows;
       }),
@@ -77,7 +97,12 @@ describe('Páginas no rodapé (#60)', () => {
         async ({ where }: any) =>
           linhas.find((r) => r.slug === where.slug && r.publicada === where.publicada) ?? null,
       ),
-      create: jest.fn(async ({ data }: any) => base({ id: 99n, ...data })),
+      create: jest.fn(async ({ data }: any) => {
+        // Guarda de fato, para a listagem reler o registro recém-criado.
+        const nova = base({ id: BigInt(100 + linhas.length), ...data });
+        linhas.push(nova);
+        return nova;
+      }),
       update: jest.fn(async ({ where, data }: any) => {
         const atual = linhas.find((r) => r.id === BigInt(where.id))!;
         return { ...atual, ...data };
@@ -130,11 +155,29 @@ describe('Páginas no rodapé (#60)', () => {
   });
 
   beforeEach(() => {
+    // Inserção fora de ordem e com empate de `ordem` (privacidade e ajuda, as
+    // duas em 1) para a prova exigir ordem asc E o desempate por título.
     linhas = [
       base({
         id: 1n,
         slug: 'privacidade',
         titulo: 'Privacidade',
+        publicada: true,
+        no_rodape: true,
+        ordem: 1,
+      }),
+      base({
+        id: 4n,
+        slug: 'oculta',
+        titulo: 'Oculta',
+        publicada: true,
+        no_rodape: false,
+        ordem: 0,
+      }),
+      base({
+        id: 5n,
+        slug: 'ajuda',
+        titulo: 'Ajuda',
         publicada: true,
         no_rodape: true,
         ordem: 1,
@@ -153,14 +196,6 @@ describe('Páginas no rodapé (#60)', () => {
         titulo: 'Rascunho',
         publicada: false,
         no_rodape: true,
-        ordem: 0,
-      }),
-      base({
-        id: 4n,
-        slug: 'oculta',
-        titulo: 'Oculta',
-        publicada: true,
-        no_rodape: false,
         ordem: 0,
       }),
     ];
@@ -187,9 +222,10 @@ describe('Páginas no rodapé (#60)', () => {
       .set('X-API-KEY', API_KEY)
       .set('Authorization', `Bearer ${TOKEN_ADMIN}`)
       .expect(200);
-    const priv = lista.body.find((p: any) => p.slug === 'privacidade');
-    expect(priv).toMatchObject({ no_rodape: true, ordem: 1 });
-    expect(priv.conteudo).toBeUndefined();
+    // Relê o registro recém-criado, com os campos gravados e sem o conteúdo.
+    const criada = lista.body.find((p: any) => p.slug === 'trocas');
+    expect(criada).toMatchObject({ no_rodape: true, ordem: 5 });
+    expect(criada.conteudo).toBeUndefined();
   });
 
   it('sem permissão, bloqueia a gravação (403)', async () => {
@@ -204,9 +240,11 @@ describe('Páginas no rodapé (#60)', () => {
 
   it('o rodapé pública traz só publicada e marcada, na ordem', async () => {
     const res = await http().get('/paginas/rodape').set('X-API-KEY', API_KEY).expect(200);
-    // Ordena por ordem: quem-somos (0) antes de privacidade (1). Rascunho (não
-    // publicada) e Oculta (não marcada) ficam de fora.
-    expect(res.body.map((p: any) => p.slug)).toEqual(['quem-somos', 'privacidade']);
+    // Ordem asc e, no empate (ordem 1), título asc: quem-somos (0), depois
+    // Ajuda antes de Privacidade. Rascunho (não publicada) e Oculta (não
+    // marcada) ficam de fora. Se o serviço largasse o orderBy, o mock
+    // devolveria a ordem de inserção e esta asserção falharia.
+    expect(res.body.map((p: any) => p.slug)).toEqual(['quem-somos', 'ajuda', 'privacidade']);
     expect(res.body.every((p: any) => p.conteudo === undefined)).toBe(true);
   });
 });

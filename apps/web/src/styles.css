@@ -31,7 +31,13 @@
   /* nomes antigos, ainda lidos por algumas telas */
   --panel: var(--surface);
   --primary-hover: var(--primary-dark);
-  font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    Segoe UI,
+    Roboto,
+    sans-serif;
   line-height: 1.5;
 }
 
@@ -477,7 +483,9 @@ p:where(.page-header *, .card > :last-child) {
   font-size: 14px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 
 .tab:hover {
@@ -631,14 +639,15 @@ fieldset {
   padding: 16px 20px;
 }
 
-.pagina-previa-conteudo {
+/* A prévia roda num iframe sandbox (ver PaginaEditorPage): isola o HTML
+   não salvo para nada ali executar JavaScript na sessão do admin. */
+.pagina-previa-frame {
   margin-top: 8px;
-  line-height: 1.6;
-}
-
-.pagina-previa-conteudo img {
-  max-width: 100%;
-  height: auto;
+  width: 100%;
+  min-height: 320px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 8px;
+  background: #fff;
 }
 
 /* Rótulo em cima do campo: pequeno, em negrito, apagado — o do 00board. */

@@ -69,14 +69,27 @@ describe('PaginaEditorPage — rodapé, ordem e prévia (#60)', () => {
     expect(await screen.findByLabelText('Ordem no rodapé')).toBeTruthy();
   });
 
-  it('pré-visualiza o conteúdo da página', async () => {
+  it('pré-visualiza a edição não salva, isolada de scripts', async () => {
     renderizar();
     await screen.findByLabelText('Mostrar no rodapé da loja');
     // Sem prévia, não há a região.
     expect(screen.queryByRole('region', { name: 'Prévia da página' })).toBeNull();
+
+    // Edição ainda NÃO salva, com um payload que tentaria rodar na sessão.
+    fireEvent.change(screen.getByLabelText('conteudo'), {
+      target: { value: '<p>Rascunho vivo</p><img src=x onerror="window.__xss=1">' },
+    });
+
     fireEvent.click(screen.getByRole('button', { name: 'Pré-visualizar' }));
     const previa = await screen.findByRole('region', { name: 'Prévia da página' });
-    expect(within(previa).getByText('Texto da página')).toBeTruthy();
+    const frame = within(previa).getByTitle('Prévia da página') as HTMLIFrameElement;
+
+    // A prévia reflete a edição ainda não salva (não só o conteúdo carregado).
+    expect(frame.getAttribute('srcdoc')).toContain('Rascunho vivo');
+    // E roda isolada: iframe com sandbox vazio (sem allow-scripts), então o
+    // onerror do payload nunca executa — a correção do achado de segurança.
+    expect(frame.getAttribute('sandbox')).toBe('');
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-scripts');
   });
 
   it('salva com no_rodape e ordem', async () => {
