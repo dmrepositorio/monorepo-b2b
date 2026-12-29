@@ -64,6 +64,8 @@ describe('FichasPage — fichas de visita (#60)', () => {
     expect(screen.getByLabelText('Até')).toBeTruthy();
     expect(screen.getByLabelText('Código do vendedor')).toBeTruthy();
     expect(screen.getByLabelText('CNPJ')).toBeTruthy();
+    // A contagem de fotos aparece na linha (remover o indicador quebra isto).
+    expect(screen.getByLabelText('2 fotos')).toBeTruthy();
   });
 
   it('aplica o filtro por CNPJ ao enviar', async () => {
@@ -90,5 +92,10 @@ describe('FichasPage — fichas de visita (#60)', () => {
     // A foto aparece.
     const foto = screen.getByAltText('Foto 9 da ficha') as HTMLImageElement;
     expect(foto.getAttribute('src')).toBe('https://fichas/f/9.jpg');
+
+    // Fechar volta à lista: o diálogo some e a linha continua lá.
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Vendedor Sete (7)')).toBeTruthy();
   });
 });

@@ -124,7 +124,11 @@ function DetalheFicha({ id, onClose }: { id: number; onClose: () => void }) {
         <DialogHeader>
           <DialogTitle>Ficha de visita</DialogTitle>
           <DialogDescription>
-            {ficha ? `${ficha.vendedor.nome} · ${formatarCnpj(ficha.cnpj)}` : 'Carregando…'}
+            {ficha
+              ? `${ficha.vendedor.nome} · ${formatarCnpj(ficha.cnpj)}`
+              : error
+                ? 'Ficha indisponível'
+                : 'Carregando…'}
           </DialogDescription>
         </DialogHeader>
 
@@ -232,7 +236,12 @@ export default function FichasPage() {
                   <td>{f.cidade}</td>
                   <td>{f.regiao}</td>
                   <td>
-                    <Badge variant={f.fotos_count ? 'secondary' : 'outline'}>{f.fotos_count}</Badge>
+                    <Badge
+                      variant={f.fotos_count ? 'secondary' : 'outline'}
+                      aria-label={`${f.fotos_count} fotos`}
+                    >
+                      {f.fotos_count}
+                    </Badge>
                   </td>
                   <td>
                     <Button variant="outline" onClick={() => setSelecionada(f.id)}>

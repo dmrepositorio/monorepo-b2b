@@ -251,7 +251,7 @@ export class AdminPanelController {
 
   @Get('visit-registrations')
   @RequirePermission(PERMISSOES.ADMIN_FICHAS_VER)
-  @ApiOperation({ summary: 'Fichas de visita de todos os vendedores, com fotos.' })
+  @ApiOperation({ summary: 'Fichas de visita de todos os vendedores, com a contagem de fotos.' })
   async fichas(@Query() query: ListAdminFichasDto) {
     return this.fichasService.fichas(query);
   }

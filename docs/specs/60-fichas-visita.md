@@ -62,7 +62,7 @@ A listagem monta o `where` com `seller_code`, `cnpj` (só dígitos, por prefixo)
 o período (`de`/`ate`, com `ate` inclusive), combináveis.
 
 **Prova:** `cd apps/api && ../../node_modules/.bin/jest src/modules/admin/admin-fichas.spec.ts -t "filtra por"`
-→ o `findMany` recebe o `where` com os três filtros aplicados e a resposta traz só o que casa.
+→ com um mock que aplica o `where` recebido sobre um conjunto misto, a resposta traz só a ficha que casa os três filtros, e o `where` tem o CNPJ só com dígitos e o período inclusivo.
 
 ### CA-04: o painel lista com vendedor, filtros e o texto de origem
 
@@ -71,7 +71,7 @@ contagem de fotos, tem os filtros (período, vendedor, CNPJ) e mostra o texto
 explicando que as fichas vêm do aplicativo. Controles no design system.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/fichas/FichasPage.spec.tsx -t "lista|filtro|origem"`
-→ a linha mostra o nome do vendedor, há os campos de filtro rotulados e o texto de origem aparece.
+→ a linha mostra o nome do vendedor e a contagem de fotos, há os campos de filtro rotulados, o texto de origem aparece e aplicar o filtro de CNPJ chama a API com o valor.
 
 ### CA-05: o painel abre o detalhe lateral com os dados e as fotos
 
@@ -79,7 +79,7 @@ Clicar numa ficha abre um painel lateral (diálogo) que busca o detalhe e mostra
 os dados da ficha e as fotos; fechar volta à lista.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/fichas/FichasPage.spec.tsx -t "detalhe"`
-→ ao abrir uma ficha, o diálogo busca o detalhe e exibe os campos e as imagens das fotos.
+→ ao abrir uma ficha, o diálogo busca o detalhe e exibe os campos e as imagens das fotos; ao fechar, o diálogo some e a lista volta.
 
 ### CA-06: tipos e regras
 

@@ -83,14 +83,68 @@ describe('Fichas de visita — serviço (#60)', () => {
   });
 
   it('a lista filtra por período, vendedor e CNPJ', async () => {
-    findMany.mockResolvedValue([]);
+    const todas = [
+      // Casa os três filtros.
+      {
+        ...registroBase,
+        id: 1n,
+        seller_code: 7,
+        cnpj: '12345678000190',
+        created_at: new Date('2026-07-10T12:00:00'),
+        _count: { fotos: 1 },
+      },
+      // Outro vendedor.
+      {
+        ...registroBase,
+        id: 2n,
+        seller_code: 9,
+        cnpj: '12345678000190',
+        created_at: new Date('2026-07-10T12:00:00'),
+        _count: { fotos: 0 },
+      },
+      // Outro CNPJ.
+      {
+        ...registroBase,
+        id: 3n,
+        seller_code: 7,
+        cnpj: '99999999000100',
+        created_at: new Date('2026-07-10T12:00:00'),
+        _count: { fotos: 0 },
+      },
+      // Fora do período.
+      {
+        ...registroBase,
+        id: 4n,
+        seller_code: 7,
+        cnpj: '12345678000190',
+        created_at: new Date('2026-06-30T12:00:00'),
+        _count: { fotos: 0 },
+      },
+    ];
+    // O mock aplica o `where` recebido, como o Prisma faria: a prova mostra que
+    // só voltam fichas compatíveis, não só que o where foi montado.
+    findMany.mockImplementation(async ({ where }: { where: Record<string, any> }) =>
+      todas.filter((r) => {
+        if (where.seller_code !== undefined && r.seller_code !== where.seller_code) return false;
+        if (where.cnpj?.startsWith && !r.cnpj.startsWith(where.cnpj.startsWith)) return false;
+        if (where.created_at?.gte && r.created_at < where.created_at.gte) return false;
+        if (where.created_at?.lt && r.created_at >= where.created_at.lt) return false;
+        return true;
+      }),
+    );
 
-    await service.fichas({ seller_code: 7, cnpj: '12.345', de: '2026-07-01', ate: '2026-07-31' });
+    const linhas = await service.fichas({
+      seller_code: 7,
+      cnpj: '12.345',
+      de: '2026-07-01',
+      ate: '2026-07-31',
+    });
 
+    // Só a ficha que casa os três filtros.
+    expect(linhas.map((l) => l.id)).toEqual([1]);
+    // E o where montado: CNPJ só dígitos e período inclusivo ("< dia seguinte").
     const where = findMany.mock.calls[0][0].where;
-    expect(where.seller_code).toBe(7);
     expect(where.cnpj).toEqual({ startsWith: '12345' });
-    // `ate` é inclusive: vira "< dia seguinte".
     expect(where.created_at.gte).toEqual(new Date('2026-07-01T00:00:00'));
     expect(where.created_at.lt).toEqual(new Date('2026-08-01T00:00:00'));
   });
