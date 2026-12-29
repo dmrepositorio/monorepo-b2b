@@ -31,10 +31,7 @@ const CAMPOS_PRODUTO =
 const ATIVO_REVENDA_SQL = "this.ATIVO = 'S' AND this.USOPROD = 'R'";
 
 /** Escopo de uma carga avulsa: um produto, um grupo (subárvore) ou uma marca. */
-export type EscopoCarga =
-  | { codprod: number }
-  | { codgrupoprod: number }
-  | { marca: string };
+export type EscopoCarga = { codprod: number } | { codgrupoprod: number } | { marca: string };
 
 /** Como ler e limpar um escopo: a condição no ERP e a remoção restrita no espelho. */
 type PlanoEscopo = {
