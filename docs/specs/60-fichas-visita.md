@@ -22,8 +22,8 @@ Esta entrega:
   só os campos da linha mais a **contagem** de fotos; as fotos ficam só no
   detalhe.
 - **Alinha e refaz a tela:** vendedor correto, filtros (período, vendedor,
-  CNPJ), um texto explicando a origem das fichas e o detalhe num **painel
-  lateral** com os dados e as fotos, tudo no design system.
+  CNPJ), um texto explicando a origem das fichas e o detalhe num **modal
+  centralizado** com os dados e as fotos, tudo no design system.
 
 Fichas têm dado pessoal (CNPJ, telefone, e-mail, responsável), então o acesso
 exige a permissão `admin.fichas.ver` e a tela não expõe nada além do necessário.
@@ -73,13 +73,15 @@ explicando que as fichas vêm do aplicativo. Controles no design system.
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/fichas/FichasPage.spec.tsx -t "lista|filtro|origem"`
 → a linha mostra o nome do vendedor e a contagem de fotos, há os campos de filtro rotulados, o texto de origem aparece e aplicar o filtro de CNPJ chama a API com o valor.
 
-### CA-05: o painel abre o detalhe lateral com os dados e as fotos
+### CA-05: o painel abre o detalhe em modal com os dados e as fotos
 
-Clicar numa ficha abre um painel lateral (diálogo) que busca o detalhe e mostra
-os dados da ficha e as fotos; fechar volta à lista.
+Clicar numa ficha abre um modal centralizado (diálogo) largo, em paisagem, que
+busca o detalhe e mostra os dados (em duas colunas) e as fotos numa faixa que
+rola para o lado. Clicar numa foto a amplia num segundo diálogo. Fechar volta à
+lista.
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/fichas/FichasPage.spec.tsx -t "detalhe"`
-→ ao abrir uma ficha, o diálogo busca o detalhe e exibe os campos e as imagens das fotos; ao fechar, o diálogo some e a lista volta.
+→ ao abrir uma ficha, o diálogo busca o detalhe e exibe os campos e as imagens das fotos, e ao fechar volta à lista; clicar numa miniatura abre a foto ampliada.
 
 ### CA-06: tipos e regras
 
@@ -107,7 +109,7 @@ aplicativo de ponta a ponta. É conferência, não critério com comando.
 - **Envio (dev):** a confirmar — exercer o `POST /visit-registrations`
   (multipart, com foto), como o app faz, e ver a ficha na lista e no detalhe.
 - **Lista e filtros (computador e celular, claro e escuro):** a confirmar.
-- **Detalhe lateral (claro e escuro):** a confirmar.
+- **Detalhe em modal (claro e escuro):** a confirmar.
 
 A conferência num aparelho físico e pelo aplicativo real fica a cargo da pessoa
 responsável antes do merge.

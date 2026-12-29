@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { listFichas, getFicha, type FichaFiltros } from '../../lib/fichas.api';
+import { listFichas, getFicha, type FichaFiltros, type FichaFoto } from '../../lib/fichas.api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -21,7 +21,7 @@ function formatarCnpj(cnpj: string) {
 /** Texto curto explicando de onde vêm as fichas (pedido da #60). */
 function OrigemFichas() {
   return (
-    <p className="muted" style={{ maxWidth: 680 }}>
+    <p className="muted" style={{ maxWidth: '68ch' }}>
       As fichas são o cadastro de cliente que o vendedor levanta em campo pelo aplicativo. Ficam só
       aqui, como levantamento — não viram parceiro no ERP. Enquanto ninguém enviar uma ficha pelo
       app, esta lista fica vazia.
@@ -97,18 +97,27 @@ function FiltrosFichas({ onAplicar }: { onAplicar: (f: FichaFiltros) => void }) 
   );
 }
 
-function LinhaDado({ rotulo, valor }: { rotulo: string; valor: string }) {
+function LinhaDado({
+  rotulo,
+  valor,
+  amplo,
+}: {
+  rotulo: string;
+  valor: string;
+  amplo?: boolean;
+}) {
   if (!valor) return null;
   return (
-    <div className="ficha-dado">
+    <div className={amplo ? 'ficha-dado ficha-dado--amplo' : 'ficha-dado'}>
       <dt className="muted">{rotulo}</dt>
       <dd>{valor}</dd>
     </div>
   );
 }
 
-/** Painel lateral com o detalhe da ficha e as fotos. */
+/** Modal paisagem com o detalhe da ficha e a faixa de fotos. */
 function DetalheFicha({ id, onClose }: { id: number; onClose: () => void }) {
+  const [fotoAberta, setFotoAberta] = useState<FichaFoto | null>(null);
   const {
     data: ficha,
     isLoading,
@@ -120,7 +129,7 @@ function DetalheFicha({ id, onClose }: { id: number; onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={(aberto) => (aberto ? null : onClose())}>
-      <DialogContent className="left-auto right-0 top-0 h-[100dvh] max-h-[100dvh] w-[min(100%,480px)] max-w-none translate-x-0 translate-y-0 rounded-none">
+      <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Ficha de visita</DialogTitle>
           <DialogDescription>
@@ -155,7 +164,7 @@ function DetalheFicha({ id, onClose }: { id: number; onClose: () => void }) {
               <LinhaDado rotulo="Responsável financeiro" valor={ficha.responsavel_financeiro} />
               <LinhaDado rotulo="Tipo de cadastro" valor={ficha.tipo_cadastro} />
               <LinhaDado rotulo="Contrato social" valor={ficha.contrato_social ? 'Sim' : 'Não'} />
-              <LinhaDado rotulo="Observações" valor={ficha.observacoes} />
+              <LinhaDado rotulo="Observações" valor={ficha.observacoes} amplo />
             </dl>
 
             <div>
@@ -163,16 +172,39 @@ function DetalheFicha({ id, onClose }: { id: number; onClose: () => void }) {
                 {ficha.fotos.length ? `Fotos (${ficha.fotos.length})` : 'Sem fotos'}
               </p>
               <div className="ficha-fotos">
-                {ficha.fotos.map((f) => (
-                  <a key={f.id} href={f.url} target="_blank" rel="noreferrer">
+                {ficha.fotos.map((f, i) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className="ficha-foto"
+                    onClick={() => setFotoAberta(f)}
+                    aria-label={`Ampliar foto ${i + 1} de ${ficha.fotos.length}`}
+                  >
                     <img src={f.url} alt={`Foto ${f.id} da ficha`} loading="lazy" />
-                  </a>
+                  </button>
                 ))}
               </div>
             </div>
           </>
         ) : null}
       </DialogContent>
+
+      {/* Segundo diálogo: a foto ampliada. */}
+      <Dialog open={!!fotoAberta} onOpenChange={(aberto) => (aberto ? null : setFotoAberta(null))}>
+        <DialogContent className="sm:max-w-5xl">
+          <DialogHeader>
+            <DialogTitle>Foto da ficha</DialogTitle>
+            <DialogDescription>Clique fora ou em Fechar para voltar ao detalhe.</DialogDescription>
+          </DialogHeader>
+          {fotoAberta ? (
+            <img
+              className="ficha-foto-ampliada"
+              src={fotoAberta.url}
+              alt={`Foto ${fotoAberta.id} ampliada`}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

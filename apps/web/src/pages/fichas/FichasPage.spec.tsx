@@ -80,7 +80,7 @@ describe('FichasPage — fichas de visita (#60)', () => {
     );
   });
 
-  it('abre o detalhe lateral com dados e fotos', async () => {
+  it('abre o detalhe em modal com dados e fotos', async () => {
     renderizar();
     await screen.findByText('Vendedor Sete (7)');
     fireEvent.click(screen.getByRole('button', { name: 'Ver ficha' }));
@@ -97,5 +97,16 @@ describe('FichasPage — fichas de visita (#60)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByText('Vendedor Sete (7)')).toBeTruthy();
+  });
+
+  it('amplia a foto do detalhe ao clicar na miniatura', async () => {
+    renderizar();
+    await screen.findByText('Vendedor Sete (7)');
+    fireEvent.click(screen.getByRole('button', { name: 'Ver ficha' }));
+    await screen.findByText('cliente@exemplo.com');
+
+    // A miniatura é um botão; clicar abre a foto ampliada no segundo diálogo.
+    fireEvent.click(screen.getByRole('button', { name: /Ampliar foto/ }));
+    expect(await screen.findByAltText('Foto 9 ampliada')).toBeTruthy();
   });
 });

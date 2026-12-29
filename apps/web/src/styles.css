@@ -635,10 +635,17 @@ fieldset {
 }
 
 /* Detalhe da ficha de visita, no painel lateral. */
+/* No modal paisagem os dados ficam em duas colunas. */
 .ficha-dados {
   display: grid;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
   margin: 0;
+}
+
+/* Observações é texto longo: ocupa a linha inteira. */
+.ficha-dado--amplo {
+  grid-column: 1 / -1;
 }
 
 .ficha-dado dt {
@@ -649,19 +656,46 @@ fieldset {
   margin: 0;
 }
 
+/* Faixa de fotos: rola para o lado, cada foto encaixa no scroll. */
 .ficha-fotos {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  display: flex;
   gap: 8px;
   margin-top: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scroll-snap-type: x mandatory;
 }
 
-.ficha-fotos img {
-  width: 100%;
-  height: 120px;
+.ficha-foto {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  scroll-snap-align: start;
+  border-radius: 8px;
+}
+
+.ficha-foto:focus-visible {
+  outline: 2px solid var(--ring, #2563eb);
+  outline-offset: 2px;
+}
+
+.ficha-foto img {
+  height: 150px;
+  width: auto;
   object-fit: cover;
   border-radius: 8px;
   border: 1px solid var(--border, #e5e7eb);
+  display: block;
+}
+
+/* Foto ampliada, no segundo diálogo. */
+.ficha-foto-ampliada {
+  width: 100%;
+  max-height: 78vh;
+  object-fit: contain;
+  border-radius: 8px;
 }
 
 /* Prévia da página dentro do editor, antes de publicar. */
