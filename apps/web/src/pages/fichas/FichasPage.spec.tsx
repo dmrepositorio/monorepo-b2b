@@ -24,7 +24,11 @@ const DETALHE: fichasApi.FichaDetalhe = {
   tipo_cadastro: 'novo',
   contrato_social: true,
   observacoes: 'cliente novo',
-  fotos: [{ id: 9, url: 'https://fichas/f/9.jpg', mime: 'image/jpeg', bytes: 1234 }],
+  fotos: [
+    { id: 9, url: 'https://fichas/f/9.jpg', mime: 'image/jpeg', bytes: 1234 },
+    { id: 10, url: 'https://fichas/f/10.jpg', mime: 'image/jpeg', bytes: 2345 },
+    { id: 11, url: 'https://fichas/f/11.jpg', mime: 'image/jpeg', bytes: 3456 },
+  ],
 };
 
 function renderizar() {
@@ -89,7 +93,16 @@ describe('FichasPage — fichas de visita (#60)', () => {
     const dialogo = await screen.findByRole('dialog');
     expect(dialogo).toBeTruthy();
     expect(await screen.findByText('cliente@exemplo.com')).toBeTruthy();
-    // A foto aparece.
+
+    // Os dados usam o bloco de duas colunas, com Observações em linha inteira.
+    const dados = dialogo.querySelector('.ficha-dados');
+    expect(dados).toBeTruthy();
+    expect(dialogo.querySelector('.ficha-dado--amplo')).toBeTruthy();
+
+    // As três fotos aparecem na faixa, cada uma como miniatura clicável.
+    expect(dialogo.querySelector('.ficha-fotos')).toBeTruthy();
+    const miniaturas = screen.getAllByRole('button', { name: /Ampliar foto/ });
+    expect(miniaturas).toHaveLength(3);
     const foto = screen.getByAltText('Foto 9 da ficha') as HTMLImageElement;
     expect(foto.getAttribute('src')).toBe('https://fichas/f/9.jpg');
 
@@ -99,14 +112,21 @@ describe('FichasPage — fichas de visita (#60)', () => {
     expect(screen.getByText('Vendedor Sete (7)')).toBeTruthy();
   });
 
-  it('amplia a foto do detalhe ao clicar na miniatura', async () => {
+  it('amplia a foto do detalhe num segundo diálogo', async () => {
     renderizar();
     await screen.findByText('Vendedor Sete (7)');
     fireEvent.click(screen.getByRole('button', { name: 'Ver ficha' }));
     await screen.findByText('cliente@exemplo.com');
 
-    // A miniatura é um botão; clicar abre a foto ampliada no segundo diálogo.
-    fireEvent.click(screen.getByRole('button', { name: /Ampliar foto/ }));
+    // Antes de ampliar não há o diálogo da foto.
+    expect(screen.queryByText('Foto da ficha')).toBeNull();
+
+    // Clicar numa miniatura abre a foto ampliada num segundo diálogo (título
+    // próprio "Foto da ficha"), sem desmontar o detalhe atrás (o e-mail segue
+    // no DOM) — prova que é um diálogo à parte, não a imagem embutida no detalhe.
+    fireEvent.click(screen.getAllByRole('button', { name: /Ampliar foto/ })[0]);
     expect(await screen.findByAltText('Foto 9 ampliada')).toBeTruthy();
+    expect(screen.getByText('Foto da ficha')).toBeTruthy();
+    expect(screen.getByText('cliente@exemplo.com')).toBeTruthy();
   });
 });

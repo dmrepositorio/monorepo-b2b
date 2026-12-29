@@ -75,13 +75,19 @@ explicando que as fichas vêm do aplicativo. Controles no design system.
 
 ### CA-05: o painel abre o detalhe em modal com os dados e as fotos
 
-Clicar numa ficha abre um modal centralizado (diálogo) largo, em paisagem, que
-busca o detalhe e mostra os dados (em duas colunas) e as fotos numa faixa que
-rola para o lado. Clicar numa foto a amplia num segundo diálogo. Fechar volta à
-lista.
+Clicar numa ficha abre um modal centralizado (diálogo) que busca o detalhe e
+mostra os dados (no bloco de duas colunas, com as Observações em linha inteira)
+e as fotos numa faixa de miniaturas clicáveis. Clicar numa foto a amplia num
+**segundo diálogo**, sem fechar o detalhe. Fechar volta à lista.
+
+O jsdom não calcula layout, então o teste prova a **estrutura** (bloco de duas
+colunas, Observações amplas, a faixa com várias fotos, a ampliação num segundo
+diálogo distinto, o fechar). O visual — modal em paisagem, as colunas e a
+rolagem horizontal da faixa — é conferido no navegador (ver "Conferência", com o
+Impeccable como evidência).
 
 **Prova:** `cd apps/web && ../../node_modules/.bin/vitest run src/pages/fichas/FichasPage.spec.tsx -t "detalhe"`
-→ ao abrir uma ficha, o diálogo busca o detalhe e exibe os campos e as imagens das fotos, e ao fechar volta à lista; clicar numa miniatura abre a foto ampliada.
+→ o detalhe abre com o bloco `ficha-dados` (duas colunas) e a Observação ampla, e com as três fotos como miniaturas na faixa `ficha-fotos`; ao fechar volta à lista. E clicar numa miniatura abre o diálogo "Foto da ficha" com a foto ampliada, enquanto o detalhe segue montado atrás (segundo diálogo, não a imagem embutida).
 
 ### CA-06: tipos e regras
 
@@ -110,6 +116,11 @@ aplicativo de ponta a ponta. É conferência, não critério com comando.
   (multipart, com foto), como o app faz, e ver a ficha na lista e no detalhe.
 - **Lista e filtros (computador e celular, claro e escuro):** a confirmar.
 - **Detalhe em modal (claro e escuro):** a confirmar.
+- **Impeccable no modal (desktop 1280 e celular 390):** sem achados. Rodado com
+  `impeccable detect --cdp` sobre o modal aberto (detalhe, faixa de fotos e foto
+  ampliada). Cobre o que o teste jsdom não alcança: o modal em paisagem, as duas
+  colunas e a rolagem da faixa. (Um achado inicial de `line-length` no texto de
+  origem foi corrigido com `max-width: 68ch`.)
 
 A conferência num aparelho físico e pelo aplicativo real fica a cargo da pessoa
 responsável antes do merge.
