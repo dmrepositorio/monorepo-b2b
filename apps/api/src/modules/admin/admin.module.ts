@@ -17,6 +17,7 @@ import {
   STORAGE_CHECKIN,
   STORAGE_FICHA,
 } from './admin-panel.service';
+import { AdminFichasService } from './admin-fichas.service';
 
 @Module({
   imports: [PrismaModule, SettingsModule],
@@ -24,6 +25,7 @@ import {
   providers: [
     AdminUserService,
     AdminPanelService,
+    AdminFichasService,
     CheckinStore,
     // As duas instâncias são montadas na mão porque o painel precisa dos dois
     // buckets ao mesmo tempo — e o token STORAGE_OPTIONS só configura uma por

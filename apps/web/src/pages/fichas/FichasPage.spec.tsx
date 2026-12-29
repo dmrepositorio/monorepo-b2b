@@ -1,0 +1,94 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import FichasPage from './FichasPage';
+import * as fichasApi from '../../lib/fichas.api';
+
+const RESUMO: fichasApi.FichaResumo = {
+  id: 1,
+  vendedor: { codvend: 7, nome: 'Vendedor Sete' },
+  codigo_cliente: '0001',
+  regiao: 'Centro',
+  cidade: 'Belo Horizonte',
+  cnpj: '12345678000190',
+  created_at: '2026-07-10T13:00:00.000Z',
+  fotos_count: 2,
+};
+
+const DETALHE: fichasApi.FichaDetalhe = {
+  ...RESUMO,
+  telefone_fixo: '3133334444',
+  celular: '31999990000',
+  email: 'cliente@exemplo.com',
+  responsavel_financeiro: 'Fulano',
+  tipo_cadastro: 'novo',
+  contrato_social: true,
+  observacoes: 'cliente novo',
+  fotos: [{ id: 9, url: 'https://fichas/f/9.jpg', mime: 'image/jpeg', bytes: 1234 }],
+};
+
+function renderizar() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <FichasPage />
+    </QueryClientProvider>,
+  );
+}
+
+describe('FichasPage — fichas de visita (#60)', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(fichasApi, 'listFichas').mockResolvedValue([RESUMO]);
+    vi.spyOn(fichasApi, 'getFicha').mockResolvedValue(DETALHE);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('lista com o vendedor e a contagem de fotos, e mostra a origem', async () => {
+    renderizar();
+    expect(await screen.findByText('Vendedor Sete (7)')).toBeTruthy();
+    // Origem explicada.
+    expect(screen.getByText(/levanta em campo pelo\s+aplicativo/i)).toBeTruthy();
+    // Filtros rotulados.
+    expect(screen.getByLabelText('De')).toBeTruthy();
+    expect(screen.getByLabelText('Até')).toBeTruthy();
+    expect(screen.getByLabelText('Código do vendedor')).toBeTruthy();
+    expect(screen.getByLabelText('CNPJ')).toBeTruthy();
+  });
+
+  it('aplica o filtro por CNPJ ao enviar', async () => {
+    renderizar();
+    await screen.findByText('Vendedor Sete (7)');
+    fireEvent.change(screen.getByLabelText('CNPJ'), { target: { value: '12.345' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar' }));
+    await waitFor(() =>
+      expect(fichasApi.listFichas).toHaveBeenCalledWith(
+        expect.objectContaining({ cnpj: '12.345' }),
+      ),
+    );
+  });
+
+  it('abre o detalhe lateral com dados e fotos', async () => {
+    renderizar();
+    await screen.findByText('Vendedor Sete (7)');
+    fireEvent.click(screen.getByRole('button', { name: 'Ver ficha' }));
+
+    await waitFor(() => expect(fichasApi.getFicha).toHaveBeenCalledWith(1));
+    const dialogo = await screen.findByRole('dialog');
+    expect(dialogo).toBeTruthy();
+    expect(await screen.findByText('cliente@exemplo.com')).toBeTruthy();
+    // A foto aparece.
+    const foto = screen.getByAltText('Foto 9 da ficha') as HTMLImageElement;
+    expect(foto.getAttribute('src')).toBe('https://fichas/f/9.jpg');
+  });
+});

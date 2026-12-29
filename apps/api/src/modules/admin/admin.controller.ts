@@ -18,6 +18,7 @@ import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminUserService } from './admin-user.service';
 import { AdminPanelService } from './admin-panel.service';
+import { AdminFichasService } from './admin-fichas.service';
 import {
   Autenticado,
   IgnoraSessao,
@@ -135,7 +136,10 @@ export class AdminUserController {
 @ApiBearerAuth()
 @Controller('admin')
 export class AdminPanelController {
-  constructor(private readonly painel: AdminPanelService) {}
+  constructor(
+    private readonly painel: AdminPanelService,
+    private readonly fichasService: AdminFichasService,
+  ) {}
 
   @Get('permissions')
   @Autenticado()
@@ -249,14 +253,14 @@ export class AdminPanelController {
   @RequirePermission(PERMISSOES.ADMIN_FICHAS_VER)
   @ApiOperation({ summary: 'Fichas de visita de todos os vendedores, com fotos.' })
   async fichas(@Query() query: ListAdminFichasDto) {
-    return this.painel.fichas(query);
+    return this.fichasService.fichas(query);
   }
 
   @Get('visit-registrations/:id')
   @RequirePermission(PERMISSOES.ADMIN_FICHAS_VER)
   @ApiOperation({ summary: 'Uma ficha com as fotos.' })
   async ficha(@Param('id', ParseIntPipe) id: number) {
-    return this.painel.ficha(id);
+    return this.fichasService.ficha(id);
   }
 }
 
