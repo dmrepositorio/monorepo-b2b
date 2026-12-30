@@ -4,7 +4,7 @@ import { CatalogoConfigService } from './catalogo-config.service';
 import { CatalogoErpService, GrupoProdutoErp } from './catalogo-erp.service';
 import { comAncestrais, descendentes, GruposLiberadosService } from './grupos-liberados.service';
 import { BuscaProdutosService } from './busca-produtos.service';
-import { EspelhoProdutosService } from './espelho-produtos.service';
+import { CargaProdutosService } from './carga-produtos.service';
 import { ProductGroupService } from '../product-group/product-group.service';
 import { fakeCatalogo, produtoDetalhe } from '../product/testing/fake-catalogo';
 
@@ -153,7 +153,7 @@ describe('busca e produto com grupos liberados', () => {
 
 describe('espelho com grupos liberados', () => {
   it('só grava ativo de revenda de grupo liberado', () => {
-    const espelho = new EspelhoProdutosService({} as never, {} as never, {} as never);
+    const espelho = new CargaProdutosService({} as never, {} as never, {} as never);
     const e = espelho as unknown as { permitidos: Set<number> | null; entra: (l: object) => boolean };
     const l = (CODGRUPOPROD: number, USOPROD = 'R') => ({ ATIVO: 'S', USOPROD, CODGRUPOPROD: String(CODGRUPOPROD) });
     expect(e.entra(l(10100))).toBe(true);

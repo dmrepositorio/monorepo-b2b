@@ -9,6 +9,11 @@ import {
   type StatusEspelho,
 } from '../../lib/api';
 import { confirmar } from '@/lib/dialogos';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import CargaEscopoCard from './CargaEscopoCard';
 
 const dataHora = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -17,16 +22,31 @@ const inteiro = (n: number) => n.toLocaleString('pt-BR');
 
 function resumo(s: StatusEspelho | null, nome: string) {
   if (!s || !s.iniciado_em) return `${nome}: ainda não carregado.`;
-  if (s.rodando) return `${nome}: carregando desde ${dataHora(s.iniciado_em)} (${inteiro(s.lidos)} lidos)…`;
+  if (s.rodando)
+    return `${nome}: carregando desde ${dataHora(s.iniciado_em)} (${inteiro(s.lidos)} lidos)…`;
   if (s.erro) return `${nome}: a última carga falhou em ${dataHora(s.terminado_em)}: ${s.erro}`;
   const tipo =
-    s.tipo === 'completa' ? 'carga completa' : s.tipo === 'alteracoes' ? 'carga das alterações' : 'carga';
+    s.tipo === 'completa'
+      ? 'carga completa'
+      : s.tipo === 'alteracoes'
+        ? 'carga das alterações'
+        : s.tipo === 'escopo'
+          ? 'carga por escopo'
+          : 'carga';
   return (
     `${nome}: última ${tipo} em ${dataHora(s.terminado_em)}, ${inteiro(s.lidos)} lidos, ` +
     `${inteiro(s.gravados)} gravados` +
     (s.removidos ? `, ${inteiro(s.removidos)} removidos` : '') +
     '.'
   );
+}
+
+/** Estado da última carga como etiqueta, para leitura rápida junto do texto. */
+function EstadoCarga({ status }: { status: StatusEspelho | null | undefined }) {
+  if (!status || !status.iniciado_em) return null;
+  if (status.rodando) return <Badge>Carregando</Badge>;
+  if (status.erro) return <Badge variant="destructive">Falhou</Badge>;
+  return <Badge variant="success">Atualizado</Badge>;
 }
 
 /**
@@ -39,11 +59,12 @@ export default function CatalogoErpPage() {
       <header className="page-header">
         <h1>Catálogo do ERP</h1>
         <p className="muted">
-          Produtos e saldo copiados do ERP pela API Gateway do Sankhya. A loja e o app buscam
-          nesta cópia, que se atualiza sozinha; use os botões para forçar uma carga.
+          Produtos e saldo copiados do ERP pela API Gateway do Sankhya. A loja e o app buscam nesta
+          cópia, que se atualiza sozinha; use os botões para forçar uma carga.
         </p>
       </header>
       <CartaoEspelho />
+      <CargaEscopoCard />
       <CartaoLocaisVenda />
     </div>
   );
@@ -77,7 +98,7 @@ function CartaoEspelho() {
 
   return (
     <section className="card">
-      <h2 style={{ marginTop: 0 }}>Espelho de produtos e saldo</h2>
+      <h2 className="mt-0">Espelho de produtos e saldo</h2>
       {espelho.isLoading ? <p className="muted">Carregando…</p> : null}
       {espelho.error ? (
         <p className="error" role="alert">
@@ -92,16 +113,22 @@ function CartaoEspelho() {
       ) : null}
       {d ? (
         <>
-          <dl style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 40px', margin: '4px 0 12px' }}>
+          <dl className="m-0 mb-3 mt-1 flex flex-wrap gap-x-10 gap-y-3">
             <Numero rotulo="Produtos" valor={inteiro(d.produtos)} destaque />
             <Numero rotulo="Linhas de saldo" valor={inteiro(d.estoque)} destaque />
             <Numero rotulo="Última carga completa" valor={dataHora(d.ultima_completa)} />
             <Numero rotulo="Último saldo" valor={dataHora(d.ultimo_estoque)} />
           </dl>
-          <p className={d.ultima?.erro ? 'error' : 'muted'}>{resumo(d.ultima, 'Produtos')}</p>
-          <p className={d.ultima_estoque?.erro ? 'error' : 'muted'}>
-            {resumo(d.ultima_estoque, 'Saldo')}
-          </p>
+          <div className="flex items-center gap-2">
+            <EstadoCarga status={d.ultima} />
+            <p className={d.ultima?.erro ? 'error' : 'muted'}>{resumo(d.ultima, 'Produtos')}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <EstadoCarga status={d.ultima_estoque} />
+            <p className={d.ultima_estoque?.erro ? 'error' : 'muted'}>
+              {resumo(d.ultima_estoque, 'Saldo')}
+            </p>
+          </div>
         </>
       ) : null}
       {erro ? (
@@ -109,19 +136,18 @@ function CartaoEspelho() {
           {erro}
         </p>
       ) : null}
-      <div className="form-actions" style={{ justifyContent: 'flex-start' }}>
-        <button
+      <div className="form-actions justify-start">
+        <Button
           type="button"
-          className="btn btn-primary"
           disabled={bloqueado || produtosRodando}
           onClick={() => sincronizar.mutate({})}
           title="Traz só o que mudou desde a última carga"
         >
           {produtosRodando ? 'Carregando…' : 'Atualizar produtos'}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="btn"
+          variant="outline"
           disabled={bloqueado || produtosRodando}
           onClick={async () => {
             if (
@@ -136,27 +162,33 @@ function CartaoEspelho() {
           }}
         >
           Carga completa
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="btn"
+          variant="outline"
           disabled={bloqueado || estoqueRodando}
           onClick={() => sincronizar.mutate({ estoque: true })}
         >
           {estoqueRodando ? 'Relendo saldo…' : 'Reler saldo'}
-        </button>
+        </Button>
       </div>
     </section>
   );
 }
 
-function Numero({ rotulo, valor, destaque }: { rotulo: string; valor: string; destaque?: boolean }) {
+function Numero({
+  rotulo,
+  valor,
+  destaque,
+}: {
+  rotulo: string;
+  valor: string;
+  destaque?: boolean;
+}) {
   return (
     <div>
-      <dt className="muted" style={{ fontSize: 12 }}>
-        {rotulo}
-      </dt>
-      <dd style={{ margin: '2px 0 0', fontSize: destaque ? 24 : 15, fontWeight: destaque ? 700 : 500 }}>
+      <dt className="text-xs text-muted-foreground">{rotulo}</dt>
+      <dd className={destaque ? 'mt-0.5 text-2xl font-bold' : 'mt-0.5 text-[15px] font-medium'}>
         {valor}
       </dd>
     </div>
@@ -217,18 +249,18 @@ function CartaoLocaisVenda() {
   }
 
   return (
-    <form className="card" style={{ marginTop: 16 }} onSubmit={onSubmit}>
-      <h2 style={{ marginTop: 0 }}>Locais de venda</h2>
+    <form className="card mt-4" onSubmit={onSubmit}>
+      <h2 className="mt-0">Locais de venda</h2>
       <p className="muted">
-        Locais de estoque (CODLOCAL) cujo saldo aparece como disponível na loja e no app. O padrão
-        é contar todos.
+        Locais de estoque (CODLOCAL) cujo saldo aparece como disponível na loja e no app. O padrão é
+        contar todos.
       </p>
       {config.error ? (
         <p className="error" role="alert">
           Não foi possível carregar os locais: {apiErrorMessage(config.error, 'erro inesperado')}
         </p>
       ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="flex flex-col gap-2">
         <label className="inline-check">
           <input
             type="radio"
@@ -255,10 +287,11 @@ function CartaoLocaisVenda() {
         </label>
       </div>
       {!todos ? (
-        <div className="form-grid" style={{ marginTop: 8 }}>
-          <label>
-            Códigos dos locais
-            <input
+        <div className="form-grid mt-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="locais-codigos">Códigos dos locais</Label>
+            <Input
+              id="locais-codigos"
               value={texto}
               onChange={(e) => {
                 setTexto(e.target.value);
@@ -267,7 +300,7 @@ function CartaoLocaisVenda() {
               placeholder="Ex.: 1, 2, 101"
             />
             <small className="muted">Separe por vírgula.</small>
-          </label>
+          </div>
         </div>
       ) : null}
       {erro ? (
@@ -277,9 +310,9 @@ function CartaoLocaisVenda() {
       ) : null}
       {aviso ? <p className="status-ok">{aviso}</p> : null}
       <div className="form-actions">
-        <button type="submit" className="btn btn-primary" disabled={salvar.isPending || !config.data}>
+        <Button type="submit" disabled={salvar.isPending || !config.data}>
           {salvar.isPending ? 'Salvando…' : 'Salvar'}
-        </button>
+        </Button>
       </div>
     </form>
   );

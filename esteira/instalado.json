@@ -1,5 +1,5 @@
 {
- "versao": "1.1.0",
+ "versao": "1.2.0",
  "arquivos": {
   ".agents/skills/architect/SKILL.md": "10fd337fc099a49e717f5ec7f74283c87c70918ae067d0f56b864eb00722a4c6",
   ".agents/skills/fluxo-engenharia/SKILL.md": "aec3d192e29ba424a204565918b0266ba22d682acfa0beecfbbdab8a92766bf6",
@@ -131,6 +131,7 @@
   ".codex/agents/dm_lider.toml": "ad21b8aaa8d78a9bb6dbbc784cbe82d543c7168e0bc8df5aa98c3d642a205329",
   ".codex/agents/dm_qualidade.toml": "fb52400fd5ece1aa08348462f86826348462fc2a05069cc3651871cc2a0176ff",
   ".codex/agents/dm_triagem.toml": "58be73509c3b2df85a725d17c2de96eaa4456c63f1c0c7085de170ae97a66987",
+  ".codex/rules/kit.rules": "5b831ed41382b99841d6bcefba395ea96f66ddd7a604b2e40c022080ea76d377",
   ".github/ISSUE_TEMPLATE/pedido.md": "93fe7513dd64558f224923076546220a5d09ce51493cd97a3526becd50fbe2b1",
   "docs/entrega/MEMORIA.md": "7074b52231bb7152d3b5347758e1d16cf67c8080d0056369e44f6ce6d4863b3e",
   "docs/entrega/REGRAS.md": "d7bbf3c6a5cc3f382acbaba90ed4a066e418a5e4e875630edd4cb9cfce22f825",

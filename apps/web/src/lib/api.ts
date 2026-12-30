@@ -323,22 +323,15 @@ export async function checkinFotoUrl(codchk: number): Promise<string> {
   return URL.createObjectURL(res.data);
 }
 
-export type FichaRow = {
-  id: number;
-  seller_code: number;
-  seller_name: string;
-  cnpj: string;
-  cidade: string;
-  regiao: string;
-  created_at: string;
-};
-
-export async function listFichas(params?: Record<string, string | number>) {
-  const res = await http.get<ApiSuccess<FichaRow[]>>('/admin/visit-registrations', {
-    params,
-  });
-  return unwrap(res);
-}
+// Fichas de visita: a fatia saiu para `lib/fichas.api.ts` (não crescer a api.ts).
+export type {
+  Vendedor,
+  FichaResumo,
+  FichaFoto,
+  FichaDetalhe,
+  FichaFiltros,
+} from './fichas.api';
+export { listFichas, getFicha } from './fichas.api';
 
 export type PermissionsCatalog = {
   areas: { area: string; itens: { chave: string; descricao: string }[] }[];
@@ -974,42 +967,10 @@ export async function concluirExclusao(id: number) {
   return unwrap(res);
 }
 
-export type PaginaResumo = {
-  id: number;
-  slug: string;
-  titulo: string;
-  publicada: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-export type Pagina = PaginaResumo & { conteudo: string };
-
-export type SalvarPagina = { slug: string; titulo: string; conteudo: string; publicada: boolean };
-
-export async function listPaginas() {
-  const res = await http.get<ApiSuccess<PaginaResumo[]>>('/paginas');
-  return unwrap(res);
-}
-
-export async function getPagina(id: number) {
-  const res = await http.get<ApiSuccess<Pagina>>(`/paginas/${id}`);
-  return unwrap(res);
-}
-
-export async function criarPagina(dados: SalvarPagina) {
-  const res = await http.post<ApiSuccess<Pagina>>('/paginas', dados);
-  return unwrap(res);
-}
-
-export async function atualizarPagina(id: number, dados: SalvarPagina) {
-  const res = await http.patch<ApiSuccess<Pagina>>(`/paginas/${id}`, dados);
-  return unwrap(res);
-}
-
-export async function removerPagina(id: number) {
-  await http.delete(`/paginas/${id}`);
-}
+// Cliente de Páginas extraído para lib/paginas.api.ts; reexportado aqui para
+// quem ainda importa de lib/api.
+export type { PaginaResumo, Pagina, SalvarPagina } from './paginas.api';
+export { listPaginas, getPagina, criarPagina, atualizarPagina, removerPagina } from './paginas.api';
 
 /** Vendedor do ERP espelhado pela API Gateway do Sankhya. */
 export type VendedorErp = {
@@ -1515,7 +1476,7 @@ export async function getInicioProdutos(params: Periodo) {
 
 export type StatusEspelho = {
   rodando: boolean;
-  tipo: 'completa' | 'alteracoes' | null;
+  tipo: 'completa' | 'alteracoes' | 'escopo' | null;
   iniciado_em: string | null;
   terminado_em: string | null;
   lidos: number;
@@ -1541,7 +1502,7 @@ export async function getEspelhoProdutos() {
   return unwrap(res);
 }
 
-export async function sincronizarEspelho(opcoes: { completa?: boolean; estoque?: boolean } = {}) {
+export async function sincronizarEspelho(opcoes: { completa?: boolean; estoque?: boolean; codprod?: number; codgrupoprod?: number; marca?: string } = {}) {
   const res = await http.post<ApiSuccess<EspelhoProdutos>>('/erp/catalogo/espelho', opcoes);
   return unwrap(res);
 }

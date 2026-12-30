@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dialogos } from '../../components/ui/dialogos';
 import CatalogoErpPage from './CatalogoErpPage';
 import * as api from '../../lib/api';
+import * as catalogoApi from '../../lib/catalogo-erp-api';
 
 const ULTIMA: api.StatusEspelho = {
   rodando: false,
@@ -42,6 +43,7 @@ describe('CatalogoErpPage', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getEspelhoProdutos').mockResolvedValue(ESPELHO);
     vi.spyOn(api, 'getLocaisVenda').mockResolvedValue({ todos: true, locais: [] });
+    vi.spyOn(catalogoApi, 'getGruposLiberados').mockResolvedValue({ todos: false, grupos: [] });
   });
   afterEach(() => {
     cleanup();
@@ -54,7 +56,24 @@ describe('CatalogoErpPage', () => {
     expect(screen.getByText('40.210')).toBeTruthy();
     expect(screen.getByText(/Produtos: última carga das alterações em .*120 lidos, 118 gravados, 2 removidos/)).toBeTruthy();
     expect(screen.getByText(/Saldo: a última carga falhou .*Gateway respondeu 502/)).toBeTruthy();
+    // Estado como etiqueta Badge (não texto solto): classe base + variante (CA-03).
+    expect(screen.getByText('Atualizado').className).toMatch(/rounded-md/);
+    expect(screen.getByText('Atualizado').className).toMatch(/text-success/);
+    expect(screen.getByText('Falhou').className).toMatch(/rounded-md/);
+    expect(screen.getByText('Falhou').className).toMatch(/bg-destructive/);
     expect((screen.getByLabelText('Todos os locais') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('mostra a etiqueta Carregando com uma carga em andamento', async () => {
+    vi.mocked(api.getEspelhoProdutos).mockResolvedValue({
+      ...ESPELHO,
+      ultima: { ...ULTIMA, rodando: true, terminado_em: null, erro: null },
+    });
+    renderizar();
+    // rodando → terceiro estado, também como Badge (classe base + variante padrão) (CA-03).
+    const carregando = await screen.findByText('Carregando');
+    expect(carregando.className).toMatch(/rounded-md/);
+    expect(carregando.className).toMatch(/bg-primary/);
   });
 
   it('dispara a carga de produtos, a completa e a do saldo', async () => {
