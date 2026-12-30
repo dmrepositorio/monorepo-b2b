@@ -22,7 +22,8 @@ SO_DE_UM = {
     'apps/front/': 'loja',
     'Dockerfile.front': 'loja',
 }
-SEM_IMAGEM = ('.github/', 'docs/', 'scripts/ci/', 'scripts/cd/', 'scripts/qa/', 'eslint.config.mjs', '.prettierrc.json', '.gitignore')
+# Arquivos de regra e documentação da raiz não entram em nenhuma imagem: mudá-los não refaz nada.
+SEM_IMAGEM = ('.github/', 'docs/', 'scripts/ci/', 'scripts/cd/', 'scripts/qa/', 'eslint.config.mjs', '.prettierrc.json', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'README.md')
 
 
 class Recusado(Exception):

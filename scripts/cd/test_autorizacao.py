@@ -100,6 +100,8 @@ class Autorizacao(unittest.TestCase):
             (['apps/web/src/a.tsx'], ('painel',)),
             (['apps/api/src/a.ts', 'apps/front/src/b.tsx'], ('api', 'loja')),
             (['docs/a.md', 'scripts/cd/x.py', 'scripts/qa/y.py', '.github/workflows/ci.yml'], ()),
+            (['AGENTS.md', 'CLAUDE.md', 'README.md'], ()),
+            (['AGENTS.md', 'apps/web/src/a.tsx'], ('painel',)),
             (['Dockerfile.web'], ('painel',)),
             (['pnpm-lock.yaml'], SERVICOS),
             (['apps/web/package.json'], SERVICOS),
