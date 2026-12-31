@@ -1,0 +1,126 @@
+name: CD
+run-name: "CD · ${{ github.event.workflow_run.head_sha }}"
+
+# RASCUNHO da migração para a fila nativa (branch migracao/fila-nativa).
+# Substitui a esteira caseira (scripts/cd + ambiente/fila). Constrói as imagens no
+# runner e as entrega à VPS pela MESMA interface de hoje: ssh "conferir <sha>" e
+# ssh "publicar <sha>" (docker save | zstd | ssh). O lado da VPS não muda.
+#
+# Antes de usar, cadastrar como segredos de Actions (org ou repo):
+#   DEPLOY_HOST DEPLOY_USER DEPLOY_PORT DEPLOY_KEY DEPLOY_KNOWN_HOSTS  (a chave é a de
+#   publicação restrita: só aceita conferir/publicar) e PROD_API_KEY PROD_DOMINIO.
+# E, para manter o SEU ok por versão: Settings > Environments > production >
+# Required reviewers (você). Assim o deploy espera sua aprovação num clique.
+
+on:
+  # Nunca no push direto, para não correr com o CI: espera a conclusão do CI.
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+# Um deploy por vez; nenhum em andamento é cancelado.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  resolver:
+    name: Qual commit publicar
+    # Só quando o CI concluiu com sucesso num push ao main.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.r.outputs.sha }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Só publica se o commit do CI ainda é a ponta do main (não foi superado).
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" -q .sha)
+          if [ "$tip" = "$TRIGGER_SHA" ]; then
+            echo "sha=$TRIGGER_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "Commit $TRIGGER_SHA já foi superado por $tip; nada a publicar."
+          fi
+
+  producao:
+    name: Produção (build e entrega à VPS)
+    needs: resolver
+    if: needs.resolver.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # O freio: o ok humano (Required reviewers) + o ensaio/backup/rollback da VPS.
+    environment: production
+    env:
+      SHA: ${{ needs.resolver.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolver.outputs.sha }}
+          persist-credentials: false
+
+      - name: Ferramentas
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd
+
+      - name: Preparar SSH para a VPS
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEPLOY_KEY" ]]
+          dir=$(mktemp -d "$RUNNER_TEMP/ssh.XXXXXX"); umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          if [[ -n "${DEPLOY_KNOWN_HOSTS:-}" ]]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$dir/known_hosts"; checking=yes
+          else
+            checking=accept-new; : > "$dir/known_hosts"
+          fi
+          echo "SSH_DIR=$dir" >> "$GITHUB_ENV"
+          echo "SSH_CHECK=$checking" >> "$GITHUB_ENV"
+
+      - name: Conferir, construir o que mudou e publicar
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          API_KEY: ${{ secrets.PROD_API_KEY }}
+          DOMINIO: ${{ secrets.PROD_DOMINIO }}
+        run: |
+          set -euo pipefail
+          vps() {
+            ssh -i "$SSH_DIR/key" -p "${DEPLOY_PORT:-22}" \
+              -o StrictHostKeyChecking="$SSH_CHECK" -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+              -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" "$1"
+          }
+
+          # A VPS diz o que mudou e quais imagens quer (mesma lógica do conferir atual).
+          resposta=$(vps "conferir $SHA")
+          echo "$resposta"
+          novas=$(printf '%s\n' "$resposta" | sed -n 's/^IMAGENS://p' | tr -s ' ')
+          [ -n "${novas// /}" ] || { echo "Nada a publicar."; exit 0; }
+
+          # Mesmas receitas de scripts/cd/entregar.py.
+          for s in $novas; do
+            case "$s" in
+              api)    docker build -q -t "b2b-cd-api:$SHA" . ;;
+              painel) docker build -q -t "b2b-cd-painel:$SHA" -f Dockerfile.web \
+                        --build-arg VITE_API_KEY="$API_KEY" --build-arg VITE_API_URL=/api . ;;
+              loja)   docker build -q -t "b2b-cd-loja:$SHA" -f Dockerfile.front \
+                        --build-arg API_KEY="$API_KEY" --build-arg API_URL=http://api:8000/api \
+                        --build-arg NEXT_PUBLIC_SITE_URL="https://$DOMINIO" . ;;
+            esac
+          done
+
+          imagens=""; for s in $novas; do imagens="$imagens b2b-cd-$s:$SHA"; done
+          # A VPS confere de novo, ensaia (migração na cópia do banco + serviços),
+          # faz backup, troca e, se o ensaio reprovar, mantém a versão anterior.
+          docker save $imagens | zstd -q -T0 -6 -c | vps "publicar $SHA"
