@@ -36,5 +36,11 @@ A regra de escopo do `AGENTS.md` e o `REPOSITORIO` da esteira passam a `dmreposi
 **Prova:** `grep -qF 'dmrepositorio/*' AGENTS.md`
 **Prova:** `grep -qF "REPOSITORIO = 'dmrepositorio/monorepo-b2b'" scripts/cd/autorizacao.py`
 
+### CA-06: o review independente está definido para o fluxo nativo
+O QA passa a ser o agente `dm_qualidade` (que não implementou), revisando o SHA exato, rodando `contrato.py provar` e postando o parecer; o merge só sai depois do parecer aprovado. Substitui o `ambiente/b2b qa` aposentado.
+
+**Prova:** `grep -qF 'dm_qualidade' AGENTS.md`
+**Prova:** `grep -qF 'contrato.py provar' AGENTS.md`
+
 ## Fora desta entrega
 Desligar o `b2b-fila.service` e remover o runner local (operação na máquina, depois do fluxo verde); fixar o `sha256` do binário do gitleaks no CI; apagar os scripts da fila/esteira caseiras (`scripts/cd`, `ambiente/fila`), que só saem quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.

@@ -54,7 +54,7 @@ No alone (16 núcleos), use `ambiente/b2b testar`, que roda as três suítes jun
 
 ## Revisão
 - Quem implementa não aprova o próprio trabalho. Quem revisa não altera o código.
-- O QA confere a SPEC no SHA exato e roda as provas no alone (`ambiente/b2b qa PR`). O que está fora da SPEC vira observação.
+- O QA é independente: o agente `dm_qualidade` (que não implementou a entrega) confere a SPEC no SHA exato do PR, roda as provas (`contrato.py provar <base>`) e procura contraexemplos, e posta o parecer (`QA: APROVADO/REPROVADO <sha>`) no PR. O merge só sai depois do parecer aprovado no SHA. O que está fora da SPEC vira observação.
 - O CI confere contrato, regras de código, tipos, todos os testes, build e navegador, no alone.
 - Exemplos do que reprova: "com o disco cheio a versão anterior não volta". Observação: "se o histórico do GitHub atrasar e alguém reenviar uma versão antiga no mesmo minuto".
 - Critério reaberto sem o QA apontar o arquivo alterado que o quebrou vira observação.
