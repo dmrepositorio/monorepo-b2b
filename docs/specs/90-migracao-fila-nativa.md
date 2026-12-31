@@ -1,0 +1,40 @@
+# SPEC: migração para a fila de merge e o CI/CD nativos do GitHub
+
+O repositório passou para a organização `dmrepositorio`, pública. Isso destrava os recursos nativos que o Aponta já usa e que o repo pessoal privado não tinha: a fila de merge do GitHub (`merge_group`), runners hospedados e o deploy por GitHub Actions com Environment. Esta entrega troca a fila e a esteira caseiras por esse modelo, preservando o que vale (revisão independente, contrato CA, e o ok humano por versão antes de publicar).
+
+O CI passa a rodar em runner hospedado e também na fila de merge, com um gate de varredura de segredos (gitleaks) sobre uma allowlist versionada dos falsos positivos já auditados. O deploy dispara depois do CI no `main` e **reaproveita a interface `conferir`/`publicar` da VPS sem mudar o lado de lá**: constrói as imagens no runner e as entrega como hoje. O ok humano por versão passa a ser o Required reviewers do Environment `production`. As regras e a esteira deixam de apontar para `alfredo-maia` e passam a `dmrepositorio`.
+
+A troca da fila e do runner antigos (desligar o `b2b-fila.service` e o runner local) é operação na máquina, fora do repositório, e acontece depois que este fluxo estiver verde.
+
+### CA-01: o CI roda em runner hospedado e na fila de merge
+O `ci.yml` usa runner hospedado do GitHub e é disparado também pela fila de merge, para testar o resultado combinado que entra no `main`.
+
+**Prova:** `grep -qE 'runs-on: ubuntu-latest' .github/workflows/ci.yml`
+**Prova:** `grep -qE '^  merge_group:' .github/workflows/ci.yml`
+
+### CA-02: o CI tem gate de varredura de segredos com allowlist versionada
+Há um `.gitleaks.toml` com a allowlist dos falsos positivos auditados, e o CI roda o gitleaks em modo histórico sobre ele.
+
+**Prova:** `test -f .gitleaks.toml`
+**Prova:** `grep -qF 'gitleaks git . --config .gitleaks.toml' .github/workflows/ci.yml`
+
+### CA-03: o deploy dispara após o CI no main e reaproveita conferir/publicar da VPS
+O `deploy.yml` é acionado pela conclusão do CI (`workflow_run`) e usa as mesmas chamadas `conferir <sha>` e `publicar <sha>` da esteira atual, sem alterar o lado da VPS.
+
+**Prova:** `grep -qE 'workflow_run:' .github/workflows/deploy.yml`
+**Prova:** `grep -qF 'conferir $SHA' .github/workflows/deploy.yml`
+**Prova:** `grep -qF 'publicar $SHA' .github/workflows/deploy.yml`
+
+### CA-04: o deploy em produção exige o ok humano
+O job de produção usa o Environment `production`, onde o Required reviewers guarda o ok humano por versão antes da entrega.
+
+**Prova:** `grep -qE 'environment: production' .github/workflows/deploy.yml`
+
+### CA-05: regras e esteira apontam para dmrepositorio
+A regra de escopo do `AGENTS.md` e o `REPOSITORIO` da esteira passam a `dmrepositorio`, mantendo a `Social-Distribuidora` proibida.
+
+**Prova:** `grep -qF 'dmrepositorio/*' AGENTS.md`
+**Prova:** `grep -qF "REPOSITORIO = 'dmrepositorio/monorepo-b2b'" scripts/cd/autorizacao.py`
+
+## Fora desta entrega
+Desligar o `b2b-fila.service` e remover o runner local (operação na máquina, depois do fluxo verde); fixar o `sha256` do binário do gitleaks no CI; apagar os scripts da fila/esteira caseiras (`scripts/cd`, `ambiente/fila`), que só saem quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
