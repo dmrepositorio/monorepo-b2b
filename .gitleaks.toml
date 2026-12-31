@@ -1,0 +1,25 @@
+# Configuração do gitleaks para o monorepo-b2b.
+# Estende as regras padrão e dispensa os falsos positivos confirmados na
+# auditoria de 2026-12-31 (varredura do histórico inteiro antes de abrir o repo).
+# Documentado em docs/specs da migração para fila nativa.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Falsos positivos e valores de exemplo confirmados na auditoria"
+
+# Caminhos sem segredo real:
+# - *.spec.ts: fixtures de teste (senhas/tokens/chaves falsas). O projeto proíbe
+#   segredo de verdade em teste (ver AGENTS.md), então aqui só mora dado sintético.
+# - sankhya-swagger.json: appkey/headers de exemplo da documentação pública do Sankhya.
+paths = [
+  '''.*\.spec\.ts$''',
+  '''docs/sankhya-swagger\.json$''',
+]
+
+# A constante COLLAPSE_KEY é chave de interface (estado de collapse), não segredo.
+regexTarget = "line"
+regexes = [
+  '''COLLAPSE_KEY''',
+]

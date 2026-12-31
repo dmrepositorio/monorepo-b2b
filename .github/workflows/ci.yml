@@ -1,35 +1,118 @@
 name: CI
 
-# Roda no computador de desenvolvimento, num contêiner sem acesso às pastas, aos dados nem às chaves.
+# RASCUNHO da migração para a fila nativa do GitHub (branch migracao/fila-nativa).
+# Roda em runner hospedado do GitHub, não mais no runner local. Testa cada PR e,
+# na fila de merge (merge_group), o resultado combinado — que é o que entra no main.
+# Não mesclar antes de: transferir o repo para dmrepositorio, torná-lo público e
+# ligar a merge queue no ruleset do main. Enquanto isso o ci.yml do main segue valendo.
 on:
   pull_request:
+    branches: [main]
+  merge_group:
+    branches: [main]
+  push:
     branches: [main]
 
 permissions:
   contents: read
+  actions: read
 
-# O main não é testado de novo: a fila só faz o merge do que já está igual ao resultado final.
+# Só o PR tem run cancelado quando chega commit novo. A fila de merge e o push no
+# main nunca são cancelados no meio: o deploy depende da conclusão deles.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  qualidade:
-    name: Qualidade
-    # PR de cópia (fork) não roda nesta máquina.
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, b2b-ci]
-    timeout-minutes: 25
-    env:
-      CI: 'true'
-      NX_DAEMON: 'false'
-      # O generate do Prisma exige a variável, mas não conecta.
-      DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
+  # No push ao main, a fila já integrou o commit que ela mesma testou. Este job
+  # verifica se existe um run verde da merge_group para este SHA; se existe, o job
+  # pesado abaixo é pulado e o push conclui rápido (é o que o deploy.yml espera).
+  ja-testado:
+    name: A fila já aprovou este commit?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      visto: ${{ steps.procurar.outputs.visto }}
+    steps:
+      - id: procurar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=merge_group&status=success" -q .total_count)
+          echo "visto=$([ "${n:-0}" -gt 0 ] && echo sim || echo '')" >> "$GITHUB_OUTPUT"
+
+  segredos:
+    name: Varredura de segredos
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: gitleaks
+        # TODO(SC): fixar o sha256 do binário além da versão antes de usar em produção.
+        env:
+          VER: 8.30.1
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" | tar xz gitleaks
+          ./gitleaks git . --config .gitleaks.toml --redact=100 --no-banner
+
+  qualidade:
+    name: Qualidade
+    needs: [ja-testado]
+    # Roda sempre no PR e na fila. No push só roda se a fila não tiver testado (caso raro).
+    if: |
+      !cancelled() &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'push' || needs.ja-testado.outputs.visto == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      NX_DAEMON: 'false'
+      # O generate do Prisma exige a variável, mas não conecta.
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
+    services:
+      banco:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4
+        with:
+          version: 9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+
+      - name: Ferramentas do sistema
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client zstd
+
+      - name: Armazenamento S3 descartável (RustFS)
+        # Mesma imagem/credenciais do serviço "arquivos" do CI atual (ambiente/ci/compose.yml).
+        # Service container não aceita o endereço por argumento, por isso sobe aqui.
+        run: |
+          docker run -d --name s3 -p 9000:9000 \
+            -e RUSTFS_ACCESS_KEY=ciusuario -e RUSTFS_SECRET_KEY=cisenha-local \
+            -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=":9000" \
+            rustfs/rustfs:latest
+          timeout 60 bash -c 'until (echo > /dev/tcp/127.0.0.1/9000) 2>/dev/null; do sleep 1; done'
 
       - name: Instalar
         run: |
@@ -38,7 +121,7 @@ jobs:
 
       - name: Contrato, regras de código e formato
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           python3 scripts/qa/contrato.py conferir "$BASE"
           python3 -m unittest discover -s scripts/qa -p 'test_*.py'
@@ -48,7 +131,25 @@ jobs:
           bash scripts/ci/formato.sh "$BASE"
 
       - name: Tipos, testes e build
+        env:
+          # Runner hospedado tem 2 núcleos: menos workers e os testes de tempo fora daqui.
+          JEST_WORKERS: '2'
+          VITEST_WORKERS: '1'
+          JEST_EXCLUI: 'user-regenerate.spec user-redefine-password.spec'
         run: bash scripts/ci/testes.sh
 
+      - name: Testes de tempo, isolados (jest -i)
+        # Equalização de latência (segurança, resposta de tempo constante): sensíveis a
+        # carga. O AGENTS.md manda repetir sozinhos. Rodam com a máquina já ociosa.
+        run: cd apps/api && ../../node_modules/.bin/jest -i user-regenerate.spec user-redefine-password.spec
+
+      - name: Navegador do CI (Playwright)
+        run: pnpm exec playwright install --with-deps chromium
+
       - name: Navegador, com banco descartável
+        env:
+          CI_BANCO: postgresql://ci:ci@127.0.0.1:5432
+          CI_S3: http://127.0.0.1:9000
+          CI_S3_USUARIO: ciusuario
+          CI_S3_SENHA: cisenha-local
         run: bash scripts/ci/navegador.sh
