@@ -42,5 +42,11 @@ O QA passa a ser o agente `dm_qualidade` (que não implementou), revisando o SHA
 **Prova:** `grep -qF 'dm_qualidade' AGENTS.md`
 **Prova:** `grep -qF 'contrato.py provar' AGENTS.md`
 
+### CA-07: o deploy roda num runner self-hosted no alone
+A VPS só aceita SSH do IP do alone (firewall). Por isso o job de deploy sai de um runner self-hosted no alone (etiqueta `b2b-cd`), enquanto o CI segue em runner hospedado.
+
+**Prova:** `grep -qF '[self-hosted, b2b-cd]' .github/workflows/deploy.yml`
+**Prova:** `grep -qF 'runs-on: ubuntu-latest' .github/workflows/ci.yml`
+
 ## Fora desta entrega
-Desligar o `b2b-fila.service` e remover o runner local (operação na máquina, depois do fluxo verde); fixar o `sha256` do binário do gitleaks no CI; apagar os scripts da fila/esteira caseiras (`scripts/cd`, `ambiente/fila`), que só saem quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
+Desligar o `b2b-fila.service` e remover o runner antigo do CI (`alone-ci`), ocioso desde que o CI foi para runner hospedado — o runner de deploy (`alone-cd`) permanece; fixar o `sha256` do binário do gitleaks no CI; apagar os scripts da fila/esteira caseiras (`scripts/cd`, `ambiente/fila`), que só saem quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
