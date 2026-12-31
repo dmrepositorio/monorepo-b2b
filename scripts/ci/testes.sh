@@ -14,9 +14,13 @@ rodar tipos-api apps/api "$B/tsc" --noEmit -p tsconfig.json & a=$!
 rodar tipos-painel apps/web "$B/tsc" --noEmit -p tsconfig.app.json & b=$!
 rodar tipos-loja apps/front "$B/tsc" --noEmit -p tsconfig.json & c=$!
 grupo $a $b $c || exit 1
-rodar testes-api apps/api "$B/jest" --maxWorkers=5 & a=$!
-rodar testes-painel apps/web "$B/vitest" run --maxWorkers=3 & b=$!
-rodar testes-loja apps/front "$B/vitest" run --maxWorkers=3 & c=$!
+# Em runner com poucos núcleos, o CI reduz os workers (JEST_WORKERS/VITEST_WORKERS)
+# e tira os testes de tempo da rodada paralela (JEST_EXCLUI) para rodá-los isolados.
+jestargs=(--maxWorkers="${JEST_WORKERS:-5}")
+[ -n "${JEST_EXCLUI:-}" ] && jestargs+=(--testPathIgnorePatterns /node_modules/ ${JEST_EXCLUI})
+rodar testes-api apps/api "$B/jest" "${jestargs[@]}" & a=$!
+rodar testes-painel apps/web "$B/vitest" run --maxWorkers="${VITEST_WORKERS:-3}" & b=$!
+rodar testes-loja apps/front "$B/vitest" run --maxWorkers="${VITEST_WORKERS:-3}" & c=$!
 grupo $a $b $c || exit 1
 grep -hE '^Tests:|Tests  ' "$T"/testes-*.log
 rodar build-api . "$B/nx" build api --skip-nx-cache & a=$!

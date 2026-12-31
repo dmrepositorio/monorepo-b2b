@@ -131,7 +131,17 @@ jobs:
           bash scripts/ci/formato.sh "$BASE"
 
       - name: Tipos, testes e build
+        env:
+          # Runner hospedado tem 2 núcleos: menos workers e os testes de tempo fora daqui.
+          JEST_WORKERS: '2'
+          VITEST_WORKERS: '1'
+          JEST_EXCLUI: 'user-regenerate.spec user-redefine-password.spec'
         run: bash scripts/ci/testes.sh
+
+      - name: Testes de tempo, isolados (jest -i)
+        # Equalização de latência (segurança, resposta de tempo constante): sensíveis a
+        # carga. O AGENTS.md manda repetir sozinhos. Rodam com a máquina já ociosa.
+        run: cd apps/api && ../../node_modules/.bin/jest -i user-regenerate.spec user-redefine-password.spec
 
       - name: Navegador do CI (Playwright)
         run: pnpm exec playwright install --with-deps chromium
