@@ -104,15 +104,15 @@ jobs:
       - name: Ferramentas do sistema
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client zstd
 
-      - name: MinIO descartável (S3 do navegador)
-        # Service container não aceita o comando "server"; por isso o MinIO sobe aqui.
+      - name: Armazenamento S3 descartável (RustFS)
+        # Mesma imagem/credenciais do serviço "arquivos" do CI atual (ambiente/ci/compose.yml).
+        # Service container não aceita o endereço por argumento, por isso sobe aqui.
         run: |
           docker run -d --name s3 -p 9000:9000 \
-            -e MINIO_ROOT_USER=ciuser -e MINIO_ROOT_PASSWORD=cisenha123 \
-            minio/minio:latest server /data
-          for i in $(seq 1 30); do
-            curl -fsS -m 2 http://127.0.0.1:9000/minio/health/live && break || sleep 1
-          done
+            -e RUSTFS_ACCESS_KEY=ciusuario -e RUSTFS_SECRET_KEY=cisenha-local \
+            -e RUSTFS_VOLUMES=/data -e RUSTFS_ADDRESS=":9000" \
+            rustfs/rustfs:latest
+          timeout 60 bash -c 'until (echo > /dev/tcp/127.0.0.1/9000) 2>/dev/null; do sleep 1; done'
 
       - name: Instalar
         run: |
@@ -140,10 +140,6 @@ jobs:
         env:
           CI_BANCO: postgresql://ci:ci@127.0.0.1:5432
           CI_S3: http://127.0.0.1:9000
-          CI_S3_USUARIO: ciuser
-          CI_S3_SENHA: cisenha123
-        run: |
-          # O api cria/usa o bucket b2b-ci; o MinIO sobe vazio, então criamos antes.
-          docker run --rm --network host --entrypoint sh minio/mc:latest -c \
-            "mc alias set s3 http://127.0.0.1:9000 ciuser cisenha123 && mc mb -p s3/b2b-ci" || true
-          bash scripts/ci/navegador.sh
+          CI_S3_USUARIO: ciusuario
+          CI_S3_SENHA: cisenha-local
+        run: bash scripts/ci/navegador.sh
