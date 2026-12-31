@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 
-REPOSITORIO = 'alfredo-maia/monorepo-b2b'
+REPOSITORIO = 'dmrepositorio/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
 SERVICOS = ('api', 'painel', 'loja')
 ETIQUETA = 'fila'

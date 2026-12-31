@@ -16,7 +16,7 @@ Responda sempre em português do Brasil, com frases curtas e sem jargão. Use pr
 - Apagar dados, arquivos ou imagens que não foram criados na própria tarefa: liste e pergunte antes.
 
 ## Proibido
-- Trabalhar fora de `alfredo-maia/*` no GitHub. A organização `Social-Distribuidora` é produção de outra empresa.
+- Trabalhar fora de `dmrepositorio/*` no GitHub. A organização `Social-Distribuidora` é produção de outra empresa.
 - Rodar `scripts/dokploy-b2b-sync-deploy.sh`.
 - Abrir, exibir ou gravar no git senhas, tokens, `.env` e `integracoes.env`. Não selecione valores da tabela `settings` sem excluir as chaves de credencial.
 
