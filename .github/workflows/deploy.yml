@@ -1,10 +1,10 @@
 name: CD
 run-name: "CD · ${{ github.event.workflow_run.head_sha }}"
 
-# RASCUNHO da migração para a fila nativa (branch migracao/fila-nativa).
-# Substitui a esteira caseira (scripts/cd + ambiente/fila). Constrói as imagens no
-# runner e as entrega à VPS pela MESMA interface de hoje: ssh "conferir <sha>" e
-# ssh "publicar <sha>" (docker save | zstd | ssh). O lado da VPS não muda.
+# CD nativo (substitui a esteira caseira scripts/cd + ambiente/fila). O job de deploy
+# roda num runner self-hosted no alone, constrói as imagens e as entrega à VPS pela
+# MESMA interface de hoje: ssh "conferir <sha>" e ssh "publicar <sha>"
+# (docker save | zstd | ssh). O lado da VPS não muda.
 #
 # Antes de usar, cadastrar como segredos de Actions (org ou repo):
 #   DEPLOY_HOST DEPLOY_USER DEPLOY_PORT DEPLOY_KEY DEPLOY_KNOWN_HOSTS  (a chave é a de
@@ -55,7 +55,9 @@ jobs:
     name: Produção (build e entrega à VPS)
     needs: resolver
     if: needs.resolver.outputs.sha != ''
-    runs-on: ubuntu-latest
+    # Runner self-hosted no alone: a VPS só aceita SSH do IP do alone (firewall).
+    # O CI segue em runner hospedado; só este job de deploy sai do alone.
+    runs-on: [self-hosted, b2b-cd]
     timeout-minutes: 40
     # O freio: o ok humano (Required reviewers) + o ensaio/backup/rollback da VPS.
     environment: production
@@ -68,7 +70,7 @@ jobs:
           persist-credentials: false
 
       - name: Ferramentas
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd
+        run: command -v zstd >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd; }
 
       - name: Preparar SSH para a VPS
         env:
