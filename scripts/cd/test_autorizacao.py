@@ -5,13 +5,13 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import autorizacao  # noqa: E402
-from autorizacao import DONO, REPOSITORIO, SERVICOS, ci_verde, imagens_afetadas, parecer, pendencias  # noqa: E402
+from autorizacao import DONO, QA_AUTOR, REPOSITORIO, SERVICOS, ci_verde, imagens_afetadas, parecer, pendencias  # noqa: E402
 
 A, B = 'a' * 40, 'b' * 40
 PR = {'number': 7, 'head': {'sha': A, 'ref': 'feat/x'}}
 
 
-def dito(corpo, login=DONO, editado='1'):
+def dito(corpo, login=QA_AUTOR, editado='1'):
     return {'body': corpo, 'user': {'login': login}, 'created_at': '1', 'updated_at': editado}
 
 
@@ -32,6 +32,7 @@ class Autorizacao(unittest.TestCase):
         for c in (
             dito(f'QA: APROVADO {B}'),
             dito(f'QA: APROVADO {A}', 'outro'),
+            dito(f'QA: APROVADO {A}', DONO),
             dito(f'QA: APROVADO {A}', editado='2'),
             dito(f'> QA: APROVADO {A}'),
             dito(f'Exemplo:\n```\nQA: APROVADO {A}\n```'),
@@ -94,6 +95,24 @@ class Autorizacao(unittest.TestCase):
 
     def test_commit_sem_pr(self):
         self.assertEqual(len(pendencias(B, None, [], [])), 1)
+
+    def test_conferir_commit_libera_pr_nativo_sem_fila(self):
+        """O gate nativo libera PR mesclado + CI verde + QA, sem marca nem etiqueta da fila caseira."""
+        pr = {'number': 7, 'merged_at': '1', 'merge_commit_sha': B, 'base': {'ref': 'main'}, 'head': {'sha': A, 'ref': 'feat/x'}}
+
+        def g(caminho, *o):
+            self.assertEqual(caminho, f'commits/{B}/pulls')  # sem chamadas da fila caseira
+            return [pr]
+
+        def lc(caminho, chave=None):
+            if 'comments' in caminho:
+                return [SIM]
+            if 'ci.yml/runs' in caminho:
+                return list(VERDE)
+            raise AssertionError(f'lista inesperada: {caminho}')
+
+        with mock.patch.object(autorizacao, 'github', g), mock.patch.object(autorizacao, 'lista_completa', lc):
+            self.assertEqual(autorizacao.conferir_commit(B), [])
 
     def test_so_as_imagens_que_mudaram(self):
         for arquivos, esperado in (

@@ -99,10 +99,11 @@ jobs:
         run: |
           set -euo pipefail
           vps() {
-            # IdentitiesOnly: o runner é o alone, cujo usuário tem chave/agente próprios
-            # também aceitos na VPS (sem comando forçado); sem isto o ssh autenticaria
-            # com a chave errada e cairia num shell comum (conferir: command not found).
-            ssh -i "$SSH_DIR/key" -o IdentitiesOnly=yes -p "${DEPLOY_PORT:-22}" \
+            # -F none + IdentitiesOnly: o runner é o alone, cujo ~/.ssh/config (Host *)
+            # e agente têm uma chave também aceita na VPS, mas sem comando forçado. Sem
+            # isto o ssh usava a chave errada e caía num shell comum (conferir: command
+            # not found). -F none ignora o ~/.ssh/config; IdentitiesOnly ignora o agente.
+            ssh -F none -i "$SSH_DIR/key" -o IdentitiesOnly=yes -p "${DEPLOY_PORT:-22}" \
               -o StrictHostKeyChecking="$SSH_CHECK" -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
               -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" "$1"
           }

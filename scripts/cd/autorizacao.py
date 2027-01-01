@@ -9,8 +9,10 @@ import subprocess
 
 REPOSITORIO = 'dmrepositorio/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
+# Quem assina o parecer de QA. O dono do repo virou organização e organização não
+# escreve comentário; o parecer vem do mantenedor (pessoa). Ampliar aqui se houver mais.
+QA_AUTOR = 'alfredo-maia'
 SERVICOS = ('api', 'painel', 'loja')
-ETIQUETA = 'fila'
 PARECER = re.compile(r'QA: (APROVADO|REPROVADO|BLOQUEADO) ([0-9a-f]{40})[ \r]*(?:\n|$)')
 
 # Pastas que só entram em uma imagem. O que não estiver aqui nem em SEM_IMAGEM refaz as três.
@@ -45,13 +47,13 @@ def imagens_afetadas(arquivos):
 
 
 def parecer(comentarios, sha):
-    """Último parecer do QA para a versão exata: primeira linha de um comentário do dono.
+    """Último parecer do QA para a versão exata: primeira linha de um comentário do mantenedor.
 
     Aprovação editada não vale. Reprovação editada continua valendo: corrigir um texto não ressuscita a aprovação anterior.
     """
     ultimo = None
     for c in comentarios:
-        if (c.get('user') or {}).get('login') != DONO:
+        if (c.get('user') or {}).get('login') != QA_AUTOR:
             continue
         m = PARECER.match(c.get('body') or '')
         if m and m.group(2) == sha:
@@ -113,76 +115,6 @@ def lista_completa(caminho, chave=None):
         pagina += 1
 
 
-def etiquetado(numero):
-    """(quando, por quem) a etiqueta que está no PR foi posta. None se não está."""
-    posta = None
-    for e in lista_completa(f'issues/{numero}/timeline'):
-        if e.get('event') in ('labeled', 'unlabeled') and e['label']['name'] == ETIQUETA:
-            posta = (e['created_at'], e['actor']['login']) if e['event'] == 'labeled' else None
-    return posta
-
-
-def veio_do_main(sha):
-    """Só o merge de um PR no main. Estar na história do main não basta: outro ramo pode ter ido junto depois."""
-    return any(p['merged_at'] and p['merge_commit_sha'] == sha and p['base']['ref'] == 'main' for p in github(f'commits/{sha}/pulls'))
-
-
-def juncao_com_o_main(sha):
-    """Se o commit é o main trazido para o PR pelo próprio GitHub, devolve a versão de antes. Senão, None."""
-    commit = github(f'commits/{sha}')
-    pais = [p['sha'] for p in commit['parents']]
-    pelo_github = (commit.get('committer') or {}).get('login') == 'web-flow' and commit['commit']['verification']['verified']
-    return pais[0] if pelo_github and len(pais) == 2 and veio_do_main(pais[1]) else None
-
-
-def houve_envio_forcado(numero):
-    """Sem envio forçado, uma versão que saiu do PR não volta, e o histórico atrasado do GitHub não engana."""
-    return any(e.get('event') == 'head_ref_force_pushed' for e in lista_completa(f'issues/{numero}/timeline'))
-
-
-def autorizada(numero, sha, ramo, quando):
-    """A etiqueta vale para a versão que estava no ramo quando foi posta e para as junções dela com o main.
-
-    Usa o histórico de envios do GitHub, que traz a versão e a hora exatas. None = ele ainda não mostra esta versão.
-    """
-    if houve_envio_forcado(numero):
-        return False
-    envios = github(f'activity?ref=refs/heads/{ramo}&per_page=100')
-    if sha not in [e['after'] for e in envios]:
-        return None
-    anteriores = [e for e in envios if e['timestamp'] < quando]
-    # Envio no mesmo segundo da etiqueta: não dá para saber qual veio antes, então não vale.
-    if not anteriores or any(e['timestamp'] == quando for e in envios):
-        return False
-    etiquetada = max(anteriores, key=lambda e: e['timestamp'])['after']
-    while sha and sha != etiquetada:
-        sha = juncao_com_o_main(sha)
-    return sha == etiquetada
-
-
-def falta_da_etiqueta(pr):
-    """Publicar exige a etiqueta do dono naquela versão, posta antes do merge."""
-    posta = etiquetado(pr['number'])
-    if posta and posta[1] == DONO and posta[0] < pr['merged_at'] and autorizada(pr['number'], pr['head']['sha'], pr['head']['ref'], posta[0]):
-        return []
-    return [f"PR {pr['number']}: a etiqueta {ETIQUETA} não autoriza {pr['head']['sha'][:7]}"]
-
-
-def marca_da_fila(sha):
-    """Texto que a fila deixa no merge. O botão do GitHub não deixa: assim um merge por fora não é publicado."""
-    return f'Pela fila: {sha}'
-
-
-def falta_da_fila(sha, pr):
-    """O merge veio da fila e o main ficou igual ao que o CI testou no PR: por isso o CI não roda de novo no main."""
-    merge, cabeca = github(f'commits/{sha}')['commit'], github(f"commits/{pr['head']['sha']}")['commit']
-    if marca_da_fila(pr['head']['sha']) not in merge['message'].splitlines():
-        return [f"PR {pr['number']}: merge feito fora da fila"]
-    if merge['tree']['sha'] != cabeca['tree']['sha']:
-        return [f"PR {pr['number']}: o main ficou diferente do que o CI testou"]
-    return []
-
-
 def execucoes_do_ci(sha):
     return lista_completa(f'actions/workflows/ci.yml/runs?head_sha={sha}&event=pull_request', 'workflow_runs')
 
@@ -194,11 +126,14 @@ def conferir_commit(sha):
         return pendencias(sha, None, [], [])
     pr = achados[0]
     comentarios = lista_completa(f"issues/{pr['number']}/comments")
-    return falta_da_fila(sha, pr) + falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha']), comentarios)
+    # Fluxo nativo: o ruleset do GitHub garante que só entra no main pela fila de merge
+    # com os checks obrigatórios verdes, então não exigimos a marca nem a etiqueta da
+    # fila caseira — basta o PR mesclado no main com CI verde e QA aprovado no head.
+    return pendencias(sha, pr, execucoes_do_ci(pr['head']['sha']), comentarios)
 
 
 def exigir_aprovacao(commits):
-    """Cada mudança ainda não publicada precisa ter etiqueta, CI e QA."""
+    """Cada mudança ainda não publicada precisa ter CI verde e QA aprovado."""
     with concurrent.futures.ThreadPoolExecutor(8) as fila:
         faltas = [f for lista in fila.map(conferir_commit, commits) for f in lista]
     if faltas:
