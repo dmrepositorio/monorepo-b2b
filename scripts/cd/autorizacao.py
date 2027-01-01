@@ -9,6 +9,9 @@ import subprocess
 
 REPOSITORIO = 'dmrepositorio/monorepo-b2b'
 DONO = REPOSITORIO.split('/')[0]
+# Quem assina o parecer de QA. O dono do repo virou organização e organização não
+# escreve comentário; o parecer vem do mantenedor (pessoa). Ampliar aqui se houver mais.
+QA_AUTOR = 'alfredo-maia'
 SERVICOS = ('api', 'painel', 'loja')
 ETIQUETA = 'fila'
 PARECER = re.compile(r'QA: (APROVADO|REPROVADO|BLOQUEADO) ([0-9a-f]{40})[ \r]*(?:\n|$)')
@@ -45,13 +48,13 @@ def imagens_afetadas(arquivos):
 
 
 def parecer(comentarios, sha):
-    """Último parecer do QA para a versão exata: primeira linha de um comentário do dono.
+    """Último parecer do QA para a versão exata: primeira linha de um comentário do mantenedor.
 
     Aprovação editada não vale. Reprovação editada continua valendo: corrigir um texto não ressuscita a aprovação anterior.
     """
     ultimo = None
     for c in comentarios:
-        if (c.get('user') or {}).get('login') != DONO:
+        if (c.get('user') or {}).get('login') != QA_AUTOR:
             continue
         m = PARECER.match(c.get('body') or '')
         if m and m.group(2) == sha:
@@ -194,7 +197,10 @@ def conferir_commit(sha):
         return pendencias(sha, None, [], [])
     pr = achados[0]
     comentarios = lista_completa(f"issues/{pr['number']}/comments")
-    return falta_da_fila(sha, pr) + falta_da_etiqueta(pr) + pendencias(sha, pr, execucoes_do_ci(pr['head']['sha']), comentarios)
+    # Fluxo nativo: o ruleset do GitHub garante que só entra no main pela fila de merge
+    # com os checks obrigatórios verdes, então não exigimos a marca nem a etiqueta da
+    # fila caseira — basta o PR mesclado no main com CI verde e QA aprovado no head.
+    return pendencias(sha, pr, execucoes_do_ci(pr['head']['sha']), comentarios)
 
 
 def exigir_aprovacao(commits):
