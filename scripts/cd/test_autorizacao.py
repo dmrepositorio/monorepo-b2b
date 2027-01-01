@@ -120,6 +120,8 @@ class Autorizacao(unittest.TestCase):
             (['apps/api/src/a.ts', 'apps/front/src/b.tsx'], ('api', 'loja')),
             (['docs/a.md', 'scripts/cd/x.py', 'scripts/qa/y.py', '.github/workflows/ci.yml'], ()),
             (['AGENTS.md', 'CLAUDE.md', 'README.md'], ()),
+            (['.gitleaks.toml'], ()),
+            (['.gitleaks.toml', 'apps/api/src/a.ts'], ('api',)),
             (['AGENTS.md', 'apps/web/src/a.tsx'], ('painel',)),
             (['Dockerfile.web'], ('painel',)),
             (['pnpm-lock.yaml'], SERVICOS),

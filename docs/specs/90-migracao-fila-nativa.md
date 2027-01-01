@@ -55,5 +55,10 @@ O `conferir_commit` libera um commit do main quando ele veio de um PR mesclado c
 **Prova:** `grep -qF "QA_AUTOR = 'alfredo-maia'" scripts/cd/autorizacao.py`
 **Prova:** `cd scripts/cd && python3 -m unittest -q test_autorizacao`
 
+### CA-09: arquivo só de CI não reconstrói imagem de aplicação
+O `.gitleaks.toml` configura o scanner de segredos no CI e não entra em nenhuma imagem. Entra em `SEM_IMAGEM`, então mudá-lo sozinho não manda reconstruir contêiner; misturado a uma mudança de aplicação, só a imagem dessa aplicação é refeita.
+
+**Prova:** `python3 -I -c "import sys; sys.path.insert(0,'scripts/cd'); from autorizacao import imagens_afetadas as f; assert f(['.gitleaks.toml'])==() and f(['.gitleaks.toml','apps/api/src/a.ts'])==('api',)"`
+
 ## Fora desta entrega
 Desligar o `b2b-fila.service` e remover o diretório operacional `ambiente/fila` (a fila de merge caseira `scripts/cd/fila.py` e seus testes saíram nesta entrega, já substituídos pela fila nativa); remover o runner antigo do CI (`alone-ci`), ocioso desde que o CI foi para runner hospedado — o runner de deploy (`alone-cd`) permanece; fixar o `sha256` do binário do gitleaks no CI; apagar o resto da esteira caseira de deploy (`scripts/cd`) só quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
