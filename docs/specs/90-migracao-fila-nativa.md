@@ -56,4 +56,4 @@ O `conferir_commit` libera um commit do main quando ele veio de um PR mesclado c
 **Prova:** `cd scripts/cd && python3 -m unittest -q test_autorizacao`
 
 ## Fora desta entrega
-Desligar o `b2b-fila.service` e remover o runner antigo do CI (`alone-ci`), ocioso desde que o CI foi para runner hospedado — o runner de deploy (`alone-cd`) permanece; fixar o `sha256` do binário do gitleaks no CI; apagar os scripts da fila/esteira caseiras (`scripts/cd`, `ambiente/fila`), que só saem quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
+Desligar o `b2b-fila.service` e remover o diretório operacional `ambiente/fila` (a fila de merge caseira `scripts/cd/fila.py` e seus testes saíram nesta entrega, já substituídos pela fila nativa); remover o runner antigo do CI (`alone-ci`), ocioso desde que o CI foi para runner hospedado — o runner de deploy (`alone-cd`) permanece; fixar o `sha256` do binário do gitleaks no CI; apagar o resto da esteira caseira de deploy (`scripts/cd`) só quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
