@@ -21,6 +21,8 @@ Dockerfile.front    # loja Next (standalone)
 Dockerfile.web      # admin (nginx)
 ```
 
+A esteira de desenvolvimento (agentes, hooks, MCPs e o fluxo de entrega) está mapeada em [`docs/entrega/ESTEIRA.md`](docs/entrega/ESTEIRA.md).
+
 ## URLs homolog / produção
 
 | Peça | URL |
