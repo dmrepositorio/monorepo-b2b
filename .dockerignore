@@ -1,0 +1,50 @@
+# Contexto de build das imagens (Dockerfile, Dockerfile.web, Dockerfile.front).
+# Os três instalam as dependências no stage `deps` e só então fazem `COPY . .`
+# no stage `builder`. Por isso o node_modules do host não precisa ir no contexto —
+# e, como o host é glibc e os containers são Alpine (musl), deixá-lo fora evita que
+# o `COPY . .` sobrescreva o node_modules correto vindo do stage `deps`.
+# Nada aqui remove o que os Dockerfiles copiam: apps/, packages/, docker/,
+# pnpm-workspace.yaml, pnpm-lock.yaml, package.json, nx.json, tsconfig*,
+# apps/web/nginx.conf, apps/front/public, apps/api/prisma.
+
+# Dependências (reinstaladas no stage deps)
+**/node_modules
+
+# Saídas de build e caches (refeitos no container)
+.nx
+dist
+apps/*/dist
+apps/front/.next
+apps/front/.next-prod
+**/*.tsbuildinfo
+coverage
+
+# Git e CI (não entram na imagem)
+.git
+.gitignore
+.github
+.gitleaks.toml
+
+# Ferramentas de agentes, editor e memória
+.agents
+.claude
+.codex
+.ai-memory.toml
+
+# Scripts de esteira/QA e compose (não usados pelo build das imagens)
+scripts
+esteira
+docker-compose.yml
+docker-compose.dokploy.yml
+
+# Documentação (só arquivos .md da raiz; .md dentro de apps/ permanece)
+docs
+*.md
+
+# Segredos e exemplos de ambiente
+.env
+*.env
+
+# Lixo de SO/editor
+.DS_Store
+*.log
