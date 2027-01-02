@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Aponta API B2B (Laravel) para o túnel Mac→MGE (host.docker.internal:18380).
-# Rode depois de ./scripts/b2b-sankhya-mac-tunnel.sh -d com VPN ligada no Mac.
+# Rode depois de ./scripts/infra/b2b-sankhya-mac-tunnel.sh -d com VPN ligada no Mac.
 set -euo pipefail
 
 SSH_KEY="${DOKPLOY_B2B_SSH_KEY:-$HOME/.ssh/dokploy_social_hel1}"
@@ -15,7 +15,7 @@ REMOTE_PORT="${SANKHYA_B2B_TUNNEL_REMOTE_PORT:-18380}"
 
 echo "==> Testando túnel no host B2B (127.0.0.1:${REMOTE_PORT})"
 if ! ssh "${SSH_OPTS[@]}" "${HOST}" "curl -sS -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:${REMOTE_PORT}/mge/service.sbr" | grep -q 200; then
-  echo "Túnel inativo no VPS B2B. No Mac: VPN + ./scripts/b2b-sankhya-mac-tunnel.sh -d" >&2
+  echo "Túnel inativo no VPS B2B. No Mac: VPN + ./scripts/infra/b2b-sankhya-mac-tunnel.sh -d" >&2
   exit 1
 fi
 

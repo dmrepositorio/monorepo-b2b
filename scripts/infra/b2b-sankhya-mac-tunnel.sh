@@ -4,9 +4,9 @@
 # Mesmo padrão do WMS: wms-monorepo/scripts/sankhya-mac-vpn-tunnel.sh
 #
 # Uso:
-#   ./scripts/b2b-sankhya-mac-tunnel.sh          # foreground
-#   ./scripts/b2b-sankhya-mac-tunnel.sh -d     # background
-#   ./scripts/b2b-sankhya-mac-tunnel.sh --stop
+#   ./scripts/infra/b2b-sankhya-mac-tunnel.sh          # foreground
+#   ./scripts/infra/b2b-sankhya-mac-tunnel.sh -d     # background
+#   ./scripts/infra/b2b-sankhya-mac-tunnel.sh --stop
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
