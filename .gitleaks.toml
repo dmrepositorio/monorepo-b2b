@@ -15,7 +15,7 @@ description = "Falsos positivos e valores de exemplo confirmados na auditoria"
 # - sankhya-swagger.json: appkey/headers de exemplo da documentação pública do Sankhya.
 paths = [
   '''.*\.spec\.ts$''',
-  '''docs/sankhya-swagger\.json$''',
+  '''sankhya-swagger\.json$''',
 ]
 
 # A constante COLLAPSE_KEY é chave de interface (estado de collapse), não segredo.

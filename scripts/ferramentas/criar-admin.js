@@ -7,7 +7,7 @@
  * pela tela.
  *
  * Uso:
- *   node -r dotenv/config scripts/criar-admin.js <email> <senha> "<nome>"
+ *   node -r dotenv/config scripts/ferramentas/criar-admin.js <email> <senha> "<nome>"
  *
  * Rodar de novo com o mesmo e-mail troca a senha e promove a conta a admin —
  * é o caminho para recuperar acesso perdido.
@@ -19,7 +19,7 @@ const [, , emailBruto, senha, nome] = process.argv;
 
 if (!emailBruto || !senha) {
   console.error(
-    'uso: node -r dotenv/config scripts/criar-admin.js <email> <senha> "<nome>"',
+    'uso: node -r dotenv/config scripts/ferramentas/criar-admin.js <email> <senha> "<nome>"',
   );
   process.exit(1);
 }

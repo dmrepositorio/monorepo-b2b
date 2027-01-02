@@ -203,9 +203,9 @@ echo "==> Traefik hel1 — api-b2b + b2b (desativa b2b-api.yml legado)"
 TRAEFIK_YML="${DOKPLOY_B2B_TRAEFIK_YML:-}"
 if [[ -z "${TRAEFIK_YML}" ]]; then
   for candidate in \
-    "${SCRIPT_DIR}/b2b-hel1-traefik-dynamic.yml" \
-    "${ROOT}/scripts/b2b-hel1-traefik-dynamic.yml" \
-    "${ROOT}/../scripts/b2b-hel1-traefik-dynamic.yml"; do
+    "${SCRIPT_DIR}/infra/b2b-hel1-traefik-dynamic.yml" \
+    "${ROOT}/scripts/infra/b2b-hel1-traefik-dynamic.yml" \
+    "${ROOT}/../scripts/infra/b2b-hel1-traefik-dynamic.yml"; do
     if [[ -f "${candidate}" ]]; then
       TRAEFIK_YML="${candidate}"
       break
@@ -213,7 +213,7 @@ if [[ -z "${TRAEFIK_YML}" ]]; then
   done
 fi
 if [[ -z "${TRAEFIK_YML}" || ! -f "${TRAEFIK_YML}" ]]; then
-  echo "Erro: b2b-hel1-traefik-dynamic.yml não encontrado (esperado em ${SCRIPT_DIR}/)" >&2
+  echo "Erro: b2b-hel1-traefik-dynamic.yml não encontrado (esperado em ${SCRIPT_DIR}/infra/)" >&2
   exit 1
 fi
 ssh "${SSH_OPTS[@]}" "${HOST}" "
@@ -226,7 +226,7 @@ ssh "${SSH_OPTS[@]}" "${HOST}" \
    sudo mv /tmp/b2b-services.yml /etc/dokploy/traefik/dynamic/b2b-services.yml"
 
 echo "==> Proxy wms-homolog (LE Cloudflare → hel1)"
-WMS_PROXY_YML="${SCRIPT_DIR}/b2b-reverse-proxy-wms-homolog.yml"
+WMS_PROXY_YML="${SCRIPT_DIR}/infra/b2b-reverse-proxy-wms-homolog.yml"
 if [[ -f "${WMS_PROXY_YML}" && -f "${SSH_KEY}" ]]; then
   scp "${SSH_OPTS[@]}" "${WMS_PROXY_YML}" root@178.105.147.61:/tmp/b2b-social-distribuidora.yml
   ssh "${SSH_OPTS[@]}" root@178.105.147.61 "

@@ -6,7 +6,7 @@
 #   b2b.socialdistribuidora.com.br       → painel web
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FRONT_HOST="${B2B_PROXY_FRONT_HOST:-root@178.105.147.61}"
 TRAEFIK_FILE="${B2B_PROXY_TRAEFIK_FILE:-/etc/dokploy/traefik/dynamic/b2b-social-distribuidora.yml}"
 API_DOMAIN="${B2B_API_DOMAIN:-api-b2b.socialdistribuidora.com.br}"
@@ -14,7 +14,7 @@ WEB_DOMAIN="${B2B_WEB_DOMAIN:-b2b.socialdistribuidora.com.br}"
 
 echo "==> Instalando ${TRAEFIK_FILE} em ${FRONT_HOST}"
 ssh "${FRONT_HOST}" "cp -a '${TRAEFIK_FILE}' '${TRAEFIK_FILE}.bak-$(date +%Y%m%d%H%M%S)' 2>/dev/null || true"
-scp "${ROOT}/scripts/b2b-reverse-proxy-wms-homolog.yml" "${FRONT_HOST}:${TRAEFIK_FILE}"
+scp "${ROOT}/scripts/infra/b2b-reverse-proxy-wms-homolog.yml" "${FRONT_HOST}:${TRAEFIK_FILE}"
 ssh "${FRONT_HOST}" "docker restart dokploy-traefik && sleep 8"
 
 echo "==> Smoke API (${API_DOMAIN})"
@@ -29,4 +29,4 @@ echo ""
 echo "DNS:"
 echo "  A ${API_DOMAIN} → 178.105.147.61 (proxy laranja)"
 echo "  A ${WEB_DOMAIN} → 178.105.147.61 (proxy laranja)"
-echo "Hel1: instale também scripts/b2b-hel1-traefik-dynamic.yml em /etc/dokploy/traefik/dynamic/"
+echo "Hel1: instale também scripts/infra/b2b-hel1-traefik-dynamic.yml em /etc/dokploy/traefik/dynamic/"
