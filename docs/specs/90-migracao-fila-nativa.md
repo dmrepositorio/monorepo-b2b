@@ -66,5 +66,11 @@ O CI baixa o gitleaks e confere o `sha256` do pacote antes de extrair e executar
 **Prova:** `grep -qF 'sha256sum -c' .github/workflows/ci.yml`
 **Prova:** `grep -qF '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' .github/workflows/ci.yml`
 
+### CA-11: o contexto de build exclui dependências e caches sem remover o que os Dockerfiles copiam
+O `.dockerignore` tira do contexto o `node_modules` (refeito no stage `deps`; no host é glibc, o container é Alpine/musl) e as saídas de build, mantendo `apps/`, `packages/`, `docker/` e os manifestos que os Dockerfiles copiam. Trocar o `.dockerignore` reconstrói as três imagens (não é `SEM_IMAGEM`), de propósito — por isso mesclar esta entrega dispara uma publicação real (imagens equivalentes às atuais).
+
+**Prova:** `grep -qxF '**/node_modules' .dockerignore`
+**Prova:** `! grep -qxE '(apps|packages|docker|pnpm-workspace\.yaml|pnpm-lock\.yaml|package\.json|nx\.json)' .dockerignore`
+
 ## Fora desta entrega
-A limpeza operacional já foi feita: serviço `b2b-fila` desligado, diretório `ambiente/fila` removido, fila de merge caseira `scripts/cd/fila.py` e o publicador manual `scripts/cd/entregar.py` apagados (com seus testes), e o runner antigo do CI (`alone-ci`) aposentado — o runner de deploy (`alone-cd`) permanece. Em `scripts/cd` sobra só o código vivo do deploy nativo: `autorizacao.py` (gate) e `receber_versao.py` (comando forçado na VPS), com seus testes. Fica fora desta entrega: um `.dockerignore` para enxugar o contexto de build, e qualquer mudança nas aplicações.
+A limpeza operacional já foi feita: serviço `b2b-fila` desligado, diretório `ambiente/fila` removido, fila de merge caseira `scripts/cd/fila.py` e o publicador manual `scripts/cd/entregar.py` apagados (com seus testes), e o runner antigo do CI (`alone-ci`) aposentado — o runner de deploy (`alone-cd`) permanece. Em `scripts/cd` sobra só o código vivo do deploy nativo: `autorizacao.py` (gate) e `receber_versao.py` (comando forçado na VPS), com seus testes. Fica fora desta entrega apenas mudança nas aplicações.
