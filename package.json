@@ -18,7 +18,7 @@
     "docker:logs": "docker compose logs -f",
     "db:migrate": "nx run api:prisma-migrate",
     "db:studio": "nx run api:prisma-studio",
-    "admin:criar": "NODE_PATH=apps/api/node_modules node -r dotenv/config scripts/criar-admin.js"
+    "admin:criar": "NODE_PATH=apps/api/node_modules node -r dotenv/config scripts/ferramentas/criar-admin.js"
   },
   "devDependencies": {
     "@nx/eslint": "22.7.1",

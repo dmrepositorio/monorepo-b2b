@@ -28,5 +28,12 @@ O `gitleaks git` varre todo o histórico, onde o arquivo já esteve em `docs/san
 **Prova:** `grep -qF 'scripts/infra/b2b-reverse-proxy-wms-homolog.yml' scripts/infra/b2b-reverse-proxy-install.sh`
 **Prova:** `grep -qF 'scripts/infra/b2b-hel1-traefik-dynamic.yml' scripts/infra/b2b-hel1-traefik-install.sh`
 
+### CA-06: os consumidores do `criar-admin.js` apontam para `scripts/ferramentas/`
+O arquivo é chamado pelo passo "navegador" do CI (`scripts/ci/navegador.sh`, via `.github/workflows/ci.yml`) e pelo script npm `admin:criar`. Ambos seguem o novo caminho; nenhum arquivo versionado referencia o antigo.
+
+**Prova:** `grep -qF 'scripts/ferramentas/criar-admin.js' scripts/ci/navegador.sh`
+**Prova:** `grep -qF 'scripts/ferramentas/criar-admin.js' package.json`
+**Prova:** `! git grep -qF 'scripts/criar-admin.js' -- ':!docs/specs'`
+
 ## Fora desta entrega
 Reorganizar as pastas do kit (`.claude/`, `.agents/`, `.codex/`) — exige regenerar o `esteira/instalado.json` pelo instalador do kit, senão o contrato 74 quebra. Mover `apps/`, configs de raiz ou Dockerfiles. Qualquer mudança nas aplicações.

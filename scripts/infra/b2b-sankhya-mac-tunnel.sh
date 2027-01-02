@@ -9,7 +9,7 @@
 #   ./scripts/infra/b2b-sankhya-mac-tunnel.sh --stop
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SSH_KEY="${DOKPLOY_B2B_SSH_KEY:-$HOME/.ssh/dokploy_social_hel1}"
 SSH_HOST="${DOKPLOY_B2B_SSH_HOST:-ubuntu-4gb-hel1-1}"
 REMOTE_PORT="${SANKHYA_B2B_TUNNEL_REMOTE_PORT:-18380}"
