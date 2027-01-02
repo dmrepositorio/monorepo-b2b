@@ -114,7 +114,7 @@ jobs:
           novas=$(printf '%s\n' "$resposta" | sed -n 's/^IMAGENS://p' | tr -s ' ')
           [ -n "${novas// /}" ] || { echo "Nada a publicar."; exit 0; }
 
-          # Mesmas receitas de scripts/cd/entregar.py.
+          # Receitas de build das imagens (api/painel/loja).
           for s in $novas; do
             case "$s" in
               api)    docker build -q -t "b2b-cd-api:$SHA" . ;;
