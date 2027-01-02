@@ -60,5 +60,11 @@ O `.gitleaks.toml` configura o scanner de segredos no CI e não entra em nenhuma
 
 **Prova:** `python3 -I -c "import sys; sys.path.insert(0,'scripts/cd'); from autorizacao import imagens_afetadas as f; assert f(['.gitleaks.toml'])==() and f(['.gitleaks.toml','apps/api/src/a.ts'])==('api',)"`
 
+### CA-10: o binário do gitleaks é verificado por sha256 antes de rodar
+O CI baixa o gitleaks e confere o `sha256` do pacote antes de extrair e executar, para que um pacote trocado sob a mesma tag não rode.
+
+**Prova:** `grep -qF 'sha256sum -c' .github/workflows/ci.yml`
+**Prova:** `grep -qF '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' .github/workflows/ci.yml`
+
 ## Fora desta entrega
-Desligar o `b2b-fila.service` e remover o diretório operacional `ambiente/fila` (a fila de merge caseira `scripts/cd/fila.py` e seus testes saíram nesta entrega, já substituídos pela fila nativa); remover o runner antigo do CI (`alone-ci`), ocioso desde que o CI foi para runner hospedado — o runner de deploy (`alone-cd`) permanece; fixar o `sha256` do binário do gitleaks no CI; apagar o resto da esteira caseira de deploy (`scripts/cd`) só quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
+Desligar o `b2b-fila.service` e remover o diretório operacional `ambiente/fila` (a fila de merge caseira `scripts/cd/fila.py` e seus testes saíram nesta entrega, já substituídos pela fila nativa); remover o runner antigo do CI (`alone-ci`), ocioso desde que o CI foi para runner hospedado — o runner de deploy (`alone-cd`) permanece; apagar o resto da esteira caseira de deploy (`scripts/cd`) só quando o fluxo nativo estiver provado em uma publicação real; e qualquer mudança nas aplicações.
